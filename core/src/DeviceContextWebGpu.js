@@ -120,7 +120,8 @@ addToLibrary({
             const state  = gr4WebGpu;
             const device = state.device;
             const words = (address) => [address & ~3, (address + bytes + 3) & ~3];
-            gr4WebGpuEnsureHeap(Math.max(words(destination)[1], words(source)[1]));
+            const deviceOnlyEnd      = Math.max((sides & kDestinationDeviceOnly) !== 0 ? words(destination)[1] : 0, (sides & kSourceDeviceOnly) !== 0 ? words(source)[1] : 0);
+            gr4WebGpuEnsureHeap(deviceOnlyEnd);
             const aligned = (destination | source | bytes) % 4 === 0;
             if (sides === kDestinationDeviceOnly && aligned) {
                 // a mapped buffer is shared memory with the GPU process, where writeBuffer copies through its command stream; two,

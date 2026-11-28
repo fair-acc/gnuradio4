@@ -153,7 +153,14 @@ std::pair<std::int32_t, std::string> flushLocked(Download download = {}) {
     if (pending.empty() && download.bytes == 0U) {
         return {0, {}};
     }
-    const std::vector<std::uint32_t> live    = webGpuMemory().liveRanges(); // every queued launch's closure included
+    std::vector<std::uint32_t> live  = webGpuMemory().liveRanges(); // every queued launch's closure included
+    const auto                 limit = static_cast<std::uint32_t>(webGpuDeviceMemory().mirrorLimit);
+    while (!live.empty() && live[live.size() - 2UZ] >= limit) { // no queued launch reaches past the limit: each was checked against it
+        live.resize(live.size() - 2UZ);
+    }
+    if (!live.empty()) {
+        live.back() = std::min(live.back(), limit);
+    }
     const std::vector<std::uint32_t> ranges  = bridgedRanges(live, webGpuDeviceMemory().liveRanges(), kMaxBridgedGapBytes);
     const std::uint32_t              readEnd = download.bytes == 0U ? 0U : download.source + download.bytes;
     const std::uint32_t              heapEnd = std::max({ranges.empty() ? 0U : ranges.back(), webGpuDeviceMemory().highestEnd(), readEnd});
@@ -180,13 +187,6 @@ std::expected<void, std::string> transferLocked(std::uint32_t destination, std::
         return std::unexpected("a transfer to or from device-only memory could not reach the WebGPU device");
     }
     return {};
-}
-
-/// the highest wasm address the GPU buffer may mirror: the adapter's storage binding and buffer limits, set once at
-/// initialisation
-std::uint32_t& mirrorLimit() {
-    static std::uint32_t limit = 0U;
-    return limit;
 }
 
 /// per kernel asked for: its stack bytes per work item, -1 without a pipeline (none in the binary, or one the adapter
@@ -228,8 +228,10 @@ WebGpuAdapter webGpuInitialise() {
     }
     int                   kind = 0;
     std::array<char, 256> name{};
-    auto                  task = [&](em_proxying_ctx* ctx) { gr4WebGpuInit(ctx, &kind, name.data(), static_cast<int>(name.size()), wasmAddress(&__data_end), &mirrorLimit()); };
+    std::uint32_t         mirrorLimit = 0U;
+    auto                  task        = [&](em_proxying_ctx* ctx) { gr4WebGpuInit(ctx, &kind, name.data(), static_cast<int>(name.size()), wasmAddress(&__data_end), &mirrorLimit); };
     onMainThread(task);
+    webGpuDeviceMemory().mirrorLimit = mirrorLimit;
     return WebGpuAdapter{.kind = static_cast<WebGpuAdapter::Kind>(kind), .description = std::string(name.data())};
 }
 
@@ -297,9 +299,9 @@ std::expected<std::optional<std::string>, std::string> webGpuLaunch(WebGpuKernel
     }
     std::memcpy(closureCopy, closure, closureBytes);
     const QueuedLaunch launch{.kernel = kernel, .closure = wasmAddress(closureCopy), .count = static_cast<std::uint32_t>(count), .stackTop = wasmAddress(stacks) + static_cast<std::uint32_t>(stackBytesPerItem * count), .stackBytes = static_cast<std::uint32_t>(stackBytesPerItem)};
-    if (const std::uint32_t reach = std::max(webGpuMemory().highestEnd(), webGpuDeviceMemory().highestEnd()); reach > mirrorLimit()) {
+    if (const std::uint32_t reach = std::max(webGpuMemory().highestEnd(), webGpuDeviceMemory().reachEnd()), limit = static_cast<std::uint32_t>(webGpuDeviceMemory().mirrorLimit); reach > limit) {
         releaseScratch(launch);
-        return runOnHost(std::format("ran on the CPU: wasm memory in use reaches {} MiB, beyond the {} MiB the adapter can bind", reach >> 20U, mirrorLimit() >> 20U));
+        return runOnHost(std::format("ran on the CPU: wasm memory in use reaches {} MiB, beyond the {} MiB the adapter can bind", reach >> 20U, limit >> 20U));
     }
     const bool   built  = known.built;
     std::int32_t status = 0;
@@ -385,12 +387,21 @@ std::expected<void, std::string> webGpuTransfer(void* destination, const void* s
     if (bytes == 0UZ) {
         return {};
     }
+    const int sides = (webGpuDeviceMemory().contains(destination) ? kDestinationDeviceOnly : 0) | (webGpuDeviceMemory().contains(source) ? kSourceDeviceOnly : 0);
+    if (sides == 0) { // device-only memory beyond the mirror limit, which the GPU never holds
+        std::memmove(destination, source, bytes);
+        return {};
+    }
     if (emscripten_is_main_runtime_thread()) {
         return std::unexpected("a transfer to or from device-only memory was asked of the browser main thread, which cannot wait for the WebGPU device");
     }
-    const int        sides = (webGpuDeviceMemory().contains(destination) ? kDestinationDeviceOnly : 0) | (webGpuDeviceMemory().contains(source) ? kSourceDeviceOnly : 0);
-    const auto       to    = wasmAddress(destination);
-    const auto       from  = wasmAddress(source);
+    const auto to        = wasmAddress(destination);
+    const auto from      = wasmAddress(source);
+    const auto limit     = static_cast<std::uint32_t>(webGpuDeviceMemory().mirrorLimit);
+    const auto pastLimit = [&](int side, std::uint32_t address) { return (sides & side) != 0 && std::uint64_t{address} + bytes > limit; };
+    if (pastLimit(kDestinationDeviceOnly, to) || pastLimit(kSourceDeviceOnly, from)) [[unlikely]] {
+        return std::unexpected(std::format("webgpu: a copy of {} bytes from {:#x} to {:#x} reaches device-only memory beyond the {} MiB the adapter can bind", bytes, from, to, limit >> 20U));
+    }
     std::scoped_lock lock(gpuOperations());
     if (sides == (kDestinationDeviceOnly | kSourceDeviceOnly) && (to | from | static_cast<std::uint32_t>(bytes)) % 4U == 0U) { // a device-only ring's mirror copy, on every publish
         queuedLaunches().push_back(QueuedLaunch{.kernel = kQueuedCopy, .closure = from, .count = static_cast<std::uint32_t>(bytes), .stackTop = to, .stackBytes = 0U});

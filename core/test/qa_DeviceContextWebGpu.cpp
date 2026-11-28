@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -220,6 +221,44 @@ int main() {
         }
     };
 
+    "device-only memory beyond the adapter's mirror limit round-trips through wasm memory and is computed on by the CPU"_test = [] {
+        constexpr std::size_t            kN      = 1024UZ;
+        constexpr std::size_t            kBytes  = kN * sizeof(std::uint32_t);
+        const std::vector<std::uint32_t> written = std::views::iota(0UZ, kN) | std::views::transform([](std::size_t w) { return static_cast<std::uint32_t>(w * 2654435761UZ); }) | std::ranges::to<std::vector>();
+        const std::vector<std::uint32_t> negated = written | std::views::transform([](std::uint32_t w) { return ~w; }) | std::ranges::to<std::vector>();
+        for (const std::string_view domain : gr::testing::kWebGpuDomainNames) {
+            if (!gr::testing::isServedForTest(domain)) {
+                continue;
+            }
+            gr::device::DeviceContext&             ctx        = *gr::device::DeviceContextRegistry::instance().tryResolve(domain);
+            const gr::device::DeviceContextWebGpu* webGpu     = ctx.as<gr::device::DeviceContextWebGpu>();
+            gr::device::WebGpuMemory&              deviceOnly = gr::device::webGpuDeviceMemory();
+            const std::uintptr_t                   limit      = std::exchange(deviceOnly.mirrorLimit, 0U); // an adapter that binds nothing: every new block lies beyond
+            gr::device::DeviceBuffer               beyond     = ctx.allocate(kBytes, alignof(std::uint32_t), gr::device::Residency::devicePtr);
+            std::uint32_t* const                   data       = beyond.devicePointer<std::uint32_t>();
+            expect(!ctx.isDeviceOnly(data) && ctx.isDeviceAccessible(data)) << domain << ": the GPU never held it, so wasm memory is its only copy";
+
+            const std::uint64_t        deviceToHostBefore = webGpu->deviceToHostBytes.load();
+            std::vector<std::uint32_t> read(kN);
+            ctx.upload(written.data(), beyond, kBytes);
+            ctx.download(beyond, read.data(), kBytes);
+            expect(read == written) << domain << ": the bytes round-trip";
+            expect(eq(webGpu->deviceToHostBytes.load(), deviceToHostBefore)) << domain << ": no read-back from the GPU";
+
+            std::ignore = ctx.takeRefusal();
+            gr::device::parallelFor(ctx, kN, [data](std::size_t i) { data[i] = ~data[i]; }, true);
+            const std::optional<std::string> refusal = ctx.takeRefusal();
+            expect(refusal.has_value() && refusal->contains("beyond the 0 MiB the adapter can bind")) << domain << ": the launch ran on the CPU, not into a fault: " << refusal.value_or("none");
+            ctx.download(beyond, read.data(), kBytes);
+            expect(read == negated) << domain << ": the CPU computed on the only copy";
+
+            deviceOnly.mirrorLimit = limit;
+            ctx.deallocate(beyond);
+            expect(!deviceOnly.containsBeyondMirror(data)) << domain << ": freed";
+            expect(!ctx.peekDeviceError()) << domain;
+        }
+    };
+
 #if defined(__EMSCRIPTEN__)
     "a free on the browser main thread, which cannot wait, is held until the next flush runs the queued launches"_test = [] {
         constexpr std::size_t kN = 1024UZ;
@@ -335,6 +374,23 @@ int main() {
         memory.deallocate(b, 100UZ, 16UZ);
         expect(memory.liveRanges().empty());
         expect(eq(memory.highestEnd(), 0U));
+    };
+
+    "device-only WebGpuMemory ending past its mirror limit is kept apart from what the GPU holds"_test = [] {
+        gr::device::WebGpuMemory memory(true);
+        const auto               end   = [](const void* p, std::size_t bytes) { return reinterpret_cast<std::uintptr_t>(p) + bytes; };
+        void* const              below = memory.allocate(64UZ, 16UZ);
+        memory.mirrorLimit             = 0U; // set after `below`, which stays the GPU's
+        void* const beyond             = memory.allocate(64UZ, 16UZ);
+        expect(memory.contains(below) && !memory.containsBeyondMirror(below));
+        expect(!memory.contains(beyond) && memory.containsBeyondMirror(beyond)) << "wasm memory is its only copy";
+        const std::vector<std::uint32_t> onlyBelow{static_cast<std::uint32_t>(end(below, 0UZ)), static_cast<std::uint32_t>(end(below, 64UZ))};
+        expect(memory.liveRanges() == onlyBelow) << "no flush or CPU fallback moves it";
+        expect(eq(memory.highestEnd(), static_cast<std::uint32_t>(end(below, 64UZ)))) << "the GPU buffer need not reach it";
+        expect(eq(memory.reachEnd(), static_cast<std::uint32_t>(std::max(end(below, 64UZ), end(beyond, 64UZ))))) << "a kernel may";
+        memory.deallocate(beyond, 64UZ, 16UZ);
+        memory.deallocate(below, 64UZ, 16UZ);
+        expect(eq(memory.reachEnd(), 0U)) << "both forgotten";
     };
 
     return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0;
