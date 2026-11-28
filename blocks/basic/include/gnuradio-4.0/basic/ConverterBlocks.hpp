@@ -345,9 +345,9 @@ template<UncertainValueLike T>
 struct ToValueUncertainty : Block<ToValueUncertainty<T>> {
     using Description = Doc<"@brief decompose an uncertain value into its value and its uncertainty (1σ)">;
     using R           = meta::fundamental_base_value_type_t<T>;
-    PortIn<T>  in;
-    PortOut<R> value;
-    PortOut<R> uncertainty;
+    PortIn<T>            in;
+    PortOut<R, Optional> value;
+    PortOut<R, Optional> uncertainty;
 
     GR_MAKE_REFLECTABLE(ToValueUncertainty, in, value, uncertainty);
 

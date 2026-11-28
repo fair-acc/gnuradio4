@@ -1,13 +1,18 @@
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/ConverterBlocks.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
+#include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <ranges>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 namespace unittest {
 template<class T>
@@ -394,6 +399,41 @@ const boost::ut::suite<"ConversionBoundaryTests"> conversionBoundaryTests = [] {
         gr::blocks::type::converter::MagnitudeSquared<std::complex<double>> magnitude;
         expect(eq(magnitude.processOne({3.0, 4.0}), 25.0));
         expect(eq(magnitude.processOne({0.0, 0.0}), 0.0));
+    };
+
+    "an uncertain stream's value alone feeds a consumer, its uncertainty left unconnected"_test = [] {
+        using gr::testing::ProcessFunction;
+        constexpr gr::Size_t kN = 64U;
+        gr::Graph            graph;
+        auto&                values      = graph.emplaceBlock<gr::testing::TagSource<float, ProcessFunction::USE_PROCESS_ONE>>({{"n_samples_max", kN}, {"mark_tag", false}});
+        auto&                uncertainty = graph.emplaceBlock<gr::testing::TagSource<float, ProcessFunction::USE_PROCESS_ONE>>({{"n_samples_max", kN}, {"mark_tag", false}});
+        auto&                compose     = graph.emplaceBlock<ValueUncertaintyToUncertainValue<float>>();
+        auto&                decompose   = graph.emplaceBlock<ToValueUncertainty<gr::UncertainValue<float>>>();
+        auto&                sink        = graph.emplaceBlock<gr::testing::TagSink<float, ProcessFunction::USE_PROCESS_ONE>>();
+        expect(graph.connect<"out", "value">(values, compose).has_value());
+        expect(graph.connect<"out", "uncertainty">(uncertainty, compose).has_value());
+        expect(graph.connect<"out", "in">(compose, decompose).has_value());
+        expect(graph.connect<"value", "in">(decompose, sink).has_value());
+
+        gr::scheduler::Simple sched;
+        gr::MsgPortIn         fromScheduler;
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.msgOut.connect(fromScheduler).has_value());
+        expect(sched.runAndWait().has_value());
+
+        const std::vector<float> expected = std::views::iota(0U, kN) | std::views::transform([](gr::Size_t i) { return static_cast<float>(i); }) | std::ranges::to<std::vector>();
+        expect(std::ranges::equal(sink._samples, expected)) << "the sources count 0, 1, 2, ...; the value passes unchanged";
+
+        gr::ReaderSpanLike auto messages     = fromScheduler.streamReader().get();
+        const auto              notConnected = std::ranges::count_if(messages, [](const gr::Message& message) {
+            if (!message.data.has_value()) {
+                return false;
+            }
+            const auto error = message.data->find("error");
+            return error != message.data->end() && (*error).second.value_or(std::string_view{}).contains("is not connected");
+        });
+        expect(eq(notConnected, 0)) << "both outputs are optional";
+        std::ignore = messages.consume(messages.size());
     };
 };
 

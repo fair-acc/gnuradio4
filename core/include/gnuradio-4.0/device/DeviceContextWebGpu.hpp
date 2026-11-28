@@ -9,6 +9,7 @@
 #include <expected>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <memory_resource>
@@ -54,7 +55,8 @@ using WebGpuKernelEntry = void (*)(const void*, std::uint32_t);
  * Kernels dereference pointers stored inside a block's mirror (a pmr field's `data()`), so a device address must equal
  * the host address of the same byte. A launch uploads the live allocations and writes back only the words the GPU
  * changed; static data goes up once. Nothing is reserved ahead; the GPU buffer reaches the highest live address, and a
- * launch beyond the adapter's binding limit runs on the CPU.
+ * launch beyond the adapter's binding limit runs on the CPU. Device-only memory past that limit, which the GPU never
+ * holds, is ordinary memory.
  */
 struct WebGpuMemory final : MemoryResource {
     static constexpr std::size_t kAlign = 16UZ;
@@ -62,8 +64,12 @@ struct WebGpuMemory final : MemoryResource {
     /// device-only memory is the GPU copy's: launches leave it alone and the host reaches it through the context
     bool deviceOnly = false;
 
+    /// one past the highest wasm address the GPU buffer can mirror (the adapter's binding limits), set by `webGpuInitialise`
+    std::uintptr_t mirrorLimit = std::numeric_limits<std::uintptr_t>::max();
+
     mutable std::mutex                    _mutex;
-    std::map<std::uintptr_t, std::size_t> _live; // begin -> bytes
+    std::map<std::uintptr_t, std::size_t> _live;         // begin -> bytes
+    std::map<std::uintptr_t, std::size_t> _beyondMirror; // device-only blocks the GPU cannot hold
 
     explicit WebGpuMemory(bool deviceOnly_ = false) : deviceOnly(deviceOnly_) {}
 
@@ -88,8 +94,9 @@ struct WebGpuMemory final : MemoryResource {
 
     void* do_allocate(std::size_t bytes, std::size_t align) override { return remember(::operator new(bytes, std::align_val_t{std::max(align, kAlign)}), bytes); }
     void* remember(void* p, std::size_t bytes) {
+        const auto       begin = reinterpret_cast<std::uintptr_t>(p);
         std::scoped_lock lock(_mutex);
-        _live[reinterpret_cast<std::uintptr_t>(p)] = bytes;
+        (deviceOnly && begin + bytes > mirrorLimit ? _beyondMirror : _live)[begin] = bytes;
         return p;
     }
     void                                     do_deallocate(void* p, std::size_t bytes, std::size_t align) override;
@@ -97,21 +104,33 @@ struct WebGpuMemory final : MemoryResource {
     [[nodiscard]] bool                       do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
     [[nodiscard]] MemoryResourceCapabilities capabilities() const noexcept override;
 
-    /// one past the highest live byte, or 0
+    [[nodiscard]] static std::uintptr_t _highestEndOf(const std::map<std::uintptr_t, std::size_t>& blocks) noexcept { return blocks.empty() ? 0U : blocks.rbegin()->first + blocks.rbegin()->second; }
+    [[nodiscard]] static bool           _holds(const std::map<std::uintptr_t, std::size_t>& blocks, const void* ptr) noexcept {
+        const auto address = reinterpret_cast<std::uintptr_t>(ptr);
+        const auto after   = blocks.upper_bound(address);
+        return after != blocks.begin() && address < std::prev(after)->first + std::prev(after)->second;
+    }
+
+    /// one past the highest live byte the GPU buffer mirrors, or 0
     [[nodiscard]] std::uint32_t highestEnd() const noexcept {
         std::scoped_lock lock(_mutex);
-        if (_live.empty()) {
-            return 0U;
-        }
-        const auto& [begin, bytes] = *_live.rbegin();
-        return static_cast<std::uint32_t>(begin + bytes);
+        return static_cast<std::uint32_t>(_highestEndOf(_live));
+    }
+
+    /// one past the highest live byte, beyond the mirror limit or not: how far a kernel may reach
+    [[nodiscard]] std::uint32_t reachEnd() const noexcept {
+        std::scoped_lock lock(_mutex);
+        return static_cast<std::uint32_t>(std::max(_highestEndOf(_live), _highestEndOf(_beyondMirror)));
     }
 
     [[nodiscard]] bool contains(const void* ptr) const noexcept {
-        const auto       address = reinterpret_cast<std::uintptr_t>(ptr);
         std::scoped_lock lock(_mutex);
-        auto             after = _live.upper_bound(address);
-        return after != _live.begin() && address < std::prev(after)->first + std::prev(after)->second;
+        return _holds(_live, ptr);
+    }
+
+    [[nodiscard]] bool containsBeyondMirror(const void* ptr) const noexcept {
+        std::scoped_lock lock(_mutex);
+        return _holds(_beyondMirror, ptr);
     }
 
     /// word-aligned [begin, end) pairs covering every live allocation, adjacent ones merged
@@ -216,6 +235,7 @@ inline void WebGpuMemory::release(void* p, std::size_t align) {
     {
         std::scoped_lock lock(_mutex);
         _live.erase(reinterpret_cast<std::uintptr_t>(p));
+        _beyondMirror.erase(reinterpret_cast<std::uintptr_t>(p));
     }
     ::operator delete(p, std::align_val_t{std::max(align, kAlign)});
 }
@@ -251,7 +271,7 @@ struct DeviceContextWebGpu final : DeviceContext {
     [[nodiscard]] std::string   version() const override { return "webgpu"; }
 
     [[nodiscard]] std::pmr::memory_resource* resource(Access access) noexcept override { return access == Access::DeviceOnly ? &webGpuDeviceMemory() : &webGpuMemory(); }
-    [[nodiscard]] bool                       isDeviceAccessible(const void* ptr) const noexcept override { return webGpuMemory().contains(ptr) || webGpuDeviceMemory().contains(ptr); }
+    [[nodiscard]] bool                       isDeviceAccessible(const void* ptr) const noexcept override { return webGpuMemory().contains(ptr) || webGpuDeviceMemory().contains(ptr) || webGpuDeviceMemory().containsBeyondMirror(ptr); }
     [[nodiscard]] bool                       isDeviceOnly(const void* ptr) const noexcept override { return webGpuDeviceMemory().contains(ptr); }
 
     void wait() override {
