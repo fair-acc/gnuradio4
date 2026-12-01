@@ -173,6 +173,15 @@ grep -A3 "^(1) functions without ambient reach  *$ambientEarlier % -> $ambientNo
     fail "the comparison does not name wallClock as the new place behind ambient reach: $comparison"
 grep -A3 '^(2) cognitive complexity ' <<<"$comparison" | grep -q '^      usual way: return early' || fail "no remedy beside cognitive complexity, which moved the worse way"
 
+# --now takes the figures now from the kept --list report instead of the tree: the same comparison, without a parse
+nowList=$(mktemp)
+trap 'rm -f "$earlierReport" "$earlierList" "$nowList"' EXIT
+printf '%s\n' "$report" >"$nowList"
+fromReports=$(cd "$fixtureRoot" && ../../code-metrics.sh "$fixtureBuild" --root src --root test --compare "$earlierList" --now "$nowList")
+[[ $fromReports == "$comparison" ]] || fail "--now compares otherwise than measuring again: $(diff <(echo "$comparison") <(echo "$fromReports") || true)"
+movedFromTree=$(cd "$fixtureRoot" && ../../code-metrics.sh "$fixtureBuild" --root src --root test --compare "$earlierList" --now "$earlierList" | grep -v ' unchanged$' || true)
+[[ -z $movedFromTree ]] || fail "--now measured the tree instead of reading the report: $movedFromTree"
+
 if ((failures > 0)); then
     echo "$report"
     exit 1

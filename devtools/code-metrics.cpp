@@ -46,7 +46,7 @@ quick start, from the repository root, with a Clang build (cmake-build-Clang22-D
   devtools/code-metrics.sh cmake-build-Clang22-Debug --cognitive --compare before.txt --table # the same figures as a table, for the commit message
 
 usage: code-metrics <clang-build-dir> --root <dir>... [--exclude <dir>]... [--core <dir>] [--jobs <n>] [--list]
-                    [--cognitive-scores <file>] [--summary | --table | --compare <earlier report> [--table] [--list]]
+                    [--cognitive-scores <file>] [--summary | --table | --compare <earlier report> [--now <later report>] [--table] [--list]]
        code-metrics --figures | --help
   --root <dir>               measure the files under <dir>, relative to the repository (the working directory); repeatable;
                              a file with a test/ or benchmarks/ directory in its path is a test, every other one a source
@@ -61,6 +61,7 @@ usage: code-metrics <clang-build-dir> --root <dir>... [--exclude <dir>]... [--co
                              from an earlier --list report also, under each figure that moved, the places that moved it (new, gone, rose, fell;
                              the largest 5, all with --list) and, when it moved the worse way, the usual remedy ("do:" when mechanical,
                              "usual way:" when it needs judgement); with --table the figures only. Never fails: figures are evidence, not a gate
+  --now <report>             with --compare: the figures and places now from a later --list report; the tree is not parsed
   --figures                  the figures, their unit and their better direction
 devtools/code-metrics.sh runs this and adds cognitive complexity (--cognitive), hot paths and seeded faults.
 
@@ -1891,21 +1892,26 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    const std::string_view                       jobsText = devtools::valueAfter(arguments, "--jobs", "4");
-    const std::string                            comparePath{devtools::valueAfter(arguments, "--compare", "")};
-    std::size_t                                  jobs = 0;
+    const std::string_view jobsText = devtools::valueAfter(arguments, "--jobs", "4");
+    const std::string      comparePath{devtools::valueAfter(arguments, "--compare", "")};
+    const std::string      nowPath{devtools::valueAfter(arguments, "--now", "")};
+    std::size_t            jobs       = 0;
+    const auto             readReport = [](const std::string& path) -> std::optional<std::string> {
+        std::ifstream     reportFile{path};
+        std::stringstream report;
+        report << reportFile.rdbuf();
+        return reportFile ? std::optional{report.str()} : std::nullopt;
+    };
     std::optional<std::map<std::string, double>> earlier;
     devtools::Places                             earlierPlaces;
     if (!comparePath.empty()) {
-        std::ifstream     reportFile{comparePath};
-        std::stringstream report;
-        report << reportFile.rdbuf();
-        if (reportFile) {
-            earlier       = devtools::figuresIn(report.str());
-            earlierPlaces = devtools::placesIn(report.str());
+        if (const std::optional<std::string> report = readReport(comparePath)) {
+            earlier       = devtools::figuresIn(*report);
+            earlierPlaces = devtools::placesIn(*report);
         }
     }
-    Scope scope{.repository = fs::current_path(), .roots = {}, .excluded = {}, .core = {}};
+    const std::optional<std::string> nowReport = nowPath.empty() ? std::nullopt : readReport(nowPath);
+    Scope                            scope{.repository = fs::current_path(), .roots = {}, .excluded = {}, .core = {}};
     for (std::size_t i = 0; i + 1 < arguments.size(); ++i) {
         const fs::path value = fs::weakly_canonical(std::string{arguments[i + 1]});
         if (arguments[i] == "--root") {
@@ -1916,13 +1922,19 @@ int main(int argc, char** argv) {
             scope.core = value;
         }
     }
-    if (arguments.empty() || arguments.front().starts_with("-") || scope.roots.empty() || std::from_chars(jobsText.data(), jobsText.data() + jobsText.size(), jobs).ec != std::errc{} || jobs == 0U || (!comparePath.empty() && !earlier)) {
-        std::println(stderr, "usage: code-metrics <clang-build-dir> --root <dir>... [--exclude <dir>]... [--core <dir>] [--jobs <n>] [--list] [--cognitive-scores <file>] [--summary | --table | --compare <report> [--table] [--list]]; --help explains the figures");
+    const bool reportMissing = (!comparePath.empty() && !earlier) || (!nowPath.empty() && (!nowReport || !earlier));
+    if (arguments.empty() || arguments.front().starts_with("-") || scope.roots.empty() || std::from_chars(jobsText.data(), jobsText.data() + jobsText.size(), jobs).ec != std::errc{} || jobs == 0U || reportMissing) {
+        std::println(stderr, "usage: code-metrics <clang-build-dir> --root <dir>... [--exclude <dir>]... [--core <dir>] [--jobs <n>] [--list] [--cognitive-scores <file>] [--summary | --table | --compare <report> [--now <report>] [--table] [--list]]; --help explains the figures");
         return 2;
     }
     const bool list    = has("--list");
     const bool summary = has("--summary");
     const bool table   = has("--table");
+    if (nowReport) {
+        const std::map<std::string, double> now = devtools::figuresIn(*nowReport);
+        printComparison(MeasuredFigures{now.begin(), now.end()}, *earlier, devtools::placesIn(*nowReport), earlierPlaces, table, list);
+        return 0;
+    }
 
     Findings              allFindings;
     std::mutex            claimLock;

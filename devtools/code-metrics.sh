@@ -174,7 +174,7 @@ wrapperModes() {
 code-metrics.sh: the wrapper, adding what the binary cannot measure alone
 
 usage: devtools/code-metrics.sh <clang-build-dir> [--root <dir>]... [--exclude <dir>]... [--core <dir>] [--tools <dir>] [--cognitive] [--list] [--jobs <n>]
-                                 [--summary | --table | --compare <report> [--table] [--list]]
+                                 [--summary | --table | --compare <report> [--now <report>] [--table] [--list]]
        devtools/code-metrics.sh --hot-paths <release-build-dir> [<wasm-build-dir>] [--baseline <table.md>]
        devtools/code-metrics.sh --seeded-faults <table.md> <build-dir>
        devtools/code-metrics.sh --help [<build-or-tools-dir>] | --figures [<build-or-tools-dir>]
@@ -272,6 +272,10 @@ while (($#)); do
     --summary | --table) modes+=("$1") ;;
     --compare)
         modes+=(--compare "${2:?earlier report}")
+        shift
+        ;;
+    --now)
+        modes+=(--now "${2:?later report}")
         shift
         ;;
     *)

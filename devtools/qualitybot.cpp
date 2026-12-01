@@ -587,17 +587,18 @@ std::vector<Compared> compared(std::string_view text) {
 
 void codeStyle(const Arguments& arguments) {
     const Base               base = baseline("code-style");
-    std::vector<std::string> script{(kRepository / "devtools" / "code-metrics.sh").string(), arguments.build.string(), "--tools", arguments.tools.string(), "--cognitive", "--jobs", std::to_string(kSettings.parseJobs)};
+    std::vector<std::string> script{(kRepository / "devtools" / "code-metrics.sh").string(), arguments.build.string(), "--tools", arguments.tools.string(), "--jobs", std::to_string(kSettings.parseJobs)};
     script.insert(script.end(), kSettings.codeStyleArguments.begin(), kSettings.codeStyleArguments.end());
     const auto withScript = [&script](std::vector<std::string> extra) {
         std::vector<std::string> command = script;
         command.insert(command.end(), extra.begin(), extra.end());
         return command;
     };
-    const std::string report = checked(withScript({"--list"})).out;
+    const std::string report = checked(withScript({"--cognitive", "--list"})).out;
     std::smatch       unparsed;
     const std::size_t unparsedCount = std::regex_search(report, unparsed, std::regex{R"(translation units with parse errors \(their figures are incomplete\): (\d+))"}) ? std::stoul(unparsed[1].str()) : 0U;
-    writeFile(arguments.out / kHistoryReport, report);
+    const fs::path    reportPath    = arguments.out / kHistoryReport;
+    writeFile(reportPath, report);
     const auto current = figureLines(report);
     // a tool that did not run leaves no figures, or no cognitive figure: a report of them would enter main's history
     if (current.empty() || std::ranges::find(current, kSettings.codeStyleChart, &std::pair<std::string, std::string>::first) == current.end()) {
@@ -625,8 +626,9 @@ void codeStyle(const Arguments& arguments) {
         body += details("All figures", all);
         headline = std::format("{} figures measured ({} {})", current.size(), key, currentOf(key));
     } else {
-        writeFile(arguments.out / "base-list.txt", baseReport.out);
-        const std::vector<Compared> comparison = compared(checked(withScript({"--compare", (arguments.out / "base-list.txt").string(), "--list"})).out);
+        const fs::path basePath = arguments.out / "base-list.txt";
+        writeFile(basePath, baseReport.out);
+        const std::vector<Compared> comparison = compared(checked(withScript({"--compare", basePath.string(), "--now", reportPath.string(), "--list"})).out);
         const auto                  isCounted  = [](const Compared& row) { return std::ranges::contains(kSettings.codeStyleCounted, row.name); };
         std::vector<Compared>       moved;
         for (const Compared& row : comparison) {
