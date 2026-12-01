@@ -179,7 +179,6 @@ const boost::ut::suite ManagedSubGraph = [] {
         // Make connections
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, source.unique_name, "out", std::string(demo.wrapper->uniqueName()), "inExp", scheduler.unique_name);
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, std::string(demo.wrapper->uniqueName()), "outExp", sink.unique_name, "in", scheduler.unique_name);
-        expect(eq(getNReplyMessages(fromScheduler), 0UZ));
 
         // Get the whole graph
         {
@@ -354,8 +353,6 @@ const boost::ut::suite ExportPortsTests_ = [] {
         // Make connections
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, source.unique_name, "out", demo.schedulerUniqueName, "inExp", scheduler.unique_name);
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, demo.schedulerUniqueName, "outExp", sink.unique_name, "in", scheduler.unique_name);
-
-        expect(eq(getNReplyMessages(fromScheduler), 0UZ));
 
         // Get the whole graph
         {

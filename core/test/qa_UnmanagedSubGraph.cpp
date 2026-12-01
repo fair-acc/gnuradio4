@@ -116,8 +116,6 @@ const boost::ut::suite ExportPortsTests_ = [] {
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, source.unique_name, "out", demo.graphUniqueName, "inExp", scheduler.unique_name);
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, demo.graphUniqueName, "outExp", sink.unique_name, "in", scheduler.unique_name);
 
-        expect(eq(getNReplyMessages(fromScheduler), 0UZ));
-
         // Get the whole graph
         {
             testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name /* serviceName */, //

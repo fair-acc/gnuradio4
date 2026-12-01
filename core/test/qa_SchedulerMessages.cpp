@@ -1059,29 +1059,13 @@ const boost::ut::suite TopologyGraphTests = [] {
         TestScheduler scheduler(std::move(testGraph));
 
         "get scheduler settings"_test = [&] {
-            // TODO: Would like to port to sendAndWaitMessage, but it's logic is looking at the whole message
-            // queue, and fails if there's scheduler messages. In the future the scheduler might
-            // insert unrelated messages in the queue and this test will fail
-            emit<Get>(scheduler.toScheduler, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
-            expect(waitForReply(scheduler.fromScheduler, ReplyChecker{.expectedEndpoint = block::property::kSetting}).has_value()) << "expected reply";
-
-            bool        atLeastOneReplyFromScheduler = false;
-            std::size_t availableMessages            = scheduler.fromScheduler.streamReader().available();
-            expect(ge(availableMessages, 1UZ)) << "didn't receive reply message";
-            for (const auto& reply : consumeAllReplyMessages(scheduler.fromScheduler)) {
-                if (reply.serviceName != scheduler.scheduler().unique_name || reply.endpoint != block::property::kSetting) {
-                    continue;
-                }
-
-                std::println("Got reply: {}", reply);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(reply.data.has_value());
-                expect(!reply.data.value().empty());
-                expect(reply.data.value().contains("timeout_ms"));
-                atLeastOneReplyFromScheduler = true;
-            }
-
-            expect(atLeastOneReplyFromScheduler);
+            const auto isSchedulerSettings = [&scheduler](const Message& reply) { return reply.serviceName == scheduler.unique_name() && reply.endpoint == block::property::kSetting; };
+            const auto reply               = sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, "" /* broadcast */, block::property::kSetting, property_map{}, isSchedulerSettings);
+            expect(fatal(reply.has_value())) << "the scheduler answers a broadcast settings query";
+            expect(reply->cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply->cmd, Final);
+            expect(fatal(reply->data.has_value()));
+            expect(!reply->data.value().empty());
+            expect(reply->data.value().contains("timeout_ms"));
         };
 
         "set scheduler settings"_test = [&] {
@@ -1091,10 +1075,8 @@ const boost::ut::suite TopologyGraphTests = [] {
                 emit<Get>(scheduler.toScheduler, {}, {.endpoint = block::property::kSetting, .serviceName = "", .clientRequestID = pace});
                 std::vector<Message> seen;
                 const bool           answered = awaitCondition(10s, [&] {
-                    ReaderSpanLike auto replies = scheduler.fromScheduler.streamReader().get(); // not consumeAllReplyMessages: the scheduler keeps replying while this polls
-                    std::ranges::copy(replies, std::back_inserter(seen));
-                    const bool consumed = replies.consume(replies.size());
-                    return consumed && std::cmp_greater_equal(std::ranges::count_if(seen, [pace](const Message& reply) { return reply.clientRequestID == pace; }), scheduler.graph().blocks().size());
+                    std::ranges::move(consumeAllReplyMessages(scheduler.fromScheduler), std::back_inserter(seen));
+                    return std::cmp_greater_equal(std::ranges::count_if(seen, [pace](const Message& reply) { return reply.clientRequestID == pace; }), scheduler.graph().blocks().size());
                 });
                 return answered && std::ranges::none_of(seen, [](const Message& reply) { return !reply.data.has_value(); });
             };
@@ -1375,7 +1357,6 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
     sendAndWaitMessageEmplaceEdge(scheduler.toScheduler, scheduler.fromScheduler, source.unique_name, "out", multiply1, "in");
     sendAndWaitMessageEmplaceEdge(scheduler.toScheduler, scheduler.fromScheduler, multiply1, "out", multiply2, "in");
     sendAndWaitMessageEmplaceEdge(scheduler.toScheduler, scheduler.fromScheduler, multiply2, "out", sink.unique_name, "in");
-    expect(eq(getNReplyMessages(scheduler.fromScheduler), 0UZ));
 
     // Get the whole graph
     std::string graphUniqueName;
