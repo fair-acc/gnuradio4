@@ -43,11 +43,13 @@ jobs:
           - cc: gcc-15
             cxx: g++-15
             cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=3"
+            keep_ccache_for: Debug
             debug_flags: "-DADDRESS_SANITIZER=ON"
             release_flags: "-DGR_BENCHMARK_ARCH=x86-64-v3"
           - cc: clang-21
             cxx: clang++-21
             cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=4"
+            keep_ccache_for: Debug
             debug_flags: "-DADDRESS_SANITIZER=ON -DUB_SANITIZER=ON"
           # no sanitizer: AdaptiveCpp is incompatible with ASan/UBSan/TSan, so device dispatch (__ACPP__ only) runs unsanitized
           - label: "AdaptiveCpp"
@@ -56,12 +58,14 @@ jobs:
             cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=4"
           - cmake_wrapper: emcmake
             cc: emcc
+            keep_ccache_for: Debug
             cmake_flags: "-DENABLE_COVERAGE=OFF -DGR_BUILD_PARALLEL_LEVEL=2 -DCMAKE_CROSSCOMPILING_EMULATOR=${SYSTEM_NODE} -DGNURADIO_PARSE_REGISTRATIONS_TOOL_CXX_COMPLILER=g++-15 -DGR_ENABLE_WEBGPU=OFF"
           # the device tests on WebGPU in headless Chrome, on its software adapter (SwiftShader): correctness, not speed
           - cmake_wrapper: emcmake
             cc: emcc
             label: emcc-webgpu
             require_device: "gpu:swift"
+            keep_ccache_for: Release
             cmake_flags: "-DENABLE_COVERAGE=OFF -DGR_BUILD_PARALLEL_LEVEL=2 -DCMAKE_CROSSCOMPILING_EMULATOR=${SYSTEM_NODE} -DGNURADIO_PARSE_REGISTRATIONS_TOOL_CXX_COMPLILER=g++-15 -DGR_ENABLE_WEBGPU=ON"
         cmake-build-type: [Release, Debug]
         exclude:
@@ -135,8 +139,9 @@ jobs:
           echo "$(nproc) cores, $(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo) MB RAM"
           cmake --build ../build
 
+      # the 10 GB Actions cache holds four ~2 GB lane caches: only the lanes that build within ~1.5 h of the 6 h limit without one keep theirs
       - name: Save ccache
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && matrix.compiler.keep_ccache_for == matrix.cmake-build-type }}
         uses: actions/cache/save@v5
         with:
           path: ${{ github.workspace }}/.ccache
@@ -227,8 +232,8 @@ jobs:
     outputs:
       report: ${{ steps.coverage.outcome }}
     env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_BASEDIR: ${{ github.workspace }}
+      # no cache is kept for this job (see "Save ccache" in lanes): a cold one only costs time and disk
+      CCACHE_DISABLE: "true"
       # kernels compile as host code, which llvm-cov can map; the generic target compiles them at run time
       ACPP_TARGETS: omp
       # -runtime-counter-relocation with %c below: counters are mmapped, so a suite run in a static destructor still counts
@@ -276,19 +281,6 @@ jobs:
           directory: formatting-report
           fail-on-no-go: false
 
-      - name: Restore ccache
-        if: ${{ !cancelled() }}
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ github.workspace }}/.ccache
-          key: ccache-coverage-acpp-debug-${{ github.sha }}
-          restore-keys: |
-            ccache-coverage-acpp-debug
-
-      - name: Reset ccache statistics
-        if: ${{ !cancelled() }}
-        run: ccache -z
-
       # a change of these flags is a change of method: bump coverageMethod in devtools/qualitybot.cpp
       - name: Configure
         if: ${{ !cancelled() }}
@@ -303,13 +295,6 @@ jobs:
         run: |
           echo "$(nproc) cores, $(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo) MB RAM"
           cmake --build ../build
-
-      - name: Save ccache
-        if: ${{ !cancelled() && github.event_name == 'push' }}
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ github.workspace }}/.ccache
-          key: ccache-coverage-acpp-debug-${{ github.sha }}
 
       # the lanes gate on the tests; coverage is reported regardless
       - name: Test
