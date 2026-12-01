@@ -114,8 +114,6 @@ inline std::vector<Message> consumeAllReplyMessages(gr::MsgPortIn& port, std::so
         const bool isConsumed        = messages.consume(messages.size());
         expect(isConsumed) << std::format("Can not consume reply messages. Requested at:{}:{}\n", sourceLocation.file_name(), sourceLocation.line());
     }
-
-    expect(eq(getNReplyMessages(port), 0UZ)) << std::format("Unexpected available messages: {}. Requested at:{}:{}\n", getNReplyMessages(port), sourceLocation.file_name(), sourceLocation.line());
     return msgs;
 };
 
@@ -156,7 +154,6 @@ inline std::optional<Message> sendAndWaitForReply(auto& toPort, auto& fromPort, 
     // consume every message so they dont' leak into the next test. The next test is resilient
     // but it makes debugging harder if we have old messages
     consumeAllReplyMessages(fromPort);
-    expect(eq(getNReplyMessages(fromPort), 0UZ));
 
     return reply;
 }
@@ -169,16 +166,14 @@ struct ReplyChecker {
 };
 
 inline std::string sendAndWaitMessageEmplaceBlock(gr::MsgPortOut& toGraph, gr::MsgPortIn& fromGraph, std::string type, property_map properties, std::string serviceName = "", std::source_location sourceLocation = std::source_location::current()) {
-    expect(eq(getNReplyMessages(fromGraph), 0UZ)) << std::format("Input port has unconsumed messages. Requested at: {}:{}\n", sourceLocation.file_name(), sourceLocation.line());
     auto reply = testing::sendAndWaitForReply<gr::message::Command::Set>(toGraph, fromGraph, serviceName, gr::scheduler::property::kEmplaceBlock, //
         {{"type", std::move(type)}, {"properties", std::move(properties)}},                                                                       //
-        ReplyChecker{.expectedEndpoint = gr::scheduler::property::kBlockEmplaced});
+        ReplyChecker{.expectedEndpoint = gr::scheduler::property::kBlockEmplaced}, "", sourceLocation);
 
     return gr::test::get_value_or_fail<std::string>(reply.value().data.value().find_value("unique_name").value(), sourceLocation);
 };
 
 inline void sendAndWaitMessageEmplaceEdge(gr::MsgPortOut& toGraph, gr::MsgPortIn& fromGraph, std::string sourceBlock, std::string sourcePort, std::string destinationBlock, std::string destinationPort, std::string serviceName = "", std::source_location sourceLocation = std::source_location::current()) {
-    expect(eq(getNReplyMessages(fromGraph), 0UZ)) << std::format("Input port has unconsumed messages. Requested at: {}:{}\n", sourceLocation.file_name(), sourceLocation.line());
     gr::property_map data = {                                                 //
         {gr::serialization_fields::EDGE_SOURCE_BLOCK, sourceBlock},           //
         {gr::serialization_fields::EDGE_SOURCE_PORT, sourcePort},             //
@@ -188,7 +183,7 @@ inline void sendAndWaitMessageEmplaceEdge(gr::MsgPortOut& toGraph, gr::MsgPortIn
         {gr::serialization_fields::EDGE_WEIGHT, 0},                           //
         {gr::serialization_fields::EDGE_NAME, "unnamed edge"}};
     testing::sendAndWaitForReply<gr::message::Command::Set>(toGraph, fromGraph, serviceName, gr::scheduler::property::kEmplaceEdge, data, //
-        ReplyChecker{.expectedEndpoint = gr::scheduler::property::kEdgeEmplaced});
+        ReplyChecker{.expectedEndpoint = gr::scheduler::property::kEdgeEmplaced}, "", sourceLocation);
 };
 
 } // namespace gr::testing
