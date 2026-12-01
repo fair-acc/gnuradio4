@@ -421,8 +421,8 @@ const boost::ut::suite<"ConversionBoundaryTests"> conversionBoundaryTests = [] {
         expect(sched.msgOut.connect(fromScheduler).has_value());
         expect(sched.runAndWait().has_value());
 
-        const std::vector<float> expected = std::views::iota(0U, kN) | std::views::transform([](gr::Size_t i) { return static_cast<float>(i); }) | std::ranges::to<std::vector>();
-        expect(std::ranges::equal(sink._samples, expected)) << "the sources count 0, 1, 2, ...; the value passes unchanged";
+        const std::vector<float> expected = std::views::iota(1U, kN + 1U) | std::views::transform([](gr::Size_t i) { return static_cast<float>(i); }) | std::ranges::to<std::vector>();
+        expect(std::ranges::equal(sink._samples, expected)) << "the sources count 1, 2, 3, ...; the value passes unchanged";
 
         gr::ReaderSpanLike auto messages     = fromScheduler.streamReader().get();
         const auto              notConnected = std::ranges::count_if(messages, [](const gr::Message& message) {
