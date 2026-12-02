@@ -1924,7 +1924,7 @@ protected:
         messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         {
             WorkQuiescenceGuard quiescence(this);
-            if (auto result = targetGraph->removeEdgeBySourcePort(sourceBlock, sourcePort); !result.has_value()) {
+            if (auto result = targetGraph->removeEdgesBySourcePort(sourceBlock, sourcePort); !result.has_value()) {
                 message.data = std::unexpected(result.error());
             }
         }
