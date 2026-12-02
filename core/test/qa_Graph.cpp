@@ -395,7 +395,7 @@ const boost::ut::suite<"GraphExtensionsTests"> _2 = [] {
         expect(!graph.containsEdge(edge));
     };
 
-    "emplaceEdge then removeEdgeBySourcePort erases the edge"_test = [] {
+    "emplaceEdge then removeEdgesBySourcePort erases the edge"_test = [] {
         Graph              graph;
         NullSource<float>& src = graph.emplaceBlock<NullSource<float>>();
         NullSink<float>&   snk = graph.emplaceBlock<NullSink<float>>();
@@ -404,9 +404,84 @@ const boost::ut::suite<"GraphExtensionsTests"> _2 = [] {
         expect(emplaced.has_value()) << [&] { return emplaced ? std::string{} : emplaced.error().message; } << fatal;
         expect(eq(graph.edges().size(), 1UZ));
 
-        const auto removed = graph.removeEdgeBySourcePort(src.unique_name.value(), "out");
+        const auto removed = graph.removeEdgesBySourcePort(src.unique_name.value(), "out");
         expect(removed.has_value()) << [&] { return removed ? std::string{} : removed.error().message; } << fatal;
         expect(eq(graph.edges().size(), 0UZ)) << "removed edge must not remain in the graph's edge list";
+    };
+
+    "using removeEdgesByDestinationPort() on a single edge"_test = [] {
+        Graph              graph;
+        NullSource<float>& src = graph.emplaceBlock<NullSource<float>>();
+        NullSink<float>&   snk = graph.emplaceBlock<NullSink<float>>();
+
+        const auto emplaced = graph.emplaceEdge(src.unique_name.value(), "out", snk.unique_name.value(), "in", undefined_size, 0, "unnamed edge");
+        expect(emplaced.has_value()) << [&emplaced] { return emplaced ? std::string{} : emplaced.error().message; } << fatal;
+        expect(eq(graph.edges().size(), 1UZ));
+
+        const auto removed = graph.removeEdgesByDestinationPort(snk.unique_name.value(), "in");
+        expect(removed.has_value()) << [&removed] { return removed ? std::string{} : removed.error().message; } << fatal;
+        expect(eq(graph.edges().size(), 0UZ)) << "all edges should be removed";
+        expect(!snk.in.isConnected()) << "the sink block input port should be aware that it's no longer connected to anything";
+        expect(eq(src.out.nReaders(), 0UZ)) << "the source block output port should be aware that it's no longer connected to anything";
+    };
+
+    "using removeEdgesByDestinationPort() on an edge connected to a multiproducing source port"_test = [] {
+        Graph              graph;
+        NullSource<float>& src     = graph.emplaceBlock<NullSource<float>>();
+        NullSink<float>&   removed = graph.emplaceBlock<NullSink<float>>();
+        NullSink<float>&   sibling = graph.emplaceBlock<NullSink<float>>();
+        expect(graph.connect<"out", "in">(src, removed).has_value());
+        expect(graph.connect<"out", "in">(src, sibling).has_value());
+        expect(graph.connectPendingEdges()) << fatal;
+        expect(eq(src.out.nReaders(), 2UZ));
+
+        const auto result = graph.removeEdgesByDestinationPort(removed.unique_name.value(), "in");
+        expect(result.has_value()) << [&result] { return result ? std::string{} : result.error().message; } << fatal;
+
+        expect(eq(graph.edges().size(), 1UZ)) << "removing an edge by destination should only remove the exact edge specified";
+        expect(graph.edges().front().destinationBlock()->uniqueName() == sibling.unique_name.value()) << "there should be a remaining edge which is connected to the other block";
+        expect(eq(src.out.nReaders(), 1UZ)) << "the source port is aware that it has lost a reader";
+        expect(!removed.in.isConnected());
+
+        constexpr std::size_t kSamples = 4UZ;
+        {
+            auto samples = src.out.streamWriter().reserve<SpanReleasePolicy::ProcessAll>(kSamples);
+            std::ranges::fill(samples, 1.f);
+            samples.publish(kSamples);
+        }
+        expect(eq(sibling.in.streamReader().available(), kSamples)) << "the connection between the remaining edge should still function to transfer data";
+    };
+
+    "using removeEdgesByDestinationPort() on a multiconsuming destination port"_test = [] {
+        Graph graph;
+        auto& src1 = graph.emplaceBlock<EventEmitter>();
+        auto& src2 = graph.emplaceBlock<EventEmitter>();
+        auto& sink = graph.emplaceBlock<EventCollector>();
+        expect(graph.connect<"out", "in">(src1, sink).has_value());
+        expect(graph.connect<"out", "in">(src2, sink).has_value());
+        expect(graph.connectPendingEdges()) << fatal;
+        expect(eq(sink.in.nWriters(), 2UZ));
+
+        const auto result = graph.removeEdgesByDestinationPort(sink.unique_name.value(), "in");
+        expect(result.has_value()) << [&result] { return result ? std::string{} : result.error().message; } << fatal;
+
+        expect(graph.edges().empty()) << "all edges that go into the specified port are deleted";
+        expect(!sink.in.isConnected());
+        expect(!src1.out.isConnected() && !src2.out.isConnected()) << "both upstream ports are aware that they have been disconnected";
+    };
+
+    "removeEdgesByDestinationPort() with invalid names"_test = [] {
+        Graph              graph;
+        NullSource<float>& src = graph.emplaceBlock<NullSource<float>>();
+        NullSink<float>&   snk = graph.emplaceBlock<NullSink<float>>();
+        expect(graph.connect<"out", "in">(src, snk).has_value());
+        expect(graph.connectPendingEdges()) << fatal;
+
+        expect(!graph.removeEdgesByDestinationPort("unknown_block", "in").has_value());
+        expect(!graph.removeEdgesByDestinationPort(snk.unique_name.value(), "unknown_port").has_value());
+        expect(!graph.removeEdgesByDestinationPort(src.unique_name.value(), "out").has_value()) << "can't try to specify an output port as a destination";
+        expect(eq(graph.edges().size(), 1UZ)) << "edge seems unaffected after the invalid calls";
+        expect(snk.in.isConnected());
     };
 
     "edges that failed to connect are retried after disconnectAllEdges"_test = [] {
