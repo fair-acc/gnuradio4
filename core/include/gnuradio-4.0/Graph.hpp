@@ -534,7 +534,8 @@ public:
         return {};
     }
 
-    std::expected<void, Error> removeEdgeBySourcePort(std::string_view sourceBlock, std::string_view sourcePort) {
+    /// Remove all edges connected to the specified source (output) port
+    std::expected<void, Error> removeEdgesBySourcePort(std::string_view sourceBlock, std::string_view sourcePort) {
         auto sourceBlockIt = std::ranges::find_if(_blocks, [&sourceBlock](const auto& block) { return block->uniqueName() == sourceBlock; });
         if (sourceBlockIt == _blocks.end()) {
             return std::unexpected(Error(std::format("Block {} was not found in {}", sourceBlock, this->unique_name)));
@@ -560,6 +561,38 @@ public:
             const PortDefinition sourceDefinition      = edge.sourcePortDefinition();
             const auto*          stringBasedDefinition = std::get_if<PortDefinition::StringBased>(&sourceDefinition.definition);
             return stringBasedDefinition && stringBasedDefinition->name == sourcePort;
+        });
+
+        return {};
+    }
+
+    /// Remove all edges connected to the specified destination (input) port
+    std::expected<void, Error> removeEdgesByDestinationPort(std::string_view destinationBlock, std::string_view destinationPort) {
+        auto destinationBlockIt = std::ranges::find_if(_blocks, [&destinationBlock](const auto& block) { return block->uniqueName() == destinationBlock; });
+        if (destinationBlockIt == _blocks.end()) {
+            return std::unexpected(Error(std::format("Block {} was not found in {}", destinationBlock, this->unique_name)));
+        }
+
+        auto dstPortResult = (*destinationBlockIt)->dynamicInputPort(destinationPort);
+        if (!dstPortResult.has_value()) {
+            return std::unexpected(dstPortResult.error());
+        }
+        auto& destinationPortRef = *dstPortResult.value();
+
+        if (auto result = destinationPortRef.disconnect(); !result.has_value()) {
+            return std::unexpected(Error(std::format("Block {} destinationPortRef could not be disconnected {}: {}", destinationBlock, this->unique_name, result.error().message)));
+        }
+
+        std::erase_if(_edges, [&destinationBlockIt, &destinationPortRef, destinationPort](const Edge& edge) {
+            if (edge.destinationBlock() != *destinationBlockIt) {
+                return false;
+            }
+            if (edge._destinationPort == std::addressof(destinationPortRef)) {
+                return true;
+            }
+            const PortDefinition destinationDefinition = edge.destinationPortDefinition();
+            const auto*          stringBasedDefinition = std::get_if<PortDefinition::StringBased>(&destinationDefinition.definition);
+            return stringBasedDefinition && stringBasedDefinition->name == destinationPort;
         });
 
         return {};
