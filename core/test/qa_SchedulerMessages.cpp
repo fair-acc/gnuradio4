@@ -973,52 +973,84 @@ const boost::ut::suite TopologyGraphTests = [] {
             });
     };
 
-    "Edge removal drops every edge of the source port and keeps the others"_test = [&] {
+    using EdgeEndpoints = std::vector<std::pair<std::string, std::string>>;
+
+    const auto inspectedEdgeEndpoints = [](auto& scheduler) {
+        EdgeEndpoints endpoints;
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, "", graph::property::kGraphInspect, property_map{}, //
+            [&endpoints](const Message& reply) {
+                if (reply.endpoint != graph::property::kGraphInspected) {
+                    return false;
+                }
+                const auto& edges = gr::test::get_value_or_fail<property_map>(reply.data.value().find_value(serialization_fields::BLOCK_EDGES).value());
+                for (const auto& [index, edgeValue] : edges) {
+                    const auto& edge = gr::test::get_value_or_fail<property_map>(edgeValue);
+                    endpoints.emplace_back(gr::test::get_value_or_fail<std::string>(edge.find_value(serialization_fields::EDGE_SOURCE_BLOCK).value()), //
+                        gr::test::get_value_or_fail<std::string>(edge.find_value(serialization_fields::EDGE_DESTINATION_BLOCK).value()));
+                }
+                return true;
+            });
+        std::ranges::sort(endpoints);
+        return endpoints;
+    };
+
+    struct MultiProducingTestBlockNames {
+        std::string out;
+        std::string inA;
+        std::string inB;
+        std::string other;
+        std::string otherIn;
+    };
+
+    const auto siblingOutputEdgesRemainingAfterRemoveEdge = [&inspectedEdgeEndpoints](const auto& makeRemoveEdgeData) {
         gr::Graph testGraph;
 
         // disconnect_on_done=false: see the single-edge removal test above
-        auto blockOut     = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
-        auto blockInA     = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
-        auto blockInB     = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
-        auto blockOther   = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
-        auto blockOtherIn = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
+        const auto                         emplaceCopyBlock = [&testGraph] { return std::string(testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value()->uniqueName()); };
+        const MultiProducingTestBlockNames names{.out = emplaceCopyBlock(), .inA = emplaceCopyBlock(), .inB = emplaceCopyBlock(), .other = emplaceCopyBlock(), .otherIn = emplaceCopyBlock()};
 
         TestScheduler scheduler(std::move(testGraph));
 
-        const auto emplaceEdge = [&scheduler](const auto& source, const auto& destination) { //
-            testing::sendAndWaitMessageEmplaceEdge(scheduler.toScheduler, scheduler.fromScheduler, std::string(source->uniqueName()), "out", std::string(destination->uniqueName()), "in", std::string(scheduler.unique_name()));
-        };
-
-        const auto edgeSourceBlocks = [&scheduler] {
-            std::vector<std::string> sources;
-            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, "", graph::property::kGraphInspect, property_map{}, //
-                [&sources](const Message& reply) {
-                    if (reply.endpoint != graph::property::kGraphInspected) {
-                        return false;
-                    }
-                    const auto& edges = gr::test::get_value_or_fail<property_map>(reply.data.value().find_value(serialization_fields::BLOCK_EDGES).value());
-                    for (const auto& [index, edge_] : edges) {
-                        const auto& edge = gr::test::get_value_or_fail<property_map>(edge_);
-                        sources.push_back(gr::test::get_value_or_fail<std::string>(edge.find_value(serialization_fields::EDGE_SOURCE_BLOCK).value()));
-                    }
-                    return true;
-                });
-            return sources;
+        const auto emplaceEdge = [&scheduler](const std::string& source, const std::string& destination) { //
+            testing::sendAndWaitMessageEmplaceEdge(scheduler.toScheduler, scheduler.fromScheduler, source, "out", destination, "in", std::string(scheduler.unique_name()));
         };
 
         testing::sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), block::property::kSetting, {}, ReplyChecker{.expectedEndpoint = block::property::kSetting});
-        emplaceEdge(blockOut, blockInA);
-        emplaceEdge(blockOut, blockInB);
-        emplaceEdge(blockOther, blockOtherIn);
-        expect(eq(edgeSourceBlocks().size(), 3UZ)) << "two edges fan out of one port, one edge elsewhere";
+        emplaceEdge(names.out, names.inA);
+        emplaceEdge(names.out, names.inB);
+        emplaceEdge(names.other, names.otherIn);
+        expect(eq(inspectedEdgeEndpoints(scheduler).size(), 3UZ));
 
-        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, //
-            {{gr::serialization_fields::EDGE_SOURCE_BLOCK, blockOut->uniqueName()}, {gr::serialization_fields::EDGE_SOURCE_PORT, "out"}},            //
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, makeRemoveEdgeData(names), //
             ReplyChecker{.expectedEndpoint = scheduler::property::kEdgeRemoved});
 
-        const auto remaining = edgeSourceBlocks();
-        expect(eq(remaining.size(), 1UZ)) << "kRemoveEdge identifies the edge by source port only, so both fan-out edges go";
-        expect(remaining.size() == 1UZ && remaining[0] == blockOther->uniqueName()) << "the edge of the unrelated block stays connected";
+        return std::pair{names, inspectedEdgeEndpoints(scheduler)};
+    };
+
+    "removing an edge by source port"_test = [&siblingOutputEdgesRemainingAfterRemoveEdge] {
+        const auto [names, remaining] = siblingOutputEdgesRemainingAfterRemoveEdge([](const MultiProducingTestBlockNames& blocks) { //
+            return property_map{{gr::serialization_fields::EDGE_SOURCE_BLOCK, blocks.out}, {gr::serialization_fields::EDGE_SOURCE_PORT, "out"}};
+        });
+        expect(remaining == EdgeEndpoints{{names.other, names.otherIn}}) << "the edges connected to the specified source port are removed but others are unaffected";
+    };
+
+    "removing and edge by destination port"_test = [&siblingOutputEdgesRemainingAfterRemoveEdge] {
+        const auto [names, remaining] = siblingOutputEdgesRemainingAfterRemoveEdge([](const MultiProducingTestBlockNames& blocks) { //
+            return property_map{{gr::serialization_fields::EDGE_DESTINATION_BLOCK, blocks.inA}, {gr::serialization_fields::EDGE_DESTINATION_PORT, "in"}};
+        });
+        EdgeEndpoints expected{{names.out, names.inB}, {names.other, names.otherIn}};
+        std::ranges::sort(expected);
+        expect(remaining == expected) << "other edges are unaffected";
+    };
+
+    "removing an edge by source *and* destination port"_test = [&siblingOutputEdgesRemainingAfterRemoveEdge] {
+        const auto [names, remaining] = siblingOutputEdgesRemainingAfterRemoveEdge([](const MultiProducingTestBlockNames& blocks) {             //
+            return property_map{{gr::serialization_fields::EDGE_SOURCE_BLOCK, blocks.out}, {gr::serialization_fields::EDGE_SOURCE_PORT, "out"}, //
+                {gr::serialization_fields::EDGE_DESTINATION_BLOCK, blocks.inB}, {gr::serialization_fields::EDGE_DESTINATION_PORT, "in"}};
+        });
+        EdgeEndpoints expected{{names.out, names.inA}, {names.other, names.otherIn}};
+        std::ranges::sort(expected);
+        expect(remaining == expected) << "all other edges are unaffected";
     };
 
     "Edge messages with invalid data are rejected"_test = [&] {
@@ -1042,6 +1074,37 @@ const boost::ut::suite TopologyGraphTests = [] {
         "remove an edge without a source port"_test = [&] {
             testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, //
                 {{gr::serialization_fields::EDGE_SOURCE_BLOCK, blockOut->uniqueName()}},                                                                 //
+                ReplyChecker{.expectedEndpoint = scheduler::property::kRemoveEdge, .expectedHasData = false});
+        };
+
+        "remove edge with an unknown destination port"_test = [&scheduler, &blockOut] {
+            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge,         //
+                {{gr::serialization_fields::EDGE_DESTINATION_BLOCK, blockOut->uniqueName()}, {gr::serialization_fields::EDGE_DESTINATION_PORT, "unknown_port"}}, //
+                ReplyChecker{.expectedEndpoint = scheduler::property::kEdgeRemoved, .expectedHasData = false});
+        };
+
+        "remove edge with valid ports but invalid edge"_test = [&scheduler, &blockOut] {
+            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, //
+                {{gr::serialization_fields::EDGE_SOURCE_BLOCK, blockOut->uniqueName()}, {gr::serialization_fields::EDGE_SOURCE_PORT, "out"},             //
+                    {gr::serialization_fields::EDGE_DESTINATION_BLOCK, blockOut->uniqueName()}, {gr::serialization_fields::EDGE_DESTINATION_PORT, "in"}},
+                ReplyChecker{.expectedEndpoint = scheduler::property::kEdgeRemoved, .expectedHasData = false});
+        };
+
+        "remove edge with no destination port specified"_test = [&scheduler, &blockOut] {
+            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, //
+                {{gr::serialization_fields::EDGE_DESTINATION_BLOCK, blockOut->uniqueName()}},                                                            //
+                ReplyChecker{.expectedEndpoint = scheduler::property::kRemoveEdge, .expectedHasData = false});
+        };
+
+        "remove edge with no source port specified (but destination is fully specified)"_test = [&scheduler, &blockOut] {
+            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, //
+                {{gr::serialization_fields::EDGE_SOURCE_BLOCK, blockOut->uniqueName()},                                                                  //
+                    {gr::serialization_fields::EDGE_DESTINATION_BLOCK, blockOut->uniqueName()}, {gr::serialization_fields::EDGE_DESTINATION_PORT, "in"}},
+                ReplyChecker{.expectedEndpoint = scheduler::property::kRemoveEdge, .expectedHasData = false});
+        };
+
+        "remove edge with no arguments"_test = [&scheduler] {
+            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kRemoveEdge, property_map{}, //
                 ReplyChecker{.expectedEndpoint = scheduler::property::kRemoveEdge, .expectedHasData = false});
         };
 
