@@ -374,7 +374,7 @@ public:
     static constexpr bool kRetiresIdleThreads = true;
 #endif
 
-    BasicThreadPool(const std::string_view& name = generateName(), const TaskType taskType = CPU_BOUND, uint32_t min = std::thread::hardware_concurrency(), uint32_t max = std::thread::hardware_concurrency(), std::source_location location = std::source_location::current()) //
+    BasicThreadPool(const std::string_view& name = generateName(), const TaskType taskType = CPU_BOUND, uint32_t min = static_cast<uint32_t>(thread::available_cpu_count()), uint32_t max = static_cast<uint32_t>(thread::available_cpu_count()), std::source_location location = std::source_location::current()) //
         : _poolName(name), _taskType(taskType), _minThreads(std::min(min, max)), _maxThreads(max) {
         for (uint32_t i = 0; i < minThreads(); ++i) {
             if (!createWorkerThread(location)) {
@@ -522,11 +522,11 @@ private:
         warnIfRefused(thread::setThreadSchedulingParameter(_schedulingPolicy, _schedulingPriority, thread));
         if (!_affinityMask.empty()) {
             if (_taskType == TaskType::IO_BOUND) {
-                warnIfRefused(thread::setThreadAffinity(_affinityMask));
+                warnIfRefused(thread::setThreadAffinity(_affinityMask, thread));
                 return;
             }
             const std::vector<bool> affinityMask = distributeThreadAffinityAcrossCores(_affinityMask, threadID);
-            warnIfRefused(thread::setThreadAffinity(affinityMask));
+            warnIfRefused(thread::setThreadAffinity(affinityMask, thread));
         }
     }
 
@@ -808,21 +808,20 @@ struct ThreadSplit {
     std::size_t threadReserve;
 };
 
-inline ThreadSplit computeDefaultThreadSplit(std::size_t threadLimit = gr::thread_pool::thread::getThreadLimit(), std::size_t reserve = 4UZ) {
+inline ThreadSplit computeDefaultThreadSplit(std::size_t threadLimit = gr::thread_pool::thread::getThreadLimit(), std::size_t reserve = 4UZ, std::size_t cpuCount = gr::thread_pool::thread::available_cpu_count()) {
     const std::size_t usable = (threadLimit > reserve) ? threadLimit - std::clamp(reserve, 0UZ, threadLimit) : 1UZ;
 
 #ifdef __EMSCRIPTEN__
     // conservative choice: minimise CPU-bound usage for WASM to guarantee IO availability
     const std::size_t cpuMin = 0UZ;
-    const std::size_t cpuMax = std::clamp(usable / 4UZ, 1UZ, static_cast<std::size_t>(std::thread::hardware_concurrency()));
+    const std::size_t cpuMax = std::clamp(usable / 4UZ, 1UZ, std::max(cpuCount, 1UZ));
     const std::size_t ioMin  = 0UZ;
     const std::size_t ioMax  = std::max<std::size_t>(1UZ, usable - cpuMax);
 #else
-    const std::size_t hardware = std::max(1u, std::thread::hardware_concurrency());
-    const std::size_t cpuMax   = std::clamp(static_cast<std::size_t>(hardware), 1UZ, std::max(usable / 2UZ, 1UZ));
-    const std::size_t cpuMin   = cpuMax;
-    const std::size_t ioMin    = 1UZ;
-    const std::size_t ioMax    = usable > cpuMax ? std::max<std::size_t>(usable - cpuMax, 1UZ) : 1UZ;
+    const std::size_t cpuMax = std::clamp(std::max(cpuCount, 2UZ), 1UZ, std::max(usable / 2UZ, 1UZ)); // two where usable allows, so a nested scheduler is not queued behind its parent
+    const std::size_t cpuMin = cpuMax;
+    const std::size_t ioMin  = 1UZ;
+    const std::size_t ioMax  = usable > cpuMax ? std::max<std::size_t>(usable - cpuMax, 1UZ) : 1UZ;
 #endif
 
     return ThreadSplit{.cpuThreadsMin = cpuMin, .cpuThreadsMax = cpuMax, .ioThreadsMin = ioMin, .ioThreadsMax = ioMax, .threadReserve = reserve};

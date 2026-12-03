@@ -213,6 +213,17 @@ requires requires(T value) { value[0]; }
 }
 #endif
 
+/// the CPUs the calling thread, and so each thread it starts, may run on (its affinity mask, as `taskset` or a cgroup cpuset narrows it);
+/// `hardware_concurrency()` where no mask is known
+[[nodiscard]] inline std::size_t available_cpu_count() {
+#if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
+    if (cpu_set_t allowed; sched_getaffinity(0, sizeof(allowed), &allowed) == 0) {
+        return static_cast<std::size_t>(CPU_COUNT(&allowed));
+    }
+#endif
+    return std::max(1UZ, static_cast<std::size_t>(std::thread::hardware_concurrency()));
+}
+
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 template<class T>
 requires requires(T value) { std::get<0>(value); }
