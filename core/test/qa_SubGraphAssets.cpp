@@ -508,9 +508,10 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         }
         auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
 
-        gr::Graph graph(loader);
+        gr::Graph graph;
         expect(emplaceIdleSourceAndSink(graph)) << fatal;
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreadedBlocking> scheduler;
+        scheduler.attachBlockLoader(loader);
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(fatal(false)) << std::format("failed to init scheduler: {}", ret.error());
             return;
@@ -552,9 +553,10 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         }
         auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
 
-        gr::Graph graph(loader);
+        gr::Graph graph;
         expect(emplaceIdleSourceAndSink(graph)) << fatal;
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded> scheduler;
+        scheduler.attachBlockLoader(loader);
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(fatal(false)) << std::format("failed to init scheduler: {}", ret.error());
             return;

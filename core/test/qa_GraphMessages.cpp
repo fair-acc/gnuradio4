@@ -77,19 +77,25 @@ const boost::ut::suite GraphMessageTests = [] {
     }
 
     "BlockRegistry tests"_test = [] {
-        gr::MsgPortOut toGraph;
-        gr::Graph      testGraph(context->loader);
-        gr::MsgPortIn  fromGraph;
+        // a graph's registry and inspection requests are answered by the scheduler that serves it, with the scheduler's block loader
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> scheduler;
+        scheduler.attachBlockLoader(context->loader);
+        expect(scheduler.exchange(gr::Graph()).has_value()) << fatal;
+        expect(scheduler.changeStateTo(lifecycle::State::INITIALISED).has_value()) << fatal;
+        expect(scheduler.changeStateTo(lifecycle::State::RUNNING).has_value()) << fatal;
 
-        expect(toGraph.connect(testGraph.msgIn).has_value());
-        expect(testGraph.msgOut.connect(fromGraph).has_value());
+        gr::MsgPortOut toScheduler;
+        gr::MsgPortIn  fromScheduler;
+        expect(toScheduler.connect(scheduler.msgIn).has_value());
+        expect(scheduler.msgOut.connect(fromScheduler).has_value());
 
         "Get available block types"_test = [&] {
-            emit<Get>(toGraph, {}, {.endpoint = graph::property::kRegistryBlockTypes, .serviceName = testGraph.unique_name});
-            expect(nothrow([&] { testGraph.processScheduledMessages(); })) << "manually execute processing of messages";
+            emit<Get>(toScheduler, {}, {.endpoint = graph::property::kRegistryBlockTypes, .serviceName = scheduler.graph().unique_name});
+            expect(nothrow([&] { scheduler.processScheduledMessages(); })) << "manually execute processing of messages";
 
-            expect(eq(getNReplyMessages(fromGraph), 1UZ));
-            const Message reply = consumeFirstReply(fromGraph);
+            expect(eq(getNReplyMessages(fromScheduler), 1UZ));
+            const Message reply = consumeFirstReply(fromScheduler);
+            expect(eq(reply.serviceName, std::string(scheduler.graph().unique_name))) << "the reply comes from the graph it was addressed to";
 
             if (reply.data.has_value()) {
                 const auto& dataMap    = reply.data.value();
@@ -113,6 +119,9 @@ const boost::ut::suite GraphMessageTests = [] {
                 expect(false) << std::format("data has no value - error: {}", reply.data.error());
             }
         };
+
+        std::ignore = scheduler.changeStateTo(lifecycle::State::REQUESTED_STOP);
+        std::ignore = scheduler.changeStateTo(lifecycle::State::STOPPED);
     };
 };
 

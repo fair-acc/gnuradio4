@@ -191,7 +191,7 @@ public:
     return ret;
 }
 
-inline void throwCurrentPythonError(std::string_view msg, std::source_location location = std::source_location::current(), std::string_view pythonCode = "") {
+inline void throwCurrentPythonError(std::string_view msg, log::CallSite location = {}, std::string_view pythonCode = "") {
     PyObjectGuard exception(PyErr_GetRaisedException());
     if (!exception) {
         throw gr::exception(std::format("{}\nPython error: <unknown exception>\ntrace-back: {}", msg, toLineCountAnnotated(pythonCode)), location);
@@ -319,7 +319,7 @@ class Interpreter {
 
 public:
     template<typename T>
-    explicit(false) Interpreter(T* classReference, PyModuleDef* moduleDefinitions = nullptr, std::source_location location = std::source_location::current()) : _moduleDefinitions(moduleDefinitions) {
+    explicit(false) Interpreter(T* classReference, PyModuleDef* moduleDefinitions = nullptr, log::CallSite location = {}) : _moduleDefinitions(moduleDefinitions) {
         // once per process, and never again: NumPy keeps internal state and cannot be re-initialised after 'Py_Finalize()'.
         // N.B. NumPy does not support sub-interpreters (as of Python 3.12):
         // "sys:1: UserWarning: NumPy was imported from a Python sub-interpreter but NumPy does not properly support sub-interpreters.
@@ -410,7 +410,7 @@ public:
     PyObject* getDictionary() { return _pBlockDict; }
 
     template<NoParamNoReturn Func>
-    void invoke(Func func, std::string_view pythonCode = "", std::source_location location = std::source_location::current()) {
+    void invoke(Func func, std::string_view pythonCode = "", log::CallSite location = {}) {
         assert(Py_IsInitialized());
         PyGILGuard localGuard;
         if (PyInterpreterState_Get() != _interpreterState) { // the interpreter, not the thread: every thread has its own state
@@ -428,7 +428,7 @@ public:
     }
 
     template<EnforceFunction forced = EnforceFunction::MANDATORY>
-    [[nodiscard]] python::PyObjectGuard invokeFunction(std::string_view functionName, PyObject* functionArguments = nullptr, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] python::PyObjectGuard invokeFunction(std::string_view functionName, PyObject* functionArguments = nullptr, log::CallSite location = {}) {
         if (getModule() == nullptr) { // ~Block() invokes stop() after the derived _interpreter member is gone
             return python::PyObjectGuard(nullptr);
         }

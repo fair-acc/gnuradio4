@@ -31,10 +31,10 @@ const boost::ut::suite PluginSchedulerTests = [] {
     };
 
     "SchedulerInstantiation"_test = [&] {
-        gr::Graph testGraph(context->loader);
+        gr::Graph testGraph;
 
-        auto source = testGraph.emplaceBlock("good::fixed_source<float64>", {}).value();
-        auto sink   = testGraph.emplaceBlock("good::cout_sink<float64>", {}).value();
+        auto source = testGraph.emplaceBlock(context->loader, "good::fixed_source<float64>", {}).value();
+        auto sink   = testGraph.emplaceBlock(context->loader, "good::cout_sink<float64>", {}).value();
 
         auto connection = testGraph.connect(source, 0, sink, 0);
         expect(connection.has_value());
@@ -50,9 +50,9 @@ const boost::ut::suite PluginSchedulerTests = [] {
     };
 
     "NonExistentScheduler"_test = [&] {
-        gr::Graph testGraph(context->loader);
+        gr::Graph testGraph;
 
-        gr::Graph graph(context->loader);
+        gr::Graph graph;
         auto      scheduler = context->loader.instantiateScheduler("NonExistentScheduler");
 
         expect(scheduler == nullptr) << "Requesting a non-existent scheduler should return nullptr";

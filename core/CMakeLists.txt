@@ -6,6 +6,7 @@ set(gnuradio_core_sources
     src/Logger.cpp
     src/Settings.cpp
     src/Graph.cpp
+    src/Graph_yaml_importer.cpp
     src/PluginLoader.cpp
     src/PmtTypeHelpers.cpp
     src/SharedLibrary.cpp)

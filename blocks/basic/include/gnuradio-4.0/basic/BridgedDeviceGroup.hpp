@@ -7,7 +7,6 @@
 
 #include <expected>
 #include <format>
-#include <source_location>
 #include <string>
 
 namespace gr::basic {
@@ -15,7 +14,7 @@ namespace gr::basic {
 /// wraps `members` into a DeviceGroup, inserting a `HostToDevice`/`DeviceToHost` transfer at every boundary port
 /// that no interior edge already claims, then exports the transfers' outer ports.
 template<typename T>
-[[nodiscard]] inline std::expected<gr::DeviceGroupHandle, Error> makeBridgedDeviceGroup(gr::Graph&& members, std::source_location location = std::source_location::current()) {
+[[nodiscard]] inline std::expected<gr::DeviceGroupHandle, Error> makeBridgedDeviceGroup(gr::Graph&& members, log::CallSite location = {}) {
     const auto boundaries = gr::boundaryPorts(members, {}, location);
     if (!boundaries) {
         return std::unexpected(boundaries.error());

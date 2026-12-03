@@ -114,7 +114,7 @@ struct DataSinkRegistry {
     std::map<std::string, Entry> _sink_by_signal_name;
 
     template<typename T>
-    [[nodiscard]] std::expected<void, gr::Error> registerSink(DataSink<T>* sink, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<void, gr::Error> registerSink(DataSink<T>* sink, log::CallSite location = {}) {
         std::lock_guard lg{_mutex};
 
         if (sink->_registered || sink->signal_name.value.empty()) {
@@ -139,7 +139,7 @@ struct DataSinkRegistry {
     }
 
     template<typename T>
-    [[nodiscard]] std::expected<void, gr::Error> updateSignalName(DataSink<T>* sink, std::string_view newName, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<void, gr::Error> updateSignalName(DataSink<T>* sink, std::string_view newName, log::CallSite location = {}) {
         std::lock_guard lg{_mutex};
 
         if (newName.empty()) {

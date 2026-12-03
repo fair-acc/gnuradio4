@@ -1,4 +1,5 @@
 #include <gnuradio-4.0/Logger.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -46,6 +47,10 @@ namespace {
 }
 
 } // namespace
+
+// out of line and not inlined, so `EMBEDDED`'s default backend (a function-local static) is zero-initialised in `.bss` and constructed on
+// first use, instead of carrying its records in `.data`, which is flash on a microcontroller
+neverinline HistoryLoggerBackend::HistoryLoggerBackend() noexcept {}
 
 bool HistoryLoggerBackend::publish(const LogRecord& record) noexcept {
     if (gr::atomic_ref(_busy).exchange(true)) {
@@ -167,7 +172,7 @@ LogRecord makeRecordAt(Level level, std::string_view message, std::string_view f
     return record;
 }
 
-LogRecord makeRecord(Level level, std::string_view message, std::source_location loc, std::uint64_t droppedBefore) noexcept { return makeRecordAt(level, message, loc.file_name(), loc.line(), loc.column(), droppedBefore); }
+LogRecord makeRecord(Level level, std::string_view message, CallSite loc, std::uint64_t droppedBefore) noexcept { return makeRecordAt(level, message, loc.file, loc.line, 0U, droppedBefore); }
 
 #if !defined(EMBEDDED)
 class FixedRecordBackend final : public Backend {
@@ -371,7 +376,7 @@ Backend& activeBackend() noexcept {
     return backend == nullptr ? compiledDefaultBackend() : *backend;
 }
 
-void publish(Level level, std::string_view message, std::source_location loc) noexcept { activeBackend().publish(makeRecord(level, message, loc, 0UZ)); }
+void publish(Level level, std::string_view message, CallSite loc) noexcept { activeBackend().publish(makeRecord(level, message, loc, 0UZ)); }
 
 std::string formatMessage(std::string_view fmt, std::format_args args) noexcept {
 #if __cpp_exceptions
@@ -387,7 +392,7 @@ std::string formatMessage(std::string_view fmt, std::format_args args) noexcept 
 #endif
 }
 
-void publishFormatted(Level level, std::string_view fmt, std::format_args args, std::source_location loc) noexcept { publish(level, formatMessage(fmt, args), loc); }
+void publishFormatted(Level level, std::string_view fmt, std::format_args args, CallSite loc) noexcept { publish(level, formatMessage(fmt, args), loc); }
 
 std::size_t drain(RecordConsumer consumer, void* user) noexcept { return activeBackend().drain(consumer, user); }
 
@@ -399,26 +404,31 @@ std::size_t flush() noexcept { return activeBackend().flush(); }
 
 namespace gr {
 
-exception::exception(std::string_view msg, std::source_location location) noexcept : message(msg), sourceLocation(location) {}
+exception::exception(std::string_view msg, log::CallSite location) noexcept : message(msg), callSite(location) {}
 
 const char* exception::what() const noexcept {
     if (_formattedMessage.empty()) {
-        _formattedMessage = std::format("{} at {}:{}", message, sourceLocation.file_name(), sourceLocation.line());
+        _formattedMessage = std::format("{} at {}:{}", message, callSite.file, callSite.line);
     }
     return _formattedMessage.c_str();
 }
 
-Error::Error(std::string_view msg, std::source_location location, std::chrono::system_clock::time_point time) noexcept //
-    : message(msg), sourceLocation(location), errorTime(time) {}
+Error::Error(std::string_view msg, log::CallSite location, std::chrono::system_clock::time_point time) noexcept //
+    : message(msg), callSite(location), errorTime(time) {}
 
-Error::Error(const std::exception& ex, std::source_location location) noexcept : Error(ex.what(), location) {}
+Error::Error(const std::exception& ex, log::CallSite location) noexcept : Error(ex.what(), location) {}
 
-Error::Error(const gr::exception& ex) noexcept : Error(ex.message, ex.sourceLocation, ex.errorTime) {}
+Error::Error(const gr::exception& ex) noexcept : Error(ex.message, ex.callSite, ex.errorTime) {}
 
-std::string Error::srcLoc() const noexcept { return std::format("{}:{}", sourceLocation.file_name(), sourceLocation.line()); }
+std::string Error::location() const noexcept { return std::format("{}:{}", callSite.file, callSite.line); }
 
-std::string Error::methodName() const noexcept { return {sourceLocation.function_name()}; }
-
-std::string Error::isoTime() const noexcept { return std::format("{}", errorTime); }
+std::string Error::timeText() const noexcept {
+#if defined(EMBEDDED)
+    // the calendar formatter alone is about 9 kB of code, too much for a microcontroller
+    return std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(errorTime.time_since_epoch()).count());
+#else
+    return std::format("{}", std::chrono::time_point_cast<std::chrono::nanoseconds>(errorTime)); // libc++'s system_clock counts microseconds
+#endif
+}
 
 } // namespace gr

@@ -118,7 +118,7 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         auto       writeResultExp = gr::algorithm::fileio::write(_actualFileName, bytes, writerConfig(currentWriteMode()));
 
         if (!writeResultExp.has_value()) {
-            throw gr::exception(writeResultExp.error().message, writeResultExp.error().sourceLocation);
+            throw gr::exception(writeResultExp.error().message, writeResultExp.error().callSite);
         }
         if (!dataIn.consume(nBytesMax / sizeof(T))) {
             throw gr::exception("could not consume input samples");
@@ -172,7 +172,7 @@ private:
 
         auto createResultExp = gr::algorithm::fileio::write(_actualFileName, std::span<const std::uint8_t>{}, writerConfig(mode.value == Mode::append ? gr::algorithm::fileio::WriteMode::append : gr::algorithm::fileio::WriteMode::overwrite));
         if (!createResultExp.has_value()) {
-            throw gr::exception(createResultExp.error().message, createResultExp.error().sourceLocation);
+            throw gr::exception(createResultExp.error().message, createResultExp.error().callSite);
         }
     }
 };
@@ -308,7 +308,7 @@ Important: this implementation assumes a host-order, CPU architecture specific b
             return work::Status::INSUFFICIENT_OUTPUT_ITEMS;
         }
         if (error.has_value()) {
-            throw gr::exception(error->message, error->sourceLocation);
+            throw gr::exception(error->message, error->callSite);
         }
 
         if (nSamplesToPublish > 0U && !_emittedStartTrigger && !trigger_name.value.empty()) {
@@ -360,7 +360,7 @@ private:
 
         auto readerExp = gr::algorithm::fileio::readAsync(_filesToRead[_currentFileIndex].string(), std::move(config));
         if (!readerExp.has_value()) {
-            throw gr::exception(readerExp.error().message, readerExp.error().sourceLocation);
+            throw gr::exception(readerExp.error().message, readerExp.error().callSite);
         }
         _reader       = std::move(readerExp.value());
         _readerActive = true;
