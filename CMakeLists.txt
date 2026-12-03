@@ -41,6 +41,9 @@ if(NOT MSVC)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")
   endif()
+  # file names in log records, errors and assertions relative to the source tree, independent of where it is checked out;
+  # debug information keeps absolute paths
+  add_compile_options(-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=)
 
   if(GR4_USE_THIN_ARCHIVES)
     set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> crT <TARGET> <LINK_FLAGS> <OBJECTS>")
@@ -58,6 +61,19 @@ if(NOT MSVC)
     # one instance. -stack_size 8 MiB matches the Linux default — macOS ARM64 non-main threads default to 512 KiB.
     string(APPEND _LD_GC_SECTIONS " -Wl,-flat_namespace")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-stack_size,0x800000")
+  endif()
+
+  # GCC's LTO objects need a linker that loads its plugin (mold or ld.bfd, not lld); each link runs at most
+  # GR_BUILD_PARALLEL_LEVEL jobs, as `-flto=auto` starts one per thread
+  set(_GCC_LTO_LINK FALSE)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+      set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    endif()
+    if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+      set(_GCC_LTO_LINK TRUE)
+      string(APPEND _LD_GC_SECTIONS " -flto=${GR_BUILD_PARALLEL_LEVEL}")
+    endif()
   endif()
 
   # prefer mold > lld > system linker (Linux/non-Emscripten only) --icf=safe (Identical Code Folding) is disabled under
@@ -101,15 +117,29 @@ if(NOT MSVC)
       endif()
       message(STATUS "Using mold @ ${MOLD_BIN} as the linker.")
     else()
-      find_program(LLD_BIN ld.lld)
-      if(LLD_BIN)
+      find_program(
+        LLD_BIN
+        NAMES ld.lld
+              ld.lld-23
+              ld.lld-22
+              ld.lld-21
+              ld.lld-20)
+      if(LLD_BIN AND NOT _GCC_LTO_LINK)
+        get_filename_component(_lld_name "${LLD_BIN}" NAME)
+        if(NOT _lld_name STREQUAL "ld.lld")
+          # -fuse-ld=lld runs `ld.lld` from the -B prefixes and PATH, so a versioned lld is reached through a link in the
+          # build tree
+          file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/lld")
+          file(CREATE_LINK "${LLD_BIN}" "${CMAKE_BINARY_DIR}/lld/ld.lld" SYMBOLIC)
+          set(_LD_GC_SECTIONS "${_LD_GC_SECTIONS} -B${CMAKE_BINARY_DIR}/lld/")
+        endif()
         set(_LD_GC_SECTIONS "${_LD_GC_SECTIONS} -fuse-ld=lld")
         if(_USE_ICF)
           string(APPEND _LD_GC_SECTIONS " -Wl,--icf=safe")
         endif()
         message(STATUS "Using lld @ ${LLD_BIN} as the linker.")
       else()
-        message(STATUS "Using default system linker (mold and lld unavailable).")
+        message(STATUS "Using default system linker: no mold, and lld is missing or cannot link GCC's LTO objects.")
       endif()
     endif()
   endif()
@@ -375,6 +405,13 @@ find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM AND USE_CCACHE)
   message(STATUS "ccache found and will be used")
   set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "${CCACHE_PROGRAM}")
+  # ccache caches no link: GCC's incremental LTO state goes beside ccache's files, so a CI cache of them keeps it too
+  if(_GCC_LTO_LINK)
+    execute_process(COMMAND "${CCACHE_PROGRAM}" --get-config cache_dir OUTPUT_VARIABLE _ccacheDir
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+    file(MAKE_DIRECTORY "${_ccacheDir}/lto-gcc")
+    add_link_options("-flto-incremental=${_ccacheDir}/lto-gcc")
+  endif()
 else()
   message(STATUS "ccache will not be used")
 endif()
@@ -433,6 +470,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
     message(STATUS "Enable TIMETRACE: ${TIMETRACE}")
   endif()
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # GCC's collector lets its heap grow to twice the live data between collections; 50 % lowers template-heavy units' peak
+  add_compile_options(--param=ggc-min-expand=50)
   if(ENABLE_TBB)
     message(
       STATUS
