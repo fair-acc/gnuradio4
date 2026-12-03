@@ -8,9 +8,9 @@ namespace {
     return std::move(message);
 }
 
-[[nodiscard]] std::optional<Message> unsupportedCommand(const BlockBase& block, std::string_view propertyName, Message& message, log::CallSite location = {}) { return errorReply(message, std::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), propertyName, message.cmd, message), location); }
+[[nodiscard]] std::optional<Message> unsupportedCommand(const BlockBase& block, std::string_view propertyName, Message& message, log::CallSite location = {}) { return errorReply(message, gr::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), propertyName, message.cmd, message), location); }
 
-[[nodiscard]] std::optional<Message> missingData(const BlockBase& block, std::string_view propertyName, Message& message, log::CallSite location = {}) { return errorReply(message, std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), propertyName, message), location); }
+[[nodiscard]] std::optional<Message> missingData(const BlockBase& block, std::string_view propertyName, Message& message, log::CallSite location = {}) { return errorReply(message, gr::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), propertyName, message), location); }
 } // namespace
 
 void BlockBase::emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(message), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
@@ -32,7 +32,7 @@ void BlockBase::reportRefusedSettings(const property_map& refused) noexcept {
     if (refused.empty()) [[likely]] {
         return;
     }
-    const std::string reason = std::format("settings refused, previous values kept: {}", refused);
+    const std::string reason = gr::format("settings refused, previous values kept: {}", refused);
     gr::log::warning("{}: {}", cbName(), reason);
     emitMessage("settings", property_map{{"error", reason}}); // a notice, not an Error: the block runs on, and an Error would stop the graph
 }
@@ -101,7 +101,7 @@ void BlockBase::processMessages([[maybe_unused]] const MsgPortInBuiltin& port, s
             retMessage->data = std::unexpected(Error(e));
         } catch (...) {
             retMessage       = Message{message};
-            retMessage->data = std::unexpected(Error(std::format("unknown exception in Block {} property '{}'\n request message: {} ", uniqueName, message.endpoint, message)));
+            retMessage->data = std::unexpected(Error(gr::format("unknown exception in Block {} property '{}'\n request message: {} ", uniqueName, message.endpoint, message)));
         }
 #else
         retMessage = (this->*callback)(message.endpoint, message);
@@ -170,28 +170,28 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(std::string_vie
 
     if (message.cmd == Set) {
         if (!message.data.has_value() || !message.data.value().contains("state")) {
-            return errorReply(message, std::format("propertyCallbackLifecycleState - cannot set block state w/o 'state' data msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackLifecycleState - cannot set block state w/o 'state' data msg: {}", message));
         }
 
         const auto& dataMap = message.data.value();
         auto        it      = dataMap.find("state");
         if (it == dataMap.end()) {
-            return errorReply(message, std::format("propertyCallbackLifecycleState - state not found, msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackLifecycleState - state not found, msg: {}", message));
         }
 
         const Value stateEntry = (*it).second; // bind to lvalue; ValueMap iter yields by value
         const auto  stateStr   = stateEntry.value_or(std::string_view{});
         if (!stateStr.data()) {
-            return errorReply(message, std::format("propertyCallbackLifecycleState - state is not a string, msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackLifecycleState - state is not a string, msg: {}", message));
         }
 
         auto state = gr::meta::parseEnum<lifecycle::State>(stateStr);
         if (!state.has_value()) {
-            return errorReply(message, std::format("propertyCallbackLifecycleState - invalid lifecycle::State conversion from {}, msg: {}", stateStr, message));
+            return errorReply(message, gr::format("propertyCallbackLifecycleState - invalid lifecycle::State conversion from {}, msg: {}", stateStr, message));
         }
 
         if (auto e = cbChangeStateTo(state.value()); !e) {
-            return errorReply(message, std::format("propertyCallbackLifecycleState - error in state transition - what: {}", e.error().message));
+            return errorReply(message, gr::format("propertyCallbackLifecycleState - error in state transition - what: {}", e.error().message));
         }
 
         return std::nullopt;
@@ -214,7 +214,7 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(std::string_vie
         return std::nullopt;
     }
 
-    return errorReply(message, std::format("propertyCallbackLifecycleState - does not implement command {}, msg: {}", message.cmd, message));
+    return errorReply(message, gr::format("propertyCallbackLifecycleState - does not implement command {}, msg: {}", message.cmd, message));
 }
 
 std::optional<Message> BlockBase::propertyCallbackSettings(std::string_view propertyName, Message message) {
@@ -282,7 +282,7 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(std::string_vie
             return std::nullopt;
         }
 
-        return errorReply(message, std::format("propertyCallbackStagedSettings - could not set fields: {}\nvs. available: {}", keys(std::move(notSet)), keys(cbSettings().get())));
+        return errorReply(message, gr::format("propertyCallbackStagedSettings - could not set fields: {}\nvs. available: {}", keys(std::move(notSet)), keys(cbSettings().get())));
     } else if (message.cmd == Get) {
         message.data = cbSettings().stagedParameters();
         return message;
@@ -340,17 +340,17 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view
             if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
                 contextStr = str;
             } else {
-                return errorReply(message, std::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
+                return errorReply(message, gr::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
             }
         } else if (auto ctxShortIt = dataMap.find(gr::tag::kContext.shortKey()); ctxShortIt != dataMap.end()) {
             const Value ctxEntry = (*ctxShortIt).second; // bind to lvalue; ValueMap iter yields by value
             if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
                 contextStr = str;
             } else {
-                return errorReply(message, std::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
+                return errorReply(message, gr::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
             }
         } else {
-            return errorReply(message, std::format("propertyCallbackActiveContext - context name not found, msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackActiveContext - context name not found, msg: {}", message));
         }
 
         std::uint64_t time = 0;
@@ -372,7 +372,7 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view
         });
 
         if (!ctx.has_value()) {
-            return errorReply(message, std::format("propertyCallbackActiveContext - failed to activate context {}, msg: {}", contextStr, message));
+            return errorReply(message, gr::format("propertyCallbackActiveContext - failed to activate context {}, msg: {}", contextStr, message));
         }
     }
 
@@ -393,7 +393,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
     assert(propertyName == block::property::kSettingsCtx);
 
     if (!message.data.has_value()) {
-        return errorReply(message, std::format("block {} (aka. {}) cannot get/set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
+        return errorReply(message, gr::format("block {} (aka. {}) cannot get/set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
     }
 
     const auto& dataMap = message.data.value();
@@ -404,17 +404,17 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
         if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
             contextStr = str;
         } else {
-            return errorReply(message, std::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
         }
     } else if (auto ctxShortIt = dataMap.find(gr::tag::kContext.shortKey()); ctxShortIt != dataMap.end()) {
         const Value ctxEntry = (*ctxShortIt).second; // bind to lvalue; ValueMap iter yields by value
         if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
             contextStr = str;
         } else {
-            return errorReply(message, std::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
         }
     } else {
-        return errorReply(message, std::format("propertyCallbackSettingsCtx - context name not found, msg: {}", message));
+        return errorReply(message, gr::format("propertyCallbackSettingsCtx - context name not found, msg: {}", message));
     }
 
     std::uint64_t time = 0;
@@ -444,7 +444,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
             if (auto keys = keysEntry.get_if<TensorView<Value>>()) {
                 paramKeys = keys->owned();
             } else {
-                std::println("Warning: keys are not Tensor<Value>");
+                gr::println("Warning: keys are not Tensor<Value>");
             }
         }
 
@@ -473,11 +473,11 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
     // Removed a Context
     if (message.cmd == Disconnect) {
         if (ctx.context.empty()) {
-            return errorReply(message, std::format("propertyCallbackSettingsCtx - cannot delete default context, msg: {}", message));
+            return errorReply(message, gr::format("propertyCallbackSettingsCtx - cannot delete default context, msg: {}", message));
         }
 
         if (!cbSettings().removeContext(ctx)) {
-            return errorReply(message, std::format("propertyCallbackSettingsCtx - could not delete context {}, msg: {}", ctx.context, message));
+            return errorReply(message, gr::format("propertyCallbackSettingsCtx - could not delete context {}, msg: {}", ctx.context, message));
         }
         return message;
     }

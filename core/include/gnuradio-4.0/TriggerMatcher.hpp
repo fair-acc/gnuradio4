@@ -5,6 +5,7 @@
 
 #include "gnuradio-4.0/Message.hpp"
 #include "gnuradio-4.0/Tag.hpp"
+#include "gnuradio-4.0/meta/Format.hpp"
 #include "gnuradio-4.0/meta/formatter.hpp"
 
 namespace gr::trigger {
@@ -128,7 +129,7 @@ namespace detail {
 [[nodiscard]] inline std::expected<void, Error> parse(const std::string_view& trigger, std::string& triggerName, bool& triggerNameEnds, std::string& triggerCtx, bool& triggerCtxEnds) {
     if (const size_t first_pos = trigger.find(SEPARATOR); first_pos != std::string::npos) {
         if (trigger.find(SEPARATOR, first_pos + SEPARATOR.size()) != std::string::npos) {
-            return std::unexpected(Error(std::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, trigger)));
+            return std::unexpected(Error(gr::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, trigger)));
         }
 
         // separator found, split the trigger name and context
@@ -231,7 +232,7 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
 [[nodiscard]] inline std::expected<void, Error> parseToken(std::string_view text, MatchToken& name, MatchToken& context) noexcept {
     const auto separator = text.find(SEPARATOR);
     if (separator != std::string_view::npos && text.find(SEPARATOR, separator + SEPARATOR.size()) != std::string_view::npos) {
-        return std::unexpected(Error(std::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, text)));
+        return std::unexpected(Error(gr::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, text)));
     }
 
     std::string_view namePart    = separator == std::string_view::npos ? detail::trim(text) : detail::trim(text.substr(0UZ, separator));
@@ -246,7 +247,7 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
         contextPart = detail::trim(contextPart.substr(1UZ));
     }
     if (!name.assign(namePart) || !context.assign(contextPart)) {
-        return std::unexpected(Error(std::format("trigger name or context exceeds {} characters: '{}'", MatchToken::kCapacity, text)));
+        return std::unexpected(Error(gr::format("trigger name or context exceeds {} characters: '{}'", MatchToken::kCapacity, text)));
     }
     return {};
 }
@@ -261,7 +262,7 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
     if (criteria.front() == '[' && criteria.back() == ']') {
         criteria = criteria.substr(1UZ, criteria.size() - 2UZ);
     } else if ((criteria.front() == '[') xor (criteria.back() == ']')) {
-        return std::unexpected(Error(std::format("unmatched bracket pair: '{}'", criteria)));
+        return std::unexpected(Error(gr::format("unmatched bracket pair: '{}'", criteria)));
     }
 
     std::string_view startPart = criteria;
@@ -299,10 +300,10 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
     compiled.isSingleTrigger = compiled.startDefined xor compiled.stopDefined;
 
     if (mode == MatchMode::pulse && !compiled.isSingleTrigger) {
-        return std::unexpected(Error(std::format("match_mode 'pulse' accepts only a single-trigger filter, got '{}'", filterDefinition)));
+        return std::unexpected(Error(gr::format("match_mode 'pulse' accepts only a single-trigger filter, got '{}'", filterDefinition)));
     }
     if (mode == MatchMode::interval && !(compiled.startDefined && compiled.stopDefined)) {
-        return std::unexpected(Error(std::format("match_mode 'interval' requires a start and a stop trigger, got '{}'", filterDefinition)));
+        return std::unexpected(Error(gr::format("match_mode 'interval' requires a start and a stop trigger, got '{}'", filterDefinition)));
     }
     return compiled;
 }
@@ -415,7 +416,7 @@ inline void reset(property_map& state) noexcept {
     if ((criteria.front() == '[') && (criteria.back() == ']')) { // strip surrounding brackets if needed
         criteria = criteria.substr(1, criteria.size() - 2);
     } else if ((criteria.front() == '[') xor (criteria.back() == ']')) {
-        return std::unexpected(Error(std::format("unmatched bracket pair: '{}'", criteria)));
+        return std::unexpected(Error(gr::format("unmatched bracket pair: '{}'", criteria)));
     }
 
     std::string_view startPart;

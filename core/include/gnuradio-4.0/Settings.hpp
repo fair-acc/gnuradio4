@@ -17,6 +17,7 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/ValueHelper.hpp>
 #include <gnuradio-4.0/annotated.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/meta/immutable.hpp>
@@ -285,14 +286,14 @@ std::expected<T, std::string> tryExtractEnumValue(const ValueView& pmt, std::str
 
     auto str = pmt.value_or(std::string_view{});
     if (str.data() == nullptr) {
-        return std::unexpected(std::format("Field '{}' expects enum string, got different type", key));
+        return std::unexpected(gr::format("Field '{}' expects enum string, got different type", key));
     }
 
     if (auto opt = gr::meta::parseEnum<T>(str); opt.has_value()) {
         return *opt;
     }
 
-    return std::unexpected(std::format("Invalid enum value '{}' for key '{}'", str, key));
+    return std::unexpected(gr::format("Invalid enum value '{}' for key '{}'", str, key));
 }
 
 template<typename T, typename U = std::remove_cvref_t<T>>
@@ -357,7 +358,7 @@ template<typename T>
             if (sv.data()) {
                 return T(sv);
             } else {
-                return std::unexpected(std::format("value {} for key '{}' has wrong type {} {}, needs {}", value, key, value.value_type(), value.container_type(), std::string(meta::type_name<T>())));
+                return std::unexpected(gr::format("value {} for key '{}' has wrong type {} {}, needs {}", value, key, value.value_type(), value.container_type(), std::string(meta::type_name<T>())));
             }
 
         } else if constexpr (meta::array_or_vector_type<T>) {
@@ -372,12 +373,12 @@ template<typename T>
                 tensorValue = value.template get_if<TensorView<TTensorElem>>();
             }
             if (!tensorValue) {
-                return std::unexpected(std::format("Value {} is not a tensor of {}", value, meta::type_name<TTensorElem>()));
+                return std::unexpected(gr::format("Value {} is not a tensor of {}", value, meta::type_name<TTensorElem>()));
             }
             T converted;
             if constexpr (meta::array_type<T>) {
                 if (tensorValue->size() != std::tuple_size_v<T>) {
-                    return std::unexpected(std::format("tensor size {} does not match array size {}", tensorValue->size(), std::tuple_size_v<T>));
+                    return std::unexpected(gr::format("tensor size {} does not match array size {}", tensorValue->size(), std::tuple_size_v<T>));
                 }
             } else {
                 converted.resize(tensorValue->size());
@@ -393,7 +394,7 @@ template<typename T>
             constexpr bool strictChecks = false;
             auto           converted    = pmt::convert_safely<T, strictChecks>(value);
             if (!converted) {
-                return std::unexpected(std::format("value {} for key '{}' has wrong type {} {}, needs {}", value, key, value.value_type(), value.container_type(), std::string(meta::type_name<T>())));
+                return std::unexpected(gr::format("value {} for key '{}' has wrong type {} {}, needs {}", value, key, value.value_type(), value.container_type(), std::string(meta::type_name<T>())));
             }
             return *converted;
         }

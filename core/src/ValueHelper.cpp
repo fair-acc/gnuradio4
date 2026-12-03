@@ -1,6 +1,7 @@
 #include <exception>
 
 #include <gnuradio-4.0/ValueHelper.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr::pmt {
 
@@ -93,7 +94,7 @@ bool ValueVisitor::visit(const ValueView& value) {
     }
 
     // nothing matched
-    std::println("ERROR nothing matched _value_type {} _container_type {} {}", //
+    gr::println("ERROR nothing matched _value_type {} _container_type {} {}", //
         value.value_type(), value.container_type(), value.holds<std::uint32_t>());
     std::terminate();
     return false;

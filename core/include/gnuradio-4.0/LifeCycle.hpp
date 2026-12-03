@@ -7,6 +7,7 @@
 #include <gnuradio-4.0/meta/utils.hpp>
 
 #include <gnuradio-4.0/AtomicRef.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 
 #include <expected>
@@ -191,13 +192,13 @@ protected:
             return {};
         } catch (const gr::exception& e) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), e.callSite, e.errorTime});
+            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), e.callSite, e.errorTime});
         } catch (const std::exception& e) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
+            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
         } catch (...) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), "unknown unnamed error"), location});
+            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), "unknown unnamed error"), location});
         }
 #else
         (static_cast<TDerived*>(this)->*method)(); // -fno-exceptions: lifecycle methods of AOT-emitted blocks are noexcept
@@ -238,8 +239,8 @@ public:
                 return {};
             }
             if (!isValidTransition(oldState, newState)) {
-                return std::unexpected(Error{std::format("Block '{}' invalid state transition in {} from {} -> to {}", //
-                                                 getBlockName(), gr::meta::type_name<TDerived>(),                      //
+                return std::unexpected(Error{gr::format("Block '{}' invalid state transition in {} from {} -> to {}", //
+                                                 getBlockName(), gr::meta::type_name<TDerived>(),                     //
                                                  gr::meta::enumName(oldState).value_or(""), gr::meta::enumName(newState).value_or("")),
                     location});
             }

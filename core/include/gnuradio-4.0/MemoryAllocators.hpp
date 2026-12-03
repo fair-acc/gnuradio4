@@ -20,6 +20,7 @@
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/meta/CacheLineSize.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
@@ -78,7 +79,7 @@ enum class Event { allocate, deallocate, allocate_at_least };
 
 struct DefaultLogger {
     void operator()(Event ev, std::size_t count, std::size_t bytes, std::source_location loc, std::string_view type_name) const noexcept { //
-        std::println("[{:10}] type={} count={:3} bytes={:3} @ {}:{}:{}", ev, type_name, count, bytes, loc.file_name(), loc.line(), loc.column());
+        gr::println("[{:10}] type={} count={:3} bytes={:3} @ {}:{}:{}", ev, type_name, count, bytes, loc.file_name(), loc.line(), loc.column());
     }
 };
 
@@ -430,7 +431,7 @@ class StaticArenaResource : public std::pmr::memory_resource {
         void*       aligned = _data + _used;
         std::size_t space   = _capacity - _used;
         if (std::align(alignment, bytes, aligned, space) == nullptr) { // also guards overflow: returns nullptr when the request cannot fit
-            fail_allocation(std::format("gr::pmr::StaticArenaResource: exhausted (request {} bytes, alignment {}; {} used / {} capacity)", bytes, alignment, _used, _capacity));
+            fail_allocation(gr::format("gr::pmr::StaticArenaResource: exhausted (request {} bytes, alignment {}; {} used / {} capacity)", bytes, alignment, _used, _capacity));
         }
         const std::size_t padding = static_cast<std::size_t>(static_cast<std::byte*>(aligned) - (_data + _used));
         _used += padding + bytes;
