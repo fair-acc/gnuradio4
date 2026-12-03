@@ -138,7 +138,7 @@ private:
         }
     }
 
-    [[gnu::noinline]] void configureChirp() {
+    neverinline void configureChirp() {
         if (signal_type != signal_generator::Type::LinearChirp && signal_type != signal_generator::Type::ExponentialChirp) {
             return;
         }

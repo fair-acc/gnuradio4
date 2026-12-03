@@ -60,16 +60,9 @@ SOFTWARE.
 
 #include <gnuradio-4.0/MemoryAllocators.hpp>
 #include <gnuradio-4.0/Message.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
-#if defined(__clang__) || defined(__GNUC__)
-#define ALWAYS_INLINE(return_type) inline return_type __attribute__((always_inline))
-#define NEVER_INLINE(return_type)  return_type __attribute__((noinline))
-#define RESTRICT                   __restrict
-#elif defined(COMPILER_MSVC)
-#define ALWAYS_INLINE(return_type) __forceinline return_type
-#define NEVER_INLINE(return_type)  __declspec(noinline) return_type
-#define RESTRICT                   __restrict
-#endif
+#define RESTRICT __restrict
 
 #ifndef __cpp_aligned_new
 #error
@@ -98,12 +91,12 @@ using vec = stdx::simd<T, stdx::simd_abi::deduce_t<T, static_cast<std::size_t>(N
 
 namespace details {
 template<typename T>
-constexpr ALWAYS_INLINE(void) store_unchecked(const T& v, typename T::value_type* ptr, auto) {
+constexpr forceinline void store_unchecked(const T& v, typename T::value_type* ptr, auto) {
     v.copy_to(ptr, stdx::vector_aligned);
 }
 
 template<typename Vec>
-constexpr static ALWAYS_INLINE(auto) blend_lo2_hi1(const Vec& a, const Vec& b) noexcept {
+constexpr static forceinline auto blend_lo2_hi1(const Vec& a, const Vec& b) noexcept {
     // takes low from 2nd arg, high from 1st (compact, FFT convention)
     // equivalent for lane 'i': out[i] = (i < 2) ? b[i] : a[i];
     constexpr int size = Vec::size();
@@ -111,19 +104,19 @@ constexpr static ALWAYS_INLINE(auto) blend_lo2_hi1(const Vec& a, const Vec& b) n
 }
 
 template<typename Vec>
-constexpr static ALWAYS_INLINE(auto) interleave(const Vec& in1, const Vec& in2, Vec& out1, Vec& out2) noexcept {
+constexpr static forceinline auto interleave(const Vec& in1, const Vec& in2, Vec& out1, Vec& out2) noexcept {
     constexpr int size   = Vec::size();
     std::tie(out1, out2) = stdx::split<Vec>(vir::simd_permute(stdx::concat(in1, in2), [](int i) { return (i >> 1) + size * (i & 1); }));
 }
 
 template<typename Vec>
-constexpr static ALWAYS_INLINE(auto) uninterleave(const Vec& in1, const Vec& in2, Vec& out1, Vec& out2) noexcept {
+constexpr static forceinline auto uninterleave(const Vec& in1, const Vec& in2, Vec& out1, Vec& out2) noexcept {
     constexpr int size   = Vec::size();
     std::tie(out1, out2) = stdx::split<Vec>(vir::simd_permute(stdx::concat(in1, in2), [](int i) noexcept -> int { return (i % size) * 2 + (i / size); }));
 }
 
 template<typename Vec>
-constexpr static ALWAYS_INLINE(auto) transpose(Vec& x0, Vec& x1, Vec& x2, Vec& x3) noexcept {
+constexpr static forceinline auto transpose(Vec& x0, Vec& x1, Vec& x2, Vec& x3) noexcept {
     constexpr int size          = Vec::size();
     const auto [y0, y1, y2, y3] = stdx::split<Vec>(vir::simd_permute(stdx::concat(x0, x1, x2, x3), [](int i) noexcept -> int { return (i % size) * size + (i / size); }));
     x0                          = y0;
@@ -134,14 +127,14 @@ constexpr static ALWAYS_INLINE(auto) transpose(Vec& x0, Vec& x1, Vec& x2, Vec& x
 
 /* shortcuts for complex multiplications */
 template<typename Vec, typename T>
-constexpr static ALWAYS_INLINE(void) complex_multiply(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
+constexpr static forceinline void complex_multiply(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
     const Vec tmp = ar * bi;
     ar            = ar * br - ai * bi;
     ai            = ai * br + tmp;
 }
 
 template<typename Vec, typename T>
-constexpr static ALWAYS_INLINE(void) complex_multiply_conj(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
+constexpr static forceinline void complex_multiply_conj(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
     const Vec tmp = ar * bi;
     ar            = ar * br + ai * bi;
     ai            = ai * br - tmp;
@@ -210,13 +203,13 @@ inline constexpr unordered_t unordered{};
 namespace details { // forward declaration, implementations below
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix2(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles);
+[[gnu::noinline]] static void complexRadix2(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles);
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix3(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2);
+[[gnu::noinline]] static void complexRadix3(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2);
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix4(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3);
+[[gnu::noinline]] static void complexRadix4(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3);
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix5(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4);
+[[gnu::noinline]] static void complexRadix5(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4);
 
 template<std::floating_point T>
 constexpr void complexFinalise(std::size_t Ncvec, std::span<T> input, std::span<T> output, std::span<const T> butterflyTwiddles);
@@ -224,13 +217,13 @@ template<std::floating_point T>
 constexpr void complexPreprocess(std::size_t Ncvec, std::span<const T> input, std::span<T> output, std::span<const T> butterflyTwiddles);
 
 template<Direction dir, std::floating_point T>
-static NEVER_INLINE(void) realRadix2(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles);
+[[gnu::noinline]] static void realRadix2(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles);
 template<Direction dir, std::floating_point T>
-static NEVER_INLINE(void) realRadix3(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2);
+[[gnu::noinline]] static void realRadix3(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2);
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) realRadix4(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3);
+[[gnu::noinline]] static void realRadix4(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3);
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) realRadix5(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4);
+[[gnu::noinline]] static void realRadix5(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4);
 
 template<std::array<std::size_t, 5UZ> ntryh>
 static constexpr std::size_t decompose(std::size_t n, std::span<std::size_t> radixPlan);
@@ -239,7 +232,7 @@ template<Direction dir, Transform transform, std::floating_point T>
 void dispatchRadix(std::size_t radix, std::size_t stride, std::size_t nGroups, std::span<T> in, std::span<T> out, std::span<const T> twiddles, std::size_t offset);
 
 template<Direction dir, Transform transform, std::floating_point T>
-static NEVER_INLINE(std::span<T>) fftStages(std::size_t nVectors, std::span<const T> input, std::span<T> workBuffer1, std::span<T> workBuffer2, std::span<const T> twiddles, std::span<const std::size_t, 15> radixPlan);
+[[gnu::noinline]] static std::span<T> fftStages(std::size_t nVectors, std::span<const T> input, std::span<T> workBuffer1, std::span<T> workBuffer2, std::span<const T> twiddles, std::span<const std::size_t, 15> radixPlan);
 
 template<std::floating_point T>
 static void reversed_copy(std::size_t N, const vec<T>* in, std::size_t in_stride, vec<T>* out);
@@ -247,11 +240,11 @@ template<std::floating_point T>
 void unreversed_copy(std::size_t N, const vec<T>* in, vec<T>* out, int out_stride);
 
 template<std::floating_point T>
-constexpr ALWAYS_INLINE(void) realFinalise_4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out);
+constexpr forceinline void realFinalise_4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out);
 template<std::floating_point T>
 constexpr void realFinalise(std::size_t Ncvec, std::span<const T> inputSpan, std::span<T> outputSpan, std::span<const T> e);
 template<std::floating_point T>
-constexpr ALWAYS_INLINE(void) realPreprocess_4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first);
+constexpr forceinline void realPreprocess_4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first);
 template<std::floating_point T>
 constexpr void realPreprocess(std::size_t Ncvec, std::span<const T> inputSpan, std::span<T> outputSpan, std::span<const T> e);
 
@@ -697,7 +690,7 @@ namespace details {
 /**************************************************************************************************************/
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix2(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles) {
+[[gnu::noinline]] static void complexRadix2(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles) {
     using V                    = vec<T, 4>;
     constexpr std::size_t L    = V::size();
     constexpr T           sign = direction == Direction::Forward ? T{1} : T{-1};
@@ -755,7 +748,7 @@ static NEVER_INLINE(void) complexRadix2(std::size_t stride, std::size_t nGroups,
 }
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix3(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2) {
+[[gnu::noinline]] static void complexRadix3(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2) {
     using V                      = vec<T, 4>;
     constexpr std::size_t L      = V::size();
     constexpr T           sign   = direction == Direction::Forward ? T{1} : T{-1};
@@ -821,7 +814,7 @@ static NEVER_INLINE(void) complexRadix3(std::size_t stride, std::size_t nGroups,
 }
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix4(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3) {
+[[gnu::noinline]] static void complexRadix4(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3) {
     using V                    = vec<T, 4>;
     constexpr std::size_t L    = V::size();
     constexpr T           sign = direction == Direction::Forward ? T{1} : T{-1};
@@ -933,7 +926,7 @@ static NEVER_INLINE(void) complexRadix4(std::size_t stride, std::size_t nGroups,
 }
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) complexRadix5(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4) {
+[[gnu::noinline]] static void complexRadix5(std::size_t stride, std::size_t nGroups, std::span<const T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4) {
     using V                      = vec<T, 4>;
     constexpr std::size_t L      = V::size();
     constexpr T           sign   = direction == Direction::Forward ? T{1} : T{-1};
@@ -1194,7 +1187,7 @@ constexpr void complexPreprocess(std::size_t Ncvec, std::span<const T> input, st
 /********************************** danger territory starts here **********************************************/
 
 template<Direction dir, std::floating_point T>
-static NEVER_INLINE(void) realRadix2(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles) {
+[[gnu::noinline]] static void realRadix2(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
 
@@ -1303,7 +1296,7 @@ static NEVER_INLINE(void) realRadix2(std::size_t stride, std::size_t nGroups, st
 }
 
 template<Direction dir, std::floating_point T>
-static NEVER_INLINE(void) realRadix3(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2) {
+[[gnu::noinline]] static void realRadix3(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
 
@@ -1434,7 +1427,7 @@ static NEVER_INLINE(void) realRadix3(std::size_t stride, std::size_t nGroups, st
 }
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) realRadix4(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3) {
+[[gnu::noinline]] static void realRadix4(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3) {
     using V                           = vec<T, 4>;
     constexpr std::size_t L           = V::size();
     const std::size_t     totalStride = nGroups * stride;
@@ -1674,7 +1667,7 @@ static NEVER_INLINE(void) realRadix4(std::size_t stride, std::size_t nGroups, st
 }
 
 template<Direction direction, std::floating_point T>
-static NEVER_INLINE(void) realRadix5(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4) {
+[[gnu::noinline]] static void realRadix5(std::size_t stride, std::size_t nGroups, std::span<T> input, std::span<T> output, std::span<const T> twiddles1, std::span<const T> twiddles2, std::span<const T> twiddles3, std::span<const T> twiddles4) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
 
@@ -1989,7 +1982,7 @@ void dispatchRadix(std::size_t radix, std::size_t stride, std::size_t nGroups, s
 }
 
 template<Direction dir, Transform transform, std::floating_point T>
-static NEVER_INLINE(std::span<T>) fftStages(std::size_t nVectors, std::span<const T> input, std::span<T> workBuffer1, std::span<T> workBuffer2, std::span<const T> twiddles, std::span<const std::size_t, 15> radixPlan) {
+[[gnu::noinline]] static std::span<T> fftStages(std::size_t nVectors, std::span<const T> input, std::span<T> workBuffer1, std::span<T> workBuffer2, std::span<const T> twiddles, std::span<const std::size_t, 15> radixPlan) {
     assert(isAligned<64>(input.data()));
     assert(isAligned<64>(workBuffer1.data()));
     assert(isAligned<64>(workBuffer2.data()));
@@ -2092,7 +2085,7 @@ void unreversed_copy(std::size_t N, const vec<T>* in, vec<T>* out, int out_strid
 }
 
 template<std::floating_point T>
-constexpr ALWAYS_INLINE(void) realFinalise_4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out) {
+constexpr forceinline void realFinalise_4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
     const T* RESTRICT     e = std::assume_aligned<64>(eSpan.data());
@@ -2197,7 +2190,7 @@ constexpr void realFinalise(std::size_t Ncvec, std::span<const T> inputSpan, std
 }
 
 template<std::floating_point T>
-constexpr ALWAYS_INLINE(void) realPreprocess_4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first) {
+constexpr forceinline void realPreprocess_4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
 
@@ -2298,12 +2291,6 @@ constexpr void realPreprocess(std::size_t Ncvec, std::span<const T> inputSpan, s
 
 } // namespace gr::algorithm
 
-#ifdef ALWAYS_INLINE
-#undef ALWAYS_INLINE
-#endif
-#ifdef NEVER_INLINE
-#undef NEVER_INLINE
-#endif
 #ifdef RESTRICT
 #undef RESTRICT
 #endif

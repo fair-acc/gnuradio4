@@ -16,11 +16,6 @@
 
 namespace gr {
 
-#ifndef forceinline
-// use this for hot-spots only <-> may bloat code size, not fit into cache and
-// consequently slow down execution
-#define forceinline inline __attribute__((always_inline))
-#endif
 static constexpr const std::size_t kInitialCursorValue = 0L;
 
 /**
@@ -97,9 +92,5 @@ struct std::formatter<gr::Sequence> {
 namespace gr {
 inline std::ostream& operator<<(std::ostream& os, const Sequence& v) { return os << std::format("{}", v.value()); }
 } // namespace gr
-
-#ifdef forceinline
-#undef forceinline
-#endif
 
 #endif // GNURADIO_SEQUENCE_HPP

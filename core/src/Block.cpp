@@ -2,6 +2,49 @@
 
 namespace gr {
 
+void BlockBase::emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(message), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
+
+void BlockBase::notifyListeners(std::string_view endpoint, property_map message) noexcept {
+    const auto it = propertySubscriptions.find(endpoint); // transparent lookup, no std::string temporary
+    if (it != propertySubscriptions.end()) {
+        for (const auto& clientID : it->second) {
+            emitMessage(endpoint, message, clientID);
+        }
+    }
+}
+
+void BlockBase::emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID, std::source_location location) noexcept { emitErrorMessage(endpoint, Error(errorMsg, location), clientRequestID); }
+
+void BlockBase::emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(e), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
+
+void BlockBase::reportRefusedSettings(const property_map& refused) noexcept {
+    if (refused.empty()) [[likely]] {
+        return;
+    }
+    const std::string reason = std::format("settings refused, previous values kept: {}", refused);
+    gr::log::warning("{}: {}", cbName(), reason);
+    emitMessage("settings", property_map{{"error", reason}}); // a notice, not an Error: the block runs on, and an Error would stop the graph
+}
+
+void BlockBase::publishPendingNotifications() {
+    if (std::optional<property_map> appliedParameters = cbSettings().takeDeferredNotification()) {
+        if (!appliedParameters->empty()) {
+            notifyListeners(block::property::kStagedSetting, std::move(*appliedParameters));
+        }
+        if (propertySubscriptions.contains(block::property::kSetting)) {
+            notifyListeners(block::property::kSetting, cbSettings().get());
+        }
+    }
+
+    // skip the heartbeat property_map when nobody is subscribed — the common MCU case, where
+    // building (and discarding) it every cycle would otherwise be a steady-state allocation.
+    if (propertySubscriptions.contains(block::property::kHeartbeat)) {
+        using namespace std::chrono;
+        const std::uint64_t nanoseconds_count = static_cast<uint64_t>(duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count());
+        notifyListeners(block::property::kHeartbeat, property_map{{"heartbeat", nanoseconds_count}});
+    }
+}
+
 void BlockBase::initStandardPropertyCallbacks() noexcept {
     auto* alloc = propertyCallbacks.get_allocator().resource();
     auto  add   = [&](std::string_view key, PropertyCallback cb) { propertyCallbacks.try_emplace(std::pmr::string(key, alloc), cb); };
@@ -17,6 +60,65 @@ void BlockBase::initStandardPropertyCallbacks() noexcept {
     add(block::property::kSettingsContexts, &BlockBase::propertyCallbackSettingsContexts);
     add(block::property::kMetaInformation, &BlockBase::propertyCallbackMetaInformation);
     add(block::property::kUiConstraints, &BlockBase::propertyCallbackUiConstraints);
+}
+
+void BlockBase::processMessages([[maybe_unused]] const MsgPortInBuiltin& port, std::span<const Message> messages) {
+    using enum gr::message::Command;
+    assert(std::addressof(port) == std::addressof(_accessors->messageIn(_blockSelf)) && "got a message on wrong port");
+    const std::string_view uniqueName = cbUniqueName();
+
+    for (const auto& message : messages) {
+        if (!message.serviceName.empty() && message.serviceName != uniqueName && message.serviceName != cbName()) {
+            continue;
+        }
+
+        auto it = propertyCallbacks.find(message.endpoint);
+        if (it == propertyCallbacks.end()) {
+            continue;
+        }
+        BlockBase::PropertyCallback callback = it->second;
+
+        std::optional<Message> retMessage;
+#if __cpp_exceptions
+        try {
+            retMessage = (this->*callback)(message.endpoint, message);
+        } catch (const gr::exception& e) {
+            retMessage       = Message{message};
+            retMessage->data = std::unexpected(Error(e));
+        } catch (const std::exception& e) {
+            retMessage       = Message{message};
+            retMessage->data = std::unexpected(Error(e));
+        } catch (...) {
+            retMessage       = Message{message};
+            retMessage->data = std::unexpected(Error(std::format("unknown exception in Block {} property '{}'\n request message: {} ", uniqueName, message.endpoint, message)));
+        }
+#else
+        retMessage = (this->*callback)(message.endpoint, message);
+#endif
+
+        if (!retMessage.has_value()) {
+            continue;
+        }
+
+        sendReply(std::move(*retMessage), uniqueName);
+    }
+}
+
+void BlockBase::sendReply(Message reply, std::string_view serviceName) {
+    reply.cmd                 = message::Command::Final;
+    reply.serviceName         = serviceName;
+    MsgPortOutBuiltin& msgOut = _accessors->messageOut(_blockSelf);
+    if (!msgOut.isConnected()) {
+        return; // an unconnected msgOut has a zero-capacity buffer: the reply is dropped
+    }
+    WriterSpanLike auto msgSpan = msgOut.streamWriter().tryReserve<SpanReleasePolicy::ProcessAll>(1UZ);
+    if (msgSpan.empty()) [[unlikely]] {
+        if (std::has_single_bit(++_repliesDroppedOnFullMsgOut)) { // a reader that lags is a runtime condition: warn at 1, 2, 4, … drops
+            gr::log::warning("block '{}': msgOut is full, {} replies dropped so far (latest: '{}')", cbUniqueName(), _repliesDroppedOnFullMsgOut, reply.endpoint);
+        }
+        return;
+    }
+    msgSpan[0] = std::move(reply);
 }
 
 std::optional<Message> BlockBase::propertyCallbackHeartbeat(std::string_view propertyName, Message message) {

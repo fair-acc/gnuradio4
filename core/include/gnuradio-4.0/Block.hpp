@@ -21,6 +21,7 @@
 #include <gnuradio-4.0/BlockTraits.hpp>
 #include <gnuradio-4.0/ComputeDomain.hpp>
 #include <gnuradio-4.0/Logger.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
 // Unconditional: the device stack compiles without a backend (the null SyclQueue in BackendDetect.hpp is a working
 // host implementation), so whether a device exists is a question for `if constexpr (device::kHasDeviceBackend)`
@@ -256,7 +257,7 @@ protected:
         assert(storage.size() == static_cast<std::size_t>(std::distance(std::begin(storage), it)));
     }
 
-    void updateConfig() {
+    neverinline void updateConfig() {
         _dirtyAvailable = true;
         getPortTypes(_self, _types);
         _available.resize(_types.size(), 0UZ);
@@ -367,14 +368,14 @@ public:
         return _hasASyncAvailable;
     }
 
-    std::expected<std::size_t, gr::Error> primePort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept {
+    neverinline std::expected<std::size_t, gr::Error> primePort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept {
         if constexpr (requires { _self.state(); }) {
             if (_self.state() == lifecycle::State::RUNNING) {
                 return std::unexpected(Error(std::format("primePort({}, {}) - block must not be in RUNNING state", portIdx, nSamples), loc));
             }
         }
         if (nSamples == 0UZ) {
-            return nSamples; // explicit NOOP
+            return nSamples;
         }
 
         if (_dirtyConfig) {
@@ -397,12 +398,10 @@ public:
                 return;
             }
 
-            // can safely assume that port is either INPUT XOR OUTPUT
             auto getAvailable = [&port]() -> std::size_t { return port.available(); };
 
             std::size_t availableBefore = getAvailable();
-            // prime port
-            auto publishSamples = [&result, &loc, &portIdx](WriterSpanLike auto& publishSpan, std::size_t nRequested) {
+            auto        publishSamples  = [&result, &loc, &portIdx](WriterSpanLike auto& publishSpan, std::size_t nRequested) {
                 if (publishSpan.size() < nRequested) {
                     result = std::unexpected(gr::Error(std::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nRequested, nRequested, publishSpan.size()), loc));
                     return;
@@ -504,38 +503,36 @@ namespace block::property {
 [[maybe_unused]] inline static const char* const kComputeDomainFallback = "ComputeDomainFallback";
 } // namespace block::property
 
-/**
- * @brief Non-templated base providing accessor function pointers for the 12 standard propertyCallback implementations.
- *
- * By compiling these callbacks once (in BlockBase.cpp) instead of per Block<T> instantiation,
- * this eliminates ~147 KiB of duplicated .text across 14 block types. The callbacks operate
- * exclusively through stored function pointers to SettingsBase& and non-templated data.
- *
- * Uses function pointers (not virtual functions) to avoid introducing a vtable, which would
- * break aggregate initialization of derived block types.
- */
+/// the type-independent part of every block, compiled once in `Block.cpp`: property callbacks, message handling and notifications.
+/// It reaches its `Block<Derived>` through `_blockSelf` and the per-type `Accessors` table, not through virtual functions,
+/// as a vtable would break the aggregate initialisation of derived blocks.
+/// A derived block registers its own callbacks as member pointers: `static_cast<BlockBase::PropertyCallback>(&MyBlock::propertyCallbackX)`.
 struct BlockBase {
     using PropertyCallback = std::optional<Message> (BlockBase::*)(std::string_view, Message);
 
-    // Pointer to the actual Block<Derived> object. Required because Block<Derived> uses multiple
-    // inheritance (StateMachine + BlockBase), so BlockBase's `this` differs from the Block* address.
-    void* _blockSelf = nullptr;
+    /// how BlockBase's out-of-line code reaches the block it is part of, one table per block type
+    struct Accessors {
+        SettingsBase& (*settings)(void*);
+        lifecycle::State (*state)(const void*);
+        std::expected<void, Error> (*changeStateTo)(void*, lifecycle::State);
+        std::string_view (*uniqueName)(const void*);
+        std::string_view (*name)(const void*);
+        property_map& (*metaInformation)(void*);
+        property_map& (*uiConstraints)(void*);
+        MsgPortOutBuiltin& (*messageOut)(void*);
+        MsgPortInBuiltin& (*messageIn)(void*);
+    };
 
-    // Non-virtual accessor function pointers, set by Block<Derived> constructor (cold-path only)
-    SettingsBase& (*_cbSettings)(void*)                                     = nullptr;
-    lifecycle::State (*_cbState)(const void*)                               = nullptr;
-    std::expected<void, Error> (*_cbChangeStateTo)(void*, lifecycle::State) = nullptr;
-    std::string_view (*_cbUniqueName)(const void*)                          = nullptr;
-    std::string_view (*_cbName)(const void*)                                = nullptr;
-    property_map& (*_cbMetaInformation)(void*)                              = nullptr;
-    property_map& (*_cbUiConstraints)(void*)                                = nullptr;
+    /// the enclosing `Block<Derived>`, not `this`: `BlockBase` is its second base
+    void*            _blockSelf                  = nullptr;
+    const Accessors* _accessors                  = nullptr;
+    std::size_t      _repliesDroppedOnFullMsgOut = 0UZ;
 
     // Hook for GraphWrapper to handle subgraph export port messages on any block type
     using SubgraphExportHandler                  = std::optional<Message> (*)(void* context, Message);
     SubgraphExportHandler _subgraphExportHandler = nullptr;
     void*                 _subgraphExportContext = nullptr;
 
-    // transparent string-view comparator: cross-allocator lookups (std::string ↔ std::pmr::string ↔ string_view).
     struct StringViewLess {
         using is_transparent = void;
         bool operator()(std::string_view a, std::string_view b) const noexcept { return a < b; }
@@ -544,17 +541,38 @@ struct BlockBase {
     std::pmr::map<std::pmr::string, PropertyCallback, StringViewLess>                                propertyCallbacks{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
     std::pmr::map<std::pmr::string, std::pmr::set<std::pmr::string, StringViewLess>, StringViewLess> propertySubscriptions{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
 
-    // out-of-line so the 12-entry map literal is compiled once, not per Block<T>::Block body.
     void initStandardPropertyCallbacks() noexcept;
 
-    // accessor helpers (delegate to function pointers, using _blockSelf for correct Block* address)
-    SettingsBase&              cbSettings() { return _cbSettings(_blockSelf); }
-    lifecycle::State           cbState() const { return _cbState(_blockSelf); }
-    std::expected<void, Error> cbChangeStateTo(lifecycle::State s) { return _cbChangeStateTo(_blockSelf, s); }
-    std::string_view           cbUniqueName() const { return _cbUniqueName(_blockSelf); }
-    std::string_view           cbName() const { return _cbName(_blockSelf); }
-    property_map&              cbMetaInformation() { return _cbMetaInformation(_blockSelf); }
-    property_map&              cbUiConstraints() { return _cbUiConstraints(_blockSelf); }
+    SettingsBase&              cbSettings() { return _accessors->settings(_blockSelf); }
+    lifecycle::State           cbState() const { return _accessors->state(_blockSelf); }
+    std::expected<void, Error> cbChangeStateTo(lifecycle::State s) { return _accessors->changeStateTo(_blockSelf, s); }
+    std::string_view           cbUniqueName() const { return _accessors->uniqueName(_blockSelf); }
+    std::string_view           cbName() const { return _accessors->name(_blockSelf); }
+    property_map&              cbMetaInformation() { return _accessors->metaInformation(_blockSelf); }
+    property_map&              cbUiConstraints() { return _accessors->uiConstraints(_blockSelf); }
+
+    void emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID = "") noexcept;
+    void notifyListeners(std::string_view endpoint, property_map message) noexcept;
+    void emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID = "", std::source_location location = std::source_location::current()) noexcept;
+    void emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID = "") noexcept;
+    void emitErrorMessageIfAny(std::string_view endpoint, std::expected<void, Error> e, std::string_view clientRequestID = "") noexcept {
+        if (!e.has_value()) [[unlikely]] {
+            emitErrorMessage(endpoint, std::move(e.error()), clientRequestID);
+        }
+    }
+
+    /// a value outside its `Limits<>` or of the wrong type leaves the setting as it was; the flow graph and the operator are told
+    void reportRefusedSettings(const property_map& refused) noexcept;
+
+    /// the deferred settings notification and the heartbeat, each sent only to its subscribers
+    void publishPendingNotifications();
+
+    /// answers the messages addressed to this block, or to every block, through the matching property callback;
+    /// a reply that does not fit into `msgOut` is dropped and counted in `_repliesDroppedOnFullMsgOut`
+    void processMessages(const MsgPortInBuiltin& port, std::span<const Message> messages);
+
+    /// sends `reply` as `Final` from `serviceName` on `msgOut`; dropped when `msgOut` is unconnected, dropped and counted when it is full
+    void sendReply(Message reply, std::string_view serviceName);
 
     // 12 callback implementations (compiled once, not per block type)
     std::optional<Message> propertyCallbackHeartbeat(std::string_view propertyName, Message message);
@@ -812,9 +830,6 @@ public:
     // so these are handled in a special way
     MsgPortInBuiltin  msgIn;
     MsgPortOutBuiltin msgOut;
-    std::size_t       _repliesDroppedOnFullMsgOut = 0UZ;
-
-    // PropertyCallback, propertyCallbacks and propertySubscriptions are inherited from BlockBase
 
     std::pmr::memory_resource* _allocResource = std::pmr::get_default_resource(); // where this block's pmr fields live; a device domain re-seats them onto device memory
 
@@ -863,6 +878,10 @@ protected: // BlockBase function-pointer plumbing — not part of the user API
     static std::string_view           cbNameImpl(const void* self) { return static_cast<const Block*>(self)->name; }
     static property_map&              cbMetaInformationImpl(void* self) { return static_cast<Block*>(self)->meta_information.value; }
     static property_map&              cbUiConstraintsImpl(void* self) { return static_cast<Block*>(self)->ui_constraints.value; }
+    static MsgPortOutBuiltin&         cbMessageOutImpl(void* self) { return static_cast<Block*>(self)->msgOut; }
+    static MsgPortInBuiltin&          cbMessageInImpl(void* self) { return static_cast<Block*>(self)->msgIn; }
+
+    static constexpr BlockBase::Accessors kAccessors{&cbSettingsImpl, &cbStateImpl, &cbChangeStateToImpl, &cbUniqueNameImpl, &cbNameImpl, &cbMetaInformationImpl, &cbUiConstraintsImpl, &cbMessageOutImpl, &cbMessageInImpl};
 
 public:
     template<typename TFunction, typename... Args>
@@ -898,31 +917,19 @@ private:
     Block(ResourceProfileScope&&, property_map initParameters) noexcept(false) : Block(std::move(initParameters)) {}
 
 public:
-    Block(property_map initParameters) noexcept(false)                                                     // N.B. throws in case of on contract violations
+    [[gnu::noinline]] Block(property_map initParameters) noexcept(false)
         : lifecycle::StateMachine<Derived>(),                                                              //
           inputStreamCache(static_cast<Derived&>(*this)), outputStreamCache(static_cast<Derived&>(*this)), //
           _settings(CtxSettings<Derived>(*static_cast<Derived*>(this))) {                                  // N.B. safe delegated use of this (i.e. not used during construction)
 
-        // store the actual Block* address (differs from BlockBase's this due to multiple inheritance)
         _blockSelf = static_cast<void*>(this);
-
-        // initialize inherited BlockBase accessor function pointers
-        _cbSettings        = &Block::cbSettingsImpl;
-        _cbState           = &Block::cbStateImpl;
-        _cbChangeStateTo   = &Block::cbChangeStateToImpl;
-        _cbUniqueName      = &Block::cbUniqueNameImpl;
-        _cbName            = &Block::cbNameImpl;
-        _cbMetaInformation = &Block::cbMetaInformationImpl;
-        _cbUiConstraints   = &Block::cbUiConstraintsImpl;
+        _accessors = &kAccessors;
 
         initStandardPropertyCallbacks();
 
-        // check Block<T> contracts
         checkBlockContracts<decltype(*static_cast<Derived*>(this))>();
 
-        if constexpr (refl::reflectable<Derived>) {
-            settings().setInitBlockParameters(initParameters);
-        }
+        settings().setInitBlockParameters(initParameters);
     }
 
     Block(Block&& other) noexcept
@@ -948,14 +955,13 @@ public:
 
     Block& operator=(Block&& other) noexcept = delete;
 
-    ~Block() {                   // NOSONAR -- need to request the (potentially) running ioThread to stop
+    [[gnu::noinline]] ~Block() { // NOSONAR -- need to request the (potentially) running ioThread to stop
         _deviceShadow.release(); // the block's own pmr fields are freed by their destructors, through the resource they were seated on
         if (lifecycle::isActive(this->state())) {
-            // Only happens in artificial cases likes qa_Block test. In practice blocks stay in zombie list if active
+            // a scheduler keeps an active block in its zombie list, so only a block destroyed outside a scheduler gets here
             emitErrorMessageIfAny("~Block()", this->changeStateTo(lifecycle::State::REQUESTED_STOP));
         }
 
-        // wait for done
         for (auto actualState = this->state(); lifecycle::isActive(actualState); actualState = this->state()) {
             this->waitOnState(actualState);
         }
@@ -963,13 +969,12 @@ public:
         emitErrorMessageIfAny("~Block()", this->changeStateTo(lifecycle::State::STOPPED));
     }
 
-    void init(std::shared_ptr<gr::Sequence> progress_, std::string_view computeDomain = gr::thread_pool::kDefaultIoPoolId) {
+    [[gnu::noinline]] void init(std::shared_ptr<gr::Sequence> progress_, std::string_view computeDomain = gr::thread_pool::kDefaultIoPoolId) {
         progress       = std::move(progress_);
         compute_domain = computeDomain;
 
-        // Set names of port member variables
-        // TODO: Refactor the library not to assign names to ports. The
-        // block and the graph are the only things that need the port name
+        // TODO: Refactor the library not to assign names to ports.
+        // The block and the graph are the only things that need the port name.
         auto setPortName = [this](std::size_t, auto* t) {
             using Description   = std::remove_pointer_t<decltype(t)>;
             auto&      port     = Description::getPortObject(self());
@@ -1005,7 +1010,6 @@ public:
         if constexpr (gr::meta::kDebugBuild) {
             checkBlockParameterConsistency();
         }
-        // store default settings -> can be recovered with 'resetDefaults()'
         settings().storeDefaults();
         emitErrorMessageIfAny("init(..) -> INITIALISED", this->changeStateTo(lifecycle::State::INITIALISED));
     }
@@ -1448,16 +1452,14 @@ public:
             inputPorts<PortType::STREAM>(&self()), inputSpans);
     }
 
-    void applyChangedSettings(bool publishForwardTags = true, property_map* capturedForwardParams = nullptr) {
+    neverinline void applyChangedSettings(bool publishForwardTags = true, property_map* capturedForwardParams = nullptr) {
         if (!settings().changed()) {
             return;
         }
-        // a reflected pmr member is seated in shared USM, so applying settings WRITES memory a deferred kernel of
-        // this block may still be reading. Nothing else orders that store against work already on the queue: the
-        // wait in `deviceMirror` happens later, inside the dispatch this apply precedes. Single-threaded schedulers
-        // hide it because every round drains at the host boundary; a multi-threaded one would not.
+        // applying settings writes the block's pmr members in shared USM, which a deferred kernel of this block may still read;
+        // nothing else orders that store against queued work, as the wait in `deviceMirror` comes only in the dispatch that follows
         _deviceShadow.awaitWorkInFlight();
-        assert(!_deviceShadow.workInFlight); // the apply below writes shared USM; nothing may still be reading it
+        assert(!_deviceShadow.workInFlight);
         invokeUserProvidedFunction("applyChangedSettings()", [this, publishForwardTags, capturedForwardParams] noexcept(false) {
             std::ignore                         = publishForwardTags;
             std::ignore                         = capturedForwardParams;
@@ -1496,7 +1498,6 @@ public:
             notifyProgress();
         });
 
-        // update input/output port caches
         inputStreamCache.invalidateConfig();
         outputStreamCache.invalidateConfig();
     }
@@ -1632,22 +1633,7 @@ public:
     }
 
     constexpr void processScheduledMessages() {
-        if (std::optional<property_map> appliedParameters = settings().takeDeferredNotification()) {
-            if (!appliedParameters->empty()) {
-                notifyListeners(block::property::kStagedSetting, std::move(*appliedParameters));
-            }
-            if (propertySubscriptions.contains(block::property::kSetting)) {
-                notifyListeners(block::property::kSetting, settings().get());
-            }
-        }
-
-        // skip the heartbeat property_map when nobody is subscribed — the common MCU case, where
-        // building (and discarding) it every cycle would otherwise be a steady-state allocation.
-        if (propertySubscriptions.contains(block::property::kHeartbeat)) {
-            using namespace std::chrono;
-            const std::uint64_t nanoseconds_count = static_cast<uint64_t>(duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count());
-            notifyListeners(block::property::kHeartbeat, property_map{{"heartbeat", nanoseconds_count}});
-        }
+        publishPendingNotifications();
 
         auto processPort = [this]<PortLike TPort>(TPort& inPort) {
             const auto available = inPort.streamReader().available();
@@ -2155,37 +2141,6 @@ public:
         progress->notify_all();
     }
 
-    void emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID = "") noexcept { emit(msgOut, std::move(message), {.endpoint = endpoint, .serviceName = unique_name, .clientRequestID = clientRequestID}); }
-
-    void notifyListeners(std::string_view endpoint, property_map message) noexcept {
-        const auto it = propertySubscriptions.find(endpoint); // transparent lookup, no std::string temporary
-        if (it != propertySubscriptions.end()) {
-            for (const auto& clientID : it->second) {
-                emitMessage(endpoint, message, clientID);
-            }
-        }
-    }
-
-    void emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID = "", std::source_location location = std::source_location::current()) noexcept { emitErrorMessageIfAny(endpoint, std::unexpected(Error(errorMsg, location)), clientRequestID); }
-
-    void emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID = "") noexcept { emitErrorMessageIfAny(endpoint, std::unexpected(e), clientRequestID); }
-
-    /// a value outside its `Limits<>` or of the wrong type leaves the setting as it was; the flow graph and the operator are told
-    void reportRefusedSettings(const property_map& refused) noexcept {
-        if (refused.empty()) [[likely]] {
-            return;
-        }
-        const std::string reason = std::format("settings refused, previous values kept: {}", refused);
-        gr::log::warning("{}: {}", name.value, reason);
-        emitMessage("settings", property_map{{"error", reason}}); // a notice, not an Error: the block runs on, and an Error would stop the graph
-    }
-
-    inline void emitErrorMessageIfAny(std::string_view endpoint, std::expected<void, Error> e, std::string_view clientRequestID = "") noexcept {
-        if (!e.has_value()) [[unlikely]] {
-            emit(msgOut, std::move(e.error()), {.endpoint = endpoint, .serviceName = unique_name, .clientRequestID = clientRequestID});
-        }
-    }
-
     /**
      * Central function managing the dispatch of work to the block implementation provided work implementation
      * @brief
@@ -2335,7 +2290,7 @@ public:
     /// device memory. Three paths reach STOPPED and only one goes through `changeStateTo`, so each drains -- but a
     /// block that takes two of them must not pay for two barriers, hence the latch, cleared when the block runs again.
     void drainDeviceWork() noexcept {
-        if (_deviceContext != nullptr && !std::exchange(_deviceWorkDrained, true)) {
+        if (device::kHasDeviceBackend && _deviceContext != nullptr && !std::exchange(_deviceWorkDrained, true)) {
             // poll, not wait: it drains the queue AND reports a fault the last deferred kernel raised, which a bare
             // wait would swallow -- there is no later dispatch left to notice it
             if (auto deviceErr = _deviceContext->pollDeviceError()) {
@@ -2477,9 +2432,11 @@ public:
 
         work::Status userReturnStatus = work::Status::ERROR;
 
-        if constexpr (AutoParallelisable<Derived>) {
-            if (_deviceContext != nullptr) {
-                return dispatchToDevice("Block::dispatchProcessOne", inputSpans, outputSpans, processedIn, processedOut);
+        if constexpr (device::kHasDeviceBackend) {
+            if constexpr (AutoParallelisable<Derived>) {
+                if (_deviceContext != nullptr) {
+                    return dispatchToDevice("Block::dispatchProcessOne", inputSpans, outputSpans, processedIn, processedOut);
+                }
             }
         }
 
@@ -2518,9 +2475,11 @@ public:
 
     template<typename TInputSpans, typename TOutputSpans>
     work::Status dispatchProcessing(TInputSpans& inputSpans, TOutputSpans& outputSpans, std::size_t& processedIn, std::size_t& processedOut) {
-        if constexpr (device::ExecutionStrategy<Derived>::template canDispatchBulk<TInputSpans, TOutputSpans>()) {
-            if (_deviceContext != nullptr) {
-                return dispatchToDevice("Block::dispatchProcessing", inputSpans, outputSpans, processedIn, processedOut);
+        if constexpr (device::kHasDeviceBackend) {
+            if constexpr (device::ExecutionStrategy<Derived>::template canDispatchBulk<TInputSpans, TOutputSpans>()) {
+                if (_deviceContext != nullptr) {
+                    return dispatchToDevice("Block::dispatchProcessing", inputSpans, outputSpans, processedIn, processedOut);
+                }
             }
         }
 
@@ -2577,7 +2536,9 @@ public:
     void applyInputTagsAndSettings(TInputSpans& inputSpans, std::size_t processedIn, bool hasAnyTag) {
         if (hasAnyTag) {
             applyInputTagsFromPorts(inputSpans, processedIn);
-            applyChangedSettings(false);
+            if (_settings.changed()) {
+                applyChangedSettings(false);
+            }
         }
     }
 
@@ -2749,7 +2710,9 @@ public:
             auto inputSpans  = prepareStreams(inputPorts<PortType::STREAM>(&self()), processedIn);
             auto outputSpans = prepareStreams(outputPorts<PortType::STREAM>(&self()), processedOut);
 
-            applyChangedSettings(); // publishes any additional external settings changes via port fallback
+            if (_settings.changed()) [[unlikely]] {
+                applyChangedSettings(); // publishes any additional external settings changes via port fallback
+            }
             applyInputTagsAndSettings(inputSpans, processedIn, limits.hasAnyTag);
 
             if constexpr (!noTagPropagation) {
@@ -2784,60 +2747,6 @@ public:
             notifyProgress();
         }
         return {requestedWork, performedWork, userReturnStatus};
-    }
-
-    void processMessages([[maybe_unused]] const MsgPortInBuiltin& port, std::span<const Message> messages) {
-        using enum gr::message::Command;
-        assert(std::addressof(port) == std::addressof(msgIn) && "got a message on wrong port");
-
-        for (const auto& message : messages) {
-            if (!message.serviceName.empty() && message.serviceName != unique_name && message.serviceName != name) {
-                // Skip if target does not match the block's (unique) name and is not empty.
-                continue;
-            }
-
-            auto it = propertyCallbacks.find(message.endpoint);
-            if (it == propertyCallbacks.end()) {
-                continue; // did not find matching property callback
-            }
-            BlockBase::PropertyCallback callback = it->second;
-
-            std::optional<Message> retMessage;
-#if __cpp_exceptions
-            try {
-                retMessage = (this->*callback)(message.endpoint, message); // N.B. life-time: message is copied
-            } catch (const gr::exception& e) {
-                retMessage       = Message{message};
-                retMessage->data = std::unexpected(Error(e));
-            } catch (const std::exception& e) {
-                retMessage       = Message{message};
-                retMessage->data = std::unexpected(Error(e));
-            } catch (...) {
-                retMessage       = Message{message};
-                retMessage->data = std::unexpected(Error(std::format("unknown exception in Block {} property '{}'\n request message: {} ", unique_name, message.endpoint, message)));
-            }
-#else
-            retMessage = (this->*callback)(message.endpoint, message); // N.B. life-time: message is copied
-#endif
-
-            if (!retMessage.has_value()) {
-                continue; // function does not produce any return message
-            }
-
-            retMessage->cmd         = Final; // N.B. could enable/allow for partial if we return multiple messages (e.g. using coroutines?)
-            retMessage->serviceName = unique_name;
-            if (!msgOut.isConnected()) {
-                continue; // unconnected msgOut: drop the reply (zero-capacity buffer cannot reserve a slot)
-            }
-            WriterSpanLike auto msgSpan = msgOut.streamWriter().template tryReserve<SpanReleasePolicy::ProcessAll>(1UZ);
-            if (msgSpan.empty()) [[unlikely]] {
-                if (std::has_single_bit(++_repliesDroppedOnFullMsgOut)) { // a reader that lags is a runtime condition: warn at 1, 2, 4, … drops
-                    gr::log::warning("block '{}': msgOut is full, {} replies dropped so far (latest: '{}')", unique_name, _repliesDroppedOnFullMsgOut, retMessage->endpoint);
-                }
-                continue;
-            }
-            msgSpan[0] = *retMessage;
-        } // - end - for (const auto &message : messages) { ..
     }
 
 }; // template<typename Derived, typename... Arguments> class Block : ...

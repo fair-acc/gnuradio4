@@ -17,17 +17,10 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/ValueHelper.hpp>
 #include <gnuradio-4.0/annotated.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/meta/immutable.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
-
-#if defined(__clang__)
-#define NO_INLINE [[gnu::noinline]]
-#elif defined(__GNUC__)
-#define NO_INLINE [[gnu::noinline, gnu::noipa]]
-#else
-#define NO_INLINE
-#endif
 
 namespace gr {
 
@@ -101,7 +94,7 @@ struct SettingMetaInformation {
     std::string              documentation;
     std::string              unit;
     std::optional<bool>      visible;
-    pmt::Value               min; /// in the setting's own type, monostate without a limit
+    pmt::Value               min; // in the setting's own type, monostate without a limit
     pmt::Value               max;
     std::vector<std::string> enumValues;
     std::string              enumType;
@@ -124,6 +117,51 @@ struct SettingMetaInformation {
         }
     }
     return {.description = text(kDescriptionSuffix), .documentation = text(kDocumentationSuffix), .unit = text(kUnitSuffix), .visible = flag != nullptr ? std::optional(*flag) : std::nullopt, .min = entry(kMinSuffix), .max = entry(kMaxSuffix), .enumValues = std::move(enumValues), .enumType = text(kEnumTypeSuffix)};
+}
+
+/// what `CtxSettings::init()` writes into a block's `meta_information` for one public enum or `Annotated` setting, fixed at compile time per block type
+struct PublishedSetting {
+    std::string_view                  name;
+    std::string_view                  enumType; // empty: not an enum
+    std::span<const std::string_view> enumValues;
+    bool                              annotated = false;
+    std::string_view                  description;
+    std::string_view                  documentation;
+    std::string_view                  unit;
+    bool                              visible                                   = false;
+    void (*publishLimits)(std::string_view name, property_map& metaInformation) = nullptr; // set for an `Annotated` setting
+};
+
+void publishSetting(const PublishedSetting& setting, property_map& metaInformation);
+
+template<typename E>
+inline constexpr auto kEnumNames = [] {
+    constexpr auto                       values = gr::meta::enumValues<E>();
+    constexpr std::size_t                nNamed = static_cast<std::size_t>(std::ranges::count_if(values, [](E value) { return gr::meta::enumName(value).has_value(); }));
+    std::array<std::string_view, nNamed> names{};
+    std::size_t                          i = 0UZ;
+    for (E value : values) {
+        if (const auto name = gr::meta::enumName(value)) {
+            names[i++] = *name;
+        }
+    }
+    return names;
+}();
+
+template<typename Type, typename TLimits>
+void publishLimits(std::string_view name, property_map& metaInformation) {
+    using LimitValue          = typename TLimits::ValueType;
+    constexpr bool kSpansType = [] {
+        if constexpr (std::numeric_limits<LimitValue>::is_specialized) {
+            return TLimits::MinRange == std::numeric_limits<LimitValue>::lowest() && TLimits::MaxRange == std::numeric_limits<LimitValue>::max();
+        } else {
+            return false;
+        }
+    }();
+    if constexpr (TLimits::MinRange != TLimits::MaxRange && !kSpansType) {
+        metaInformation.insert_or_assign(std::pmr::string(name).append(kMinSuffix), static_cast<Type>(TLimits::MinRange));
+        metaInformation.insert_or_assign(std::pmr::string(name).append(kMaxSuffix), static_cast<Type>(TLimits::MaxRange));
+    }
 }
 
 } // namespace settings
@@ -381,6 +419,42 @@ inline std::optional<std::string> setParameterImpl(std::string_view key, const V
         return convertedValue.error();
     }
 }
+
+/// a staged value, already in its setting's wire type, as the member's type; nullopt when it holds another type
+template<typename Type>
+[[nodiscard]] std::optional<Type> stagedAs(std::string_view key, const ValueView& staged) {
+    const auto converted = [&] {
+        auto value = settings::convertParameter<Type>(key, staged);
+        return value ? std::optional<Type>(std::move(*value)) : std::nullopt;
+    };
+    if constexpr (std::is_enum_v<Type>) {
+        return converted();
+    } else if constexpr (std::is_same_v<Type, std::string> || std::is_same_v<Type, std::pmr::string>) {
+        const auto text = staged.value_or(std::string_view{});
+        return text.data() != nullptr ? std::optional<Type>(Type(text)) : std::nullopt;
+    } else if constexpr (meta::array_or_vector_type<Type>) {
+        return converted();
+#ifdef __EMSCRIPTEN__
+    } else if constexpr (std::is_same_v<Type, std::size_t> && !std::is_same_v<std::size_t, gr::Size_t>) {
+        const auto* size = staged.get_if<gr::Size_t>(); // raw ptr (checked_access_ptr terminates on null)
+        return size != nullptr ? std::optional<Type>(static_cast<std::size_t>(*size)) : std::nullopt;
+#endif
+    } else if constexpr (std::is_same_v<Type, property_map>) {
+        const auto map = staged.template get_if<property_map>();
+        return map ? std::optional<Type>(map->owned()) : std::nullopt;
+    } else if constexpr (gr::TensorLike<Type>) {
+        using Element = std::remove_const_t<typename Type::value_type>;
+        if constexpr (std::same_as<Element, pmt::Value>) {
+            const pmt::Value owned(staged);
+            return owned.template get_if<gr::TensorView<Element>>().has_value() ? std::optional<Type>(owned.template value_or<Type>(Type{})) : std::nullopt;
+        } else {
+            return staged.template get_if<gr::TensorView<Element>>().has_value() ? std::optional<Type>(staged.template value_or<Type>(Type{})) : std::nullopt;
+        }
+    } else {
+        const auto* value = staged.get_if<Type>(); // raw ptr (checked_access_ptr terminates on null)
+        return value != nullptr ? std::optional<Type>(*value) : std::nullopt;
+    }
+}
 } // namespace detail
 
 /** one bit per public writable setting, by its row in the block's name-sorted settings table: set = the setting follows tags */
@@ -536,7 +610,33 @@ class CtxSettingsBase : public SettingsBase {
 public:
     using MatchPredicate = std::function<std::optional<bool>(std::string_view, std::string_view, std::size_t)>;
 
+    /// one public writable setting: `set` converts a value into a parameter map, `applyStaged` writes it into the block's member
+    struct SettingRow {
+        std::string_view name;
+        std::optional<std::string> (*set)(std::string_view key, const ValueView& value, property_map& parameters);
+        bool (*applyStaged)(void* block, std::string_view key, const ValueView& value);
+    };
+    using ParameterReader  = void (*)(const void* block, property_map& parameters);
+    using CanonicalIdFlags = std::array<bool, gr::pmt::keys::kCanonical.size() + 1UZ>;
+
+    /// the type-dependent half of a block's settings, built once per block type by `CtxSettings<TBlock>`; a callback is nullptr when the block has none
+    struct SettingsLayout {
+        std::span<const SettingRow>      rows; // sorted by name
+        std::span<const ParameterReader> readers;
+        const CanonicalIdFlags*          relevantIds                                                                              = nullptr; // the canonical tag keys `autoUpdate` acts on
+        std::string_view (*blockName)(const void* block)                                                                          = nullptr;
+        property_map* (*metaInformation)(void* block)                                                                             = nullptr;
+        void (*publishMetaInformation)(void* block)                                                                               = nullptr;
+        void (*settingsChanged)(void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) = nullptr;
+        void (*reset)(void* block)                                                                                                = nullptr;
+    };
+
+    [[nodiscard]] static bool isDefaultsControl(std::string_view name) noexcept;
+
 protected:
+    const SettingsLayout* _layout;
+    void*                 _block;
+
     mutable bool       _changed{false};
     mutable std::mutex _mutex{};
 
@@ -554,9 +654,7 @@ protected:
 
     const std::size_t _timePrecisionTolerance = 100; // ns, now used for emscripten
 
-    // Virtual hooks for type-dependent logic called from type-independent methods
-    [[nodiscard]] virtual property_map                      doSetStagedImpl(const property_map& parameters) = 0;
-    [[nodiscard]] virtual std::span<const std::string_view> doGetAllWritableMembers() const                 = 0;
+    CtxSettingsBase(const SettingsLayout& layout, void* block) noexcept : _layout(&layout), _block(block) {}
 
 public:
     // Settings configuration
@@ -564,7 +662,7 @@ public:
 
     // --- Type-independent virtual method implementations (defined in Settings.cpp) ---
 
-    [[nodiscard]] bool changed() const noexcept override;
+    [[nodiscard]] bool changed() const noexcept override { return gr::atomic_ref(_changed).load_acquire(); }
     void               setChanged(bool b) noexcept override;
     void               setInitBlockParameters(const property_map& parameters) override;
 
@@ -599,7 +697,23 @@ public:
     void assignFrom(const CtxSettingsBase& other);
     void assignFrom(CtxSettingsBase&& other) noexcept;
 
+    void                                      init() override;
+    [[nodiscard]] property_map                set(const property_map& parameters, SettingsCtx ctx = {}) override;
+    void                                      storeDefaults() override;
+    void                                      resetDefaults() override;
+    void                                      autoUpdate(const property_map_view& tagMap) override;
+    [[nodiscard]] ApplyStagedParametersResult applyStagedParameters() override;
+    void                                      updateActiveParameters() noexcept override;
+    void                                      loadParametersFromPropertyMap(const property_map& parameters, SettingsCtx ctx = {}) override;
+
 protected:
+    [[nodiscard]] const SettingRow* findRow(std::string_view name) const noexcept;
+    [[nodiscard]] std::size_t       rowIndex(const SettingRow& row) const noexcept { return static_cast<std::size_t>(&row - _layout->rows.data()); }
+    [[nodiscard]] property_map*     blockMetaInformation() const { return _layout->metaInformation != nullptr ? _layout->metaInformation(_block) : nullptr; }
+    [[nodiscard]] property_map      stage(const property_map& parameters); // the caller holds `_mutex`
+    void                            storeCurrentParameters(property_map& parameters) const;
+    void                            updateActiveParametersUnlocked() noexcept;
+
     // --- Private helpers (defined in Settings.cpp) ---
     [[nodiscard]] std::optional<std::string>    findBestMatchCtx(std::string_view contextToSearch) const;
     [[nodiscard]] std::optional<SettingsCtx>    findBestMatchSettingsCtx(const SettingsCtx& ctx) const;
@@ -617,161 +731,74 @@ protected:
 
 template<typename TBlock>
 class CtxSettings : public CtxSettingsBase {
-    TBlock* _block = nullptr;
-
-    // Virtual hook: delegates to type-dependent setStagedImpl using static dispatch table
-    [[nodiscard]] property_map doSetStagedImpl(const property_map& parameters) override {
-        property_map ret;
-        if constexpr (refl::reflectable<TBlock>) {
-            for (const auto& [key, value] : parameters) {
-                const auto fieldKey = gr::tag::settingsKey(key);
-                if (const SettingRow* row = settingRow(fieldKey)) {
-                    if (auto error = row->set(fieldKey, value, _stagedParameters)) {
-                        gr::log::warning(*error);
-                        ret.insert_or_assign(fieldKey, value);
-                    }
-                } else if (isDefaultsControl(fieldKey)) {
-                    stageDefaultsControl(fieldKey, value, _stagedParameters);
-                } else {
-                    ret.insert_or_assign(fieldKey, value);
-                }
-            }
-        }
-        if (!_stagedParameters.empty()) {
-            setChanged(true);
-        }
-        return ret;
-    }
-
-    [[nodiscard]] std::span<const std::string_view> doGetAllWritableMembers() const override { return settingNames(); }
-
-public:
-    // Type aliases for dispatch function pointers
-    using ParameterSetter       = std::optional<std::string> (*)(std::string_view key, const ValueView& value, property_map& newParameters);
-    using StagedParameterSetter = std::optional<std::string> (*)(std::string_view key, const ValueView& value, property_map& stagedParameters);
-    using StagedApplier         = bool (*)(TBlock* block, std::string_view key, const ValueView& value, property_map& applied, property_map& staged, bool hasCallback);
-    using ParameterReader       = void (*)(const TBlock* block, property_map& parameters);
-    using ActiveParameterReader = void (*)(const TBlock* block, property_map& activeParameters);
-
-private:
-    // Helper template for applyStagedParameters - applies value to block member
     template<std::size_t kIdx, typename RawType, typename Type>
-    static bool applyStagedImpl(TBlock* block, std::string_view key, const ValueView& stagedValue, property_map& applied, property_map& staged, bool hasCallback) {
-        auto& member = refl::data_member<kIdx>(*block);
-
-        std::expected<Type, std::string> maybe_value;
-        if constexpr (detail::isEnumOrAnnotatedEnum<RawType>) {
-            maybe_value = detail::tryExtractEnumValue<Type>(stagedValue, key);
-        } else if constexpr (std::is_same_v<Type, std::string> || std::is_same_v<Type, std::pmr::string>) {
-            auto str = stagedValue.value_or(std::string_view{});
-            if (str.data() != nullptr) {
-                maybe_value = Type(str);
-            } else {
-                maybe_value = std::unexpected("Unexpected type in stagedValue");
-            }
-        } else if constexpr (meta::array_or_vector_type<Type>) {
-            // convertParameter handles the TensorView validity check + (for Tensor<Value>) the
-            // owning materialisation internally, returning std::unexpected with a descriptive
-            // diagnostic on failure.
-            maybe_value = settings::convertParameter<Type>(key, stagedValue);
-#ifdef __EMSCRIPTEN__
-        } else if constexpr (std::is_same_v<Type, std::size_t> && !std::is_same_v<std::size_t, gr::Size_t>) {
-            const auto* ptr = stagedValue.get_if<gr::Size_t>(); // raw ptr (checked_access_ptr terminates on null)
-            if (ptr != nullptr) {
-                maybe_value = static_cast<std::size_t>(*ptr);
-            } else {
-                maybe_value = std::unexpected("Unexpected type in stagedValue");
-            }
-#endif
-        } else if constexpr (std::is_same_v<Type, property_map>) {
-            if (auto opt = stagedValue.template get_if<property_map>()) {
-                maybe_value = opt->owned();
-            } else {
-                maybe_value = std::unexpected("Unexpected type in stagedValue");
-            }
-        } else if constexpr (gr::TensorLike<Type>) {
-            // Appendix B: owning materialisation goes through value_or<Tensor<T>>(default), which
-            // routes internally through get_if<TensorView<T>>().owned(_resource).
-            using ElemT = std::remove_const_t<typename Type::value_type>;
-            if constexpr (std::same_as<ElemT, pmt::Value>) {
-                const pmt::Value owned(stagedValue);
-                if (owned.template get_if<gr::TensorView<ElemT>>().has_value()) {
-                    maybe_value = owned.template value_or<Type>(Type{});
-                } else {
-                    maybe_value = std::unexpected("Unexpected type in stagedValue");
-                }
-            } else if (stagedValue.template get_if<gr::TensorView<ElemT>>().has_value()) {
-                maybe_value = stagedValue.template value_or<Type>(Type{});
-            } else {
-                maybe_value = std::unexpected("Unexpected type in stagedValue");
-            }
-        } else {
-            const auto* ptr = stagedValue.get_if<Type>(); // raw ptr (checked_access_ptr terminates on null)
-            if (ptr != nullptr) {
-                maybe_value = *ptr;
-            } else {
-                maybe_value = std::unexpected("Unexpected type in stagedValue");
-            }
-        }
-
+    static bool applyStagedImpl(void* block, std::string_view key, const ValueView& stagedValue) {
+        auto&               member = refl::data_member<kIdx>(*static_cast<TBlock*>(block));
+        std::optional<Type> value  = detail::stagedAs<Type>(key, stagedValue);
         if constexpr (is_annotated<RawType>()) {
-            if (maybe_value && member.validate_and_set(*maybe_value)) {
-                applied.insert_or_assign(key, stagedValue);
-                if (hasCallback) {
-                    staged.insert_or_assign(key, stagedValue);
-                }
-                return true;
-            }
-            return false;
+            return value && member.validate_and_set(*value);
         } else {
-            if (!maybe_value) {
-                return false;
+            if (value) {
+                member = std::move(*value);
             }
-            member = *maybe_value;
-            applied.insert_or_assign(key, stagedValue);
-            if (hasCallback) {
-                staged.insert_or_assign(key, stagedValue);
-            }
-            return true;
+            return value.has_value();
         }
     }
 
-    // Helper template for storeCurrentParameters - reads member value into property_map
     template<std::size_t kIdx, typename Type>
-    static void storeParameterImpl(const TBlock* block, property_map& parameters) {
+    static void readParameterImpl(const void* block, property_map& parameters) {
         constexpr std::string_view key    = refl::data_member_name<TBlock, kIdx>.view();
-        const auto&                member = refl::data_member<kIdx>(*block);
+        const auto&                member = refl::data_member<kIdx>(*static_cast<const TBlock*>(block));
         if constexpr (detail::isEnumOrAnnotatedEnum<Type>) {
             parameters.insert_or_assign(key, detail::enumToString(member));
         } else if constexpr (meta::array_or_vector_type<Type>) {
-            const auto& from = detail::unwrap_decorated_value(member);
-            parameters.insert_or_assign(key, detail::collectionToTensor(from));
+            parameters.insert_or_assign(key, Value(detail::collectionToTensor(detail::unwrap_decorated_reference(member))));
         } else {
             parameters.insert_or_assign(key, detail::unwrap_decorated_value(member));
         }
     }
 
-    // Helper template for updateActiveParameters - reads member value for active parameters
-    template<std::size_t kIdx, typename RawType, typename Type>
-    static void updateActiveParameterImpl(const TBlock* block, property_map& activeParameters) {
-        constexpr std::string_view key    = refl::data_member_name<TBlock, kIdx>.view();
-        const auto&                member = refl::data_member<kIdx>(*block);
-        if constexpr (detail::isEnumOrAnnotatedEnum<RawType>) {
-            activeParameters.insert_or_assign(key, detail::enumToString(member));
-        } else if constexpr (meta::array_or_vector_type<Type>) {
-            const auto& from = detail::unwrap_decorated_reference(member);
-            activeParameters.insert_or_assign(key, Value(detail::collectionToTensor(from)));
-        } else {
-            activeParameters.insert_or_assign(key, detail::unwrap_decorated_value(member));
+    static void publishMetaInformation(void* block) {
+        TBlock& typed = *static_cast<TBlock*>(block);
+        if constexpr (requires { typed.description; }) {
+            static_assert(std::is_same_v<std::remove_cvref_t<unwrap_if_wrapped_t<decltype(TBlock::description)>>, std::string_view>);
+            typed.meta_information.value.insert_or_assign(std::string_view{"description"}, std::string(typed.description));
         }
+        refl::for_each_data_member_index<TBlock>([&typed](auto kIdx) {
+            using RawType = std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>;
+            if constexpr (settings::kIsPublicSetting<TBlock, kIdx> && (std::is_enum_v<unwrap_if_wrapped_t<RawType>> || AnnotatedType<RawType>)) {
+                settings::publishSetting(kPublished<kIdx>, typed.meta_information.value);
+            }
+        });
     }
 
 public:
-    struct SettingRow {
-        std::string_view name;
-        ParameterSetter  set;
-        StagedApplier    applyStaged;
+    static constexpr bool kHasMetaInformation = requires(TBlock t) {
+        {
+            unwrap_if_wrapped_t<decltype(t.meta_information)> {}
+        } -> std::same_as<property_map>;
     };
+
+    template<std::size_t kIdx>
+    static constexpr settings::PublishedSetting kPublished = [] {
+        using RawType = std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>;
+        using Type    = unwrap_if_wrapped_t<RawType>;
+        settings::PublishedSetting setting{};
+        setting.name = refl::data_member_name<TBlock, kIdx>.view();
+        if constexpr (std::is_enum_v<Type>) {
+            setting.enumType   = gr::meta::type_name<Type>();
+            setting.enumValues = settings::kEnumNames<Type>;
+        }
+        if constexpr (AnnotatedType<RawType>) {
+            setting.annotated     = true;
+            setting.description   = RawType::description();
+            setting.documentation = RawType::documentation();
+            setting.unit          = RawType::unit();
+            setting.visible       = RawType::visible();
+            setting.publishLimits = &settings::publishLimits<Type, typename RawType::LimitType>;
+        }
+        return setting;
+    }();
 
     template<std::size_t kIdx>
     static constexpr bool kIsSettingMember = [] {
@@ -781,26 +808,18 @@ public:
     }();
 
     [[nodiscard]] static consteval auto makeSettingRows() {
-        constexpr std::size_t nRows = [] {
-            std::size_t count = 0UZ;
-            if constexpr (refl::reflectable<TBlock>) {
-                refl::for_each_data_member_index<TBlock>([&count](auto kIdx) { count += kIsSettingMember<decltype(kIdx)::value> ? 1UZ : 0UZ; });
-            }
-            return count;
-        }();
+        constexpr std::size_t         nRows = []<std::size_t... kIs>(std::index_sequence<kIs...>) { return (std::size_t{kIsSettingMember<kIs>} + ... + 0UZ); }(std::make_index_sequence<refl::data_member_count<TBlock>>{});
         std::array<SettingRow, nRows> rows{};
-        if constexpr (refl::reflectable<TBlock>) {
-            std::size_t row = 0UZ;
-            refl::for_each_data_member_index<TBlock>([&rows, &row](auto kIdx) {
-                constexpr std::size_t kI = decltype(kIdx)::value;
-                using RawType            = std::remove_cvref_t<refl::data_member_type<TBlock, kI>>;
-                using Type               = unwrap_if_wrapped_t<RawType>;
-                if constexpr (kIsSettingMember<kI>) {
-                    static_assert(tag::hasCanonicalSettingType<Type>(refl::data_member_name<TBlock, kI>.view()), "a setting named like a canonical tag key must have the tag's value type, or a std::vector of it");
-                    rows[row++] = SettingRow{refl::data_member_name<TBlock, kI>.view(), &detail::setParameterImpl<Type>, &applyStagedImpl<kI, RawType, Type>};
-                }
-            });
-        }
+        std::size_t                   row = 0UZ;
+        refl::for_each_data_member_index<TBlock>([&rows, &row](auto kIdx) {
+            constexpr std::size_t kI = decltype(kIdx)::value;
+            using RawType            = std::remove_cvref_t<refl::data_member_type<TBlock, kI>>;
+            using Type               = unwrap_if_wrapped_t<RawType>;
+            if constexpr (kIsSettingMember<kI>) {
+                static_assert(tag::hasCanonicalSettingType<Type>(refl::data_member_name<TBlock, kI>.view()), "a setting named like a canonical tag key must have the tag's value type, or a std::vector of it");
+                rows[row++] = SettingRow{refl::data_member_name<TBlock, kI>.view(), &detail::setParameterImpl<Type>, &applyStagedImpl<kI, RawType, Type>};
+            }
+        });
         std::ranges::sort(rows, {}, &SettingRow::name);
         return rows;
     }
@@ -810,83 +829,64 @@ public:
         return kRows;
     }
 
-    [[nodiscard]] static std::span<const std::string_view> settingNames() noexcept {
-        static constexpr auto kNames = [] {
-            constexpr auto                             kRows = makeSettingRows();
-            std::array<std::string_view, kRows.size()> result{};
-            std::ranges::transform(kRows, result.begin(), &SettingRow::name);
-            return result;
-        }();
-        return kNames;
-    }
+    [[nodiscard]] static bool isSetting(std::string_view name) noexcept { return std::ranges::binary_search(settingRows(), name, {}, &SettingRow::name); }
 
-    [[nodiscard]] static const SettingRow* settingRow(std::string_view name) noexcept {
-        const auto rows = settingRows();
-        const auto it   = std::ranges::lower_bound(rows, name, {}, &SettingRow::name);
-        return it != rows.end() && it->name == name ? &*it : nullptr;
-    }
-
-    [[nodiscard]] static bool isSetting(std::string_view name) noexcept { return settingRow(name) != nullptr; }
-
-    [[nodiscard]] static bool isDefaultsControl(std::string_view name) noexcept { return name == gr::tag::kResetDefaults.shortKey() || name == gr::tag::kStoreDefaults.shortKey(); }
-
-    static void stageDefaultsControl(std::string_view name, const ValueView& value, property_map& staged) {
-        if (pmt::convert_safely<bool>(value).value_or(false)) {
-            staged.insert_or_assign(name, pmt::Value(true));
-        }
-    }
-
-    [[nodiscard]] static std::size_t rowIndex(const SettingRow& row) noexcept { return static_cast<std::size_t>(&row - settingRows().data()); }
-
-    [[nodiscard]] static const std::array<bool, gr::pmt::keys::kCanonical.size() + 1UZ>& canonicalSettingIds() {
+    [[nodiscard]] static const CanonicalIdFlags& canonicalSettingIds() {
         static const auto ids = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name); });
         return ids;
     }
 
-    [[nodiscard]] static const std::array<bool, gr::pmt::keys::kCanonical.size() + 1UZ>& canonicalRelevantIds() {
+    [[nodiscard]] static const CanonicalIdFlags& canonicalRelevantIds() {
         static const auto ids = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name) || isDefaultsControl(name) || name == gr::tag::kContext.shortKey(); });
         return ids;
     }
 
-    // Static list of parameter readers for storeCurrentParameters()
     [[nodiscard]] static const std::vector<ParameterReader>& parameterReaders() {
         static const std::vector<ParameterReader> readers = [] {
             std::vector<ParameterReader> result;
-            if constexpr (refl::reflectable<TBlock>) {
-                refl::for_each_data_member_index<TBlock>([&result](auto kIdx) {
-                    using MemberType = refl::data_member_type<TBlock, kIdx>;
-                    using Type       = unwrap_if_wrapped_t<std::remove_cvref_t<MemberType>>;
-                    if constexpr (settings::isReadableMember<Type>() && settings::kIsPublicSetting<TBlock, kIdx>) {
-                        result.push_back(&storeParameterImpl<kIdx, Type>);
-                    }
-                });
-            }
+            refl::for_each_data_member_index<TBlock>([&result](auto kIdx) {
+                using Type = unwrap_if_wrapped_t<std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>>;
+                if constexpr (settings::isReadableMember<Type>() && settings::kIsPublicSetting<TBlock, kIdx>) {
+                    result.push_back(&readParameterImpl<kIdx, Type>);
+                }
+            });
             return result;
         }();
         return readers;
     }
 
-    // Static list of active parameter readers for updateActiveParameters()
-    [[nodiscard]] static const std::vector<ActiveParameterReader>& activeParameterReaders() {
-        static const std::vector<ActiveParameterReader> readers = [] {
-            std::vector<ActiveParameterReader> result;
-            if constexpr (refl::reflectable<TBlock>) {
-                refl::for_each_data_member_index<TBlock>([&result](auto kIdx) {
-                    using MemberType = refl::data_member_type<TBlock, kIdx>;
-                    using RawType    = std::remove_cvref_t<MemberType>;
-                    using Type       = unwrap_if_wrapped_t<RawType>;
-                    if constexpr (settings::isReadableMember<Type>() && settings::kIsPublicSetting<TBlock, kIdx>) {
-                        result.push_back(&updateActiveParameterImpl<kIdx, RawType, Type>);
-                    }
-                });
+    [[nodiscard]] neverinline static const SettingsLayout& layout() {
+        static const SettingsLayout kLayout = [] {
+            SettingsLayout result;
+            result.rows        = settingRows();
+            result.readers     = parameterReaders();
+            result.relevantIds = &canonicalRelevantIds();
+            result.blockName   = [](const void* block) -> std::string_view {
+                if constexpr (requires(const TBlock& typed) { std::string_view{typed.name.value}; }) {
+                    return std::string_view{static_cast<const TBlock*>(block)->name.value};
+                } else {
+                    return gr::meta::type_name<TBlock>();
+                }
+            };
+            if constexpr (kHasMetaInformation) {
+                result.metaInformation        = [](void* block) -> property_map* { return &static_cast<TBlock*>(block)->meta_information.value; };
+                result.publishMetaInformation = &publishMetaInformation;
+            }
+            if constexpr (requires(TBlock& typed, property_map& oldSettings, property_map& newSettings) { typed.settingsChanged(oldSettings, newSettings); }) {
+                result.settingsChanged = [](void* block, property_map& oldSettings, property_map& newSettings, property_map&) { static_cast<TBlock*>(block)->settingsChanged(oldSettings, newSettings); };
+            } else if constexpr (requires(TBlock& typed, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) { typed.settingsChanged(oldSettings, newSettings, forwardSettings); }) {
+                result.settingsChanged = [](void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) { static_cast<TBlock*>(block)->settingsChanged(oldSettings, newSettings, forwardSettings); };
+            }
+            if constexpr (HasSettingsResetCallback<TBlock>) {
+                result.reset = [](void* block) { static_cast<TBlock*>(block)->reset(); };
             }
             return result;
         }();
-        return readers;
+        return kLayout;
     }
 
-public:
-    explicit CtxSettings(TBlock& block, MatchPredicate matchPred = settings::nullMatchPred) noexcept : CtxSettingsBase(), _block(&block) {
+    explicit CtxSettings(TBlock& block, MatchPredicate matchPred = settings::nullMatchPred) noexcept : CtxSettingsBase(layout(), &block) {
+        static_assert(refl::reflectable<TBlock>, "a block's settings are its reflected members");
         _matchPred = std::move(matchPred);
         if constexpr (requires { &TBlock::settingsChanged; }) { // if settingsChanged is defined
             static_assert(HasSettingsChangedCallback<TBlock>, "if provided, settingsChanged must have either a `(const property_map& old, property_map& new, property_map& fwd)`"
@@ -905,372 +905,9 @@ public:
     CtxSettings& operator=(const CtxSettings& other) = delete;
     CtxSettings& operator=(CtxSettings&& other)      = delete;
 
-    CtxSettings(TBlock& block, const CtxSettings& other) : CtxSettingsBase() {
-        _block = std::addressof(block);
-        assignFrom(other);
-    }
+    CtxSettings(TBlock& block, const CtxSettings& other) : CtxSettingsBase(layout(), &block) { assignFrom(other); }
 
-    CtxSettings(TBlock& block, CtxSettings&& other) noexcept : CtxSettingsBase() {
-        _block = std::addressof(block);
-        assignFrom(std::move(other));
-    }
-
-    NO_INLINE void init() override {
-        // Populate meta_information at runtime (deferred from constructor - Optimization B)
-        if constexpr (refl::reflectable<TBlock>) {
-            constexpr bool hasMetaInfo = requires(TBlock t) {
-                {
-                    unwrap_if_wrapped_t<decltype(t.meta_information)> {}
-                } -> std::same_as<property_map>;
-            };
-
-            if constexpr (hasMetaInfo && requires(TBlock t) { t.description; }) {
-                static_assert(std::is_same_v<std::remove_cvref_t<unwrap_if_wrapped_t<decltype(TBlock::description)>>, std::string_view>);
-                _block->meta_information.value.insert_or_assign(std::string_view{"description"}, std::string(_block->description));
-            }
-
-            // handle meta-information for UI and other non-processing-related purposes
-            refl::for_each_data_member_index<TBlock>([this](auto kIdx) {
-                using MemberType = refl::data_member_type<TBlock, kIdx>;
-                using RawType    = std::remove_cvref_t<MemberType>;
-                using Type       = unwrap_if_wrapped_t<RawType>;
-
-                [[maybe_unused]] const auto key = [kIdx](std::string_view suffix) { return std::pmr::string(refl::data_member_name<TBlock, kIdx>.view()).append(suffix); };
-
-                if constexpr (hasMetaInfo && std::is_enum_v<Type> && settings::kIsPublicSetting<TBlock, kIdx>) {
-                    auto& blockMetaInformation = _block->meta_information.value;
-                    blockMetaInformation.insert_or_assign(key(settings::kEnumValuesSuffix), Value{[] {
-                        constexpr auto           values = gr::meta::enumValues<Type>();
-                        std::vector<std::string> result;
-                        result.reserve(values.size());
-                        for (auto v : values) {
-                            if (auto name = gr::meta::enumName(v); name.has_value()) {
-                                result.emplace_back(*name);
-                            }
-                        }
-                        return result;
-                    }()});
-                    blockMetaInformation.insert_or_assign(key(settings::kEnumTypeSuffix), std::string(gr::meta::type_name<Type>()));
-                }
-
-                if constexpr (hasMetaInfo && AnnotatedType<RawType> && settings::kIsPublicSetting<TBlock, kIdx>) {
-                    auto& blockMetaInformation = _block->meta_information.value;
-                    blockMetaInformation.insert_or_assign(key(settings::kDescriptionSuffix), std::string(RawType::description()));
-                    blockMetaInformation.insert_or_assign(key(settings::kDocumentationSuffix), std::string(RawType::documentation()));
-                    blockMetaInformation.insert_or_assign(key(settings::kUnitSuffix), std::string(RawType::unit()));
-                    blockMetaInformation.insert_or_assign(key(settings::kVisibleSuffix), RawType::visible());
-
-                    using LimitType                    = typename RawType::LimitType;
-                    using LimitValueType               = typename LimitType::ValueType;
-                    constexpr bool kSpansNumericLimits = [kIdx] {
-                        (void)kIdx;
-                        if constexpr (std::numeric_limits<LimitValueType>::is_specialized) {
-                            return LimitType::MinRange == std::numeric_limits<LimitValueType>::lowest() && LimitType::MaxRange == std::numeric_limits<LimitValueType>::max();
-                        } else {
-                            return false;
-                        }
-                    }();
-                    if constexpr (LimitType::MinRange != LimitType::MaxRange && !kSpansNumericLimits) {
-                        blockMetaInformation.insert_or_assign(key(settings::kMinSuffix), static_cast<Type>(LimitType::MinRange));
-                        blockMetaInformation.insert_or_assign(key(settings::kMaxSuffix), static_cast<Type>(LimitType::MaxRange));
-                    }
-                }
-            });
-        }
-
-        storeDefaults();
-
-        if (const property_map failed = set(_initBlockParameters); !failed.empty()) {
-            gr::log::fatal("settings could not be applied: {}", failed);
-        }
-
-        if (const auto failed = activateContext(); failed == std::nullopt) {
-            gr::log::fatal("Settings for context could not be activated");
-        }
-    }
-
-    [[nodiscard]] property_map set(const property_map& parameters, SettingsCtx ctx = {}) override {
-        property_map ret;
-        if constexpr (refl::reflectable<TBlock>) {
-            std::lock_guard lg(_mutex);
-            if (ctx.time == 0ULL) {
-                ctx.time = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
-            }
-#ifdef __EMSCRIPTEN__
-            resolveDuplicateTimestamp(ctx);
-#endif
-            // initialize with empty property_map when best match parameters not found
-            property_map newParameters = getBestMatchStoredParameters(ctx).value_or(_defaultParameters);
-            if (!_autoUpdateParameters.contains(ctx)) {
-                auto inherited             = getBestMatchAutoUpdateParameters(ctx);
-                _autoUpdateParameters[ctx] = inherited ? std::move(*inherited) : allWritableBits();
-            }
-            auto& currentAutoUpdateParameters = _autoUpdateParameters[ctx];
-
-            // Use static dispatch table for O(1) lookup instead of O(members) iteration (Optimization F)
-            for (const auto& [key, value] : parameters) {
-                if (value.is_monostate()) {
-                    continue;
-                }
-
-                const auto fieldKey = gr::tag::settingsKey(key);
-                if (const SettingRow* row = settingRow(fieldKey)) {
-                    if (auto error = row->set(fieldKey, value, newParameters)) {
-                        gr::log::warning(*error);
-                        ret.insert_or_assign(fieldKey, value);
-                        continue;
-                    }
-                    currentAutoUpdateParameters[rowIndex(*row)] = false;
-                } else {
-                    ret.insert_or_assign(fieldKey, value);
-                }
-            }
-            addStoredParameters(newParameters, ctx);
-            removeExpiredStoredParameters();
-        }
-
-        // copy items that could not be matched to the node's meta_information map (if available)
-        if constexpr (requires(TBlock t) {
-                          {
-                              unwrap_if_wrapped_t<decltype(t.meta_information)> {}
-                          } -> std::same_as<property_map>;
-                      }) {
-            updateMaps(ret, _block->meta_information);
-        }
-
-        return ret; // N.B. returns those <key:value> parameters that could not be set
-    }
-
-    void storeDefaults() override { this->storeCurrentParameters(_defaultParameters); }
-
-    NO_INLINE void resetDefaults() override {
-        // add default parameters to stored and apply the parameters
-        auto ctx = SettingsCtx{settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()), std::string()};
-#ifdef __EMSCRIPTEN__
-        resolveDuplicateTimestamp(ctx);
-#endif
-        addStoredParameters(_defaultParameters, ctx);
-        std::ignore = activateContext();
-        std::ignore = applyStagedParameters();
-
-        removeExpiredStoredParameters();
-
-        if constexpr (HasSettingsResetCallback<TBlock>) {
-            _block->reset();
-        }
-    }
-
-    NO_INLINE void autoUpdate(const property_map_view& tagMap) override {
-        if constexpr (refl::reflectable<TBlock>) {
-            // Fast path: tag carries no key that this block can act on. Skip the ctx-resolution
-            // and per-key dispatch entirely; only the `setChanged(false)` bookkeeping remains
-            // (and that itself is only required when no staged parameters are pending).
-            auto tagCarriesRelevantKey = [&]() noexcept {
-                if (tagMap.empty()) {
-                    return false;
-                }
-                // recognise both the short ("sample_rate", "context") and the prefixed wire-format form ("gr:sample_rate", "gr:context")
-                const auto& relevantIds = canonicalRelevantIds();
-                const auto  keys        = tagMap.keys();
-                for (auto it = keys.begin(); it != keys.end(); ++it) { // alloc-free key-only iter
-                    const std::uint16_t id = it.keyId();
-                    if (id != gr::pmt::keys::kIdUnknown && id < relevantIds.size()) { // canonical → O(1) relevance test
-                        if (relevantIds[id]) {
-                            return true;
-                        }
-                        continue;
-                    }
-                    const std::string_view fieldKey = gr::tag::settingsKey(*it);
-                    if (isSetting(fieldKey) || isDefaultsControl(fieldKey) || fieldKey == gr::tag::kContext.shortKey()) {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            if (!tagCarriesRelevantKey()) {
-                if (!gr::atomic_ref(_changed).load_acquire()) {
-                    return;
-                }
-                std::lock_guard lg(_mutex);
-                if (_stagedParameters.empty()) {
-                    setChanged(false);
-                }
-                return;
-            }
-
-            std::lock_guard lg(_mutex);
-            const auto      tagCtx      = createSettingsCtxFromTag(tagMap);
-            const auto      previousCtx = _activeCtx; // capture before activateContext may change it
-
-            SettingsCtx ctx;
-            if (tagCtx != std::nullopt) {
-                const auto bestMatchSettingsCtx = activateContext(tagCtx.value());
-                if (bestMatchSettingsCtx == std::nullopt) {
-                    ctx = _activeCtx;
-                } else {
-                    ctx = bestMatchSettingsCtx.value();
-                }
-            } else {
-                ctx = _activeCtx;
-            }
-
-            const bool activeCtxChanged = previousCtx != ctx;
-
-            // fuzzy-match auto-update parameters (exact lookup may fail due to timestamp mismatch)
-            auto [paramIt, inserted] = _autoUpdateParameters.try_emplace(ctx);
-            if (inserted) {
-                auto inherited  = getBestMatchAutoUpdateParameters(ctx);
-                paramIt->second = inherited ? std::move(*inherited) : allWritableBits();
-            }
-            const AutoUpdateBits& followsTag = paramIt->second;
-
-            bool wasChanged = false;
-            for (const auto& [key, value] : tagMap) {
-                const std::string_view stripped = gr::tag::settingsKey(key);
-                if (isDefaultsControl(stripped)) {
-                    stageDefaultsControl(stripped, value, _stagedParameters);
-                    wasChanged = true;
-                    continue;
-                }
-                if (const SettingRow* row = settingRow(stripped); row != nullptr && followsTag[rowIndex(*row)]) {
-                    if (!activeCtxChanged) {
-                        if (auto active = _activeParameters.find(stripped); active != _activeParameters.end() && (*active).second == value) {
-                            continue;
-                        }
-                    }
-                    if (const auto error = row->set(stripped, value, _stagedParameters)) [[unlikely]] {
-                        gr::log::warning("block '{}': tag value dropped: {}", blockName(), *error);
-                        continue;
-                    }
-                    wasChanged = true;
-                }
-            }
-
-            if (tagCtx == std::nullopt && !wasChanged && _stagedParameters.empty()) {
-                setChanged(false);
-            } else if (activeCtxChanged || wasChanged) {
-                setChanged(true);
-            }
-        }
-    }
-
-    [[nodiscard]] NO_INLINE ApplyStagedParametersResult applyStagedParameters() override {
-        ApplyStagedParametersResult result;
-        if constexpr (refl::reflectable<TBlock>) {
-            const auto [resetRequested, storeRequested] = [this] {
-                std::lock_guard lg(_mutex);
-                const bool      reset = _stagedParameters.erase(gr::tag::kResetDefaults.shortKey()) > 0UZ;
-                const bool      store = _stagedParameters.erase(gr::tag::kStoreDefaults.shortKey()) > 0UZ;
-                return std::pair{reset, store};
-            }();
-            if (resetRequested) {
-                resetDefaults();
-                if (storeRequested) {
-                    storeDefaults();
-                }
-                return result;
-            }
-            std::lock_guard lg(_mutex);
-
-            // prepare old settings if required
-            property_map oldSettings;
-            if constexpr (HasSettingsChangedCallback<TBlock>) {
-                storeCurrentParameters(oldSettings);
-            }
-
-            property_map staged;
-            for (const auto& [key, stagedValue] : _stagedParameters) {
-                if (const SettingRow* row = settingRow(key)) {
-                    constexpr bool hasCallback = HasSettingsChangedCallback<TBlock>;
-                    if (!row->applyStaged(_block, key, stagedValue, result.appliedParameters, staged, hasCallback)) {
-                        result.refusedParameters.insert_or_assign(key, stagedValue);
-                    }
-                    // Forward parameters check is independent of validation success (matches original behavior)
-                    if (gr::pmt::keys::lookupShortId(std::string_view{key}) != gr::pmt::keys::kIdUnknown) {
-                        result.forwardParameters.insert_or_assign(key, stagedValue);
-                    }
-                }
-            }
-
-            updateActiveParametersImpl();
-
-            // invoke user-callback function if staged is not empty
-            if (!staged.empty()) {
-                if constexpr (requires { _block->settingsChanged(/* old settings */ _activeParameters, /* new settings */ staged); }) {
-                    _block->settingsChanged(/* old settings */ oldSettings, /* new settings */ staged);
-                } else if constexpr (requires { _block->settingsChanged(/* old settings */ _activeParameters, /* new settings */ staged, /* new forward settings */ result.forwardParameters); }) {
-                    _block->settingsChanged(/* old settings */ oldSettings, /* new settings */ staged, /* new forward settings */ result.forwardParameters);
-                }
-            }
-
-            updateActiveParametersImpl();
-
-            property_map kept; // what the block holds instead of what was staged: refused, or put back by settingsChanged
-            for (const auto& [key, stagedValue] : _stagedParameters) {
-                if (const auto active = _activeParameters.find(key); active != _activeParameters.end() && !((*active).second == stagedValue)) {
-                    kept.insert_or_assign(key, (*active).second);
-                }
-            }
-            amendStoredParameters(_stagedParameters, kept);
-
-            if (storeRequested) {
-                storeDefaults();
-            }
-        }
-        _stagedParameters.clear();
-        gr::atomic_ref(_changed).store_release(false);
-        return result;
-    }
-
-    NO_INLINE void updateActiveParameters() noexcept override {
-        if constexpr (refl::reflectable<TBlock>) {
-            std::lock_guard lg(_mutex);
-            updateActiveParametersImpl();
-        }
-    }
-
-    NO_INLINE void loadParametersFromPropertyMap(const property_map& parameters, SettingsCtx ctx = {}) override {
-        property_map newProperties;
-        for (const auto& [key, value] : parameters) {
-            if (isSetting(key)) {
-                newProperties.insert_or_assign(key, value);
-            } else if (ctx.context.empty()) { // store meta_information only for default
-                _block->meta_information.value.insert_or_assign(key, value);
-            }
-        }
-
-        if (const property_map failed = set(newProperties, ctx); !failed.empty()) {
-            gr::log::fatal("settings from property_map could not be loaded: {}", failed);
-        }
-    }
-
-private:
-    [[nodiscard]] std::string_view blockName() const noexcept {
-        if constexpr (requires { std::string_view{_block->name.value}; }) {
-            return std::string_view{_block->name.value};
-        } else {
-            return gr::meta::type_name<TBlock>();
-        }
-    }
-
-    NO_INLINE void updateActiveParametersImpl() noexcept {
-        // Use static dispatch table for reduced template instantiation (Optimization F)
-        const auto& readers = activeParameterReaders();
-        for (const auto& reader : readers) {
-            reader(_block, _activeParameters);
-        }
-    }
-
-    NO_INLINE void storeCurrentParameters(property_map& parameters) {
-        // Use static dispatch table for reduced template instantiation (Optimization F)
-        if constexpr (refl::reflectable<TBlock>) {
-            const auto& readers = parameterReaders();
-            for (const auto& reader : readers) {
-                reader(_block, parameters);
-            }
-        }
-    }
-
+    CtxSettings(TBlock& block, CtxSettings&& other) noexcept : CtxSettingsBase(layout(), &block) { assignFrom(std::move(other)); }
 }; // class CtxSettings
 
 } // namespace gr
@@ -1281,7 +918,5 @@ struct hash<gr::SettingsCtx> {
     [[nodiscard]] size_t operator()(const gr::SettingsCtx& ctx) const noexcept { return ctx.hash(); }
 };
 } // namespace std
-
-#undef NO_INLINE
 
 #endif // GNURADIO_SETTINGS_HPP

@@ -120,7 +120,7 @@ No wrapper types around std or gr containers, no Interface/Impl split for one im
 **Placement.**
 Header-only for templates, `constexpr` code and measured hot paths;
 a `.cpp` for glue, I/O, cold code and anything including heavy dependencies.
-Cold paths inside hot code (errors, diagnostics, logging, first-use set-up) are `NO_INLINE` (`Settings.hpp`) and their branches `[[unlikely]]`,
+Cold paths inside hot code (errors, diagnostics, logging, first-use set-up) are `neverinline` (`meta/InlineHints.hpp`) and their branches `[[unlikely]]`,
 so only the loop body inlines.
 
 **Errors, threads, wire names.**
@@ -163,6 +163,7 @@ No metric predicts understandability alone: computed after review, informing it,
 A Block's reflected settings MUST be `snake_case` (SigMF wire compatibility); every other public field, and every port, is lowerCamelCase.
 A field starting with `_` is not public API, in either case after the `_`: a reflected one is serialised (host-to-device state) but is not a public setting, cannot be set, is not reported among the parameters, and `resetDefaults()` does not restore it.
 Code in a namespace or directory declared std-style (`gr::meta`, `gr::thread_pool`, `gr::math`, `gr::allocator`, `gr::pmr`: `namingArguments` in `devtools/qualitybot.cpp`) follows the standard library's naming, `snake_case` throughout; members and aliases a standard concept or algorithm expects keep their standard names anywhere (`value_type`, `begin`, `push_back`).
+The inline hints `forceinline` and `neverinline` (`meta/InlineHints.hpp`) are the lowercase exception to the macro rule.
 `devtools/naming-check` checks this table (CI report on changed lines); rationale: `CORE_NAMING_GUIDELINE.md`.
 
 | kind                                    | convention                                                                                                      | example                              |
@@ -301,8 +302,10 @@ Title: one short line, `type(scope): ` then the effect for a user; no file, symb
 Body, in this order, each part only when it carries something:
 a one- or two-sentence summary of what now works and why;
 for a new feature or API, `### TL;DR` with a short example of the new use (` ```cpp `, ` ```bash `), and for a block a ` ```text ` ImGraph of the simplest graph per mode and a schematic sample layout;
-`### Details`: new contracts, invariants, changed behaviour, migration, figures that moved (§2, §11).
-Never in a message: what `git show --stat` or the diff shows (file lists, line counts, renamed identifiers);
+`### Details`: only the functional changes a reviewer would not see at a glance but must weigh — new contracts, invariants, changed behaviour, migration, figures that moved (§2, §11).
+Never in a message: a `### Changes` section or any other list of the edits;
+what `git show --stat` or the diff shows (file lists, line counts, renamed identifiers, tests added);
+how the change was verified (that it builds, that tests, formatters or hardware checks pass, what a test covers or does not), which CI and the review hold;
 the narrative of how the change was found, what was tried or intermediate measurements — that stays in the review.
 One commit per change scenario or feature; during its review, amend that commit rather than stacking fixes.
 Never push unless asked; when authorised, `--force-with-lease`.

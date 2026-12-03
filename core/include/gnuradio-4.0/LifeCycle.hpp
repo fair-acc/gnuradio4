@@ -7,6 +7,7 @@
 #include <gnuradio-4.0/meta/utils.hpp>
 
 #include <gnuradio-4.0/AtomicRef.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
 #include <expected>
 #include <source_location>
@@ -231,7 +232,7 @@ public:
         return *this;
     }
 
-    [[nodiscard]] std::expected<void, Error> changeStateTo(State newState, const std::source_location location = std::source_location::current()) {
+    [[nodiscard]] neverinline std::expected<void, Error> changeStateTo(State newState, const std::source_location location = std::source_location::current()) {
         State oldState = state();
         do {
             if (oldState == newState || (oldState == STOPPED && newState == REQUESTED_STOP) || (oldState == PAUSED && newState == REQUESTED_PAUSE)) {
@@ -249,7 +250,6 @@ public:
         if constexpr (std::is_same_v<TDerived, void>) {
             return {};
         } else {
-            // Call specific methods in TDerived based on the state
             if constexpr (requires(TDerived& d) { d.init(); }) {
                 if (oldState == State::IDLE && newState == State::INITIALISED) {
                     return invokeLifecycleMethod(&TDerived::init, location);
