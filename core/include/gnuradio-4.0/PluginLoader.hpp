@@ -604,7 +604,7 @@ public:
         if (const auto def = _yamlRegistry.definitionForBlockName(name)) {
             auto result = detail::instantiateBlockFromYamlDefinition(*this, *def);
             if (!result) {
-                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().srcLoc());
+                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().location());
                 return {};
             }
             return *result;
@@ -707,7 +707,7 @@ public:
         if (const auto def = _yamlRegistry.definitionForBlockName(name)) {
             auto result = detail::instantiateBlockFromYamlDefinition(*this, *def);
             if (!result) {
-                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().srcLoc());
+                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().location());
                 return nullptr;
             }
             return *result;

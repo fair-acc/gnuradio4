@@ -47,7 +47,7 @@ For full syntax, conditionals, loops, and advanced features:
     T                            _in;
     T                            _out;
 
-    void initExpression(std::source_location location = std::source_location::current()) {
+    void initExpression(log::CallSite location = {}) {
         reset();
         _expression = gr::algorithm::Expression<T>{};
         _expression.bindVariable("x", _in);
@@ -120,7 +120,7 @@ For full syntax, conditionals, loops, and advanced features:
     T                            _in1;
     T                            _out;
 
-    void initExpression(std::source_location location = std::source_location::current()) {
+    void initExpression(log::CallSite location = {}) {
         reset();
         _expression = gr::algorithm::Expression<T>{};
         _expression.bindVariable("x", _in0);
@@ -196,7 +196,7 @@ For full syntax, conditionals, loops, and advanced features:
     std::vector<T>               _vecOutData{};
     gr::algorithm::Expression<T> _expression;
 
-    void initExpression(std::source_location location = std::source_location::current()) {
+    void initExpression(log::CallSite location = {}) {
         _expression = gr::algorithm::Expression<T>{};
         if (_vecInData.empty()) {
             _vecInData.resize(1UZ);

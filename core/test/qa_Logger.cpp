@@ -87,17 +87,17 @@ const boost::ut::suite<"gr::log"> _fatal = [] {
         expect(eq(e.message, "specific-error-string"sv));
     };
 
-    "gr::exception captures source_location at the construction site by default"_test = [] {
-        const gr::exception    e("loc test");
-        const std::string_view file = e.sourceLocation.file_name();
-        expect(file.contains("qa_Logger.cpp"sv));
+    "gr::exception captures its call site by default"_test = [] {
+        const auto [e, constructionLine] = std::pair{gr::exception("loc test"), std::source_location::current().line()};
+        expect(std::string_view{e.callSite.file}.contains("qa_Logger.cpp"sv));
+        expect(eq(e.callSite.line, constructionLine));
     };
 
     "gr::exception accepts an explicit source_location"_test = [] {
         const auto          loc = std::source_location::current();
         const gr::exception e("explicit loc", loc);
-        expect(eq(e.sourceLocation.line(), loc.line()));
-        expect(std::string_view{e.sourceLocation.function_name()}.contains(std::string_view{loc.function_name()}));
+        expect(eq(e.callSite.line, loc.line()));
+        expect(eq(std::string_view{e.callSite.file}, std::string_view{loc.file_name()}));
     };
 
     "gr::exception what() includes message and location"_test = [] {
@@ -122,6 +122,20 @@ const boost::ut::suite<"gr::log"> _fatal = [] {
         expect(records.records[0].level == gr::log::Level::warning);
         expect(std::string_view{records.records[0].location, records.records[0].locationLength}.contains("qa_Logger.cpp"sv));
         expect(std::string_view{records.records[0].text, records.records[0].textLength}.contains("warn-msg"sv));
+    };
+
+    "a record keeps the file and line of the log call, also through a format string"_test = [] {
+        gr::log::HistoryLoggerBackend capture;
+        ScopedBackend                 scoped(capture);
+
+        const std::uint32_t plainLine = __LINE__ + 1U;
+        gr::log::warning("plain");
+        const std::uint32_t formatLine = __LINE__ + 1U;
+        gr::log::warning("formatted {}", 42);
+        const auto records = snapshot(capture);
+        expect(eq(records.records[0].line, plainLine));
+        expect(eq(records.records[1].line, formatLine));
+        expect(std::string_view{records.records[1].location, records.records[1].locationLength}.contains("qa_Logger.cpp"sv));
     };
 
     "warning honours explicit source_location"_test = [] {

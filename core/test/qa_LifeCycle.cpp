@@ -252,7 +252,7 @@ const boost::ut::suite StateMachineTest = [] {
         auto ret1 = machine.changeStateTo(State::RUNNING);
         expect(!ret1.has_value());
         std::println("error1.message: {}", ret1.error().message);
-        std::println("error1.location: {}", ret1.error().sourceLocation);
+        std::println("error1.location: {}", ret1.error().location());
         expect(machine.state() == State::ERROR);
         expect(eq(machine.startCalled, 1)) << "start() called once";
         expect(machine.changeStateTo(State::INITIALISED).has_value()) << "reset()";
@@ -262,7 +262,7 @@ const boost::ut::suite StateMachineTest = [] {
         auto ret2 = machine.changeStateTo(State::REQUESTED_STOP);
         expect(!ret2.has_value());
         std::println("error2.message: {}", ret2.error().message);
-        std::println("error2.message: {}", ret2.error().sourceLocation);
+        std::println("error2.location: {}", ret2.error().location());
         expect(machine.state() == State::ERROR);
         expect(eq(machine.stopCalled, 1)) << "stop() called once";
         expect(machine.changeStateTo(State::INITIALISED).has_value()) << "reset()";

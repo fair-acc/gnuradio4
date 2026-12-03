@@ -1519,6 +1519,19 @@ const boost::ut::suite<"emit on a message port"> emitMessageTests = [] {
     };
 };
 
+namespace {
+const std::chrono::system_clock::time_point kFixedTime = std::chrono::sys_days{std::chrono::year{2026} / std::chrono::December / 3} + std::chrono::hours{12};
+
+void expectFixedTimeText(const gr::Error& error) {
+    using namespace boost::ut;
+#if !defined(EMBEDDED)
+    expect(eq(error.timeText(), "2026-12-03 12:00:00.000000000"s));
+#else
+    expect(eq(error.timeText(), "1796299200000000000"s));
+#endif
+}
+} // namespace
+
 const boost::ut::suite messageFormatter = [] {
     using namespace boost::ut;
     using namespace std::string_literals;
@@ -1556,6 +1569,16 @@ const boost::ut::suite messageFormatter = [] {
         std::println("Error formatter test: {}", loc4);
         expect(ge(loc4.size(), 0UZ));
     };
+
+    "the Error formatter's s and f forms print file, line and message"_test = [] {
+        const std::source_location location = std::source_location::current();
+        const Error                error("ErrorMsg", location);
+        const std::string          expected = std::format("{}:{}: ErrorMsg", location.file_name(), location.line());
+        expect(eq(std::format("{}", error), expected));
+        expect(eq(std::format("{:s}", error), expected));
+        expect(eq(std::format("{:f}", error), expected));
+        expect(std::format("{:t}", error).ends_with(expected));
+    };
 };
 
 const boost::ut::suite testExceptions = [] {
@@ -1568,36 +1591,37 @@ const boost::ut::suite testExceptions = [] {
     };
 
     "test Error class basic functionality"_test = [] {
-        const std::source_location location = std::source_location::current();
-        Error                      error("test error");
+        const auto [error, constructionLine] = std::pair{Error("test error", {}, kFixedTime), std::source_location::current().line()};
         expect(eq(error.message, "test error"sv));
-        expect(eq(error.methodName(), location.function_name()));
-        expect(ge(error.isoTime().size(), 10UZ));
-        expect(ge(error.srcLoc().size(), 10UZ));
+        expect(eq(error.callSite.line, constructionLine));
+        expect(std::string_view{error.callSite.file}.contains("qa_Messages.cpp"sv));
+        expect(eq(error.location(), std::format("{}:{}", error.callSite.file, constructionLine)));
+        expectFixedTimeText(error);
     };
 
     "test Error class with std::exception"_test = [] {
-        const std::source_location location = std::source_location::current();
-        std::exception             stdEx;
-        Error                      error(stdEx);
+        std::exception stdEx;
+        Error          error(stdEx);
         expect(eq(error.message, "std::exception"sv)) << "Error message should fall back to 'std::exception'";
 
-        gr::exception grEx("custom exception message");
-        Error         errorFromGrEx(grEx);
+        const std::source_location grExLocation = std::source_location::current();
+        gr::exception              grEx("custom exception message", grExLocation);
+        Error                      errorFromGrEx(grEx);
+        errorFromGrEx.errorTime = kFixedTime;
         expect(eq(errorFromGrEx.message, "custom exception message"sv));
-        expect(eq(errorFromGrEx.methodName(), location.function_name()));
-        expect(ge(errorFromGrEx.isoTime().size(), 10UZ));
-        expect(ge(errorFromGrEx.srcLoc().size(), 10UZ));
+        expect(eq(errorFromGrEx.callSite.line, grExLocation.line())) << "keeps the exception's call site";
+        expect(eq(errorFromGrEx.location(), std::format("{}:{}", grExLocation.file_name(), grExLocation.line())));
+        expectFixedTimeText(errorFromGrEx);
     };
 
     "test Error class with gr::exception"_test = [] {
-        const std::source_location location = std::source_location::current();
-        gr::exception              grEx("test gr::exception");
-        Error                      error(grEx);
+        const auto [grEx, constructionLine] = std::pair{gr::exception("test gr::exception"), std::source_location::current().line()};
+        Error error(grEx);
+        error.errorTime = kFixedTime;
         expect(eq(error.message, "test gr::exception"sv));
-        expect(eq(error.methodName(), location.function_name()));
-        expect(ge(error.isoTime().size(), 10UZ));
-        expect(ge(error.srcLoc().size(), 10UZ));
+        expect(eq(error.callSite.line, constructionLine)) << "keeps the exception's call site";
+        expect(eq(error.location(), std::format("{}:{}", std::source_location::current().file_name(), constructionLine)));
+        expectFixedTimeText(error);
     };
 };
 

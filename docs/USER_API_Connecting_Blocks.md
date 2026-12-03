@@ -316,8 +316,8 @@ All connection APIs return `std::expected<void, gr::Error>`:
 
 ```cpp
 struct Error {
-    std::string          message;
-    std::source_location sourceLocation;
+    std::string   message;
+    log::CallSite callSite; // file and line
 };
 ```
 

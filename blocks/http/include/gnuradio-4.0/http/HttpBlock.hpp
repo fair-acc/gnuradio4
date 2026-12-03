@@ -99,7 +99,7 @@ Internally this uses FileIo.
     void openReader() {
         auto readerExp = fileio::readAsync(url.value, readerConfig());
         if (!readerExp.has_value()) {
-            throw gr::exception(readerExp.error().message, readerExp.error().sourceLocation);
+            throw gr::exception(readerExp.error().message, readerExp.error().callSite);
         }
         _reader = std::move(readerExp.value());
     }
@@ -142,7 +142,7 @@ Internally this uses FileIo.
             std::numeric_limits<std::size_t>::max(), false);
 
         if (error.has_value()) {
-            throw gr::exception(error->message, error->sourceLocation);
+            throw gr::exception(error->message, error->callSite);
         }
         if (result.has_value()) {
             outSpan[0] = std::move(*result);
@@ -220,14 +220,14 @@ Internally this uses FileIo.
             auto writeResultExp = _writer->result();
             _writer.reset();
             if (!writeResultExp.has_value()) {
-                throw gr::exception(writeResultExp.error().message, writeResultExp.error().sourceLocation);
+                throw gr::exception(writeResultExp.error().message, writeResultExp.error().callSite);
             }
         }
 
         auto bytes     = std::span<const std::uint8_t>(inSpan.data(), inSpan.size());
         auto writerExp = fileio::writeAsync(url.value, bytes, writerConfig());
         if (!writerExp.has_value()) {
-            throw gr::exception(writerExp.error().message, writerExp.error().sourceLocation);
+            throw gr::exception(writerExp.error().message, writerExp.error().callSite);
         }
         _writer = std::move(writerExp.value());
 

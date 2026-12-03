@@ -79,7 +79,7 @@ struct FileIoSink : gr::Block<FileIoSink> {
             auto spanBytes      = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(inSpan.data()), inSpan.size());
             auto writeResultExp = gr::algorithm::fileio::write(uri, spanBytes, gr::algorithm::fileio::WriterConfig{.mode = mode});
             if (!writeResultExp.has_value()) {
-                throw gr::exception(writeResultExp.error().message, writeResultExp.error().sourceLocation);
+                throw gr::exception(writeResultExp.error().message, writeResultExp.error().callSite);
             }
         }
         return gr::work::Status::OK;

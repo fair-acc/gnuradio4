@@ -185,7 +185,7 @@ const boost::ut::suite HttpBlocktests = [] {
 
         if (sched.state() != lifecycle::State::STOPPED) {
             const auto lifeStateChangeResult = sched.changeStateTo(lifecycle::State::REQUESTED_STOP);
-            expect(lifeStateChangeResult.has_value()) << [&lifeStateChangeResult]() { return std::format("failed to set REQUESTED_STOP: {} at {}", lifeStateChangeResult.error().message, lifeStateChangeResult.error().sourceLocation); };
+            expect(lifeStateChangeResult.has_value()) << [&lifeStateChangeResult]() { return std::format("failed to set REQUESTED_STOP: {} at {}", lifeStateChangeResult.error().message, lifeStateChangeResult.error().location()); };
             expect(awaitCondition(2s, [&sched] { return sched.state() == lifecycle::State::STOPPED; })) << std::format("scheduler should be stopped - actual: {}", magic_enum::enum_name(sched.state()));
         }
 #ifndef __EMSCRIPTEN__

@@ -6,7 +6,6 @@
 #include <bit>
 #include <limits>
 #include <map>
-#include <source_location>
 #include <variant>
 #include <vector>
 
@@ -368,7 +367,7 @@ public:
         return _hasASyncAvailable;
     }
 
-    neverinline std::expected<std::size_t, gr::Error> primePort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept {
+    neverinline std::expected<std::size_t, gr::Error> primePort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept {
         if constexpr (requires { _self.state(); }) {
             if (_self.state() == lifecycle::State::RUNNING) {
                 return std::unexpected(Error(std::format("primePort({}, {}) - block must not be in RUNNING state", portIdx, nSamples), loc));
@@ -553,7 +552,7 @@ struct BlockBase {
 
     void emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID = "") noexcept;
     void notifyListeners(std::string_view endpoint, property_map message) noexcept;
-    void emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID = "", std::source_location location = std::source_location::current()) noexcept;
+    void emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID = "", log::CallSite location = {}) noexcept;
     void emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID = "") noexcept;
     void emitErrorMessageIfAny(std::string_view endpoint, std::expected<void, Error> e, std::string_view clientRequestID = "") noexcept {
         if (!e.has_value()) [[unlikely]] {
@@ -885,7 +884,7 @@ protected: // BlockBase function-pointer plumbing — not part of the user API
 
 public:
     template<typename TFunction, typename... Args>
-    [[maybe_unused]] constexpr inline auto invokeUserProvidedFunction([[maybe_unused]] std::string_view callingSite, TFunction&& func, Args&&... args, [[maybe_unused]] const std::source_location& location = std::source_location::current()) noexcept {
+    [[maybe_unused]] constexpr inline auto invokeUserProvidedFunction([[maybe_unused]] std::string_view callingSite, TFunction&& func, Args&&... args, [[maybe_unused]] log::CallSite location = {}) noexcept {
         if constexpr (noexcept(func(std::forward<Args>(args)...))) { // function declared as 'noexcept' skip exception handling
             return std::forward<TFunction>(func)(std::forward<Args>(args)...);
         } else { // function not declared with 'noexcept' -> may throw
@@ -2173,7 +2172,7 @@ public:
      * @return struct { std::size_t produced_work, work_return_t}
      */
 
-    [[nodiscard]] std::expected<void, Error> refuseChunksLargerThanTheirEdge(const std::source_location location) {
+    [[nodiscard]] std::expected<void, Error> refuseChunksLargerThanTheirEdge(log::CallSite location) {
         std::string unfillable;
         auto        recordIfChunkExceedsRing = [&unfillable](std::string_view direction, const auto& port, std::size_t chunk) {
             if constexpr (std::remove_cvref_t<decltype(port)>::kIsSynch) {
@@ -2216,7 +2215,7 @@ public:
         }
     }
 
-    [[nodiscard]] std::expected<void, Error> decideComputeDomainForRun(const std::source_location location) {
+    [[nodiscard]] std::expected<void, Error> decideComputeDomainForRun(log::CallSite location) {
         if (!_computeDomainIsDevice) {
             return {};
         }
@@ -2300,7 +2299,7 @@ public:
         }
     }
 
-    [[nodiscard]] std::expected<void, Error> changeStateTo(lifecycle::State newState, const std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<void, Error> changeStateTo(lifecycle::State newState, log::CallSite location = {}) {
         if (newState == lifecycle::State::RUNNING && this->state() == lifecycle::State::INITIALISED) {
             _deviceFallbackWarned = false;
             if (std::expected<void, Error> fits = refuseChunksLargerThanTheirEdge(location); !fits) {

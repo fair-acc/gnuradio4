@@ -160,15 +160,15 @@ struct std::formatter<gr::Error> {
         return it;
     }
 
-    // Formats the source_location, using 'f' for file and 'l' for line
+    // 's' (default) and 'f': "{file}:{line}: {message}"; 't': the ISO time first
     template<typename FormatContext>
     auto format(const gr::Error& err, FormatContext& ctx) const {
-        const auto& loc = err.sourceLocation;
+        const auto& loc = err.callSite;
         switch (presentation) {
-        case 'f': return std::format_to(ctx.out(), "{}:{} in {}: {}", loc.file_name(), loc.line(), loc.function_name(), err.message);
-        case 't': return std::format_to(ctx.out(), "{}: {}:{}: {} in {}", err.isoTime(), loc.file_name(), loc.line(), err.message, loc.function_name());
+        case 't': return std::format_to(ctx.out(), "{}: {}:{}: {}", err.timeText(), loc.file, loc.line, err.message);
+        case 'f':
         case 's':
-        default: return std::format_to(ctx.out(), "{}:{}: {}", loc.file_name(), loc.line(), err.message);
+        default: return std::format_to(ctx.out(), "{}:{}: {}", loc.file, loc.line, err.message);
         }
     }
 };

@@ -88,7 +88,7 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
             mapping = do_allocate_internal(required_size, alignment);
         }
         if (!mapping.has_value()) [[unlikely]] {
-            gr::pmr::fail_allocation(mapping.error().message, mapping.error().sourceLocation);
+            gr::pmr::fail_allocation(mapping.error().message, mapping.error().callSite);
         }
         return *mapping;
     }

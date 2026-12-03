@@ -86,6 +86,7 @@ const boost::ut::suite ExportPortsTests_ = [] {
 
         // Connecting the message ports
         gr::scheduler::Simple scheduler;
+        scheduler.attachBlockLoader(gr::globalPluginLoader()); // explicit, so the test also runs in `EMBEDDED` builds, which have no default loader
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -200,6 +201,7 @@ const boost::ut::suite SchedulerDiveIntoSubgraphTests_ = [] {
         expect(eq(demo.graph->edges().size(), 1UZ));
 
         gr::scheduler::Simple scheduler;
+        scheduler.attachBlockLoader(gr::globalPluginLoader());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -253,6 +255,7 @@ const boost::ut::suite SubgraphBlockSettingsTests_ = [] {
 
         // Connecting the message ports
         gr::scheduler::Simple scheduler;
+        scheduler.attachBlockLoader(gr::globalPluginLoader());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -304,6 +307,7 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
         initGraph.addBlock(std::move(demo.graph));
 
         gr::scheduler::Simple scheduler;
+        scheduler.attachBlockLoader(gr::globalPluginLoader());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -353,6 +357,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         initGraph.addBlock(std::move(demo.graph));
 
         gr::scheduler::Simple scheduler;
+        scheduler.attachBlockLoader(gr::globalPluginLoader());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -400,6 +405,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         [[maybe_unused]] auto& sink   = initGraph.emplaceBlock<CountingSink<float>>();
 
         gr::scheduler::Simple scheduler;
+        scheduler.attachBlockLoader(gr::globalPluginLoader());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }

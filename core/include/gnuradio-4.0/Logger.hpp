@@ -24,6 +24,16 @@ namespace log {
 
 enum class Level : std::uint8_t { fatal, failure, error, warning, info, debug, trace };
 
+/// file and line of a call; no function name, which no record stores
+struct CallSite {
+    const char*   file{""};
+    std::uint32_t line{};
+
+    // the line comes first, so a string passed where a call site is expected does not compile
+    constexpr CallSite(int callerLine = __builtin_LINE(), const char* callerFile = __builtin_FILE()) noexcept : file(callerFile), line(static_cast<std::uint32_t>(callerLine)) {}
+    constexpr CallSite(const std::source_location& location) noexcept : file(location.file_name()), line(location.line()) {}
+};
+
 inline constexpr std::size_t kLogTextCapacity     = 512UZ;
 inline constexpr std::size_t kLogLocationCapacity = 96UZ;
 
@@ -79,6 +89,8 @@ class HistoryLoggerBackend final : public Backend {
 public:
     static constexpr std::size_t kCapacity = 20UZ;
 
+    HistoryLoggerBackend() noexcept;
+
     bool                        publish(const LogRecord& record) noexcept override;
     [[nodiscard]] std::size_t   snapshot(RecordConsumer consumer, void* user = nullptr) noexcept;
     [[nodiscard]] std::size_t   drain(RecordConsumer consumer, void* user = nullptr) noexcept override;
@@ -101,33 +113,33 @@ namespace detail {
 [[nodiscard]] Backend&    defaultBackend() noexcept;
 Backend*                  setBackend(Backend* backend) noexcept;
 [[nodiscard]] Backend&    activeBackend() noexcept;
-void                      publish(Level level, std::string_view message, std::source_location loc = std::source_location::current()) noexcept;
+void                      publish(Level level, std::string_view message, CallSite loc = {}) noexcept;
 [[nodiscard]] std::size_t drain(RecordConsumer consumer, void* user = nullptr) noexcept;
 [[nodiscard]] std::size_t flush() noexcept;
 [[nodiscard]] std::string formatMessage(std::string_view fmt, std::format_args args) noexcept;
-void                      publishFormatted(Level level, std::string_view fmt, std::format_args args, std::source_location loc) noexcept;
+void                      publishFormatted(Level level, std::string_view fmt, std::format_args args, CallSite loc) noexcept;
 
 } // namespace detail
 
 template<typename... Args>
 class FormatString {
     std::format_string<std::type_identity_t<Args>...> _format;
-    std::source_location                              _location;
+    CallSite                                          _location;
 
 public:
     template<std::size_t N>
-    consteval FormatString(const char (&format)[N], std::source_location location = std::source_location::current()) : _format(format), _location(location) {}
+    consteval FormatString(const char (&format)[N], CallSite location = {}) : _format(format), _location(location) {}
 
-    [[nodiscard]] constexpr std::string_view     text() const noexcept { return _format.get(); }
-    [[nodiscard]] constexpr std::source_location location() const noexcept { return _location; }
+    [[nodiscard]] constexpr std::string_view text() const noexcept { return _format.get(); }
+    [[nodiscard]] constexpr CallSite         location() const noexcept { return _location; }
 };
 
 struct RuntimeFormatString {
-    std::string_view     format;
-    std::source_location location;
+    std::string_view format;
+    CallSite         location;
 };
 
-[[nodiscard]] constexpr RuntimeFormatString runtime(std::string_view format, std::source_location location = std::source_location::current()) noexcept { return {format, location}; }
+[[nodiscard]] constexpr RuntimeFormatString runtime(std::string_view format, CallSite location = {}) noexcept { return {format, location}; }
 
 [[nodiscard]] inline Backend& defaultBackend() noexcept { return detail::defaultBackend(); }
 
@@ -141,52 +153,34 @@ inline Backend* setBackend(Backend* backend) noexcept { return detail::setBacken
 
 } // namespace log
 
-/**
- * @brief exception type for user code (block callbacks, work functions); core reports through `gr::Error` instead
- *
- * Carries the message, the call-site `std::source_location`, and the timestamp
- * at which the exception was constructed. `what()` renders "{message} at {file}:{line}".
- * The conversion machinery in `Message.hpp` (via `gr::Error(const gr::exception&)`) folds it into the record path.
- */
+/// thrown by user code (block callbacks, work functions) only; the core reports through `gr::Error`; `what()` is "{message} at {file}:{line}"
 struct exception : std::exception {
     std::string                           message;
-    std::source_location                  sourceLocation;
+    log::CallSite                         callSite;
     std::chrono::system_clock::time_point errorTime = std::chrono::system_clock::now();
 
     mutable std::string _formattedMessage;
 
-    exception(std::string_view msg = "unknown exception", std::source_location location = std::source_location::current()) noexcept;
+    exception(std::string_view msg = "unknown exception", log::CallSite location = {}) noexcept;
 
     [[nodiscard]] const char* what() const noexcept override;
 };
 
-/**
- * @brief structured diagnostic record carrying message + source_location + timestamp
- *
- * Companion to `gr::exception` on the no-throw path: the canonical error type for
- * `std::expected<T, gr::Error>` returns and for `gr::log::{warning,error}` records.
- * Constructible from `gr::exception` or any `std::exception`, so try/catch boundaries
- * can fold into the record path without losing the source location.
- *
- * Helpers `srcLoc()`, `methodName()`, `isoTime()` produce render-ready strings; a
- * `std::formatter<gr::Error>` specialisation lives in `Message.hpp` once the
- * meta-formatter is on the include path of the consumer.
- */
+/// message, call site and time of a failure: the error type of `std::expected<T, gr::Error>` and of `gr::log` records;
+/// constructible from `gr::exception` or any `std::exception`, so a catch boundary keeps the call site
 struct Error {
     std::string                           message;
-    std::source_location                  sourceLocation;
+    log::CallSite                         callSite;
     std::chrono::system_clock::time_point errorTime = std::chrono::system_clock::now();
 
-    Error(std::string_view msg = "unknown error", std::source_location location = std::source_location::current(), //
-        std::chrono::system_clock::time_point time = std::chrono::system_clock::now()) noexcept;
+    Error(std::string_view msg = "unknown error", log::CallSite location = {}, std::chrono::system_clock::time_point time = std::chrono::system_clock::now()) noexcept;
 
-    explicit Error(const std::exception& ex, std::source_location location = std::source_location::current()) noexcept;
+    explicit Error(const std::exception& ex, log::CallSite location = {}) noexcept;
 
     explicit Error(const gr::exception& ex) noexcept;
 
-    [[nodiscard]] std::string srcLoc() const noexcept;
-    [[nodiscard]] std::string methodName() const noexcept;
-    [[nodiscard]] std::string isoTime() const noexcept; // ms-precision ISO time-format
+    [[nodiscard]] std::string location() const noexcept;
+    [[nodiscard]] std::string timeText() const noexcept; // ISO date and time; `EMBEDDED`: nanoseconds since the epoch
 };
 
 static_assert(std::is_default_constructible_v<Error>);
@@ -201,10 +195,12 @@ namespace log {
  * A recoverable failure is a `std::expected`, a `gr::log::error`, or for a memory resource `gr::pmr::fail_allocation`.
  * Lives in `gr::log` so unqualified `fatal` in test TUs resolves to `boost::ut::fatal` without ambiguity.
  */
-[[noreturn]] inline void fatal(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept {
+[[noreturn]] inline void fatal(std::string_view msg, CallSite loc = {}) noexcept {
     detail::publish(Level::fatal, msg, loc);
     std::abort();
 }
+/// an explicit `std::source_location` stays the record's location; without this overload a string literal plus a location would bind to the format overload
+[[noreturn]] inline void fatal(std::string_view msg, const std::source_location& loc) noexcept { fatal(msg, CallSite{loc}); }
 
 template<typename... Args>
 [[noreturn]] inline void fatal(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
@@ -221,7 +217,8 @@ template<typename... Args>
 /**
  * @brief non-fatal warning record sink
  */
-inline void warning(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept { detail::publish(Level::warning, msg, loc); }
+inline void warning(std::string_view msg, CallSite loc = {}) noexcept { detail::publish(Level::warning, msg, loc); }
+inline void warning(std::string_view msg, const std::source_location& loc) noexcept { warning(msg, CallSite{loc}); }
 
 template<typename... Args>
 inline void warning(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
@@ -236,7 +233,8 @@ inline void warning(RuntimeFormatString fmt, Args&&... args) {
 /**
  * @brief recoverable-error record sink
  */
-inline void error(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept { detail::publish(Level::error, msg, loc); }
+inline void error(std::string_view msg, CallSite loc = {}) noexcept { detail::publish(Level::error, msg, loc); }
+inline void error(std::string_view msg, const std::source_location& loc) noexcept { error(msg, CallSite{loc}); }
 
 template<typename... Args>
 inline void error(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
@@ -248,7 +246,8 @@ inline void error(RuntimeFormatString fmt, Args&&... args) {
     detail::publishFormatted(Level::error, fmt.format, std::make_format_args(args...), fmt.location);
 }
 
-inline void failure(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept { detail::publish(Level::failure, msg, loc); }
+inline void failure(std::string_view msg, CallSite loc = {}) noexcept { detail::publish(Level::failure, msg, loc); }
+inline void failure(std::string_view msg, const std::source_location& loc) noexcept { failure(msg, CallSite{loc}); }
 
 template<typename... Args>
 inline void failure(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
@@ -260,11 +259,12 @@ inline void failure(RuntimeFormatString fmt, Args&&... args) {
     detail::publishFormatted(Level::failure, fmt.format, std::make_format_args(args...), fmt.location);
 }
 
-inline void info(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept {
+inline void info(std::string_view msg, CallSite loc = {}) noexcept {
     if constexpr (gr::meta::kDebugBuild) {
         detail::publish(Level::info, msg, loc);
     }
 }
+inline void info(std::string_view msg, const std::source_location& loc) noexcept { info(msg, CallSite{loc}); }
 
 template<typename... Args>
 inline void info(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
@@ -280,11 +280,12 @@ inline void info(RuntimeFormatString fmt, Args&&... args) {
     }
 }
 
-inline void debug(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept {
+inline void debug(std::string_view msg, CallSite loc = {}) noexcept {
     if constexpr (gr::meta::kDebugBuild) {
         detail::publish(Level::debug, msg, loc);
     }
 }
+inline void debug(std::string_view msg, const std::source_location& loc) noexcept { debug(msg, CallSite{loc}); }
 
 template<typename... Args>
 inline void debug(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
@@ -300,11 +301,12 @@ inline void debug(RuntimeFormatString fmt, Args&&... args) {
     }
 }
 
-inline void trace(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept {
+inline void trace(std::string_view msg, CallSite loc = {}) noexcept {
     if constexpr (gr::meta::kDebugBuild) {
         detail::publish(Level::trace, msg, loc);
     }
 }
+inline void trace(std::string_view msg, const std::source_location& loc) noexcept { trace(msg, CallSite{loc}); }
 
 template<typename... Args>
 inline void trace(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {

@@ -267,6 +267,9 @@ protected:
     std::size_t              _nPendingMessagesToChildren{0UZ};
     bool                     _messagePortsConnected = false;
 
+    PluginLoader* _blockLoader                                                = nullptr; // creates blocks by type name; see attachBlockLoader()
+    void (SchedulerBase::*_answerGraphRequests)(std::span<const gr::Message>) = nullptr; // set with the block-loader handlers, so a scheduler without a loader links none of them
+
     std::atomic_flag _processingScheduledMessages;
     bool             _workQuiescenceRequested{false};
     bool             _stateStartPostGraphEdgesReconnected{false};
@@ -280,23 +283,88 @@ protected:
 
     void registerPropertyCallbacks() noexcept {
         _forbid_reserved_overrides();
+        using PropertyCallback                         = BlockBase::PropertyCallback;
+        auto& callbacks                                = this->propertyCallbacks;
+        callbacks[scheduler::property::kRemoveBlock]   = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackRemoveBlock);
+        callbacks[scheduler::property::kUngroupBlocks] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackUngroupBlocks);
+        callbacks[scheduler::property::kRemoveEdge]    = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackRemoveEdge);
+        callbacks[scheduler::property::kEmplaceEdge]   = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackEmplaceEdge);
+#if defined(EMBEDDED)
+        // the endpoints registerBlockLoaderCallbacks() serves: until a loader is attached, a request is refused with an error reply, not left unanswered
+        const std::array<const char*, 6UZ> blockLoaderEndpoints{scheduler::property::kGroupBlocks, graph::property::kInspectBlock, //
+            scheduler::property::kEmplaceBlock, scheduler::property::kReplaceBlock, scheduler::property::kGraphGRC, scheduler::property::kSchedulerInspect};
+        for (const char* endpoint : blockLoaderEndpoints) {
+            callbacks[endpoint] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackWithoutBlockLoader);
+        }
+#else
+        registerBlockLoaderCallbacks();
+#endif
+        this->settings().updateActiveParameters();
+    }
+
+    void registerBlockLoaderCallbacks() {
         using PropertyCallback                            = BlockBase::PropertyCallback;
         auto& callbacks                                   = this->propertyCallbacks;
-        callbacks[scheduler::property::kRemoveBlock]      = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackRemoveBlock);
         callbacks[scheduler::property::kGroupBlocks]      = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackGroupBlocks);
-        callbacks[scheduler::property::kUngroupBlocks]    = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackUngroupBlocks);
-        callbacks[scheduler::property::kRemoveEdge]       = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackRemoveEdge);
-        callbacks[scheduler::property::kEmplaceEdge]      = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackEmplaceEdge);
         callbacks[graph::property::kInspectBlock]         = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackInspectBlock);
         callbacks[scheduler::property::kEmplaceBlock]     = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackEmplaceBlock);
         callbacks[scheduler::property::kReplaceBlock]     = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackReplaceBlock);
         callbacks[scheduler::property::kGraphGRC]         = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackGraphGRC);
         callbacks[scheduler::property::kSchedulerInspect] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackSchedulerInspect);
-        this->settings().updateActiveParameters();
+        _answerGraphRequests                              = &SchedulerBase::answerGraphRequests;
+    }
+
+    [[nodiscard]] PluginLoader& blockLoader() {
+#if defined(EMBEDDED)
+        assert(_blockLoader != nullptr && "the block-loader handlers are registered only by attachBlockLoader()");
+        return *_blockLoader;
+#else
+        return _blockLoader != nullptr ? *_blockLoader : globalPluginLoader();
+#endif
+    }
+
+    // the inspection and registry requests addressed to a graph this scheduler serves (by its name, or to everyone) are answered here when
+    // they are forwarded to the children, on the graph's behalf: the reply leaves through the graph's own message port, as if the graph had answered
+    void answerGraphRequests(std::span<const gr::Message> messages) {
+        const auto answer = [this](const Graph& graph, const gr::Message& request) -> std::optional<gr::Message> {
+            if (request.endpoint == graph::property::kInspectBlock) {
+                return graph::inspectBlock(blockLoader(), graph, request);
+            } else if (request.endpoint == graph::property::kGraphInspect) {
+                return graph::inspectGraph(blockLoader(), graph, request);
+            } else if (request.endpoint == graph::property::kRegistryBlockTypes) {
+                return graph::listBlockTypes(blockLoader(), request);
+            } else if (request.endpoint == graph::property::kRegistrySchedulerTypes) {
+                return graph::listSchedulerTypes(blockLoader(), request);
+            }
+            return std::nullopt;
+        };
+        const auto addressedTo = [](const gr::Message& request, std::string_view uniqueName, std::string_view name) { return request.serviceName.empty() || request.serviceName == uniqueName || request.serviceName == name; };
+
+        for (const gr::Message& request : messages) {
+            if (request.serviceName == this->unique_name || request.serviceName == this->name) {
+                continue;
+            }
+            if (addressedTo(request, _graph->unique_name, _graph->name)) {
+                if (auto answered = answer(*_graph, request)) {
+                    this->sendReply(std::move(*answered), _graph->unique_name); // the scheduler's own port: a child's port writer belongs to the thread that runs the child
+                }
+            }
+            graph::forEachBlock<TransparentBlockGroup>(
+                *_graph,
+                [&](const std::shared_ptr<BlockModel>& subGraph) {
+                    if (subGraph->graph() == nullptr || !addressedTo(request, subGraph->uniqueName(), subGraph->name())) {
+                        return;
+                    }
+                    if (auto answered = answer(*subGraph->graph(), request)) {
+                        this->sendReply(std::move(*answered), subGraph->uniqueName());
+                    }
+                },
+                TransparentBlockGroup);
+        }
     }
 
 public:
-    std::expected<void, Error> changeStateTo(lifecycle::State newState, const std::source_location location = std::source_location::current()) {
+    std::expected<void, Error> changeStateTo(lifecycle::State newState, log::CallSite location = {}) {
         using enum lifecycle::State;
         if (this->state() == ERROR && (newState == REQUESTED_STOP || newState == STOPPED)) {
             return {};
@@ -440,7 +508,7 @@ public:
     ~SchedulerBase() {
         if (this->state() == lifecycle::RUNNING) {
             if (auto e = this->changeStateTo(lifecycle::REQUESTED_STOP); !e) {
-                std::println(std::cerr, "Failed to stop execution at destruction of scheduler: {} ({})", e.error().message, e.error().srcLoc());
+                std::println(std::cerr, "Failed to stop execution at destruction of scheduler: {} ({})", e.error().message, e.error().location());
                 std::abort();
             }
         }
@@ -454,6 +522,14 @@ public:
         stopWatchdog();
 
         _executionOrder.reset(); // force earlier crashes if this is accessed after destruction (e.g. from thread that was kept running)
+    }
+
+    // the loader through which this scheduler creates blocks by type name and answers inspection and registry requests; call it before the
+    // scheduler starts, and keep `loader` alive as long as the scheduler. Without one, hosted builds use `globalPluginLoader()`, and
+    // `EMBEDDED` builds refuse those requests with an error reply; a scheduler this one creates (a group, a sub-graph) gets no loader
+    void attachBlockLoader(PluginLoader& loader) {
+        _blockLoader = std::addressof(loader);
+        registerBlockLoaderCallbacks();
     }
 
     [[nodiscard]] std::expected<meta::indirect<Graph>, Error> exchange(Graph&& newGraph, const profiling::Options& option = {}) { return exchange(meta::indirect<Graph>(std::in_place, std::move(newGraph)), option); }
@@ -568,6 +644,9 @@ public:
         if (nForward != 0UZ) {
             WriterSpanLike auto msgSpan = writer.template tryReserve<SpanReleasePolicy::ProcessAll>(nForward);
             nWritten                    = msgSpan.size();
+            if (_answerGraphRequests != nullptr) {
+                (this->*_answerGraphRequests)(std::span<const gr::Message>(_pendingMessagesToChildren).first(nWritten));
+            }
             std::ranges::move(_pendingMessagesToChildren | std::views::take(nWritten), msgSpan.begin());
         } // published here
         if (nWritten != 0UZ) {
@@ -1514,9 +1593,9 @@ protected:
                 message.data = std::unexpected(Error{"yaml field is empty"s});
                 return message;
             }
-            auto parsed = pmt::yaml::deserialize(yamlStr);
+            auto parsed = gr::detail::parseYamlMap(yamlStr);
             if (!parsed) {
-                message.data = std::unexpected(Error{std::format("Could not parse yaml: {}", parsed.error().message)});
+                message.data = std::unexpected(parsed.error());
                 return message;
             }
 
@@ -1536,7 +1615,7 @@ protected:
                 graphMap.insert_or_assign(std::string_view{"blocks"}, std::move(blocksSeq));
 
                 const std::size_t blocksBefore = targetGraph->blocks().size();
-                if (auto loadResult = gr::detail::loadGraphFromMap(targetGraph->pluginLoader(), *targetGraph, std::move(graphMap)); !loadResult) {
+                if (auto loadResult = gr::detail::loadGraphFromMap(blockLoader(), *targetGraph, std::move(graphMap)); !loadResult) {
                     message.data = std::unexpected(Error{std::format("Failed to create subgraph from yaml: {}", loadResult.error().message)});
                     return message;
                 }
@@ -1551,7 +1630,7 @@ protected:
                     adoptBlock(blocks[i]);
                 }
 
-                auto replyData = serializeBlock(targetGraph->pluginLoader(), blocks[blocksBefore], BlockSerializationFlags::All);
+                auto replyData = serializeBlock(blockLoader(), blocks[blocksBefore], BlockSerializationFlags::All);
                 replyData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
                 this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
                 return {};
@@ -1585,7 +1664,7 @@ protected:
         const bool   isYamlPath   = messageData.contains("yaml");
         property_map yamlSettings = isYamlPath ? std::exchange(blockProperties, {}) : property_map{};
 
-        auto emplaceResult = targetGraph->emplaceBlock(blockType, blockProperties);
+        auto emplaceResult = targetGraph->emplaceBlock(blockLoader(), blockType, blockProperties);
         if (!emplaceResult) {
             message.data = std::unexpected(emplaceResult.error());
             return message;
@@ -1602,7 +1681,7 @@ protected:
 
         adoptBlock(newBlock);
 
-        auto replyData = serializeBlock(targetGraph->pluginLoader(), newBlock, BlockSerializationFlags::All);
+        auto replyData = serializeBlock(blockLoader(), newBlock, BlockSerializationFlags::All);
         replyData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
 
@@ -1686,7 +1765,7 @@ protected:
             }
 
             // create the subgraph and move blocks into it
-            grouped = targetGraph->groupBlocks(*blocksToGroup, typeCopy);
+            grouped = targetGraph->groupBlocks(blockLoader(), *blocksToGroup, typeCopy);
 
             // if the blocks have been grouped into a new scheduler, we must
             // stop referencing these blocks forever as they are now
@@ -1773,7 +1852,10 @@ protected:
         assert(category == block::Category::ScheduledBlockGroup);
 
         gr::Graph* graphAboutToBeUngrouped = (*subGraphBlock)->graph();
-        assert(graphAboutToBeUngrouped);
+        if (graphAboutToBeUngrouped == nullptr) {
+            message.data = std::unexpected(Error{std::format("ScheduledBlockGroup {} has no graph", uniqueName)});
+            return message;
+        }
         auto ungroupedBlocks = graphAboutToBeUngrouped->blocks() | std::ranges::to<std::vector>();
 
         {
@@ -2088,7 +2170,7 @@ protected:
         using enum lifecycle::State;
         assert(propertyName == scheduler::property::kGraphGRC);
 
-        auto& pluginLoader = gr::globalPluginLoader();
+        auto& pluginLoader = blockLoader();
         if (message.cmd == message::Command::Get) {
             message.data = property_map{{"value", gr::saveGrc(pluginLoader, *_graph)}};
         } else if (message.cmd == message::Command::Set) {
@@ -2148,6 +2230,11 @@ protected:
         return message;
     }
 
+    std::optional<Message> propertyCallbackWithoutBlockLoader(std::string_view propertyName, Message message) {
+        message.data = std::unexpected(Error{std::format("'{}' needs a block loader, and none is attached (attachBlockLoader())", propertyName)});
+        return message;
+    }
+
     std::optional<Message> propertyCallbackSchedulerInspect([[maybe_unused]] std::string_view propertyName, Message message) {
         assert(propertyName == scheduler::property::kSchedulerInspect);
 
@@ -2170,7 +2257,7 @@ protected:
 
                 // Requesting graph serialization
                 property_map serializedChildren;
-                auto         graphData = _graph->propertyCallbackGraphInspect(graph::property::kGraphInspect, {});
+                auto         graphData = graph::inspectGraph(blockLoader(), *_graph, {});
                 if (!graphData.has_value()) {
                     return result;
                 }
@@ -2180,7 +2267,7 @@ protected:
                 return result;
             }();
         } else {
-            message.data = {{"yamlData", saveGrc(gr::globalPluginLoader(), *_graph)}};
+            message.data = {{"yamlData", saveGrc(blockLoader(), *_graph)}};
         }
 
         message.endpoint = scheduler::property::kSchedulerInspected;
@@ -2188,7 +2275,7 @@ protected:
     }
 
     std::optional<Message> propertyCallbackInspectBlock([[maybe_unused]] std::string_view propertyName, Message message) {
-        auto result = _graph->propertyCallbackInspectBlock(propertyName, message);
+        auto result = graph::inspectBlock(blockLoader(), *_graph, message);
         if (result) {
             result->serviceName = this->unique_name;
         }
@@ -2225,7 +2312,7 @@ protected:
             return message;
         }
 
-        auto replaceResult = targetGraph->replaceBlock(uniqueName, type, properties);
+        auto replaceResult = targetGraph->replaceBlock(blockLoader(), uniqueName, type, properties);
         if (!replaceResult) {
             message.data = std::unexpected(replaceResult.error());
             return message;
@@ -2235,7 +2322,7 @@ protected:
 
         std::optional<Message> result = gr::Message{};
         result->endpoint              = scheduler::property::kBlockReplaced;
-        result->data                  = serializeBlock(gr::globalPluginLoader(), newBlockRaw, BlockSerializationFlags::All);
+        result->data                  = serializeBlock(blockLoader(), newBlockRaw, BlockSerializationFlags::All);
 
         result->data->insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         result->data->insert_or_assign(std::string_view{"replacedBlockUniqueName"}, std::string{uniqueName});

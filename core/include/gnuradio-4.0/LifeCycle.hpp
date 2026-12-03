@@ -10,7 +10,6 @@
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 
 #include <expected>
-#include <source_location>
 #include <string>
 
 // including windows.h sets a macro ERROR to 0.  This causes compile errors with
@@ -185,14 +184,14 @@ protected:
     }
 
     template<typename TMethod>
-    std::expected<void, Error> invokeLifecycleMethod(TMethod method, [[maybe_unused]] const std::source_location& location) {
+    std::expected<void, Error> invokeLifecycleMethod(TMethod method, [[maybe_unused]] log::CallSite location) {
 #if __cpp_exceptions
         try {
             (static_cast<TDerived*>(this)->*method)();
             return {};
         } catch (const gr::exception& e) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), e.sourceLocation, e.errorTime});
+            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), e.callSite, e.errorTime});
         } catch (const std::exception& e) {
             setAndNotifyState(State::ERROR);
             return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
@@ -232,7 +231,7 @@ public:
         return *this;
     }
 
-    [[nodiscard]] neverinline std::expected<void, Error> changeStateTo(State newState, const std::source_location location = std::source_location::current()) {
+    [[nodiscard]] neverinline std::expected<void, Error> changeStateTo(State newState, log::CallSite location = {}) {
         State oldState = state();
         do {
             if (oldState == newState || (oldState == STOPPED && newState == REQUESTED_STOP) || (oldState == PAUSED && newState == REQUESTED_PAUSE)) {
