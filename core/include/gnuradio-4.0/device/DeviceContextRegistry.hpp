@@ -3,11 +3,9 @@
 
 #include <format>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 
 #include <gnuradio-4.0/ComputeDomain.hpp>
 #include <gnuradio-4.0/Export.hpp>
@@ -20,33 +18,32 @@ namespace gr::device {
  *
  * Contexts are keyed by canonical name, so every spelling of one device names one context. A domain that no
  * rung of the ladder serves yields nullptr — the caller decides whether that is a skip or an error.
+ * Registration may run at any time, also while other threads resolve: contexts and aliases live in append-only
+ * tables (`ComputeDomain.hpp`), so lookups take no lock and a context once handed out is never freed.
  */
 class DeviceContextRegistry {
-    mutable std::mutex _mtx;
+public:
+    static constexpr std::size_t kMaxContexts = 32UZ;
+    static constexpr std::size_t kMaxAliases  = 16UZ; // registrations, a spelling registered again included
 
-    // the transparent hashing `ComputeDomain.hpp` already defines, rather than a second copy of it to keep in step
-    std::unordered_map<std::string, std::unique_ptr<DeviceContext>, KeyHash, KeyEq> _contexts;
+private:
+    AppendOnlyTable<std::unique_ptr<DeviceContext>, kMaxContexts> _contexts;
+    AppendOnlyTable<std::string, kMaxAliases>                     _aliases; // canonical spelling -> the indexed name that owns the context
 
-    std::unordered_map<std::string, std::string, KeyHash, KeyEq> _aliases; // canonical spelling -> the indexed name that owns the context
-
-    /// the entry serving `canonical`, following an alias when one is registered, or `_contexts.end()` when none does
-    [[nodiscard]] auto entryUnlocked(std::string_view canonical) {
-        const auto alias = _aliases.find(canonical);
-        return _contexts.find(alias != _aliases.end() ? std::string_view(alias->second) : canonical);
+    /// the entry serving `canonical`, following an alias when one is registered, or nullptr when none does
+    [[nodiscard]] const auto* entry(std::string_view canonical) const {
+        const auto* alias = _aliases.find(canonical);
+        return _contexts.find(alias != nullptr ? std::string_view(alias->value) : canonical);
     }
 
-    [[nodiscard]] std::optional<std::string> ownerOfUnlocked(std::string_view canonical) {
-        const auto it = entryUnlocked(canonical);
-        return it != _contexts.end() ? std::optional<std::string>(it->first) : std::nullopt;
+    [[nodiscard]] std::optional<std::string> ownerOf(std::string_view canonical) const {
+        const auto* owner = entry(canonical);
+        return owner != nullptr ? std::optional<std::string>(owner->name) : std::nullopt;
     }
 
-    [[nodiscard]] DeviceContext* servedUnlocked(std::string_view canonical) {
-        const auto it = entryUnlocked(canonical);
-        return it != _contexts.end() ? it->second.get() : nullptr;
-    }
-
-    [[nodiscard]] DomainResolution resolveUnlocked(std::string_view computeDomain) {
-        return resolveComputeDomain(computeDomain, [this](std::string_view rung) { return ownerOfUnlocked(rung); });
+    [[nodiscard]] DeviceContext* served(std::string_view canonical) const {
+        const auto* owner = entry(canonical);
+        return owner != nullptr ? owner->value.get() : nullptr;
     }
 
     /// `host:native` — the CPU backing, served in every build whatever backends were compiled in. It is spelled with
@@ -55,7 +52,7 @@ class DeviceContextRegistry {
     /// refuses rather than silently running on a CPU context. A block reaches this only by asking for it by name.
     /// It is also off the downgrade ladder (`resolveComputeDomain` walks declared → un-indexed → the host rung of
     /// the declared backend, e.g. `gpu:cuda` falls to `host:cuda`, not `host:sycl` -- then finally to plain `host`).
-    DeviceContextRegistry() { _contexts[canonicalDomainName(ComputeDomain::parse("host:native"))] = std::make_unique<DeviceContextCpu>(); }
+    DeviceContextRegistry() { _contexts.append(canonicalDomainName(ComputeDomain::parse("host:native")), std::make_unique<DeviceContextCpu>()); }
 
 public:
     GNURADIO_EXPORT static DeviceContextRegistry& instance() {
@@ -65,35 +62,28 @@ public:
         return r;
     }
 
-    /// false when the name is already served: `tryResolve` hands out raw pointers that dispatch and block shadows
-    /// latch, so replacing an entry would free a context still in use
+    /// false when the name is already served or the table is full; two registrations of one name racing each other
+    /// may both succeed, and lookups then serve the newer
     bool registerContext(std::string_view name, std::unique_ptr<DeviceContext> ctx) {
-        std::scoped_lock lk(_mtx);
-        return _contexts.try_emplace(canonicalDomainName(ComputeDomain::parse(name)), std::move(ctx)).second;
+        const std::string canonical = canonicalDomainName(ComputeDomain::parse(name));
+        return _contexts.find(canonical) == nullptr && _contexts.append(canonical, std::move(ctx));
     }
 
-    void registerAlias(std::string_view spelling, std::string_view owner) {
-        std::scoped_lock lk(_mtx);
-        _aliases[canonicalDomainName(ComputeDomain::parse(spelling))] = canonicalDomainName(ComputeDomain::parse(owner));
-    }
+    /// false when the table is full; a spelling registered again follows its newest owner
+    bool registerAlias(std::string_view spelling, std::string_view owner) { return _aliases.append(canonicalDomainName(ComputeDomain::parse(spelling)), canonicalDomainName(ComputeDomain::parse(owner))); }
 
-    [[nodiscard]] DomainResolution resolve(std::string_view computeDomain) {
-        std::scoped_lock lk(_mtx);
-        return resolveUnlocked(computeDomain);
+    [[nodiscard]] DomainResolution resolve(std::string_view computeDomain) const {
+        return resolveComputeDomain(computeDomain, [this](std::string_view rung) { return ownerOf(rung); });
     }
 
     /// nullptr when no rung of the ladder is served — never a silent CPU fallback
-    [[nodiscard]] DeviceContext* tryResolve(std::string_view computeDomain) {
-        std::scoped_lock lk(_mtx);
-        return servedUnlocked(resolveUnlocked(computeDomain).resolved);
-    }
+    [[nodiscard]] DeviceContext* tryResolve(std::string_view computeDomain) const { return served(resolve(computeDomain).resolved); }
 
     /// this domain, rather than whatever its ladder falls to: `tryResolve` answers for the whole ladder, so asking
     /// it whether 'gpu:sycl' is served says yes on a machine that serves only the SYCL CPU device
-    [[nodiscard]] bool isServedExactly(std::string_view computeDomain) {
-        std::scoped_lock       lk(_mtx);
-        const DomainResolution resolution = resolveUnlocked(computeDomain);
-        return !resolution.downgraded && servedUnlocked(resolution.resolved) != nullptr;
+    [[nodiscard]] bool isServedExactly(std::string_view computeDomain) const {
+        const DomainResolution resolution = resolve(computeDomain);
+        return !resolution.downgraded && served(resolution.resolved) != nullptr;
     }
 };
 

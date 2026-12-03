@@ -136,8 +136,8 @@ const boost::ut::suite<"Block::houseKeeping plumbing"> _ = [] {
     };
 
     "graph teardown drains buffers with one Aggressive/Deep pass"_test = [] {
-        // The periodic message-gate pass uses Normal/Deep; the post-quiescence drain in
-        // waitDone() uses Aggressive/Deep and is the last houseKeeping a block observes
+        // The periodic message-gate pass uses Normal/Deep; the post-quiescence drain at the
+        // end of runAndWait() uses Aggressive/Deep and is the last houseKeeping a block observes
         // once runAndWait() returns (workers joined, no work() touching the buffers).
         ObservedBlock::resetObserved();
 

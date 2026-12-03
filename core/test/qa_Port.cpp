@@ -1241,10 +1241,9 @@ const boost::ut::suite<"TensorEmit"> _tensorEmit = [] {
     using TensorRing = gr::ChunkBuffer<gr::TensorView<float>, gr::ProducerType::Single>;
 
     "a tensor item larger than the chunk slot is refused by gr::emit and stops the block with a message naming the item"_test = [] {
-        gr::ChunkPool pool(nullptr, kTensorChunkBytes, 64UZ, 1UZ);
-        TensorRing    ring(8UZ, pool);
-        auto          writer = ring.new_writer();
-        auto          span   = writer.reserve<gr::SpanReleasePolicy::ProcessNone>(2UZ);
+        TensorRing ring(8UZ, 0UZ, kTensorChunkBytes, 1UZ); // a pool of one chunk
+        auto       writer = ring.new_writer();
+        auto       span   = writer.reserve<gr::SpanReleasePolicy::ProcessNone>(2UZ);
 
         const std::array<std::size_t, 1> small{4UZ};
         const std::array<std::size_t, 1> larger{kTensorChunkBytes};
