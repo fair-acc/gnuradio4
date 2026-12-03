@@ -124,12 +124,25 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
         expect(eq(in.buffer().streamBuffer.size(), before));
     };
 
-    "defaultValue/setDefaultValue"_test = [] {
+    "a port's default value is read and set as a pmt::Value of its sample type"_test = [] {
         PortOut<int> port;
-        expect(eq(std::any_cast<int>(port.defaultValue()), 0));
-        expect(port.setDefaultValue(std::any(42)));
-        expect(eq(std::any_cast<int>(port.defaultValue()), 42));
-        expect(!port.setDefaultValue(std::any(std::string{"oops"})));
+        expect(eq(port.defaultValue().value_or<std::int32_t>(-1), 0));
+        expect(port.setDefaultValue(gr::pmt::Value(42)));
+        expect(eq(port.defaultValue().value_or<std::int32_t>(-1), 42));
+        expect(eq(port.default_value, 42)) << "the default the port pads with";
+        expect(!port.setDefaultValue(gr::pmt::Value(std::string{"oops"})));
+        expect(!port.setDefaultValue(gr::pmt::Value(43.0))) << "a double is no int";
+        expect(eq(port.default_value, 42));
+
+        DynamicPort dynamicPort(port, DynamicPort::non_owned_reference_tag{});
+        expect(dynamicPort.setDefaultValue(gr::pmt::Value(7))) << "the same through the type-erased port";
+        expect(eq(port.default_value, 7));
+    };
+
+    "a port of a sample type pmt::Value does not hold as a scalar has no default value"_test = [] {
+        PortOut<gr::DataSet<float>> port;
+        expect(!port.defaultValue().has_value());
+        expect(!port.setDefaultValue(gr::pmt::Value(1.f)));
     };
 
     "InputPort"_test = []<typename W>(W) { // NOSONAR (N.B. lambda size)

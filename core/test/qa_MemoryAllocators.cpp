@@ -726,7 +726,6 @@ struct DeclaringResource final : gr::MemoryResource {
 
     void* do_allocate(std::size_t bytes, std::size_t alignment) override { return ::operator new(bytes, std::align_val_t{alignment}); }
     void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { ::operator delete(p, bytes, std::align_val_t{alignment}); }
-    bool  do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
 };
 } // namespace
 
@@ -768,6 +767,41 @@ const boost::ut::suite<"gr::MemoryResourceCapabilities"> _memoryResourceCapabili
         expect(gr::isDeviceOnly(&first));
         UndeclaredResource second;
         expect(!gr::isDeviceOnly(&second)) << "a plain resource must never inherit another's declaration";
+    };
+
+    "a wrapper that forwards is_equal reads back as the resource it forwards to"_test = [] {
+        struct ForwardingResource final : std::pmr::memory_resource {
+            std::pmr::memory_resource* upstream = nullptr;
+
+            void* do_allocate(std::size_t bytes, std::size_t alignment) override { return upstream->allocate(bytes, alignment); }
+            void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { upstream->deallocate(p, bytes, alignment); }
+            bool  do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return upstream->is_equal(other); }
+        };
+        DeclaringResource deviceOnly;
+        deviceOnly.declared = {.deviceOnly = true};
+        ForwardingResource wrapper;
+        wrapper.upstream = &deviceOnly;
+        expect(gr::isDeviceOnly(&wrapper));
+        expect(gr::asMemoryResource(&wrapper) == &deviceOnly);
+    };
+
+    "a resource equal to everything reads back as ordinary host memory"_test = [] {
+        struct AlwaysEqualResource final : std::pmr::memory_resource {
+            void* do_allocate(std::size_t bytes, std::size_t alignment) override { return ::operator new(bytes, std::align_val_t{alignment}); }
+            void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { ::operator delete(p, bytes, std::align_val_t{alignment}); }
+            bool  do_is_equal(const std::pmr::memory_resource&) const noexcept override { return true; }
+        };
+        AlwaysEqualResource resource;
+        expect(gr::asMemoryResource(&resource) == nullptr);
+        expect(!gr::isDeviceOnly(&resource));
+    };
+
+    "a declaring resource is equal to itself only"_test = [] {
+        DeclaringResource first;
+        DeclaringResource second;
+        expect(first.is_equal(first));
+        expect(!first.is_equal(second));
+        expect(!first.is_equal(*std::pmr::new_delete_resource()));
     };
 };
 

@@ -9,7 +9,6 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/TriggerMatcher.hpp>
 
-#include <any>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -106,8 +105,13 @@ struct DataSinkQuery {
 };
 
 struct DataSinkRegistry {
-    std::mutex                      _mutex;
-    std::map<std::string, std::any> _sink_by_signal_name;
+    struct Entry {
+        void*            sink;
+        std::string_view sinkType; // `meta::type_name`, equal in every shared library, which a `std::any`'s type is not without RTTI
+    };
+
+    std::mutex                   _mutex;
+    std::map<std::string, Entry> _sink_by_signal_name;
 
     template<typename T>
     [[nodiscard]] std::expected<void, gr::Error> registerSink(DataSink<T>* sink, std::source_location location = std::source_location::current()) {
@@ -122,7 +126,7 @@ struct DataSinkRegistry {
             return std::unexpected(gr::Error(std::format("Failed to register sink `{}`. Sink with the signal_name `{}` is already registered.", sink->name, signalName), location));
         }
 
-        _sink_by_signal_name[signalName] = sink;
+        _sink_by_signal_name[signalName] = Entry{sink, meta::type_name<DataSink<T>>()};
         sink->_registered                = true;
         return {};
     }
@@ -148,7 +152,7 @@ struct DataSinkRegistry {
         }
 
         std::erase_if(_sink_by_signal_name, [sink](const auto& entry) { return asSink<DataSink<T>>(entry.second) == sink; });
-        _sink_by_signal_name[std::string(newName)] = sink;
+        _sink_by_signal_name[std::string(newName)] = Entry{sink, meta::type_name<DataSink<T>>()};
         return {};
     }
 
@@ -187,9 +191,8 @@ struct DataSinkRegistry {
     }
 
     template<typename TSink>
-    static TSink* asSink(const std::any& value) {
-        const auto* sink = std::any_cast<TSink*>(&value);
-        return sink != nullptr ? *sink : nullptr;
+    static TSink* asSink(const Entry& entry) {
+        return entry.sinkType == meta::type_name<TSink>() ? static_cast<TSink*>(entry.sink) : nullptr;
     }
 
     template<typename T>
@@ -198,8 +201,8 @@ struct DataSinkRegistry {
             const auto it = _sink_by_signal_name.find(*query._signal_name);
             return it != _sink_by_signal_name.end() ? asSink<T>(it->second) : nullptr;
         }
-        for (const std::any& value : std::views::values(_sink_by_signal_name)) {
-            T* sink = asSink<T>(value);
+        for (const Entry& entry : std::views::values(_sink_by_signal_name)) {
+            T* sink = asSink<T>(entry);
             if (sink != nullptr && query._sink_name && std::string_view{*query._sink_name} == std::string_view{sink->name.value}) {
                 return sink;
             }

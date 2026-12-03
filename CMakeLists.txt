@@ -261,6 +261,8 @@ option(ADDRESS_SANITIZER "Enable address sanitizer" OFF)
 option(UB_SANITIZER "Enable undefined behavior sanitizer" OFF)
 option(THREAD_SANITIZER "Enable thread sanitizer" OFF)
 option(ENABLE_TBB "Enable the TBB dependency for std::execution::par in gcc" OFF)
+# AdaptiveCpp's SYCL headers name kernels and properties by `typeid`
+option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ${GR_USE_ADAPTIVE_CPP})
 option(ENABLE_EXAMPLES "Enable Example Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_TESTING "Enable Test Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_BENCHMARKS "Enable Benchmark Builds" ${GR_TOPLEVEL_PROJECT})
@@ -378,6 +380,11 @@ add_subdirectory(blocklib_generator)
 add_library(gnuradio-options INTERFACE)
 add_library(gnuradio4::gnuradio-options ALIAS gnuradio-options)
 install(TARGETS gnuradio-options EXPORT gnuradio4Targets)
+# one setting for the tree and its consumers: a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a
+# core compiled without it does not provide
+if(NOT GR_ENABLE_RTTI)
+  target_compile_options(gnuradio-options INTERFACE -fno-rtti)
+endif()
 
 message(
   STATUS
