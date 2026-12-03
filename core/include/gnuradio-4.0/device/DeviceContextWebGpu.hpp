@@ -101,7 +101,6 @@ struct WebGpuMemory final : MemoryResource {
     }
     void                                     do_deallocate(void* p, std::size_t bytes, std::size_t align) override;
     void                                     release(void* p, std::size_t align); // forgets and frees `p` without waiting for launches
-    [[nodiscard]] bool                       do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
     [[nodiscard]] MemoryResourceCapabilities capabilities() const noexcept override;
 
     [[nodiscard]] static std::uintptr_t _highestEndOf(const std::map<std::uintptr_t, std::size_t>& blocks) noexcept { return blocks.empty() ? 0U : blocks.rbegin()->first + blocks.rbegin()->second; }

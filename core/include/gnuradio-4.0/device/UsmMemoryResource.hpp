@@ -81,29 +81,6 @@ protected:
         }
         ::operator delete(p, std::align_val_t{alignment});
     }
-
-    [[nodiscard]] bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override {
-        if (this == &other) {
-            return true; // identity holds whether or not the build can identify the type
-        }
-#if defined(__cpp_rtti) && __cpp_rtti
-        const auto* o = dynamic_cast<const UsmMemoryResource*>(&other);
-        if (!o) {
-            return false;
-        }
-#else
-        return false; // -fno-rtti: two distinct resources cannot be proven interchangeable, so they are not
-#endif
-        if constexpr (kHasSycl) {
-#if GR_DEVICE_HAS_SYCL
-            if (_kind != o->_kind) {
-                return false; // device-only, host-pinned and shared storage are not interchangeable, whatever queue made them
-            }
-            return _queue == o->_queue;
-#endif
-        }
-        return true; // without a SYCL backend there is one kind of storage, so every instance is interchangeable
-    }
 };
 
 #if GR_DEVICE_HAS_SYCL

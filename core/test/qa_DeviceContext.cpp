@@ -87,7 +87,8 @@ const suite<"device::DeviceContextRegistry"> registryResolution = [] {
         }
         gr::device::DeviceContextRegistry& registry = gr::device::DeviceContextRegistry::instance();
         for (const std::string_view domain : {"host:sycl", "gpu:sycl"}) {
-            auto* const context = dynamic_cast<gr::device::DeviceContextSycl*>(registry.tryResolve(domain));
+            gr::device::DeviceContext* const served  = registry.tryResolve(domain);
+            auto* const                      context = served != nullptr ? served->as<gr::device::DeviceContextSycl>() : nullptr;
             if (context == nullptr) {
                 continue; // this machine serves no such device
             }
