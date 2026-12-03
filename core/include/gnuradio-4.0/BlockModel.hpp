@@ -1078,7 +1078,9 @@ struct std::formatter<gr::Edge> {
         if (it != ctx.end() && (*it == 's' || *it == 'l')) {
             formatSpecifier = *it++;
         } else if (it != ctx.end() && *it != '}') {
-            gr::log::fatal("invalid format specifier for gr::Edge");
+#if __cpp_exceptions
+            throw std::format_error("invalid format specifier for gr::Edge");
+#endif
         }
         return it;
     }

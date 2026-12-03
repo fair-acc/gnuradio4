@@ -686,6 +686,19 @@ cube: [[[1, 2], [3, 4]], [[5, 6], [7, 8.5]]]
         expect(emptyRows.holds<Tensor<gr::pmt::Value>>()) << "empty rows have no element type to stack into";
     };
 
+    "lists nested one level deeper than the highest tensor rank stay a list of tensors of that rank"_test = [] {
+        const auto parsed = yaml::deserialize("deep: [[[[[[[[[7]]]]]]]]]\n"); // nine levels: rank 9 exceeds the rank a tensor holds
+        expect(fatal(parsed.has_value()));
+        const gr::pmt::Value deep = (*parsed->find("deep")).second;
+        expect(fatal(deep.holds<Tensor<gr::pmt::Value>>()));
+        const Tensor<gr::pmt::Value> rows = deep.value_or<Tensor<gr::pmt::Value>>(Tensor<gr::pmt::Value>{});
+        expect(fatal(eq(rows.size(), 1UZ)));
+        const Tensor<std::int64_t> innermost = rows[0UZ].value_or<Tensor<std::int64_t>>(Tensor<std::int64_t>{});
+        expect(eq(innermost.rank(), std::size_t{gr::pmt::kMaxTensorRank}));
+        expect(eq(innermost.size(), 1UZ));
+        expect(!innermost.empty() && innermost.data()[0] == 7);
+    };
+
     "ragged rows of a typed tensor are refused at the row that breaks the shape"_test = [] {
         constexpr std::string_view kRagged = R"(
 positions: !!float64
@@ -1270,10 +1283,10 @@ const boost::ut::suite<"yaml error formatter"> _yamlFormatter = [] {
 
     constexpr auto testString = "Line one\nLine two with spaces at the end    \nLine three with extra text\nAnother line\nFinal line";
 
-    "no error message"_test              = [] { expect(nothrow([] { std::println("no error message:\n{}", yaml::formatAsLines(testString, 2, 5)); })); };
-    "short error message"_test           = [] { expect(nothrow([] { std::println("short error message:\n{}", yaml::formatAsLines(testString, 2, 5, "error")); })); };
-    "long error message"_test            = [] { expect(nothrow([] { std::println("long error message:\n{}", yaml::formatAsLines(testString, 2, 5, "long error @column=5")); })); };
-    "long error message @ column=0"_test = [] { expect(nothrow([] { std::println("long error message:\n{}", yaml::formatAsLines(testString, 2, 0, "long error @column=0")); })); };
+    "no error message"_test              = [] { std::println("no error message:\n{}", yaml::formatAsLines(testString, 2, 5)); };
+    "short error message"_test           = [] { std::println("short error message:\n{}", yaml::formatAsLines(testString, 2, 5, "error")); };
+    "long error message"_test            = [] { std::println("long error message:\n{}", yaml::formatAsLines(testString, 2, 5, "long error @column=5")); };
+    "long error message @ column=0"_test = [] { std::println("long error message:\n{}", yaml::formatAsLines(testString, 2, 0, "long error @column=0")); };
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

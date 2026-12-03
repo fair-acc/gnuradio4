@@ -111,7 +111,7 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value()) << std::format("runAndWait - filter {}", filter);
 
@@ -197,7 +197,7 @@ void runTestStream(gr::Size_t nSamples, std::string filter, gr::Size_t preSample
 
     gr::scheduler::Simple sched;
     if (auto ret = sched.exchange(std::move(graph)); !ret) {
-        throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     std::println("start -> Stream-to-Stream with filter: {} n_pre:{} n_post:{}", filter, preSamples, postSamples);
     expect(sched.runAndWait().has_value()) << std::format("runAndWait - filter {}", filter) << locationStr;
@@ -331,7 +331,7 @@ void runTestDataSet(gr::Size_t nSamples, std::string filter, gr::Size_t preSampl
 
     gr::scheduler::Simple sched;
     if (auto ret = sched.exchange(std::move(graph)); !ret) {
-        throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     std::println("start -> Stream-to-DataSet with filter: {} n_pre:{} n_post:{}", filter, preSamples, postSamples);
     expect(sched.runAndWait().has_value()) << std::format("runAndWait - filter {}", filter) << locationStr;

@@ -1,13 +1,18 @@
 #include <boost/ut.hpp>
 
+#include <cstdio>
+
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/MemoryAllocators.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 
 static_assert(gr::refl::data_member_name<gr::DataSet<float>, 0> == "default_value", "DataSet::default_value is reflected");
 static_assert(gr::refl::data_member_name<gr::Packet<float>, 0> == "default_value", "Packet::default_value is reflected");
 
 const boost::ut::suite<"DataSet<T>"> _dataSetAPI = [] {
     using namespace boost::ut;
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+#endif
     using namespace boost::ut::literals;
     using namespace std::string_view_literals;
 
@@ -43,7 +48,7 @@ const boost::ut::suite<"DataSet<T>"> _dataSetAPI = [] {
         expect(packet.meta_information[0].resource() == &deviceLike);
     };
 
-    "DataSet axis + signal access"_test = [] {
+    "DataSet axis + signal access"_test = [&] {
         gr::DataSet<float> ds;
 
         ds.axis_names  = {"Time", "Frequency"};
@@ -113,35 +118,30 @@ const boost::ut::suite<"DataSet<T>"> _dataSetAPI = [] {
             expect(eq(constDs.signalRange(1).max, 15.f));
         };
 
-        "out-of-range checks - axes"_test = [&] {
-            expect(throws([&] { std::ignore = ds.axisName(99); }));
-            expect(throws([&] { std::ignore = ds.axisValues(2); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        "an axis index beyond axis_names or axis_values aborts"_test = [&] {
+            expect(gr::test::abortsWith("axis out of range", [&] { std::ignore = ds.axisName(99); }));
+            expect(gr::test::abortsWith("axis out of range", [&] { std::ignore = ds.axisUnit(99); }));
+            expect(gr::test::abortsWith("axis out of range", [&] { std::ignore = ds.axisValues(2); }));
         };
 
-        "out-of-range checks - signals"_test = [&] {
-            expect(throws([&] { std::ignore = ds.signalName(99); }));
-            expect(throws([&] { std::ignore = ds.signalValues(99); }));
-            expect(throws([&] { std::ignore = ds.signalRange(99); }));
+        "a signal index beyond size() aborts"_test = [&] {
+            expect(gr::test::abortsWith("out of range: i=", [&] { std::ignore = ds.signalName(99); }));
+            expect(gr::test::abortsWith("out of range: i=", [&] { std::ignore = ds.signalValues(99); }));
+            expect(gr::test::abortsWith("out of range: i=", [&] { std::ignore = ds.signalRange(99); }));
         };
-
-        "axis index beyond axis_names panics with gr::exception"_test = [&] {
-            expect(throws<gr::exception>([&] { std::ignore = ds.axisName(99); }));
-            expect(throws<gr::exception>([&] { std::ignore = ds.axisUnit(99); }));
-        };
-
-        "signal index beyond size() panics with gr::exception"_test = [&] {
-            expect(throws<gr::exception>([&] { std::ignore = ds.signalName(99); }));
-            expect(throws<gr::exception>([&] { std::ignore = ds.signalValues(99); }));
-        };
+#endif
     };
 
-    "axis index within axis_names but beyond axis_values panics with gr::exception"_test = [] {
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+    "axis index within axis_names but beyond axis_values aborts"_test = [&] {
         gr::DataSet<float> inconsistent;
         inconsistent.axis_names  = {"Time", "Frequency"};
         inconsistent.axis_values = {{0.f, 1.f, 2.f}}; // fewer axis_values entries than axis_names
 
-        expect(throws<gr::exception>([&] { std::ignore = inconsistent.axisUnit(1); })) << "index passes the axis_names check but must still panic on the axis_values check";
+        expect(gr::test::abortsWith(">= axis_values", [&] { std::ignore = inconsistent.axisUnit(1); })) << "index passes the axis_names check but must still abort on the axis_values check";
     };
+#endif
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

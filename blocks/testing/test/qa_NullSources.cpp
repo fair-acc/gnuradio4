@@ -24,7 +24,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N));
@@ -42,7 +42,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
     } | kTestTypes;
@@ -61,7 +61,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N));
@@ -82,7 +82,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N_head));
@@ -99,7 +99,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
     } | kTestTypes;
@@ -115,7 +115,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N));
@@ -134,7 +134,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N));
@@ -153,7 +153,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N));
@@ -172,7 +172,7 @@ const boost::ut::suite<"Null[..] and Testing Blocks"> nullSourcesTests = [] {
 
         gr::scheduler::Simple sch;
         if (auto ret = sch.exchange(std::move(g)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sch.runAndWait().has_value());
         expect(eq(sink.count, N));

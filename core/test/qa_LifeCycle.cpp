@@ -35,16 +35,20 @@ struct MockStateMachine : public lifecycle::StateMachine<MockStateMachine<storag
 
     void start() {
         startCalled++;
+#if __cpp_exceptions
         if constexpr (throwException) { // throw voluntary exception
             throw std::domain_error("start() throws specific exception");
         }
+#endif
     }
 
     void stop() {
         stopCalled++;
+#if __cpp_exceptions
         if constexpr (throwException) { // throw voluntary unknown exception
             throw "unknown/unnamed exception";
         }
+#endif
     }
 
     void pause() { pauseCalled++; }
@@ -237,6 +241,7 @@ const boost::ut::suite StateMachineTest = [] {
         expect(eq(machine.startCalled, 0)) << "start() should not be called";
     };
 
+#if __cpp_exceptions
     "StateMachine exception handling"_test = [] {
         gr::test::MockStateMachine<StorageType::ATOMIC, true> machine;
         expect(machine.state() == State::IDLE);
@@ -263,6 +268,7 @@ const boost::ut::suite StateMachineTest = [] {
         expect(machine.changeStateTo(State::INITIALISED).has_value()) << "reset()";
         expect(eq(machine.resetCalled, 2)) << "reset() called once";
     };
+#endif
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

@@ -3,9 +3,11 @@
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
 #include <gnuradio-4.0/TensorMath.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 
 #include <chrono>
 #include <complex>
+#include <cstdio>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -94,8 +96,10 @@ const boost::ut::suite<"Level 0: Basic Operations"> _level1_basic = [] {
             expect(eq(empty.rank(), 0UZ));
             expect(empty.empty());
 
-            expect(throws([&] { std::ignore = TensorOps<int>::min(empty); })) << "min on empty tensor";
-            expect(throws([&] { std::ignore = TensorOps<int>::max(empty); })) << "max on empty tensor";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("Cannot find min of empty tensor", [&] { std::ignore = TensorOps<int>::min(empty); })) << "min on empty tensor";
+            expect(gr::test::abortsWith("Cannot find max of empty tensor", [&] { std::ignore = TensorOps<int>::max(empty); })) << "max on empty tensor";
+#endif
         };
 
         "single element tensors"_test = [] {
@@ -179,7 +183,14 @@ const boost::ut::suite<"Level 0: Basic Operations"> _level1_basic = [] {
             auto frac_div = A / 3.0;
             expect(approx(frac_div[0], 10.0 / 3.0, 1e-6)) << "division by 3 should result in fractions";
 
-            expect(throws([&] { std::ignore = A / 0.0; })) << "division by zero should throw";
+            const auto zeroDiv = A / 0.0;
+            expect(std::isinf(zeroDiv[0]) && zeroDiv[0] > 0.0) << "a floating-point division by zero gives IEEE 754 infinity";
+            expect(std::isnan((Tensor<double, 2, 2>{0.0, 1.0, 2.0, 3.0} / 0.0)[0])) << "zero by zero gives NaN";
+
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            const Tensor<int, 2, 2> integers{1, 2, 3, 4};
+            expect(gr::test::abortsWith("Division by zero", [&] { std::ignore = integers / 0; })) << "an integer division by zero should abort";
+#endif
 
             "division with infinity"_test = [] {
                 Tensor<double> inf_tensor({2});
@@ -404,7 +415,7 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
             x = {1.0f, 2.0f, 3.0f, 4.0f};
             y.fill(0.0f);
 
-            expect(nothrow([&] { gemv(y, A, x); })) << "y = A * x";
+            gemv(y, A, x);
 
             expect(approx(y[0], 30.0f, 1e-6f));
             expect(approx(y[1], 70.0f, 1e-6f));
@@ -420,7 +431,7 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
             x = {1.0, 1.0, 1.0};
             y = {10.0, 20.0};
 
-            expect(nothrow([&] { gemv(y, A, x, 0.5, 2.0); })) << "y = 0.5 * A * x + 2.0 * y";
+            gemv(y, A, x, 0.5, 2.0);
 
             // expected: 0.5 * [6, 15] + 2 * [10, 20] = [3, 7.5] + [20, 40] = [23, 47.5]
             expect(approx(y[0], 23.0, 1e-6));
@@ -438,7 +449,7 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
             randomize(x);
             y.fill(0.0f);
 
-            expect(nothrow([&] { gemv<Trans>(y, A, x); })) << "y = A^T * x";
+            gemv<Trans>(y, A, x);
 
             // manual verification
             Tensor<float> y_expected({4});
@@ -462,7 +473,7 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
 
             y.fill(0.0f);
 
-            expect(nothrow([&] { gemv(y, A, x); })) << "y = A * x";
+            gemv(y, A, x);
 
             // Expected: sum(1:6) = 21 for each row
             expect(std::all_of(y.begin(), y.end(), [](float val) -> bool { return approx(val, 21.0f, 1e-6f); }));
@@ -476,7 +487,7 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
             Tensor<double> y({0});
 
             // Should handle gracefully
-            expect(nothrow([&] { gemv(y, A, x); }));
+            gemv(y, A, x);
         };
 
         "single element"_test = [] {
@@ -497,7 +508,9 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
             Tensor<double> x({5}); // Wrong size
             Tensor<double> y({3});
 
-            expect(throws([&] { gemv(y, A, x); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("gemv: incompatible dimensions", [&] { gemv(y, A, x); }));
+#endif
         };
 
         "large vectors"_test = [] {
@@ -509,7 +522,7 @@ const boost::ut::suite<"Level 2: Matrix-Vector (GEMV)"> _level3_gemv = [] {
             randomize(x, -1.0, 1.0);
             y.fill(0.0);
 
-            expect(nothrow([&] { gemv(y, A, x); }));
+            gemv(y, A, x);
 
             // Check that result is bounded
             auto max_y = *std::max_element(y.begin(), y.end());
@@ -538,7 +551,7 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
 
             C.fill(0.0f);
 
-            expect(nothrow([&] { gemm(C, A, B); })) << "C = A * B";
+            gemm(C, A, B);
 
             // expected:
             // C[0,0] = 1*7 + 2*9 + 3*11 = 58
@@ -641,7 +654,7 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
 
             C.fill(0.0f);
 
-            expect(nothrow([&] { gemm(C, A, B); })) << "compute: C = A * B";
+            gemm(C, A, B);
             expect(approx(C[0, 0], 6.0f, 1e-4f));
             expect(gt(C[1, 2], 0.0f)); // Should be non-zero
         };
@@ -698,7 +711,7 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
             Tensor<double> B({0, 0});
             Tensor<double> C({0, 0});
 
-            expect(nothrow([&] { gemm(C, A, B); }));
+            gemm(C, A, B);
 
             // Mismatched empty
             Tensor<double> D({2, 0});
@@ -706,7 +719,7 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
             Tensor<double> F({2, 3});
             F.fill(0.0);
 
-            expect(nothrow([&] { gemm(F, D, E); }));
+            gemm(F, D, E);
             expect(std::all_of(F.begin(), F.end(), [](double x) { return x == 0.0; }));
         };
 
@@ -729,12 +742,16 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
             Tensor<double> B({5, 6}); // Cannot multiply 3x4 with 5x6
             Tensor<double> C({3, 6});
 
-            expect(throws([&] { gemm(C, A, B); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("gemm: incompatible matrix dimensions", [&] { gemm(C, A, B); }));
+#endif
 
             // Output dimension mismatch
             Tensor<double> D({4, 2});
             Tensor<double> E({3, 3}); // Wrong output size
-            expect(throws([&] { gemm(E, A, D); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("gemm: incompatible matrix dimensions", [&] { gemm(E, A, D); }));
+#endif
         };
 
         "very small values (underflow)"_test = [] {
@@ -780,7 +797,7 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
             randomize(B, -0.1, 0.1);
             C.fill(0.0);
 
-            expect(nothrow([&] { gemm(C, A, B); }));
+            gemm(C, A, B);
 
             // Wide and short
             Tensor<double> D({2, 100});
@@ -791,7 +808,7 @@ const boost::ut::suite<"Level 3: Matrix-Matrix (GEMM)"> _level4_gemm = [] {
             randomize(E, -0.1, 0.1);
             F.fill(0.0);
 
-            expect(nothrow([&] { gemm(F, D, E); }));
+            gemm(F, D, E);
         };
     };
 
@@ -1355,14 +1372,18 @@ const boost::ut::suite<"Level G: Helper Functions"> _level7_helpers = [] {
             }
         };
 
-        "1D tensor throws"_test = [] {
+        "1D tensor aborts"_test = [] {
             Tensor<double> v({5});
-            expect(throws([&] { std::ignore = conjTranspose(v); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("conjTranspose requires 2D", [&] { std::ignore = conjTranspose(v); }));
+#endif
         };
 
-        "3D tensor throws"_test = [] {
+        "3D tensor aborts"_test = [] {
             Tensor<double> T({2, 3, 4});
-            expect(throws([&] { std::ignore = conjTranspose(T); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("conjTranspose requires 2D", [&] { std::ignore = conjTranspose(T); }));
+#endif
         };
     };
 

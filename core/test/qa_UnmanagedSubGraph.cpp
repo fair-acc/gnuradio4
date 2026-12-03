@@ -87,7 +87,7 @@ const boost::ut::suite ExportPortsTests_ = [] {
         // Connecting the message ports
         gr::scheduler::Simple scheduler;
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         const auto&    graph = scheduler.graph();
         gr::MsgPortOut toScheduler;
@@ -201,7 +201,7 @@ const boost::ut::suite SchedulerDiveIntoSubgraphTests_ = [] {
 
         gr::scheduler::Simple scheduler;
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         auto       schedulerThreadHandle            = gr::test::thread_pool::executeScheduler("qa_HierBlock::scheduler", scheduler);
@@ -254,7 +254,7 @@ const boost::ut::suite SubgraphBlockSettingsTests_ = [] {
         // Connecting the message ports
         gr::scheduler::Simple scheduler;
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         const auto&    graph = scheduler.graph();
         gr::MsgPortOut toScheduler;
@@ -305,7 +305,7 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
 
         gr::scheduler::Simple scheduler;
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         const auto& graph = scheduler.graph();
 
@@ -354,7 +354,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
 
         gr::scheduler::Simple scheduler;
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         const auto& graph = scheduler.graph();
 
@@ -401,7 +401,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
 
         gr::scheduler::Simple scheduler;
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         gr::MsgPortOut toScheduler;

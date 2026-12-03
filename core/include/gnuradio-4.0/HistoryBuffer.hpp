@@ -7,13 +7,11 @@
 #include <cstddef>
 #include <memory>
 #include <span>
-#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include <format>
-
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/meta/CacheLineSize.hpp>
 
 namespace gr {
@@ -122,8 +120,8 @@ public:
     constexpr explicit HistoryBuffer(std::size_t capacity, const Allocator& allocator = Allocator())
     requires(N == std::dynamic_extent)
         : _buffer(std::bit_ceil(capacity) * 2, allocator), _capacity(capacity), _ringMask(std::bit_ceil(capacity) - 1UZ) {
-        if (capacity == 0) {
-            throw std::out_of_range("capacity is zero");
+        if (capacity == 0) [[unlikely]] {
+            gr::log::fatal("HistoryBuffer: capacity is zero");
         }
     }
 
@@ -243,19 +241,10 @@ public:
         push_back(std::ranges::begin(r), std::ranges::end(r));
     }
 
-    /**
-     * @brief Removes the logical front element (i.e. `operator[](0)`) from the buffer, decreasing the size by one.
-     *
-     * @throws std::out_of_range if the buffer is empty.
-     *
-     * @note
-     * - If you only call `push_front(...)`, `operator[](0)` is the newest element; hence `pop_front()` removes the newest.
-     * - If you only call `push_back(...)`, `operator[](0)` is the oldest element; hence `pop_front()` removes the oldest.
-     * - Mixing both push modes can lead to non-intuitive behavior for front/back usage.
-     */
+    /// removes operator[](0); an empty buffer aborts through gr::log::fatal
     constexpr void pop_front() {
-        if (empty()) {
-            throw std::out_of_range("pop_front() called on empty HistoryBuffer");
+        if (empty()) [[unlikely]] {
+            gr::log::fatal("HistoryBuffer: pop_front() called on an empty buffer");
         }
         _write_position = map_index(1UZ);
         --_size;
@@ -264,19 +253,10 @@ public:
         }
     }
 
-    /**
-     * @brief Removes the logical back element (i.e. `operator[](size() - 1)`) from the buffer, decreasing the size by one.
-     *
-     * @throws std::out_of_range if the buffer is empty.
-     *
-     * @note
-     * - If you only call `push_front(...)`, `operator[](size() - 1)` is the oldest element; hence `pop_back()` removes the oldest.
-     * - If you only call `push_back(...)`, `operator[](size() - 1)` is the newest element; hence `pop_back()` removes the newest.
-     * - Mixing both push modes can lead to non-intuitive behavior for front/back usage.
-     */
+    /// removes operator[](size() - 1); an empty buffer aborts through gr::log::fatal
     constexpr void pop_back() {
-        if (empty()) {
-            throw std::out_of_range("pop_back() called on empty HistoryBuffer");
+        if (empty()) [[unlikely]] {
+            gr::log::fatal("HistoryBuffer: pop_back() called on an empty buffer");
         }
         // The item at [size()-1] is physically "after" the ring’s start—no need to shift _write_position
         --_size;
@@ -285,8 +265,8 @@ public:
     constexpr void resize(std::size_t newCapacity)
     requires(N == std::dynamic_extent)
     {
-        if (newCapacity == 0) {
-            throw std::out_of_range("new capacity is zero");
+        if (newCapacity == 0) [[unlikely]] {
+            gr::log::fatal("HistoryBuffer: new capacity is zero");
         }
 
         syncMirror();
@@ -314,16 +294,16 @@ public:
 
     [[nodiscard]] constexpr const T& operator[](std::size_t index) const noexcept { return _buffer[map_index(index)]; }
 
-    [[nodiscard]] constexpr T& at(std::size_t index) noexcept(false) {
-        if (index >= _size) {
-            throw std::out_of_range(std::format("index {} out of range [0, {})", index, _size));
+    [[nodiscard]] constexpr T& at(std::size_t index) {
+        if (index >= _size) [[unlikely]] {
+            gr::log::fatal("HistoryBuffer: index {} out of range [0, {})", index, _size);
         }
         return _buffer[map_index(index)];
     }
 
-    [[nodiscard]] constexpr const T& at(std::size_t index) const noexcept(false) {
-        if (index >= _size) {
-            throw std::out_of_range(std::format("index {} out of range [0, {})", index, _size));
+    [[nodiscard]] constexpr const T& at(std::size_t index) const {
+        if (index >= _size) [[unlikely]] {
+            gr::log::fatal("HistoryBuffer: index {} out of range [0, {})", index, _size);
         }
         return _buffer[map_index(index)];
     }

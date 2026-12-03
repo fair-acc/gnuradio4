@@ -448,7 +448,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreaded> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         auto run = std::async(std::launch::async, [&sched] { return sched.runAndWait().has_value(); });
         expect(run.wait_for(std::chrono::seconds(20)) == std::future_status::ready) << "the multi-threaded scheduler deadlocked on the GIL";
@@ -663,7 +663,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -688,7 +688,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -713,7 +713,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -737,7 +737,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         expect(ge(sink._tags.size(), 2UZ)) << std::format("both tags should arrive, sink saw {}", sink._tags.size());
@@ -761,7 +761,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value()) << "an out-of-range offset must not abort the run";
         expect(std::ranges::none_of(sink._tags, [](const auto& tag) { return tag.map.contains("far"); })) << "the out-of-range tag must be dropped, not placed elsewhere";
@@ -815,7 +815,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -837,7 +837,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -894,7 +894,7 @@ def start():
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         expect(eq(block.getSettings().at("marker"), "first"s)) << std::format("string tag values must not carry quotes, got: {}", block.getSettings().at("marker"));
@@ -961,7 +961,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -992,7 +992,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         bool throws = false;
@@ -1057,7 +1057,7 @@ def process_bulk(ins, outs):
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         block.pause();  // simplified calling

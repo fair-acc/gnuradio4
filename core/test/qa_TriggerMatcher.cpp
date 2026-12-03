@@ -19,25 +19,25 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
         bool        triggerCtxEnds = false;
 
         "full <trigger name>/<ctx>"_test = [&] {
-            expect(nothrow([&] { trigger::detail::parse("alarm/kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); }));
+            expect(trigger::detail::parse("alarm/kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value());
             expect(eq(triggerName, "alarm"s));
             expect(eq(triggerCtx, "kitchen"s));
             expect(!triggerNameEnds);
             expect(!triggerCtxEnds);
 
-            expect(nothrow([&] { trigger::detail::parse("^alarm/kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); }));
+            expect(trigger::detail::parse("^alarm/kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value());
             expect(eq(triggerName, "alarm"s));
             expect(eq(triggerCtx, "kitchen"s));
             expect(triggerNameEnds);
             expect(!triggerCtxEnds);
 
-            expect(nothrow([&] { trigger::detail::parse("alarm/^kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); }));
+            expect(trigger::detail::parse("alarm/^kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value());
             expect(eq(triggerName, "alarm"s));
             expect(eq(triggerCtx, "kitchen"s));
             expect(!triggerNameEnds);
             expect(triggerCtxEnds);
 
-            expect(nothrow([&] { trigger::detail::parse("^alarm/^kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); }));
+            expect(trigger::detail::parse("^alarm/^kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value());
             expect(eq(triggerName, "alarm"s));
             expect(eq(triggerCtx, "kitchen"s));
             expect(triggerNameEnds);
@@ -45,20 +45,18 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
         };
 
         "<trigger name> only"_test = [&] {
-            expect(nothrow([&] { trigger::detail::parse("alarm", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); }));
+            expect(trigger::detail::parse("alarm", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value());
             expect(eq(triggerName, "alarm"s));
             expect(eq(triggerCtx, ""s));
         };
 
         "/<ctx> only"_test = [&] {
-            expect(nothrow([&] { trigger::detail::parse("/kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); }));
+            expect(trigger::detail::parse("/kitchen", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value());
             expect(eq(triggerName, ""s));
             expect(eq(triggerCtx, "kitchen"s));
         };
 
-        "extraneous separator <trigger name>/<ctx>/<..>"_test = [&] {
-            expect(throws([&] { trigger::detail::parse("alarm/kitchen/cabinet", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds); })); //
-        };
+        "extraneous separator <trigger name>/<ctx>/<..>"_test = [&] { expect(!trigger::detail::parse("alarm/kitchen/cabinet", triggerName, triggerNameEnds, triggerCtx, triggerCtxEnds).has_value()); };
     };
 
     "BasicTriggerNameCtxMatcher Tests"_test = [] {
@@ -72,12 +70,21 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
         };
         auto createTag = [](std::string triggerName, std::string cxt) noexcept { return OwningTestTag{0UZ, {{tag::kTriggerName.shortKey(), std::move(triggerName)}, {tag::kContext.shortKey(), std::move(cxt)}, {tag::kTriggerMetaInfo.shortKey(), property_map{}}}}; };
 
+        "a filter that does not parse ignores every tag, also after a valid start part"_test = [&] {
+            auto& matcher = trigger::BasicTriggerNameCtxMatcher::filter;
+            for (const std::string_view filter : {"[alarm/room1, alarm/room3", "alarm/room1/cabinet", "[alarm/room1, alarm/room3/cabinet]"}) {
+                property_map state;
+                expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore)) << filter;
+                expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore)) << filter << " (cached)";
+            }
+        };
+
         "trigger on room1-room3 (exclusive)"_test = [&] {
             auto&          matcher = trigger::BasicTriggerNameCtxMatcher::filter;
             constexpr auto filter  = "[alarm/room1, alarm/room3]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Matching));
@@ -93,7 +100,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             expect(eq(matcher(filter, createTag("alarm", "room3"), state), NotMatching));
             expect(eq(matcher(filter, createTag("alarm", "room4"), state), Ignore));
 
-            expect(nothrow([&state] { trigger::BasicTriggerNameCtxMatcher::reset(state); })) << "reset matcher for next scenario";
+            trigger::BasicTriggerNameCtxMatcher::reset(state);
         };
 
         "trigger on room1-^room3 (inclusive)"_test = [&] {
@@ -101,7 +108,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[alarm/room1, alarm/^room3]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Matching));
@@ -121,7 +128,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[alarm/^room1, alarm/^room3]"; // implicitly resets
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore));
@@ -139,7 +146,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[^alarm/room1, alarm/room3]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore)); // skipped due to ^alarm
@@ -158,7 +165,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[^alarm/^room1, ^alarm/room3]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore)); // skipped due to ^alarm/^room1
@@ -179,7 +186,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[alarm/^room1, alarm/^room3]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore));
@@ -198,7 +205,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[^alarm/room1, alarm/room3]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(!state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Ignore));
@@ -216,7 +223,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[alarm/room1]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Matching));
@@ -231,7 +238,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[, alarm/room1]"; // note: extra ',' separator
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Matching));
@@ -247,7 +254,7 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             constexpr auto filter  = "[alarm/room1, alarm/room1]";
             property_map   state;
 
-            expect(nothrow([&state] { expect(eq(matcher(filter, Tag{}, state), Ignore)); }));
+            expect(eq(matcher(filter, Tag{}, state), Ignore));
             expect(state.find_value("isSingleTrigger").value().value_or(true));
 
             expect(eq(matcher(filter, createTag("alarm", "room1"), state), Matching));

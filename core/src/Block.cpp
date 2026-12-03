@@ -2,6 +2,17 @@
 
 namespace gr {
 
+namespace {
+[[nodiscard]] std::optional<Message> errorReply(Message& message, std::string_view text, std::source_location location = std::source_location::current()) {
+    message.data = std::unexpected(Error(text, location));
+    return std::move(message);
+}
+
+[[nodiscard]] std::optional<Message> unsupportedCommand(const BlockBase& block, std::string_view propertyName, Message& message, std::source_location location = std::source_location::current()) { return errorReply(message, std::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), propertyName, message.cmd, message), location); }
+
+[[nodiscard]] std::optional<Message> missingData(const BlockBase& block, std::string_view propertyName, Message& message, std::source_location location = std::source_location::current()) { return errorReply(message, std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), propertyName, message), location); }
+} // namespace
+
 void BlockBase::emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(message), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
 
 void BlockBase::notifyListeners(std::string_view endpoint, const property_map& message) noexcept {
@@ -139,7 +150,7 @@ std::optional<Message> BlockBase::propertyCallbackHeartbeat(std::string_view pro
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackEcho(std::string_view propertyName, Message message) {
@@ -150,7 +161,7 @@ std::optional<Message> BlockBase::propertyCallbackEcho(std::string_view property
         return message; // mirror message as is
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackLifecycleState(std::string_view propertyName, Message message) {
@@ -159,28 +170,28 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(std::string_vie
 
     if (message.cmd == Set) {
         if (!message.data.has_value() || !message.data.value().contains("state")) {
-            throw gr::exception(std::format("propertyCallbackLifecycleState - cannot set block state w/o 'state' data msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackLifecycleState - cannot set block state w/o 'state' data msg: {}", message));
         }
 
         const auto& dataMap = message.data.value();
         auto        it      = dataMap.find("state");
         if (it == dataMap.end()) {
-            throw gr::exception(std::format("propertyCallbackLifecycleState - state not found, msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackLifecycleState - state not found, msg: {}", message));
         }
 
         const Value stateEntry = (*it).second; // bind to lvalue; ValueMap iter yields by value
         const auto  stateStr   = stateEntry.value_or(std::string_view{});
         if (!stateStr.data()) {
-            throw gr::exception(std::format("propertyCallbackLifecycleState - state is not a string, msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackLifecycleState - state is not a string, msg: {}", message));
         }
 
         auto state = gr::meta::parseEnum<lifecycle::State>(stateStr);
         if (!state.has_value()) {
-            throw gr::exception(std::format("propertyCallbackLifecycleState - invalid lifecycle::State conversion from {}, msg: {}", stateStr, message));
+            return errorReply(message, std::format("propertyCallbackLifecycleState - invalid lifecycle::State conversion from {}, msg: {}", stateStr, message));
         }
 
         if (auto e = cbChangeStateTo(state.value()); !e) {
-            throw gr::exception(std::format("propertyCallbackLifecycleState - error in state transition - what: {}", e.error().message, e.error().sourceLocation, e.error().errorTime));
+            return errorReply(message, std::format("propertyCallbackLifecycleState - error in state transition - what: {}", e.error().message, e.error().sourceLocation, e.error().errorTime));
         }
 
         return std::nullopt;
@@ -203,7 +214,7 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(std::string_vie
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("propertyCallbackLifecycleState - does not implement command {}, msg: {}", message.cmd, message));
+    return errorReply(message, std::format("propertyCallbackLifecycleState - does not implement command {}, msg: {}", message.cmd, message));
 }
 
 std::optional<Message> BlockBase::propertyCallbackSettings(std::string_view propertyName, Message message) {
@@ -212,11 +223,13 @@ std::optional<Message> BlockBase::propertyCallbackSettings(std::string_view prop
 
     if (message.cmd == Set) {
         if (!message.data.has_value()) {
-            throw gr::exception(std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
+            return missingData(*this, propertyName, message);
         }
         // delegate to 'propertyCallbackStagedSettings' since we cannot set but only stage new settings due to mandatory real-time/non-real-time decoupling
         // settings are applied during the next work(...) invocation.
-        propertyCallbackStagedSettings(block::property::kStagedSetting, message);
+        if (std::optional<Message> staged = propertyCallbackStagedSettings(block::property::kStagedSetting, message); staged.has_value() && !staged->data.has_value()) {
+            return staged;
+        }
         return std::nullopt;
     } else if (message.cmd == Get) {
         message.data = cbSettings().get();
@@ -231,7 +244,7 @@ std::optional<Message> BlockBase::propertyCallbackSettings(std::string_view prop
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackStagedSettings(std::string_view propertyName, Message message) {
@@ -250,7 +263,7 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(std::string_vie
 
     if (message.cmd == Set) {
         if (!message.data.has_value()) {
-            throw gr::exception(std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
+            return missingData(*this, propertyName, message);
         }
 
         property_map notSet = cbSettings().setStaged(*message.data);
@@ -269,7 +282,7 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(std::string_vie
             return std::nullopt;
         }
 
-        throw gr::exception(std::format("propertyCallbackStagedSettings - could not set fields: {}\nvs. available: {}", keys(std::move(notSet)), keys(cbSettings().get())));
+        return errorReply(message, std::format("propertyCallbackStagedSettings - could not set fields: {}\nvs. available: {}", keys(std::move(notSet)), keys(cbSettings().get())));
     } else if (message.cmd == Get) {
         message.data = cbSettings().stagedParameters();
         return message;
@@ -283,7 +296,7 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(std::string_vie
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackStoreDefaults(std::string_view propertyName, Message message) {
@@ -295,7 +308,7 @@ std::optional<Message> BlockBase::propertyCallbackStoreDefaults(std::string_view
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackResetDefaults(std::string_view propertyName, Message message) {
@@ -307,7 +320,7 @@ std::optional<Message> BlockBase::propertyCallbackResetDefaults(std::string_view
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view propertyName, Message message) {
@@ -316,7 +329,7 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view
 
     if (message.cmd == Set) {
         if (!message.data.has_value()) {
-            throw gr::exception(std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
+            return missingData(*this, propertyName, message);
         }
 
         const auto& dataMap = message.data.value();
@@ -327,17 +340,17 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view
             if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
                 contextStr = str;
             } else {
-                throw gr::exception(std::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
+                return errorReply(message, std::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
             }
         } else if (auto ctxShortIt = dataMap.find(gr::tag::kContext.shortKey()); ctxShortIt != dataMap.end()) {
             const Value ctxEntry = (*ctxShortIt).second; // bind to lvalue; ValueMap iter yields by value
             if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
                 contextStr = str;
             } else {
-                throw gr::exception(std::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
+                return errorReply(message, std::format("propertyCallbackActiveContext - context is not a string, msg: {}", message));
             }
         } else {
-            throw gr::exception(std::format("propertyCallbackActiveContext - context name not found, msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackActiveContext - context name not found, msg: {}", message));
         }
 
         std::uint64_t time = 0;
@@ -359,7 +372,7 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view
         });
 
         if (!ctx.has_value()) {
-            throw gr::exception(std::format("propertyCallbackActiveContext - failed to activate context {}, msg: {}", contextStr, message));
+            return errorReply(message, std::format("propertyCallbackActiveContext - failed to activate context {}, msg: {}", contextStr, message));
         }
     }
 
@@ -372,7 +385,7 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(std::string_view
         return message;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view propertyName, Message message) {
@@ -380,7 +393,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
     assert(propertyName == block::property::kSettingsCtx);
 
     if (!message.data.has_value()) {
-        throw gr::exception(std::format("block {} (aka. {}) cannot get/set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
+        return errorReply(message, std::format("block {} (aka. {}) cannot get/set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
     }
 
     const auto& dataMap = message.data.value();
@@ -391,17 +404,17 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
         if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
             contextStr = str;
         } else {
-            throw gr::exception(std::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
         }
     } else if (auto ctxShortIt = dataMap.find(gr::tag::kContext.shortKey()); ctxShortIt != dataMap.end()) {
         const Value ctxEntry = (*ctxShortIt).second; // bind to lvalue; ValueMap iter yields by value
         if (const auto str = ctxEntry.value_or(std::string_view{}); str.data()) {
             contextStr = str;
         } else {
-            throw gr::exception(std::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackSettingsCtx - context is not a string, msg: {}", message));
         }
     } else {
-        throw gr::exception(std::format("propertyCallbackSettingsCtx - context name not found, msg: {}", message));
+        return errorReply(message, std::format("propertyCallbackSettingsCtx - context name not found, msg: {}", message));
     }
 
     std::uint64_t time = 0;
@@ -460,16 +473,16 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(std::string_view p
     // Removed a Context
     if (message.cmd == Disconnect) {
         if (ctx.context.empty()) {
-            throw gr::exception(std::format("propertyCallbackSettingsCtx - cannot delete default context, msg: {}", message));
+            return errorReply(message, std::format("propertyCallbackSettingsCtx - cannot delete default context, msg: {}", message));
         }
 
         if (!cbSettings().removeContext(ctx)) {
-            throw gr::exception(std::format("propertyCallbackSettingsCtx - could not delete context {}, msg: {}", ctx.context, message));
+            return errorReply(message, std::format("propertyCallbackSettingsCtx - could not delete context {}, msg: {}", ctx.context, message));
         }
         return message;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackSettingsContexts(std::string_view propertyName, Message message) {
@@ -495,7 +508,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsContexts(std::string_v
         return message;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackMetaInformation(std::string_view propertyName, Message message) {
@@ -503,8 +516,7 @@ std::optional<Message> BlockBase::propertyCallbackMetaInformation(std::string_vi
     assert(propertyName == block::property::kMetaInformation);
 
     if (message.cmd == Set) {
-        throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
-        return std::nullopt;
+        return unsupportedCommand(*this, propertyName, message);
     } else if (message.cmd == Get) {
         message.data = cbMetaInformation(); // get
         return message;
@@ -518,7 +530,7 @@ std::optional<Message> BlockBase::propertyCallbackMetaInformation(std::string_vi
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackUiConstraints(std::string_view propertyName, Message message) {
@@ -527,11 +539,13 @@ std::optional<Message> BlockBase::propertyCallbackUiConstraints(std::string_view
 
     if (message.cmd == Set) {
         if (!message.data.has_value()) {
-            throw gr::exception(std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", cbUniqueName(), cbName(), propertyName, message));
+            return missingData(*this, propertyName, message);
         }
         // delegate to 'propertyCallbackStagedSettings' since we cannot set but only stage new settings due to mandatory real-time/non-real-time decoupling
         // settings are applied during the next work(...) invocation.
-        propertyCallbackStagedSettings(block::property::kStagedSetting, message);
+        if (std::optional<Message> staged = propertyCallbackStagedSettings(block::property::kStagedSetting, message); staged.has_value() && !staged->data.has_value()) {
+            return staged;
+        }
         return std::nullopt;
     } else if (message.cmd == Get) {      // only return ui_constraints
         message.data = cbUiConstraints(); // get
@@ -546,7 +560,7 @@ std::optional<Message> BlockBase::propertyCallbackUiConstraints(std::string_view
         return std::nullopt;
     }
 
-    throw gr::exception(std::format("block {} property {} does not implement command {}, msg: {}", cbUniqueName(), propertyName, message.cmd, message));
+    return unsupportedCommand(*this, propertyName, message);
 }
 
 std::optional<Message> BlockBase::propertyCallbackSubgraphExport([[maybe_unused]] std::string_view propertyName, Message message) {

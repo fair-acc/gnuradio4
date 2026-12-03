@@ -33,7 +33,7 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -67,7 +67,7 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -91,7 +91,7 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -119,7 +119,7 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         const std::expected<void, gr::Error> result = sched.runAndWait();
         expect(!result.has_value()) << "the out-of-range vector access does not fail the run";

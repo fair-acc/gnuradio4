@@ -142,12 +142,11 @@ inline Backend* setBackend(Backend* backend) noexcept { return detail::setBacken
 } // namespace log
 
 /**
- * @brief thrown by `gr::log::fatal` on hosted targets
+ * @brief exception type for user code (block callbacks, work functions); core reports through `gr::Error` instead
  *
- * Carries the panic message, the call-site `std::source_location`, and the timestamp
+ * Carries the message, the call-site `std::source_location`, and the timestamp
  * at which the exception was constructed. `what()` renders "{message} at {file}:{line}".
- * User code may continue to throw this type directly; the conversion machinery in
- * `Message.hpp` (via `gr::Error(const gr::exception&)`) folds it into the record path.
+ * The conversion machinery in `Message.hpp` (via `gr::Error(const gr::exception&)`) folds it into the record path.
  */
 struct exception : std::exception {
     std::string                           message;
@@ -195,31 +194,17 @@ static_assert(!std::is_trivially_copyable_v<Error>); // because of std::string
 
 namespace log {
 
-#if __cpp_exceptions
-
 /**
  * @brief single quarantine point for unrecoverable invariant violations
  *
- * Hosted (`__cpp_exceptions` defined): throws `gr::exception(msg, loc)` — caught by the existing message-conversion machinery on the runtime path.
- * AOT (`-fno-exceptions`): emits a best-effort diagnostic record and aborts.
- * Both branches are `[[noreturn]]`. Lives in `gr::log` so unqualified `fatal` in test
- * TUs resolves to `boost::ut::fatal` without ambiguity.
- *
- * Siblings: `gr::log::warning`, `gr::log::error` (non-fatal record emitters).
+ * Publishes a best-effort `Level::fatal` record and aborts, in every build: a broken invariant is not a failure a caller can handle.
+ * A recoverable failure is a `std::expected`, a `gr::log::error`, or for a memory resource `gr::pmr::fail_allocation`.
+ * Lives in `gr::log` so unqualified `fatal` in test TUs resolves to `boost::ut::fatal` without ambiguity.
  */
-[[noreturn]] inline void fatal(std::string_view msg, std::source_location loc = std::source_location::current()) {
-    detail::publish(Level::fatal, msg, loc);
-    throw gr::exception(msg, loc);
-}
-
-#else
-
 [[noreturn]] inline void fatal(std::string_view msg, std::source_location loc = std::source_location::current()) noexcept {
     detail::publish(Level::fatal, msg, loc);
     std::abort();
 }
-
-#endif
 
 template<typename... Args>
 [[noreturn]] inline void fatal(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {

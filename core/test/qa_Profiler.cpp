@@ -309,22 +309,22 @@ const boost::ut::suite<"gr::profiling null profiler"> _4 = [] {
         null::Profiler prof;
         auto           handler = prof.forThisThread();
 
-        expect(nothrow([&] { handler->instantEvent("null_instant"); }));
-        expect(nothrow([&] { handler->counterEvent("null_counter", "cat"); }));
-        expect(nothrow([&] {
+        handler->instantEvent("null_instant");
+        handler->counterEvent("null_counter", "cat");
+        {
             auto event = handler->startCompleteEvent("null_complete");
             event.finish();
-        }));
-        expect(nothrow([&] {
+        }
+        {
             auto event = handler->startAsyncEvent("null_async");
             event.step();
             event.finish();
-        }));
+        }
     };
 
     "null profiler reset"_test = [] {
         null::Profiler prof;
-        expect(nothrow([&] { prof.reset(); }));
+        prof.reset();
     };
 };
 

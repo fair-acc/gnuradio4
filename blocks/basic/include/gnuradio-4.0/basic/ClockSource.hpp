@@ -172,11 +172,11 @@ struct ClockSource : Block<ClockSource<T, ClockSourceType>>, BlockingSync<ClockS
             if (!tag_times.value.empty() && _nextTimeTag < tag_times.value.size() && samplesToNextTimeTag <= samplesToProduce) {
                 const std::string value = _nextTimeTag < tag_values.value.size() ? tag_values.value[_nextTimeTag] : (do_zero_order_hold ? tag_values.value.back() : "");
 
-                std::string           triggerName;
-                [[maybe_unused]] bool triggerNameNegated;
-                std::string           triggerContext;
-                [[maybe_unused]] bool triggerContextNegated;
-                gr::basic::trigger::detail::parse(value, triggerName, triggerNameNegated, triggerContext, triggerContextNegated);
+                std::string                      triggerName;
+                [[maybe_unused]] bool            triggerNameNegated;
+                std::string                      triggerContext;
+                [[maybe_unused]] bool            triggerContextNegated;
+                const std::expected<void, Error> parsed = gr::basic::trigger::detail::parse(value, triggerName, triggerNameNegated, triggerContext, triggerContextNegated);
 
                 property_map triggerTag;
                 uint64_t     triggerTime = 0;
@@ -196,7 +196,11 @@ struct ClockSource : Block<ClockSource<T, ClockSourceType>>, BlockingSync<ClockS
                 if (verbose_console) {
                     std::println("{}::processBulk(...)\t publish tag-time at {:6}, time:{}ns", this->name, samplesToNextTimeTag, tag_times.value[_nextTimeTag]);
                 }
-                outSpan.publishTag(triggerTag, samplesToNextTimeTag);
+                if (parsed) {
+                    outSpan.publishTag(triggerTag, samplesToNextTimeTag);
+                } else {
+                    this->emitErrorMessage("processBulk", parsed.error());
+                }
                 samplesToProduce = std::max(samplesToNextTimeTag, gr::Size_t{1});
                 _nextTimeTag++;
             }

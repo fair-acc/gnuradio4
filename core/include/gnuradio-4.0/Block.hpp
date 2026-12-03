@@ -711,7 +711,7 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  *             break;
  *           case Unsubscribe: // handle unsubscription
  *             break;
- *           default: throw gr::exception(std::format("unsupported command {} for property {}", message.cmd, propertyName));
+ *           default: message.data = std::unexpected(Error(std::format("unsupported command {} for property {}", message.cmd, propertyName))); return message;
  *         }
  *       return std::nullopt; // no reply needed for Set, Subscribe, Unsubscribe
  *     }
@@ -990,7 +990,7 @@ public:
         traits::block::all_input_ports<Derived>::for_each(setPortName);
         traits::block::all_output_ports<Derived>::for_each(setPortName);
 
-        settings().init();
+        reportRefusedSettings(settings().init());
 
         invokeUserProvidedFunction("init() - applyStagedParameters", [this] noexcept(false) {
             auto applyResult = settings().applyStagedParameters();
@@ -3149,7 +3149,9 @@ struct std::formatter<gr::work::Result, char> {
     constexpr auto parse(std::format_parse_context& ctx) {
         auto it = ctx.begin();
         if (it != ctx.end() && *it != '}') {
-            gr::log::fatal("invalid format specifier for gr::work::Result");
+#if __cpp_exceptions
+            throw std::format_error("invalid format specifier for gr::work::Result");
+#endif
         }
         return it;
     }

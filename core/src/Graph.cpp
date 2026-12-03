@@ -13,7 +13,7 @@ Graph::Graph(gr::PluginLoader& pluginLoader, property_map settings) : gr::Block<
     propertyCallbacks[graph::property::kRegistrySchedulerTypes] = static_cast<BlockBase::PropertyCallback>(&Graph::propertyCallbackRegistrySchedulerTypes);
 
     // nothing calls init() on a top-level graph, so the parameters it was constructed with would never reach its members
-    this->settings().init();
+    reportRefusedSettings(this->settings().init());
     std::ignore = this->settings().applyStagedParameters();
 }
 

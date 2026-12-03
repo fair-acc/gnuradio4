@@ -24,7 +24,9 @@ inline std::expected<void, gr::Error> loadBlockSettings(BlockModel& block, const
     for (const auto& [key, value] : scheduler.get_if<ValueMapView>("parameters").value_or(ValueMapView{})) {
         parameters.insert_or_assign(key, value);
     }
-    block.settings().loadParametersFromPropertyMap(parameters);
+    if (auto loaded = block.settings().loadParametersFromPropertyMap(parameters); !loaded) {
+        return loaded;
+    }
 
     if (auto it = blockData.find("ctx_parameters"); it != blockData.end()) {
         const Value ctxParamsValue = (*it).second; // bind to lvalue so the TensorView aliases live storage
@@ -62,7 +64,9 @@ inline std::expected<void, gr::Error> loadBlockSettings(BlockModel& block, const
                 return std::unexpected(gr::Error("Missing context values for loadParametersFromPropertyMap"));
             }
 
-            block.settings().loadParametersFromPropertyMap(*ctxParameters, SettingsCtx{*ctxTime, ctxName});
+            if (auto loaded = block.settings().loadParametersFromPropertyMap(*ctxParameters, SettingsCtx{*ctxTime, ctxName}); !loaded) {
+                return loaded;
+            }
         }
     }
 

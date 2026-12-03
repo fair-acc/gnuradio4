@@ -1,4 +1,5 @@
 #include <array>
+#include <cstdio>
 #include <print>
 #include <semaphore>
 #include <string_view>
@@ -18,6 +19,7 @@
 #include <gnuradio-4.0/Value.hpp>
 #include <gnuradio-4.0/basic/ClockSource.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include "message_utils.hpp"
@@ -569,59 +571,15 @@ static_assert(gr::HasProcessBulkFunction<ArrayPortsBlock<int>>);
 const boost::ut::suite<"Block signatures"> _block_signature = [] {
     using namespace boost::ut;
 
-    "failure"_test = [] {
-        expect(throws([] { throw 0; })) << "throws any exception";
-
-        try {
-            std::ignore = InvalidSettingBlock();
-            expect(false) << "unsupported std::tuple setting not caught";
-        } catch (const std::exception& e) {
-            std::println("correctly thrown exception:\n{}", e.what());
-            expect(true);
-        } catch (...) {
-            expect(false);
-        }
-
-        try {
-            std::ignore = BlockSignaturesNone<float>();
-            expect(false) << "missing process function not caught";
-        } catch (const std::exception& e) {
-            std::println("correctly thrown exception:\n{}", e.what());
-            expect(true);
-        } catch (...) {
-            expect(false);
-        }
-
-        try {
-            std::ignore = MissingProcessSignature1();
-            expect(false) << "missing process function not caught";
-        } catch (const std::exception& e) {
-            std::println("correctly thrown exception:\n{}", e.what());
-            expect(true);
-        } catch (...) {
-            expect(false);
-        }
-
-        try {
-            std::ignore = MissingProcessSignature2();
-            expect(false) << "missing process function not caught";
-        } catch (const std::exception& e) {
-            std::println("correctly thrown exception:\n{}", e.what());
-            expect(true);
-        } catch (...) {
-            expect(false);
-        }
-
-        try {
-            std::ignore = MissingProcessSignature3();
-            expect(false) << "missing process function not caught";
-        } catch (const std::exception& e) {
-            std::println("correctly thrown exception:\n{}", e.what());
-            expect(true);
-        } catch (...) {
-            expect(false);
-        }
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+    "a block with an unsupported setting type or without a valid process function aborts on construction"_test = [&] {
+        expect(gr::test::abortsWith("has unsupported setting type", [] { std::ignore = InvalidSettingBlock(); })) << "unsupported std::tuple setting";
+        expect(gr::test::abortsWith("has neither a valid processOne", [] { std::ignore = BlockSignaturesNone<float>(); })) << "no process function, one input and one output";
+        expect(gr::test::abortsWith("has neither a valid processOne", [] { std::ignore = MissingProcessSignature1(); })) << "no process function, one input and two outputs";
+        expect(gr::test::abortsWith("has neither a valid processOne", [] { std::ignore = MissingProcessSignature2(); })) << "no process function, two inputs and two outputs";
+        expect(gr::test::abortsWith("has neither a valid processOne", [] { std::ignore = MissingProcessSignature3(); })) << "a processBulk whose spans do not match the port collections";
     };
+#endif
 };
 
 void interpolation_decimation_test(const IntDecTestData& data) {
@@ -645,7 +603,7 @@ void interpolation_decimation_test(const IntDecTestData& data) {
 
     gr::scheduler::Simple<> sched;
     if (auto ret = sched.exchange(std::move(flow)); !ret) {
-        throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     expect(sched.runAndWait().has_value());
 
@@ -681,7 +639,7 @@ void stride_test(const StrideTestData& data) {
 
     gr::scheduler::Simple<> sched;
     if (auto ret = sched.exchange(std::move(flow)); !ret) {
-        throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     expect(sched.runAndWait().has_value());
 
@@ -721,7 +679,7 @@ void syncOrAsyncTest() {
 
     gr::scheduler::Simple sched;
     if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-        throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     expect(sched.runAndWait().has_value()) << testInfo;
     expect(eq(n_samples, sink._nSamplesProduced)) << testInfo;
@@ -879,7 +837,7 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -979,7 +937,7 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -1027,7 +985,7 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -1315,7 +1273,7 @@ const boost::ut::suite<"PortMetaInfo Tests"> _portMetaInfoTests = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 

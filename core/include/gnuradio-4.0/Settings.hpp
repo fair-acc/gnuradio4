@@ -21,6 +21,7 @@
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/meta/immutable.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
+#include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr {
 
@@ -478,10 +479,8 @@ struct SettingsBase {
      */
     virtual void setInitBlockParameters(const property_map& parameters) = 0;
 
-    /**
-     * @brief initialize settings, set init parameters provided in the Block constructor
-     */
-    virtual void init() = 0;
+    /// applies the init parameters provided in the Block constructor; returns those it could not apply, which keep their defaults
+    virtual property_map init() = 0;
 
     /**
      * @brief Add new key-value pairs to stored parameters.
@@ -598,7 +597,7 @@ struct SettingsBase {
      * @brief Loads parameters from a property_map by matching pmt keys to TBlock's writable data members.
      * Handles type conversion and special cases, such as std::vector<bool>.
      */
-    virtual void loadParametersFromPropertyMap(const property_map& parameters, SettingsCtx ctx = {}) = 0;
+    [[nodiscard]] virtual std::expected<void, Error> loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {}) = 0;
 
 }; // struct SettingsBase
 
@@ -697,14 +696,14 @@ public:
     void assignFrom(const CtxSettingsBase& other);
     void assignFrom(CtxSettingsBase&& other) noexcept;
 
-    void                                      init() override;
+    property_map                              init() override;
     [[nodiscard]] property_map                set(const property_map& parameters, SettingsCtx ctx = {}) override;
     void                                      storeDefaults() override;
     void                                      resetDefaults() override;
     void                                      autoUpdate(const property_map_view& tagMap) override;
     [[nodiscard]] ApplyStagedParametersResult applyStagedParameters() override;
     void                                      updateActiveParameters() noexcept override;
-    void                                      loadParametersFromPropertyMap(const property_map& parameters, SettingsCtx ctx = {}) override;
+    [[nodiscard]] std::expected<void, Error>  loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {}) override;
 
 protected:
     [[nodiscard]] const SettingRow* findRow(std::string_view name) const noexcept;

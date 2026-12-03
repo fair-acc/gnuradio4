@@ -205,12 +205,8 @@ public:
     requires std::is_nothrow_invocable_r_v<bool, T>
     bool
     spinUntil(const T &condition, std::int64_t millisecondsTimeout) const {
-        if (millisecondsTimeout < -1) {
-#if __cpp_exceptions
-            throw std::out_of_range("Timeout value is out of range");
-#else
-            gr::log::fatal("WaitStrategy::spinUntil: timeout value is out of range");
-#endif
+        if (millisecondsTimeout < -1) [[unlikely]] {
+            gr::log::fatal("WaitStrategy::spinUntil: timeout {} ms is out of range, -1 waits forever", millisecondsTimeout);
         }
 
         std::int64_t num = 0;

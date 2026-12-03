@@ -72,7 +72,7 @@ void runTest(const TestParams& par) {
 
     gr::scheduler::Simple sched;
     if (auto ret = sched.exchange(std::move(graph)); !ret) {
-        throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     expect(sched.runAndWait().has_value());
 
