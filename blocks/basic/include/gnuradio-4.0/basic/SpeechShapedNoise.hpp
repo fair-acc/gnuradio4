@@ -96,7 +96,7 @@ section corners after T. Renz, P. Leistner and A. Liebl, J. Acoust. Soc. Am., vo
 private:
     static constexpr std::array<double, kSections> kCutoffs{110.0, 2600.0, 6000.0};
 
-    [[gnu::noinline]] void configureSpectrum() {
+    neverinline void configureSpectrum() {
         constexpr float kMinSampleRate = static_cast<float>(2.0 * kCutoffs.back());
         if (!(sample_rate > kMinSampleRate) || !std::isfinite(sample_rate.value)) {
             this->emitErrorMessage("SpeechShapedNoise::configureSpectrum", std::format("sample_rate must exceed {} Hz", kMinSampleRate));

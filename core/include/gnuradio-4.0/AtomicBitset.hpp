@@ -5,11 +5,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/AtomicRef.hpp>
-
-#ifndef forceinline
-// use this for hot-spots only <-> may bloat code size, not fit into cache and consequently slow down execution
-#define forceinline inline __attribute__((always_inline))
-#endif
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
 namespace gr {
 /*

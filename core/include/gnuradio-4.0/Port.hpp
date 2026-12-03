@@ -16,6 +16,7 @@
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
 #include "ByteRingBuffer.hpp"
@@ -1303,7 +1304,7 @@ enum class EmitError : std::uint8_t { notConnected, full, beyondReservation, too
 
 namespace detail {
 template<typename TBlock>
-[[gnu::cold, gnu::noinline]] void stopOnError(TBlock& block, std::size_t index, EmitError error) noexcept {
+neverinline void stopOnError(TBlock& block, std::size_t index, EmitError error) noexcept {
     block.emitErrorMessage("processBulk()", std::format("output item {} refused: {}", index, gr::meta::enumName(error).value_or("refused")));
     block.requestStop();
 }

@@ -42,7 +42,7 @@ const std::regex kBlockBase{"(^|::)Block<"};
 const std::regex kPortType{"Port(In|Out)?<|PortIn|PortOut"};
 const std::regex kBoostSuite{"boost::ut::(\\w+::)?suite<"};
 
-// a lowercase macro that mirrors or extends a keyword or attribute (`forceinline`, `noinline`) is accepted (A13)
+// a lowercase macro that mirrors or extends a keyword or attribute (`forceinline`, `neverinline`, `noinline`) is accepted (A13)
 const std::set<std::string_view> kKeywordLikeWords{"inline", "noreturn", "nodiscard", "likely", "unlikely", "fallthrough", "restrict", "unused", "deprecated", "constexpr", "consteval"};
 
 // a trailing `_` that only dodges a keyword (`long_`) is accepted
@@ -659,8 +659,10 @@ void checkMacros(CXTranslationUnit unit, const Scope& scope, Findings& findings)
             const std::string where = std::format("{}:{}", macros.scope->relative(file), line);
             macros.findings->checked["R13"].insert(where);
             // the whole word first: `noreturn` is an attribute, not `no` + `return`
-            const std::size_t prefixLength   = name.starts_with("force") ? 5U : name.starts_with("always_") ? 7U : name.starts_with("no") ? 2U : 0U;
-            const bool        mirrorsKeyword = kKeywordLikeWords.contains(name) || kKeywords.contains(name) || kKeywordLikeWords.contains(std::string_view{name}.substr(prefixLength));
+            constexpr std::array<std::string_view, 4> kModifierPrefixes{"force", "never", "always_", "no"};
+            const auto                                prefix         = std::ranges::find_if(kModifierPrefixes, [&name](std::string_view candidate) { return name.starts_with(candidate); });
+            const std::size_t                         prefixLength   = prefix != kModifierPrefixes.end() ? prefix->size() : 0UZ;
+            const bool                                mirrorsKeyword = kKeywordLikeWords.contains(name) || kKeywords.contains(name) || kKeywordLikeWords.contains(std::string_view{name}.substr(prefixLength));
             if (mirrorsKeyword) {
                 macros.findings->observations["A13"]["keyword-like macro (accepted)"].insert(name);
             } else if (!std::regex_match(name, kUpperSnake)) {

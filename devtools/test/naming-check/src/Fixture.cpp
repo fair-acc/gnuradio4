@@ -16,6 +16,7 @@
 #define GR_MAKE_REFLECTABLE(...)              // expect: ok
 #define make_thing(x)            x            // expect: R13
 #define forceinline              inline       // expect: ok
+#define neverinline                           // expect: ok
 #define noreturn                 [[noreturn]] // expect: ok
 
 namespace gr {
