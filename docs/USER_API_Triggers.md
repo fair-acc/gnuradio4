@@ -160,7 +160,7 @@ Every block that selects triggers takes the same filter (`open_filter`, `filter`
 
 An empty filter selects everything in `TagToEvent` and `EventFilter`.
 A filter compiles once, in `settingsChanged`, into a trivially copyable state, so the same match runs on the host and in a kernel.
-A **predicate** (`SampleFilter`, `TakeWhile`, `SkipWhile`, `PredicateSwitch`) is an ExprTk expression over `x`, the sample, and, through `gr::algorithm::ExpressionSymbols`, the block's settings by their `snake_case` name and the fields of the tags seen so far by their short key (`sample_rate` reads `gr:sample_rate`); an expression keeps a block on the host.
+A **predicate** (`SampleFilter`, `TakeWhile`, `SkipWhile`, `PredicateSwitch`) is an ExprTk expression over `x`, the sample, and, through `gr::algorithm::Expression`, the block's settings by their `snake_case` name and the fields of the tags seen so far by their short key (`sample_rate` reads `gr:sample_rate`); an expression keeps a block on the host.
 
 ## A composed example
 

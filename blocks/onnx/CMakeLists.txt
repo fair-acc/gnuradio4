@@ -417,7 +417,7 @@ target_link_libraries(
             gnuradio-meta
             gnuradio-core
             gnuradio-algorithm
-            exprtk
+            gnuradio-expression
             onnxruntime::onnxruntime
             gr-fourier)
 target_include_directories(gr-onnx INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>

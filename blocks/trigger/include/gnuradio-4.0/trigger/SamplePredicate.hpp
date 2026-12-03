@@ -9,21 +9,19 @@
 #include <type_traits>
 #include <variant>
 
-#include <exprtk.hpp>
-
-#include <gnuradio-4.0/algorithm/ExpressionSymbols.hpp>
+#include <gnuradio-4.0/algorithm/Expression.hpp>
 #include <gnuradio-4.0/trigger/SampleTest.hpp>
 
 namespace gr::blocks::trigger::detail {
 
 template<typename T>
-struct SymbolsFor {
+struct ExpressionFor {
     using type = std::monostate;
 };
 
-template<std::floating_point T>
-struct SymbolsFor<T> {
-    using type = gr::algorithm::ExpressionSymbols<T>;
+template<gr::algorithm::ExpressionValueType T>
+struct ExpressionFor<T> {
+    using type = gr::algorithm::Expression<T>;
 };
 
 template<typename T>
@@ -32,9 +30,8 @@ struct SamplePredicate {
     T          threshold  = T{};
     bool       compiled   = false;
 
-    T                            _sample = T{};
-    typename SymbolsFor<T>::type _symbols;
-    exprtk::expression<T>        _expression{};
+    T                               _sample = T{};
+    typename ExpressionFor<T>::type _expression;
 
     [[nodiscard]] std::optional<std::string> configure(std::string_view predicate, std::string_view expression, T threshold_) {
         threshold = threshold_;
@@ -47,14 +44,14 @@ struct SamplePredicate {
         if (expression.empty()) {
             return std::nullopt;
         }
-        if constexpr (!std::is_floating_point_v<T>) {
-            return std::string("an expression needs a floating-point sample type; the comparison is used instead");
+        if constexpr (!gr::algorithm::ExpressionValueType<T>) {
+            return std::string("an expression needs a float or double sample type; the comparison is used instead");
         } else {
-            _symbols.table.clear();
-            _symbols.table.add_variable("x", _sample);
-            _symbols.table.add_variable("threshold", threshold);
-            if (const auto built = _symbols.compile(std::string(expression), _expression); !built) {
-                return built.error();
+            _expression = gr::algorithm::Expression<T>{};
+            _expression.bindVariable("x", _sample);
+            _expression.bindVariable("threshold", threshold);
+            if (const auto built = _expression.compile(expression); !built) {
+                return built.error().message;
             }
             compiled = true;
             return std::nullopt;
@@ -64,11 +61,13 @@ struct SamplePredicate {
     [[nodiscard]] std::string_view hostOnlyReason() const noexcept { return compiled ? "an ExprTk 'expression' runs on the host only" : ""; }
 
     [[nodiscard]] bool operator()(const T& sample) {
-        if (!compiled) {
-            return holds(comparison, sample, threshold);
+        if constexpr (gr::algorithm::ExpressionValueType<T>) {
+            if (compiled) {
+                _sample = sample;
+                return _expression.evaluate() != T{};
+            }
         }
-        _sample = sample;
-        return _expression.value() != T{};
+        return holds(comparison, sample, threshold);
     }
 };
 

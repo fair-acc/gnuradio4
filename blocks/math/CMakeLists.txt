@@ -1,6 +1,7 @@
 add_library(gr-math INTERFACE)
 add_library(gnuradio4::gr-math ALIAS gr-math)
-target_link_libraries(gr-math INTERFACE gnuradio4::gnuradio-core gnuradio4::gnuradio-algorithm gnuradio4::exprtk)
+target_link_libraries(gr-math INTERFACE gnuradio4::gnuradio-core gnuradio4::gnuradio-algorithm
+                                        gnuradio4::gnuradio-expression)
 target_include_directories(gr-math INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>
                                              $<INSTALL_INTERFACE:include/>)
 install(TARGETS gr-math EXPORT gnuradio4Targets)
