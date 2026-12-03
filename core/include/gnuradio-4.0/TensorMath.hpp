@@ -846,7 +846,7 @@ template<TensorLike TensorA>
  * @return Hankel matrix or error if dimensions are invalid
  */
 template<typename T>
-[[nodiscard]] std::expected<gr::Tensor<T>, gr::Error> hankel(std::span<const T> signal, std::size_t nRows, std::source_location loc = std::source_location::current()) {
+[[nodiscard]] std::expected<gr::Tensor<T>, gr::Error> hankel(std::span<const T> signal, std::size_t nRows, log::CallSite loc = {}) {
     const std::size_t N = signal.size();
     if (nRows == 0UZ || nRows > N) {
         return std::unexpected(gr::Error(std::format("hankel: nRows ({}) must be in range [1, {}]", nRows, N), loc));
@@ -874,7 +874,7 @@ template<typename T>
  * @return Reconstructed signal of length L + K - 1, or error if input is invalid
  */
 template<typename T>
-[[nodiscard]] std::expected<std::vector<T>, gr::Error> hankelAverage(const gr::Tensor<T>& H, std::source_location loc = std::source_location::current()) {
+[[nodiscard]] std::expected<std::vector<T>, gr::Error> hankelAverage(const gr::Tensor<T>& H, log::CallSite loc = {}) {
     if (H.rank() != 2) {
         return std::unexpected(gr::Error(std::format("hankelAverage: input must be 2D tensor, got rank {}", H.rank()), loc));
     }

@@ -514,7 +514,8 @@ connections:
         PluginLoader      loader = makeEmbeddedLoader(registry, schedulerRegistry);
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
-        expect(sched.exchange(gr::Graph(loader)).has_value());
+        sched.attachBlockLoader(loader);
+        expect(sched.exchange(gr::Graph()).has_value());
         expect(sched.changeStateTo(INITIALISED).has_value());
         expect(sched.changeStateTo(RUNNING).has_value()) << "externalStep start() primes to RUNNING without a worker";
         expect(eq(sched.graph().blocks().size(), 0UZ)) << "graph starts empty";
@@ -541,6 +542,32 @@ connections:
         std::ignore = sched.changeStateTo(REQUESTED_STOP);
         std::ignore = sched.changeStateTo(STOPPED);
     };
+
+#if defined(EMBEDDED)
+    "without a block loader, an emplaceBlock message is answered with an error"_test = [] {
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
+        expect(sched.exchange(gr::Graph()).has_value());
+        expect(sched.changeStateTo(INITIALISED).has_value());
+        expect(sched.changeStateTo(RUNNING).has_value());
+
+        gr::MsgPortOut toScheduler;
+        gr::MsgPortIn  fromScheduler;
+        expect(toScheduler.connect(sched.msgIn).has_value());
+        expect(sched.msgOut.connect(fromScheduler).has_value());
+        gr::emit<message::Command::Set>(toScheduler, property_map{{"type", "count_source"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = sched.unique_name});
+        sched.processScheduledMessages();
+
+        expect(eq(sched.graph().blocks().size(), 0UZ));
+        const auto          available = fromScheduler.streamReader().available();
+        ReaderSpanLike auto replies   = fromScheduler.streamReader().get(available);
+        const bool          refused   = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kEmplaceBlock && !reply.data.has_value() && reply.data.error().message.contains("attachBlockLoader"); });
+        expect(replies.consume(replies.size()));
+        expect(refused) << "the requester gets an error reply instead of waiting for one";
+
+        std::ignore = sched.changeStateTo(REQUESTED_STOP);
+        std::ignore = sched.changeStateTo(STOPPED);
+    };
+#endif
 };
 #endif
 

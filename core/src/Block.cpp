@@ -3,14 +3,14 @@
 namespace gr {
 
 namespace {
-[[nodiscard]] std::optional<Message> errorReply(Message& message, std::string_view text, std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::optional<Message> errorReply(Message& message, std::string_view text, log::CallSite location = {}) {
     message.data = std::unexpected(Error(text, location));
     return std::move(message);
 }
 
-[[nodiscard]] std::optional<Message> unsupportedCommand(const BlockBase& block, std::string_view propertyName, Message& message, std::source_location location = std::source_location::current()) { return errorReply(message, std::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), propertyName, message.cmd, message), location); }
+[[nodiscard]] std::optional<Message> unsupportedCommand(const BlockBase& block, std::string_view propertyName, Message& message, log::CallSite location = {}) { return errorReply(message, std::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), propertyName, message.cmd, message), location); }
 
-[[nodiscard]] std::optional<Message> missingData(const BlockBase& block, std::string_view propertyName, Message& message, std::source_location location = std::source_location::current()) { return errorReply(message, std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), propertyName, message), location); }
+[[nodiscard]] std::optional<Message> missingData(const BlockBase& block, std::string_view propertyName, Message& message, log::CallSite location = {}) { return errorReply(message, std::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), propertyName, message), location); }
 } // namespace
 
 void BlockBase::emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(message), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
@@ -24,7 +24,7 @@ void BlockBase::notifyListeners(std::string_view endpoint, const property_map& m
     }
 }
 
-void BlockBase::emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID, std::source_location location) noexcept { emitErrorMessage(endpoint, Error(errorMsg, location), clientRequestID); }
+void BlockBase::emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID, log::CallSite location) noexcept { emitErrorMessage(endpoint, Error(errorMsg, location), clientRequestID); }
 
 void BlockBase::emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(e), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
 
@@ -191,7 +191,7 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(std::string_vie
         }
 
         if (auto e = cbChangeStateTo(state.value()); !e) {
-            return errorReply(message, std::format("propertyCallbackLifecycleState - error in state transition - what: {}", e.error().message, e.error().sourceLocation, e.error().errorTime));
+            return errorReply(message, std::format("propertyCallbackLifecycleState - error in state transition - what: {}", e.error().message));
         }
 
         return std::nullopt;

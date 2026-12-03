@@ -114,21 +114,21 @@ inline std::string format(GraphLike auto const& graph) {
     return os.str();
 }
 
-std::expected<std::shared_ptr<BlockModel>, Error> findBlock(GraphLike auto const& graph, BlockLike auto const& what, std::source_location location = std::source_location::current()) noexcept {
+std::expected<std::shared_ptr<BlockModel>, Error> findBlock(GraphLike auto const& graph, BlockLike auto const& what, log::CallSite location = {}) noexcept {
     if (auto it = std::ranges::find_if(graph.blocks(), [&](const auto& block) { return block->uniqueName() == what.unique_name; }); it != graph.blocks().end()) {
         return *it;
     }
     return std::unexpected(Error(std::format("Block '{}' ({}) not in this graph:\n{}", what.name, what.unique_name, format(graph)), location));
 }
 
-std::expected<std::shared_ptr<BlockModel>, Error> findBlock(const GraphLike auto& graph, const std::shared_ptr<BlockModel>& what, std::source_location location = std::source_location::current()) noexcept {
+std::expected<std::shared_ptr<BlockModel>, Error> findBlock(const GraphLike auto& graph, const std::shared_ptr<BlockModel>& what, log::CallSite location = {}) noexcept {
     if (auto it = std::ranges::find_if(graph.blocks(), [&](const auto& block) { return block.get() == std::addressof(*what); }); it != graph.blocks().end()) {
         return *it;
     }
     return std::unexpected(Error(std::format("Block '{}' ({}) not in this graph:\n{}", what->name(), what->uniqueName(), format(graph)), location));
 }
 
-std::expected<std::shared_ptr<BlockModel>, Error> findBlock(const GraphLike auto& graph, std::string_view uniqueBlockName, std::source_location location = std::source_location::current()) noexcept {
+std::expected<std::shared_ptr<BlockModel>, Error> findBlock(const GraphLike auto& graph, std::string_view uniqueBlockName, log::CallSite location = {}) noexcept {
     for (const auto& block : graph.blocks()) {
         if (block->uniqueName() == uniqueBlockName) {
             return block;
@@ -138,7 +138,7 @@ std::expected<std::shared_ptr<BlockModel>, Error> findBlock(const GraphLike auto
 }
 
 template<std::convertible_to<std::string_view> SVConvertible>
-std::expected<std::vector<std::shared_ptr<BlockModel>>, Error> findBlocks(const GraphLike auto& graph, const std::vector<SVConvertible>& blockUniqueNames, std::source_location location = std::source_location::current()) noexcept {
+std::expected<std::vector<std::shared_ptr<BlockModel>>, Error> findBlocks(const GraphLike auto& graph, const std::vector<SVConvertible>& blockUniqueNames, log::CallSite location = {}) noexcept {
     std::vector<std::shared_ptr<BlockModel>> output;
     output.reserve(blockUniqueNames.size());
     for (const auto& uniqueName : blockUniqueNames) {
@@ -151,7 +151,7 @@ std::expected<std::vector<std::shared_ptr<BlockModel>>, Error> findBlocks(const 
     return output;
 }
 
-std::expected<gr::Edge, Error> findEdge(const GraphLike auto& graph, std::string_view edgeName, std::source_location location = std::source_location::current()) noexcept {
+std::expected<gr::Edge, Error> findEdge(const GraphLike auto& graph, std::string_view edgeName, log::CallSite location = {}) noexcept {
     for (const auto& edge : graph.edges()) {
         if (edge.name() == edgeName) {
             return edge;
@@ -160,7 +160,7 @@ std::expected<gr::Edge, Error> findEdge(const GraphLike auto& graph, std::string
     return std::unexpected(Error(std::format("Edge '{}' not found in:\n{}", edgeName, format(graph)), location));
 }
 
-std::expected<std::size_t, Error> blockIndex(const GraphLike auto& graph, std::string_view uniqueBlockName, std::source_location location = std::source_location::current()) noexcept {
+std::expected<std::size_t, Error> blockIndex(const GraphLike auto& graph, std::string_view uniqueBlockName, log::CallSite location = {}) noexcept {
     std::size_t index = 0UZ;
     for (const auto& block : graph.blocks()) {
         if (block->uniqueName() == uniqueBlockName) {
@@ -171,7 +171,7 @@ std::expected<std::size_t, Error> blockIndex(const GraphLike auto& graph, std::s
     return std::unexpected(Error(std::format("Block {} not found in:\n{}", uniqueBlockName, format(graph)), location));
 }
 
-std::expected<std::size_t, Error> blockIndex(const GraphLike auto& graph, const std::shared_ptr<BlockModel>& what, std::source_location location = std::source_location::current()) noexcept { return blockIndex(graph, what->uniqueName(), location); }
+std::expected<std::size_t, Error> blockIndex(const GraphLike auto& graph, const std::shared_ptr<BlockModel>& what, log::CallSite location = {}) noexcept { return blockIndex(graph, what->uniqueName(), location); }
 
 // forward declaration
 template<block::Category traverseCategory, typename Fn>
@@ -251,7 +251,7 @@ public:
 
     GraphWrapper(TSubGraph&& original) : BlockWrapper<TSelf>(std::move(original)) { initExportPorts(); }
 
-    [[nodiscard]] std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, std::source_location location = std::source_location::current()) override {
+    [[nodiscard]] std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) override {
         auto [infoIt, infoFound] = findExportedPortInfo(uniqueBlockName, portDirection, portName);
         if (infoFound == exportFlag) {
             return std::unexpected(Error(std::format("Port {} in block {} export status already as desired {}", portName, uniqueBlockName, exportFlag)));
@@ -313,7 +313,7 @@ public:
     [[nodiscard]] gr::property_map exportedOutputPorts() final { return exportedPortsFor(_exportedOutputPortsForBlock); }
 
 private:
-    std::expected<DynamicPort*, Error> findPortInBlock(std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::source_location location = std::source_location::current()) {
+    std::expected<DynamicPort*, Error> findPortInBlock(std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, log::CallSite location = {}) {
         const auto& asGraph = [this] -> const auto& {
             if constexpr (requires { this->blockRef().graph(); }) {
                 return this->blockRef().graph();
@@ -354,8 +354,7 @@ struct Graph : Block<Graph> {
 
     std::shared_ptr<gr::Sequence> _progress = std::allocate_shared<gr::Sequence>(std::pmr::polymorphic_allocator<gr::Sequence>(this->_resources.mechanicsResource()));
 
-    gr::PluginLoader* _pluginLoader       = nullptr;
-    bool              _ownSettingsApplied = false;
+    bool _ownSettingsApplied = false;
 
     // _subgraphExportHandler and _subgraphExportContext are on BlockBase
 
@@ -368,8 +367,6 @@ public:
     GR_MAKE_REFLECTABLE(Graph, auto_size_edges_to_chunks);
 
     constexpr static block::Category blockCategory = block::Category::TransparentBlockGroup;
-
-    Graph(gr::PluginLoader& pluginLoader, property_map settings = property_map{});
 
     Graph(ResourceProfile resources, property_map settings = property_map{}) : Graph(ResourceProfileScope{resources}, std::move(settings)) {}
 
@@ -384,7 +381,6 @@ public:
         : gr::Block<gr::Graph>(std::move(other)),                             //
           _edges(std::move(other._edges)), _blocks(std::move(other._blocks)), //
           _progress(std::move(other._progress)),                              //
-          _pluginLoader(std::exchange(other._pluginLoader, nullptr)),         //
           auto_size_edges_to_chunks(std::move(other.auto_size_edges_to_chunks)) {}
 
     Graph(Graph&)                   = delete; // there can be only one owner of Graph
@@ -396,7 +392,6 @@ public:
     [[nodiscard]] std::span<std::shared_ptr<BlockModel>>       blocks() noexcept { return _blocks; }
     [[nodiscard]] std::span<const Edge>                        edges() const noexcept { return _edges; }
     [[nodiscard]] std::span<Edge>                              edges() noexcept { return _edges; }
-    [[nodiscard]] gr::PluginLoader&                            pluginLoader() noexcept;
 
     void clear() {
         _blocks.clear();
@@ -448,7 +443,7 @@ private:
     }
 
 public:
-    std::expected<std::shared_ptr<BlockModel>, Error> emplaceBlock(std::string_view type, property_map initialSettings);
+    std::expected<std::shared_ptr<BlockModel>, Error> emplaceBlock(PluginLoader& loader, std::string_view type, const property_map& initialSettings);
 
     bool containsEdge(const Edge& edge) const {
         return std::ranges::any_of(_edges, [&](const Edge& e) { return e == edge; });
@@ -456,7 +451,7 @@ public:
 
     template<typename T>
     requires std::same_as<std::remove_cvref_t<T>, Edge>
-    [[nodiscard]] std::expected<std::reference_wrapper<Edge>, Error> addEdge(T&& edge, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<std::reference_wrapper<Edge>, Error> addEdge(T&& edge, log::CallSite location = {}) {
         if (containsEdge(edge)) {
             return std::unexpected(Error(std::format("Edge already exists in graph:\n{}", edge), location));
         }
@@ -466,8 +461,6 @@ public:
     [[maybe_unused]] bool removeEdge(const Edge& edge) {
         return std::erase_if(_edges, [&edge](const Edge& e) { return e == edge; });
     }
-
-    std::optional<Message> propertyCallbackInspectBlock([[maybe_unused]] std::string_view propertyName, Message message);
 
     std::expected<std::shared_ptr<BlockModel>, Error> removeBlockByName(std::string_view uniqueName) {
         auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
@@ -486,13 +479,13 @@ public:
         return removedBlock;
     }
 
-    [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties);
+    [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(PluginLoader& loader, std::string_view uniqueName, std::string_view type, const property_map& properties);
 
-    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, std::source_location location = std::source_location::current());
+    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(PluginLoader& loader, std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, log::CallSite location = {});
 
     /// Take blocks in a subgraph and move them into this graph, and delete the subgraph block. Does not touch blocks or ports at all, it only modifies the contents
     /// of _blocks and _edges of this graph and the subgraph. Some edges are left in a WaitingToBeConnected state.
-    [[nodiscard]] std::expected<void, Error> ungroupBlocks(std::shared_ptr<BlockModel> subgraphBlock, std::source_location location = std::source_location::current());
+    [[nodiscard]] std::expected<void, Error> ungroupBlocks(std::shared_ptr<BlockModel> subgraphBlock, log::CallSite location = {});
 
     [[nodiscard]] std::expected<void, Error> emplaceEdge(std::string_view sourceBlock, std::string sourcePort, std::string_view destinationBlock, //
         std::string destinationPort, [[maybe_unused]] const std::size_t minBufferSize, [[maybe_unused]] const std::int32_t weight, std::string_view edgeName) {
@@ -565,14 +558,10 @@ public:
         return {};
     }
 
-    std::optional<Message> propertyCallbackGraphInspect([[maybe_unused]] std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackRegistryBlockTypes([[maybe_unused]] std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackRegistrySchedulerTypes([[maybe_unused]] std::string_view propertyName, Message message);
-
     [[nodiscard]] std::expected<void, Error> connect(std::shared_ptr<BlockModel> sourceBlock, PortDefinition sourcePort, //
         std::shared_ptr<BlockModel> destinationBlock, PortDefinition destinationPort,                                    //
-        EdgeParameters                        parameters = {},                                                           //
-        [[maybe_unused]] std::source_location location   = std::source_location::current()) {
+        EdgeParameters                 parameters = {},                                                                  //
+        [[maybe_unused]] log::CallSite location   = {}) {
 
         auto       srcPortResult    = sourceBlock->dynamicOutputPort(sourcePort);
         const bool isArithmeticLike = srcPortResult ? srcPortResult.value()->isArithmeticLikeValueType() : true;
@@ -588,8 +577,8 @@ public:
     template<gr::BlockLike SourceBlock, gr::BlockLike DestinationBlock>
     [[nodiscard]] std::expected<void, Error> connect(SourceBlock& sourceBlock, PortDefinition sourcePort, //
         DestinationBlock& destinationBlock, PortDefinition destinationPort,                               //
-        EdgeParameters       parameters = {},                                                             //
-        std::source_location location   = std::source_location::current()) {
+        EdgeParameters parameters = {},                                                                   //
+        log::CallSite  location   = {}) {
 
         std::expected<std::shared_ptr<BlockModel>, Error> sourceBlockModel      = graph::findBlock(*this, sourceBlock, location);
         std::expected<std::shared_ptr<BlockModel>, Error> destinationBlockModel = graph::findBlock(*this, destinationBlock, location);
@@ -605,7 +594,7 @@ public:
     [[nodiscard]] std::expected<void, Error> connect(SourceBlock& sourceBlock,      //
         DestinationBlock&                                         destinationBlock, //
         EdgeParameters                                            parameters = {},  //
-        std::source_location                                      location   = std::source_location::current()) {
+        log::CallSite                                             location   = {}) {
 
         std::expected<std::shared_ptr<BlockModel>, Error> sourceBlockModel      = graph::findBlock(*this, sourceBlock, location);
         std::expected<std::shared_ptr<BlockModel>, Error> destinationBlockModel = graph::findBlock(*this, destinationBlock, location);
@@ -1031,6 +1020,15 @@ public:
 
 static_assert(BlockLike<Graph>);
 
+namespace graph {
+// replies to the inspection and registry requests addressed to a graph; the scheduler that serves the graph answers them with its block loader,
+// so a program that runs no scheduler links neither the loader nor the serialisation
+std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, const Message& request);
+std::optional<Message> inspectGraph(PluginLoader& loader, const Graph& graph, Message request);
+std::optional<Message> listBlockTypes(const PluginLoader& loader, Message request);
+std::optional<Message> listSchedulerTypes(const PluginLoader& loader, Message request);
+} // namespace graph
+
 /*******************************************************************************************************/
 /**************************** Graph helper functions ***************************************************/
 /*******************************************************************************************************/
@@ -1102,7 +1100,7 @@ template<block::Category traverseCategory>
 }
 
 template<gr::block::Category traverseCategory = gr::block::Category::TransparentBlockGroup>
-gr::Graph flatten(GraphLike auto const& root, std::source_location location = std::source_location::current()) {
+gr::Graph flatten(GraphLike auto const& root, log::CallSite location = {}) {
     using enum block::Category;
 
     gr::Graph flattenedGraph;
@@ -1307,7 +1305,7 @@ std::vector<FeedbackLoop> detectFeedbackLoops(const GraphLike auto& graph) {
     return loops;
 }
 
-[[nodiscard]] inline std::expected<std::size_t, Error> calculateLoopPrimingSize(const FeedbackLoop& loop, std::source_location location = std::source_location::current()) {
+[[nodiscard]] inline std::expected<std::size_t, Error> calculateLoopPrimingSize(const FeedbackLoop& loop, log::CallSite location = {}) {
     if (loop.edges.empty()) {
         return 0UZ;
     }
@@ -1374,7 +1372,7 @@ std::vector<FeedbackLoop> detectFeedbackLoops(const GraphLike auto& graph) {
     return samplesNeeded;
 }
 
-[[nodiscard]] inline std::expected<std::size_t, Error> primeLoop(const FeedbackLoop& loop, std::size_t nSamples, std::source_location location = std::source_location::current()) {
+[[nodiscard]] inline std::expected<std::size_t, Error> primeLoop(const FeedbackLoop& loop, std::size_t nSamples, log::CallSite location = {}) {
     if (loop.edges.empty()) {
         return std::unexpected(Error("empty feedback loop cannot be primed", location));
     }
@@ -1387,7 +1385,7 @@ std::vector<FeedbackLoop> detectFeedbackLoops(const GraphLike auto& graph) {
     return closingEdge.destinationBlock()->primeInputPort(portIdxResult.value(), nSamples, location);
 }
 
-inline void printFeedbackLoop(const FeedbackLoop& loop, std::size_t loopIdx = 0UZ, std::source_location location = std::source_location::current()) {
+inline void printFeedbackLoop(const FeedbackLoop& loop, std::size_t loopIdx = 0UZ, log::CallSite location = {}) {
     std::println("Feedback Loop #{} ({} edges):", loopIdx, loop.edges.size());
 
     std::size_t edgeIdx = 0UZ;

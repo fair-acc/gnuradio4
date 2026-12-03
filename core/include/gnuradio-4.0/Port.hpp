@@ -10,7 +10,6 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <source_location>
 #include <span>
 #include <variant>
 
@@ -55,7 +54,7 @@ struct ToPairRelIndexMapRef {
 
 // rate-limited diagnostic for best-effort tag drops (descriptor ring / chunk-pool cap); a silently
 // dropped gr:end_of_stream would otherwise leave the receiver running forever with no signal in Release
-inline void warnDroppedTag(std::string_view reason, std::source_location loc = std::source_location::current()) noexcept {
+inline void warnDroppedTag(std::string_view reason, log::CallSite loc = {}) noexcept {
     static std::atomic<std::uint64_t> nDropped{0};
     if (const std::uint64_t n = nDropped.fetch_add(1, std::memory_order_relaxed) + 1; (n & (n - 1)) == 0) { // first, then powers of two
         gr::log::warning(gr::log::runtime("output tag dropped ({}); total dropped so far: {}", loc), reason, n);
@@ -221,7 +220,7 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
     constexpr PortMetaInfo() noexcept = default;
     explicit PortMetaInfo(std::string_view dataTypeName) noexcept : data_type(dataTypeName) {};
 
-    [[nodiscard]] std::expected<void, Error> update(const property_map_view& metaInfo, const std::source_location location = std::source_location::current()) noexcept {
+    [[nodiscard]] std::expected<void, Error> update(const property_map_view& metaInfo, log::CallSite location = {}) noexcept {
         static const auto metaKeyIds = pmt::keys::idFlagsWhere([](std::string_view fieldKey) {
             bool namesMember = false;
             refl::for_each_data_member_index<PortMetaInfo>([&](auto kIdx) { namesMember = namesMember || refl::data_member_name<PortMetaInfo, kIdx>.view() == fieldKey; });

@@ -259,7 +259,7 @@ protected:
 
     BlockModel() = default;
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicPortFromName(DynamicPorts& what, std::string_view name, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicPortFromName(DynamicPorts& what, std::string_view name, log::CallSite location = {}) {
         initDynamicPorts();
 
         if (auto separatorIt = std::ranges::find(name, '#'); separatorIt == name.end()) {
@@ -302,7 +302,7 @@ protected:
     }
 
     template<PortDirection direction, typename PortsVec>
-    std::expected<DynamicPort*, Error> dynamicPortByIndexImpl(PortsVec& portsVec, std::size_t topIndex, std::size_t subIndex, std::source_location loc) {
+    std::expected<DynamicPort*, Error> dynamicPortByIndexImpl(PortsVec& portsVec, std::size_t topIndex, std::size_t subIndex, log::CallSite loc) {
         using namespace std::string_view_literals;
         constexpr std::string_view which = (direction == PortDirection::INPUT ? "Input"sv : "Output"sv);
         initDynamicPorts();
@@ -366,10 +366,10 @@ public:
         return _dynamicOutputPorts;
     }
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, std::source_location loc = std::source_location::current()) { return dynamicPortByIndexImpl<PortDirection::INPUT>(_dynamicInputPorts, index, subIndex, std::move(loc)); }
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, std::source_location loc = std::source_location::current()) { return dynamicPortByIndexImpl<PortDirection::OUTPUT>(_dynamicOutputPorts, index, subIndex, std::move(loc)); }
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, log::CallSite loc = {}) { return dynamicPortByIndexImpl<PortDirection::INPUT>(_dynamicInputPorts, index, subIndex, std::move(loc)); }
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, log::CallSite loc = {}) { return dynamicPortByIndexImpl<PortDirection::OUTPUT>(_dynamicOutputPorts, index, subIndex, std::move(loc)); }
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(PortDefinition definition, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(PortDefinition definition, log::CallSite location = {}) {
         if (auto* idx = std::get_if<PortDefinition::IndexBased>(&definition.definition)) {
             return dynamicInputPort(idx->topLevel, idx->subIndex, location);
         } else {
@@ -378,7 +378,7 @@ public:
         }
     }
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(PortDefinition definition, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(PortDefinition definition, log::CallSite location = {}) {
         if (auto* idx = std::get_if<PortDefinition::IndexBased>(&definition.definition)) {
             return dynamicOutputPort(idx->topLevel, idx->subIndex, location);
         } else {
@@ -413,7 +413,7 @@ public:
         }
     }
 
-    std::expected<std::size_t, Error> dynamicInputPortIndex(const std::string& name, std::source_location location = std::source_location::current()) const {
+    std::expected<std::size_t, Error> dynamicInputPortIndex(const std::string& name, log::CallSite location = {}) const {
         initDynamicPorts();
         for (std::size_t i = 0UZ; i < _dynamicInputPorts.size(); ++i) {
             if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicInputPorts.at(i))) {
@@ -430,7 +430,7 @@ public:
         return std::unexpected(Error(std::format("Port {} does not exist", name), location));
     }
 
-    std::expected<std::size_t, Error> dynamicOutputPortIndex(const std::string& name, std::source_location location = std::source_location::current()) const {
+    std::expected<std::size_t, Error> dynamicOutputPortIndex(const std::string& name, log::CallSite location = {}) const {
         initDynamicPorts();
         for (std::size_t i = 0UZ; i < _dynamicOutputPorts.size(); ++i) {
             if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicOutputPorts.at(i))) {
@@ -586,7 +586,7 @@ public:
      * @param nSamples number of samples to be primed/injected
      * @return number of samples actually primed (may be < count) or an Error.
      */
-    [[nodiscard]] virtual std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept = 0;
+    [[nodiscard]] virtual std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept = 0;
 
     [[nodiscard]] virtual void* raw() = 0;
 
@@ -595,7 +595,7 @@ public:
     [[nodiscard]] virtual gr::property_map exportedInputPorts()  = 0;
     [[nodiscard]] virtual gr::property_map exportedOutputPorts() = 0;
 
-    [[nodiscard]] virtual std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, std::source_location location = std::source_location::current()) = 0;
+    [[nodiscard]] virtual std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) = 0;
 
     // New virtuals are appended at the end of the virtual list on purpose: mid-list insertion shifts every
     // downstream index and crashes shared-library callers (libgnuradio-blocklib-core) compiled against the
@@ -851,7 +851,7 @@ public:
     [[nodiscard]] std::vector<gr::PortMetaInfo>  inputMetaInfos(bool reset = true) noexcept override { return blockRef().inputStreamCache.metaInfos(reset); }
     [[nodiscard]] std::vector<gr::PortMetaInfo>  outputMetaInfos(bool reset = true) noexcept override { return blockRef().outputStreamCache.metaInfos(reset); }
 
-    [[nodiscard]] std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept override { return blockRef().inputStreamCache.primePort(portIdx, nSamples, loc); }
+    [[nodiscard]] std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept override { return blockRef().inputStreamCache.primePort(portIdx, nSamples, loc); }
 
     void processScheduledMessages() override { return blockRef().processScheduledMessages(); }
 
@@ -912,7 +912,7 @@ public:
     [[nodiscard]] gr::Graph*                 graph() override { return nullptr; }
     [[nodiscard]] gr::property_map           exportedInputPorts() override { return gr::property_map{}; }
     [[nodiscard]] gr::property_map           exportedOutputPorts() override { return gr::property_map{}; }
-    [[nodiscard]] std::expected<void, Error> exportPort(bool, std::string_view, PortDirection, std::string_view, std::string_view, std::source_location = std::source_location::current()) override { return {}; }
+    [[nodiscard]] std::expected<void, Error> exportPort(bool, std::string_view, PortDirection, std::string_view, std::string_view, log::CallSite = {}) override { return {}; }
 
     [[nodiscard]] ResourceProfile resources() const noexcept override { return blockRef().resources(); }
     [[nodiscard]] ResourceProfile explicitResources() const noexcept override { return blockRef().explicitResources(); }
@@ -975,7 +975,7 @@ namespace detail {
 } // namespace detail
 
 template<gr::PortDirection direction>
-[[nodiscard]] std::expected<std::size_t, gr::Error> absolutePortIndex(const std::shared_ptr<gr::BlockModel>& block, const gr::PortDefinition& portDefinition, std::source_location loc = std::source_location::current()) {
+[[nodiscard]] std::expected<std::size_t, gr::Error> absolutePortIndex(const std::shared_ptr<gr::BlockModel>& block, const gr::PortDefinition& portDefinition, log::CallSite loc = {}) {
     constexpr bool        isInput            = direction == gr::PortDirection::INPUT;
     constexpr static auto portCollectionSize = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx = gr::meta::invalid_index) -> std::size_t {
         if constexpr (isInput) {

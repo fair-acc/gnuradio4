@@ -13,6 +13,9 @@ function(add_non_blocklib_plugin PLUGIN_NAME)
   if(EMSCRIPTEN)
     target_link_options(${PLUGIN_NAME} PRIVATE "-sSIDE_MODULE=2")
     set_target_properties(${PLUGIN_NAME} PROPERTIES PREFIX "lib" SUFFIX ".wasm")
+  else()
+    # a scheduler falls back to gnuradio-core's globalPluginLoader(), which calls into the shared gnuradio-blocklib-core
+    target_link_libraries(${PLUGIN_NAME} PRIVATE gnuradio-blocklib-core)
   endif()
 endfunction()
 

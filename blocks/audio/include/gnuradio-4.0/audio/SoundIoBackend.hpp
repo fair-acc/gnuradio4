@@ -29,7 +29,6 @@
 #include <format>
 #include <functional>
 #include <ranges>
-#include <source_location>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -53,7 +52,7 @@ template<>
     return SoundIoFormatS16NE;
 }
 
-inline gr::Error makeSoundIoError(std::string_view operation, int error, std::source_location location = std::source_location::current()) { return gr::Error(std::format("{}: {}", operation, soundio_strerror(error)), location); }
+inline gr::Error makeSoundIoError(std::string_view operation, int error, log::CallSite location = {}) { return gr::Error(std::format("{}: {}", operation, soundio_strerror(error)), location); }
 
 [[nodiscard]] inline const SoundIoChannelLayout* selectSoundIoLayout(SoundIoDevice* device, std::uint32_t requestedChannels) {
     // libsoundio's PulseAudio backend advertises speaker layouts; capture keeps the device's physical channel order.

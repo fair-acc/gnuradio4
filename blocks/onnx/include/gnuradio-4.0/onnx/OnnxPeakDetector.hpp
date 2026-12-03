@@ -12,7 +12,6 @@
 #include <deque>
 #include <format>
 #include <limits>
-#include <source_location>
 #include <string_view>
 
 namespace gr::blocks::onnx {
@@ -367,7 +366,7 @@ private:
         }
     }
 
-    void handleError(std::string_view context, std::string_view message, std::source_location location = std::source_location::current()) {
+    void handleError(std::string_view context, std::string_view message, log::CallSite location = {}) {
         this->emitErrorMessage(context, gr::Error{message, location});
         this->requestStop();
     }

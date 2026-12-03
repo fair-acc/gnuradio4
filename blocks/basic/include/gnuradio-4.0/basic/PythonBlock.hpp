@@ -196,34 +196,34 @@ def print(*args, sep=' ', end='\n', file=None, flush=False): ## shadows the buil
                 _interpreter.invoke(
                     [this] {
                         if (python::PyObjectGuard testImport(PyRun_StringFlags(_prePythonDefinition.data(), Py_file_input, _interpreter.getDictionary(), _interpreter.getDictionary(), nullptr)); !testImport) {
-                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - testImport", this->unique_name, this->name), std::source_location::current(), _prePythonDefinition);
+                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - testImport", this->unique_name, this->name), log::CallSite{}, _prePythonDefinition);
                         }
 
                         // Retrieve the PythonBlockWrapper class object
                         PyObject* pPythonBlockWrapperClass = PyDict_GetItemString(_interpreter.getDictionary(), "PythonBlockWrapper"); // borrowed reference
                         if (!pPythonBlockWrapperClass) {
-                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - failed to retrieve PythonBlockWrapper class", this->unique_name, this->name), std::source_location::current(), _prePythonDefinition);
+                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - failed to retrieve PythonBlockWrapper class", this->unique_name, this->name), log::CallSite{}, _prePythonDefinition);
                         }
 
                         // Retrieve the this_block
                         PyObject* pInstance = PyDict_GetItemString(_interpreter.getDictionary(), "this_block"); // borrowed reference
                         if (!pInstance) {
-                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - failed to retrieve 'this_block'", this->unique_name, this->name), std::source_location::current(), _prePythonDefinition);
+                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - failed to retrieve 'this_block'", this->unique_name, this->name), log::CallSite{}, _prePythonDefinition);
                         }
 
                         // Check if pInstance is an instance of PythonBlockWrapper
                         if (PyObject_IsInstance(pInstance, pPythonBlockWrapperClass) != 1) {
-                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - 'this_block' is not an instance of PythonBlockWrapper", this->unique_name, this->name), std::source_location::current(), _prePythonDefinition);
+                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) - 'this_block' is not an instance of PythonBlockWrapper", this->unique_name, this->name), log::CallSite{}, _prePythonDefinition);
                         }
 
                         prependPythonPath();
                         if (const python::PyObjectGuard result(PyRun_StringFlags(_activeScript.c_str(), Py_file_input, _interpreter.getDictionary(), _interpreter.getDictionary(), nullptr)); !result) {
-                            python::throwCurrentPythonError(std::format("{}(aka. '{}')::settingsChanged(...) - script parsing error", this->unique_name, this->name), std::source_location::current(), _activeScript);
+                            python::throwCurrentPythonError(std::format("{}(aka. '{}')::settingsChanged(...) - script parsing error", this->unique_name, this->name), log::CallSite{}, _activeScript);
                         }
 
                         python::PyObjectGuard pyFunc(PyObject_GetAttrString(_interpreter.getModule(), "process_bulk"));
                         if (!pyFunc.get() || !PyCallable_Check(pyFunc.get())) {
-                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) Python function process_bulk not found or is not callable", this->unique_name, this->name), std::source_location::current(), _activeScript);
+                            python::throwCurrentPythonError(std::format("{}(aka. {})::settingsChanged(...) Python function process_bulk not found or is not callable", this->unique_name, this->name), log::CallSite{}, _activeScript);
                         }
                         _scriptLoadError.clear(); // the script parsed and exposes process_bulk
                     },
@@ -297,7 +297,7 @@ private:
     void invokeLifecycle(std::string_view hook) {
         python::PyGILGuard gil; // PyErr_Occurred() below reads interpreter state
         if (python::PyObjectGuard result = _interpreter.invokeFunction<python::EnforceFunction::OPTIONAL>(hook); !result && PyErr_Occurred()) {
-            python::throwCurrentPythonError(std::format("{}(aka. {})::{}() raised", this->unique_name, this->name, hook), std::source_location::current(), _activeScript);
+            python::throwCurrentPythonError(std::format("{}(aka. {})::{}() raised", this->unique_name, this->name, hook), log::CallSite{}, _activeScript);
         } // a hook the script does not define yields a null guard with no error set
     }
 
@@ -396,7 +396,7 @@ private:
         python::PyObjectGuard pyOuts(PyList_New(static_cast<Py_ssize_t>(outs.size())));
         python::PyObjectGuard pyArgs(PyTuple_New(2));
         if (!pyIns || !pyOuts || !pyArgs) {
-            python::throwCurrentPythonError(std::format("{}(aka. {})::callPythonFunction(..) failed to allocate the Python arguments", this->unique_name, this->name), std::source_location::current(), _activeScript);
+            python::throwCurrentPythonError(std::format("{}(aka. {})::callPythonFunction(..) failed to allocate the Python arguments", this->unique_name, this->name), log::CallSite{}, _activeScript);
         }
 
         for (std::size_t i = 0; i < ins.size(); ++i) {
@@ -412,7 +412,7 @@ private:
         PyTuple_SetItem(pyArgs, 1, pyOuts);
 
         if (python::PyObjectGuard pyValue = _interpreter.invokeFunction("process_bulk", pyArgs); !pyValue) {
-            python::throwCurrentPythonError(std::format("{}(aka. {})::callPythonFunction(..) Python function call failed", this->unique_name, this->name), std::source_location::current(), _activeScript);
+            python::throwCurrentPythonError(std::format("{}(aka. {})::callPythonFunction(..) Python function call failed", this->unique_name, this->name), log::CallSite{}, _activeScript);
         }
     }
 };

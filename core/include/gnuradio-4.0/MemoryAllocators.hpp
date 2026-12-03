@@ -393,7 +393,7 @@ struct CountingResource : std::pmr::memory_resource {
 namespace gr::pmr {
 
 /// a resource that cannot serve a request: logs the reason, then throws `std::bad_alloc` as the `std::pmr::memory_resource` contract asks, or aborts without exceptions
-[[noreturn]] neverinline inline void fail_allocation(std::string_view reason, std::source_location location = std::source_location::current()) {
+[[noreturn]] neverinline inline void fail_allocation(std::string_view reason, gr::log::CallSite location = {}) {
 #if __cpp_exceptions
     gr::log::error(reason, location);
     throw std::bad_alloc();
