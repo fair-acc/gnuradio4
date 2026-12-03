@@ -1,9 +1,13 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <format>
+#include <memory>
 #include <numeric>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "device_test_helpers.hpp"
@@ -134,6 +138,58 @@ const suite<"device::DeviceContextRegistry"> registryResolution = [] {
 };
 #endif
 
+const suite<"device::DeviceContextRegistry lookups"> registryLookups = [] {
+    "threads resolving after registration all get the context registered for their domain"_test = [] {
+        constexpr std::size_t              kResolvers = 8UZ;
+        constexpr std::size_t              kLookups   = 10'000UZ;
+        gr::device::DeviceContextRegistry& registry   = gr::device::DeviceContextRegistry::instance();
+        gr::device::DeviceContext* const   native     = registry.tryResolve("host:native");
+        std::atomic<std::size_t>           wrong{0UZ};
+        std::vector<std::thread>           resolvers;
+        for (std::size_t i = 0UZ; i < kResolvers; ++i) {
+            resolvers.emplace_back([&registry, native, &wrong] {
+                for (std::size_t k = 0UZ; k < kLookups; ++k) {
+                    const bool asRegistered = registry.tryResolve("host:native") == native && registry.tryResolve("host") == nullptr;
+                    wrong.fetch_add(asRegistered ? 0UZ : 1UZ, std::memory_order_relaxed);
+                }
+            });
+        }
+        std::ranges::for_each(resolvers, &std::thread::join);
+        expect(native != nullptr) << "the registry serves 'host:native' from its construction";
+        expect(eq(wrong.load(), 0UZ)) << "a concurrent lookup returned another context than the one registered";
+    };
+
+    "a context registered while other threads resolve is served to them from then on, and only once"_test = [] {
+        constexpr std::size_t              kResolvers = 4UZ;
+        constexpr std::string_view         kDomain    = "gpu:late-registration:0";
+        gr::device::DeviceContextRegistry& registry   = gr::device::DeviceContextRegistry::instance();
+        auto                               owned      = std::make_unique<gr::device::DeviceContextCpu>();
+        gr::device::DeviceContext* const   context    = owned.get();
+        std::atomic<bool>                  registered{false};
+        std::atomic<std::size_t>           wrong{0UZ};
+        std::vector<std::thread>           resolvers;
+        for (std::size_t i = 0UZ; i < kResolvers; ++i) {
+            resolvers.emplace_back([&registry, context, kDomain, &registered, &wrong] {
+                bool done = false;
+                while (!done) {
+                    done                                  = registered.load(std::memory_order_acquire); // one more lookup after the registration returned
+                    gr::device::DeviceContext* const seen = registry.tryResolve(kDomain);
+                    wrong.fetch_add(seen == context || (seen == nullptr && !done) ? 0UZ : 1UZ, std::memory_order_relaxed);
+                }
+            });
+        }
+        expect(registry.registerContext(kDomain, std::move(owned)));
+        registered.store(true, std::memory_order_release);
+        std::ranges::for_each(resolvers, &std::thread::join);
+
+        expect(eq(wrong.load(), 0UZ)) << "a lookup returned another context, or none after the registration returned";
+        expect(!registry.registerContext(kDomain, std::make_unique<gr::device::DeviceContextCpu>())) << "a served name is not registered again";
+        expect(registry.tryResolve(kDomain) == context);
+        expect(registry.registerAlias("gpu:late-registration", kDomain));
+        expect(registry.tryResolve("gpu:late-registration") == context) << "the alias follows its owner";
+    };
+};
+
 const suite<"device::DeviceContext"> tests = [] {
     "an over-aligned request comes back over-aligned, on every residency the context serves"_test = [] {
         gr::device::DeviceContextCpu cpuCtx;
@@ -261,6 +317,36 @@ const suite<"device::DeviceContext"> tests = [] {
         expect(ctx.backend() == gr::device::DeviceBackend::CPU_Fallback);
         expect(ctx.name() == "CPU fallback");
         expect(ctx.shortName() == "CPU");
+    };
+};
+
+const suite<"device::AsyncErrorState"> asyncErrorLatch = [] {
+    using gr::device::AsyncErrorState;
+
+    "the first recorded fault wins and the latch stays poisoned"_test = [] {
+        AsyncErrorState latch;
+        expect(!latch.isPoisoned());
+        expect(latch.messageCopy().empty());
+        latch.record("first");
+        latch.record("second");
+        expect(latch.isPoisoned());
+        expect(eq(latch.messageCopy(), std::string("first")));
+    };
+
+    "every recorder sees the latch poisoned once its record returns, whichever thread wins"_test = [] {
+        constexpr std::size_t    kRecorders = 8UZ;
+        AsyncErrorState          latch;
+        std::atomic<std::size_t> notPoisonedAfterRecord{0UZ};
+        std::vector<std::thread> recorders;
+        for (std::size_t i = 0UZ; i < kRecorders; ++i) {
+            recorders.emplace_back([&latch, &notPoisonedAfterRecord, i] {
+                latch.record(std::format("fault {}", i));
+                notPoisonedAfterRecord.fetch_add(latch.isPoisoned() ? 0UZ : 1UZ);
+            });
+        }
+        std::ranges::for_each(recorders, &std::thread::join);
+        expect(eq(notPoisonedAfterRecord.load(), 0UZ));
+        expect(latch.messageCopy().starts_with("fault ")) << "one recorder's message, intact";
     };
 };
 

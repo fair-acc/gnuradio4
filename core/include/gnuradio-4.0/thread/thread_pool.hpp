@@ -434,7 +434,6 @@ public:
     void setAffinityMask(const std::vector<bool>& threadAffinityMask) {
         _affinityMask.clear();
         std::copy(threadAffinityMask.begin(), threadAffinityMask.end(), std::back_inserter(_affinityMask));
-        cleanupFinishedThreads();
         updateThreadConstraints();
     }
 
@@ -445,7 +444,6 @@ public:
     void setThreadSchedulingPolicy(const thread::Policy schedulingPolicy = thread::Policy::OTHER, const int schedulingPriority = 0) {
         _schedulingPolicy   = schedulingPolicy;
         _schedulingPriority = schedulingPriority;
-        cleanupFinishedThreads();
         updateThreadConstraints();
     }
 
@@ -508,15 +506,6 @@ public:
     }
 
 private:
-    void cleanupFinishedThreads() {
-        std::scoped_lock lock(_threadListMutex);
-        // TODO:
-        // (C++Ref) A thread that has finished executing code, but has not yet been
-        // joined is still considered an active thread of execution and is
-        // therefore joinable.
-        // std::erase_if(_threads, [](auto &thread) { return !thread.joinable(); });
-    }
-
     void updateThreadConstraints() {
         std::scoped_lock lock(_threadListMutex);
         std::for_each(_threads.begin(), _threads.end(), [this, threadID = std::size_t{0}](auto& thread) mutable { this->updateThreadConstraints(threadID++, thread); });
@@ -666,10 +655,7 @@ private:
                 lastUsed     = std::chrono::steady_clock::now();
                 noop_counter = 0;
             } else if (++noop_counter > N_SPIN) [[unlikely]] {
-                // perform some thread maintenance tasks before going to sleep
                 noop_counter = noop_counter / 2;
-                cleanupFinishedThreads();
-
                 std::unique_lock lock(_conditionMutex);
                 _condition.wait_for(lock, keepAliveDuration, [this] { return numTasksQueued() > 0 || isShutdown(); });
             }

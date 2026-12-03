@@ -286,13 +286,9 @@ private:
         // Single-producer only: mutating slots + non-atomic _cachedMinReader races concurrent writers on a Multi buffer.
         constexpr void reclaimBehindReader(HouseKeepDepth depth) noexcept {
             if constexpr (Clearable<T> && producerType == ProducerType::Single) {
-                const auto seqs = _claimStrategy.loadReadSequences();
-                if (seqs->empty()) {
-                    return;
-                }
-                const std::size_t freshMin = gr::detail::getMinimumSequence(*seqs);
-                if (freshMin <= _cachedMinReader) {
-                    return; // nothing new to reclaim
+                const std::size_t freshMin = _claimStrategy._readers.min();
+                if (freshMin == ReaderCursors::kFree || freshMin <= _cachedMinReader) {
+                    return; // no reader, or nothing new to reclaim
                 }
                 for (std::size_t i = _cachedMinReader; i < freshMin; ++i) {
                     auto& slot = _data[calculateIndex(i)];
@@ -807,7 +803,7 @@ private:
                 }
             }
             _parent->_readIndexCached += nSamples;
-            _parent->_readIndex->setValue(_parent->_readIndexCached); // store(release) — each Reader is the sole writer of its _readIndex
+            _parent->_readIndex->position.store(_parent->_readIndexCached, std::memory_order_release); // each Reader is the sole writer of its position
             if constexpr (producerType == ProducerType::Single) {
                 if (gr::atomic_ref(_parent->_buffer->_reader_count).load_acquire() > 2) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -832,13 +828,13 @@ private:
 
         using BufferTypeLocal = std::shared_ptr<CircularBufferView>;
 
-        std::shared_ptr<Sequence> _readIndex; // allocated in ctor only for non-null buffers (zero-capacity readers stay allocation-free)
-        std::size_t               _readIndexCached{0UZ};
-        BufferTypeLocal           _buffer; // controls buffer life-cycle, the rest are cache optimisations
-        std::size_t               _nSamplesFirstGet{std::numeric_limits<std::size_t>::max()};
-        mutable std::size_t       _instanceCount{0UZ}; // tracks live ReaderSpan copies (needed by invokeProcessBulk)
-        std::size_t               _nRequestedSamplesToConsume{std::numeric_limits<std::size_t>::max()};
-        std::size_t               _nSamplesConsumed{0UZ};
+        ReaderCursors::Cursor* _readIndex{nullptr}; // owned by the buffer's reader list, so `_buffer` keeps it alive; null for a zero-capacity reader
+        std::size_t            _readIndexCached{0UZ};
+        BufferTypeLocal        _buffer; // controls buffer life-cycle, the rest are cache optimisations
+        std::size_t            _nSamplesFirstGet{std::numeric_limits<std::size_t>::max()};
+        mutable std::size_t    _instanceCount{0UZ}; // tracks live ReaderSpan copies (needed by invokeProcessBulk)
+        std::size_t            _nRequestedSamplesToConsume{std::numeric_limits<std::size_t>::max()};
+        std::size_t            _nSamplesConsumed{0UZ};
 
         constexpr void                      incInstanceCount() const noexcept { _instanceCount++; }
         constexpr void                      decInstanceCount() const noexcept { _instanceCount--; }
@@ -851,21 +847,19 @@ private:
         Reader() = delete;
         explicit Reader(std::shared_ptr<CircularBufferView> buffer) noexcept : _buffer(std::move(buffer)) {
             if (_buffer) {
-                _readIndex = std::allocate_shared<Sequence>(std::pmr::polymorphic_allocator<Sequence>(std::pmr::get_default_resource()));
-                gr::detail::addSequences(_buffer->_claimStrategy._readSequences, _buffer->_claimStrategy._publishCursor, {_readIndex});
-                _buffer->_claimStrategy.invalidateReaderCache();
+                _readIndex = _buffer->_claimStrategy._readers.add(_buffer->_claimStrategy._publishCursor);
                 gr::atomic_ref(_buffer->_reader_count).fetch_add(1UZ);
-                _readIndexCached = _readIndex->value();
+                _readIndexCached = _readIndex->position.load(std::memory_order_acquire);
             }
         }
 
         Reader(Reader&& other) noexcept
-            : _readIndex(std::move(other._readIndex)),                                                         //
-              _readIndexCached(std::exchange(other._readIndexCached, _readIndex ? _readIndex->value() : 0UZ)), //
-              _buffer(std::move(other._buffer)),                                                               //
-              _nSamplesFirstGet(other._nSamplesFirstGet),                                                      //
-              _instanceCount(other._instanceCount),                                                            //
-              _nRequestedSamplesToConsume(other._nRequestedSamplesToConsume),                                  //
+            : _readIndex(std::exchange(other._readIndex, nullptr)),                                                                             //
+              _readIndexCached(std::exchange(other._readIndexCached, _readIndex ? _readIndex->position.load(std::memory_order_acquire) : 0UZ)), //
+              _buffer(std::move(other._buffer)),                                                                                                //
+              _nSamplesFirstGet(other._nSamplesFirstGet),                                                                                       //
+              _instanceCount(other._instanceCount),                                                                                             //
+              _nRequestedSamplesToConsume(other._nRequestedSamplesToConsume),                                                                   //
               _nSamplesConsumed(other._nSamplesConsumed) {}
 
         Reader(const Reader&)            = delete;
@@ -883,8 +877,7 @@ private:
         };
         ~Reader() {
             if (_buffer) {
-                gr::detail::removeSequence(_buffer->_claimStrategy._readSequences, _readIndex);
-                _buffer->_claimStrategy.invalidateReaderCache();
+                ReaderCursors::release(_readIndex);
                 gr::atomic_ref(_buffer->_reader_count).fetch_sub(1UZ);
             }
         }
@@ -1042,15 +1035,14 @@ public:
     [[nodiscard]] std::size_t n_writers() const { return _sharedView ? gr::atomic_ref(_sharedView->_writer_count).load_acquire() : 0UZ; }
     [[nodiscard]] std::size_t n_readers() const { return _sharedView ? gr::atomic_ref(_sharedView->_reader_count).load_acquire() : 0UZ; }
     [[nodiscard]] const auto& claim_strategy() { return _sharedView->_claimStrategy; }
-    [[nodiscard]] const auto& wait_strategy() { return _sharedView->_claimStrategy._wait_strategy; }
     [[nodiscard]] const auto& cursor_sequence() { return _sharedView->_claimStrategy._publishCursor; }
 
     [[nodiscard]] std::size_t min_reader_position() const noexcept {
         if (!_sharedView) {
             return 0UZ;
         }
-        const auto seqs = _sharedView->_claimStrategy.loadReadSequences();
-        return seqs->empty() ? _sharedView->_claimStrategy._publishCursor.value() : gr::detail::getMinimumSequence(*seqs); // no readers: everything published counts as read, because nobody will ever read it
+        const std::size_t slowest = _sharedView->_claimStrategy._readers.min();
+        return slowest == ReaderCursors::kFree ? _sharedView->_claimStrategy._publishCursor.value() : slowest; // no readers: everything published counts as read, because nobody will ever read it
     }
 
     constexpr void houseKeeping(HouseKeepDepth depth) noexcept {

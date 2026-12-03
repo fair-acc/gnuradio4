@@ -250,22 +250,16 @@ protected:
 
     std::mutex                               _zombieBlocksMutex;
     std::vector<std::shared_ptr<BlockModel>> _zombieBlocks;
+    bool                                     _mayHaveZombies{false}; // written under _zombieBlocksMutex, read through gr::atomic_ref so a worker locks only when there may be zombies
 
-    // moved blocks are similar to zombies but their lifecycle state is not
-    // modified, and they are guaranteed to never be referenced/worked on by
-    // their worker thread again if they are placed into _movedBlocks during a
-    // WorkQuiescenceGuard. They are used to move blocks from one scheduler to
-    // another without stopping the whole graph.
-    struct MovedBlockList {
-        mutable std::unique_ptr<std::mutex>      mutex = std::make_unique<std::mutex>();
-        std::vector<std::shared_ptr<BlockModel>> blocks;
-    };
-    std::vector<MovedBlockList> _movedBlocks;
+    // blocks moved to another scheduler without stopping the graph; per runner, written only under work quiescence, read only by its runner inside a WorkGuard
+    JobLists _movedBlocks;
 
     // for blocks that were added while scheduler was running. They need to be adopted by a thread
     std::mutex _adoptionBlocksMutex;
     // fixed-sized vector indexed by runnerId. Cheaper than a map.
     std::vector<std::vector<std::shared_ptr<BlockModel>>> _adoptionBlocks;
+    bool                                                  _mayHaveAdoptions{false}; // written under _adoptionBlocksMutex, read through gr::atomic_ref so a worker locks only when there may be blocks to adopt
 
     MsgPortOutForChildren    _toChildMessagePort;
     MsgPortInFromChildren    _fromChildMessagePort;
@@ -451,6 +445,7 @@ public:
             }
         }
         waitDone();
+        reclaimIdleBufferStorage();
         if (this->state() == lifecycle::State::ERROR) {
             stopBlocks();
         }
@@ -732,6 +727,7 @@ public:
         if (gr::atomic_ref(_runGeneration).load_acquire() != thisRun) {
             return {};
         }
+        reclaimIdleBufferStorage();
         processScheduledMessages();
         if (this->state() == ERROR) {
             stopBlocks();
@@ -777,14 +773,6 @@ public:
                 return false;
             }
             std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(pollPeriod, deadline - now));
-        }
-        // _nRunningJobs == 0 is the only quiescence point shared by the runAndWait /
-        // exchange / dtor teardown paths (stop() runs at REQUESTED_STOP, before the
-        // workers join). One Aggressive pass here returns slot storage to the
-        // allocator/pool while no work() can touch the buffers. Light opts out of all
-        // scheduler-driven housekeeping (intrinsic writer-pressure path only).
-        if (house_keeping_policy.value != HouseKeepPolicy::Light) {
-            graph::forEachBlock<TransparentBlockGroup>(*_graph, [](auto& block) { block->houseKeeping(HouseKeepPolicy::Aggressive, HouseKeepDepth::Deep); });
         }
         return true;
     }
@@ -910,12 +898,23 @@ protected:
         }
     }
 
+    // one Aggressive pass returning buffer storage to the allocator, once waitDone() saw no work() left; buffers and their
+    // pools are single-owner, so the pass holds _runGenerationMutex: two threads never drain one graph at once
+    void reclaimIdleBufferStorage() {
+        if (house_keeping_policy.value == HouseKeepPolicy::Light) { // Light: the buffers' own writer-pressure path only
+            return;
+        }
+        std::lock_guard runLock(_runGenerationMutex);
+        graph::forEachBlock<TransparentBlockGroup>(*_graph, [](auto& block) { block->houseKeeping(HouseKeepPolicy::Aggressive, HouseKeepDepth::Deep); });
+    }
+
     void reset() {
         {
             std::lock_guard runLock(_runGenerationMutex);
             gr::atomic_ref(_runGeneration).fetch_add(1UZ);
         }
         waitDone(); // the stopped run's workers may still be unwinding
+        reclaimIdleBufferStorage();
         graph::forEachBlock<TransparentBlockGroup>(*_graph, [this](auto& block) { this->emitErrorMessageIfAny("reset() -> LifecycleState", block->changeStateTo(lifecycle::INITIALISED)); });
         disconnectAllEdges();
 
@@ -1404,6 +1403,7 @@ protected:
 
         auto runnerIndex = std::hash<BlockModel*>{}(newBlock.get()) % nBatches;
         _adoptionBlocks[runnerIndex].push_back(newBlock);
+        gr::atomic_ref(_mayHaveAdoptions).store_release(true);
 
         // start scheduler via the SchedulerWrapper::start() so it spins up a
         // thread, instead of potentially blocking this scheduler
@@ -1470,11 +1470,11 @@ protected:
         // transfer blocks from the executionOrder to the movedBlocksList, so
         // the thread can observe that it needs to remove that from its
         // worklist after it wakes up
-        const auto moveToMovedList = [&blocksToRemove](auto& workList, MovedBlockList& movedBlocksList) {
+        const auto moveToMovedList = [&blocksToRemove](auto& workList, std::vector<std::shared_ptr<BlockModel>>& movedBlocks) {
             auto iterator = workList.begin();
             while (iterator != workList.end()) {
                 if (std::ranges::contains(blocksToRemove, (*iterator).get())) {
-                    movedBlocksList.blocks.emplace_back(std::move(*iterator));
+                    movedBlocks.emplace_back(std::move(*iterator));
                     iterator = workList.erase(iterator);
                 } else {
                     ++iterator;
@@ -1488,10 +1488,7 @@ protected:
         for (std::size_t i = 0; i < numThreads; ++i) {
             std::vector<std::shared_ptr<BlockModel>>& workList = executionOrder.at(i);
 
-            MovedBlockList& movedBlockList = _movedBlocks.at(i);
-            std::lock_guard movedBlockGuard(*movedBlockList.mutex);
-
-            moveToMovedList(workList, movedBlockList);
+            moveToMovedList(workList, _movedBlocks.at(i));
         }
     }
 
@@ -1915,7 +1912,7 @@ protected:
     */
     void cleanupZombieBlocks(std::vector<std::shared_ptr<BlockModel>>& localBlockList) {
         using enum lifecycle::State;
-        if (localBlockList.empty()) {
+        if (localBlockList.empty() || !gr::atomic_ref(_mayHaveZombies).load_acquire()) {
             return;
         }
 
@@ -1975,26 +1972,28 @@ protected:
                 ++it;
             }
         }
+        gr::atomic_ref(_mayHaveZombies).store_release(!_zombieBlocks.empty());
     }
 
     void adoptBlocks(std::size_t runnerID, std::vector<std::shared_ptr<BlockModel>>& localBlockList) {
+        if (!gr::atomic_ref(_mayHaveAdoptions).load_acquire()) {
+            return;
+        }
         std::scoped_lock guard(_adoptionBlocksMutex, _executionOrderMutex);
 
         assert(_adoptionBlocks.size() > runnerID);
-        auto& newBlocks = _adoptionBlocks[runnerID];
-        if (newBlocks.empty()) {
-            return;
+        if (auto& newBlocks = _adoptionBlocks[runnerID]; !newBlocks.empty()) {
+            // adopt both into our local blocklist and _executionOrder, because removeBlocksWhileRunning()
+            // observes _executionOrder in order to understand what blocks a thread is working on
+            assert(_executionOrder->size() > runnerID);
+            auto& sharedJobList = (*_executionOrder)[runnerID];
+            sharedJobList.insert(sharedJobList.end(), newBlocks.begin(), newBlocks.end());
+
+            localBlockList.reserve(localBlockList.size() + newBlocks.size());
+            localBlockList.insert(localBlockList.end(), newBlocks.begin(), newBlocks.end());
+            newBlocks.clear();
         }
-
-        // adopt both into our local blocklist and _executionOrder, because removeBlocksWhileRunning()
-        // observes _executionOrder in order to understand what blocks a thread is working on
-        assert(_executionOrder->size() > runnerID);
-        auto& sharedJobList = (*_executionOrder)[runnerID];
-        sharedJobList.insert(sharedJobList.end(), newBlocks.begin(), newBlocks.end());
-
-        localBlockList.reserve(localBlockList.size() + newBlocks.size());
-        localBlockList.insert(localBlockList.end(), newBlocks.begin(), newBlocks.end());
-        newBlocks.clear();
+        gr::atomic_ref(_mayHaveAdoptions).store_release(std::ranges::any_of(_adoptionBlocks, [](const auto& pending) { return !pending.empty(); }));
     }
 
     /*
@@ -2002,16 +2001,15 @@ protected:
      * during workquiescence due to being grouped into a subgraph
      */
     void cleanupRemovedBlocks(std::size_t runnerID, std::vector<std::shared_ptr<BlockModel>>& localBlockList) {
-        MovedBlockList& ourMovedBlockList = _movedBlocks[runnerID];
-        std::lock_guard lockGuard(*ourMovedBlockList.mutex);
-        if (ourMovedBlockList.blocks.empty()) {
+        std::vector<std::shared_ptr<BlockModel>>& ourMovedBlocks = _movedBlocks[runnerID];
+        if (ourMovedBlocks.empty()) {
             return;
         }
 
-        auto ourMovedBlockListSet = ourMovedBlockList.blocks | std::ranges::to<std::unordered_set>();
+        auto ourMovedBlockListSet = ourMovedBlocks | std::ranges::to<std::unordered_set>();
         auto localBlockListSet    = localBlockList | std::ranges::to<std::unordered_set>();
 
-        std::erase_if(ourMovedBlockList.blocks, //
+        std::erase_if(ourMovedBlocks, //
             [&localBlockListSet](const auto& block) { return localBlockListSet.contains(block); });
         std::erase_if(localBlockList, //
             [&ourMovedBlockListSet](const auto& block) { return ourMovedBlockListSet.contains(block); });
@@ -2046,6 +2044,7 @@ protected:
 
         std::lock_guard guard(_zombieBlocksMutex);
         _zombieBlocks.push_back(std::move(block));
+        gr::atomic_ref(_mayHaveZombies).store_release(true);
     }
 
     // Moves all blocks into the zombie list
@@ -2076,6 +2075,7 @@ protected:
 
             _zombieBlocks.push_back(std::move(block));
         }
+        gr::atomic_ref(_mayHaveZombies).store_release(!_zombieBlocks.empty());
 
         this->_graph->clear();
     }
