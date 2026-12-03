@@ -908,7 +908,7 @@ public:
         if (std::exchange(_ownSettingsApplied, true)) {
             return;
         }
-        settings().init();
+        reportRefusedSettings(settings().init());
         std::ignore = settings().applyStagedParameters();
     }
 
@@ -1410,7 +1410,9 @@ struct std::formatter<gr::graph::AdjacencyList> {
         if (it != ctx.end() && (*it == 's' || *it == 'l')) {
             formatSpecifier = *it++;
         } else if (it != ctx.end() && *it != '}') {
-            gr::log::fatal("invalid format specifier for AdjacencyList: must be 's' or 'l'");
+#if __cpp_exceptions
+            throw std::format_error("invalid format specifier for AdjacencyList: must be 's' or 'l'");
+#endif
         }
         return it;
     }

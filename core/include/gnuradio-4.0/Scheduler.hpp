@@ -1593,7 +1593,11 @@ protected:
         auto newBlock = std::move(*emplaceResult);
 
         if (isYamlPath && !yamlSettings.empty()) {
-            newBlock->settings().loadParametersFromPropertyMap(yamlSettings);
+            if (auto loaded = newBlock->settings().loadParametersFromPropertyMap(yamlSettings); !loaded) {
+                std::ignore  = targetGraph->removeBlockByName(newBlock->uniqueName());
+                message.data = std::unexpected(loaded.error());
+                return message;
+            }
         }
 
         adoptBlock(newBlock);

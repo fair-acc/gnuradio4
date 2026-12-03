@@ -9,6 +9,7 @@
 #include <format>
 #include <future>
 #include <ranges>
+#include <utility>
 
 #include <gnuradio-4.0/LifeCycle.hpp>
 #include <gnuradio-4.0/Message.hpp>
@@ -254,10 +255,8 @@ auto get_value_or_fail(const gr::Value& value, std::source_location sourceLocati
         }
     }
 
-    expect(false) << std::format("Required type not stored in value {}:{}", sourceLocation.file_name(), sourceLocation.line());
-
-    // We cannot allow the test to continue
-    throw std::format("Required type not stored in value {}:{}", sourceLocation.file_name(), sourceLocation.line());
+    expect(false) << std::format("Required type not stored in value {}:{}", sourceLocation.file_name(), sourceLocation.line()) << fatal;
+    std::unreachable(); // a fatal expectation ends the test
 }
 
 } // namespace gr::test

@@ -276,10 +276,10 @@ template<TransposeOp TransA = TransposeOp::NoTrans, typename ExecutionPolicy, Te
 requires TensorOf<TensorY, T> && TensorOf<TensorA, T> && TensorOf<TensorX, T>
 void gemv(ExecutionPolicy&& /*policy*/, TensorY& y, const TensorA& A, const TensorX& x, T alpha = T{1}, T beta = T{0}) {
     if (A.rank() != 2) {
-        throw std::runtime_error("gemv: A must be 2D");
+        gr::log::fatal("gemv: A must be 2D");
     }
     if (x.rank() != 1 || y.rank() != 1) {
-        throw std::runtime_error("gemv: x and y must be 1D");
+        gr::log::fatal("gemv: x and y must be 1D");
     }
 
     // check dimensions and dispatch based on transpose flag
@@ -289,7 +289,7 @@ void gemv(ExecutionPolicy&& /*policy*/, TensorY& y, const TensorA& A, const Tens
         const auto y_ext = y.extents();
 
         if (A_ext[0] != y_ext[0] || A_ext[1] != x_ext[0]) {
-            throw std::runtime_error("gemv: incompatible dimensions for y = A*x");
+            gr::log::fatal("gemv: incompatible dimensions for y = A*x");
         }
 
         const std::size_t N = A_ext[1];
@@ -307,7 +307,7 @@ void gemv(ExecutionPolicy&& /*policy*/, TensorY& y, const TensorA& A, const Tens
 
         // for A^T * x: input size is A_ext[0], output size is A_ext[1]
         if (A_ext[1] != y_ext[0] || A_ext[0] != x_ext[0]) {
-            throw std::runtime_error("gemv: incompatible dimensions for y = A^T*x");
+            gr::log::fatal("gemv: incompatible dimensions for y = A^T*x");
         }
 
         GemvTrans<T>::compute(A, x, y, alpha, beta);

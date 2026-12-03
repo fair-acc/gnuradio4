@@ -146,7 +146,7 @@ struct TensorOps {
     [[maybe_unused]] static constexpr TensorType& add_inplace(TensorType& self, const TensorType& other) {
         auto same_shape = [](std::span<const std::size_t> a1, std::span<const std::size_t> b1) { return a1.size() == b1.size() && std::equal(a1.begin(), a1.end(), b1.begin()); };
         if (!same_shape(self.extents(), other.extents())) {
-            throw std::runtime_error("Tensor dimensions must match for element-wise operations");
+            gr::log::fatal("Tensor dimensions must match for element-wise operations");
         }
 #if defined(__GLIBCXX__) && !defined(__ACPP__)
         std::transform(std::execution::unseq, self.begin(), self.end(), other.begin(), self.begin(), std::plus<>{});
@@ -164,7 +164,7 @@ struct TensorOps {
     [[maybe_unused]] static constexpr TensorType& subtract_inplace(TensorType& self, const TensorType& other) {
         auto same_shape = [](std::span<const std::size_t> a1, std::span<const std::size_t> b1) { return a1.size() == b1.size() && std::equal(a1.begin(), a1.end(), b1.begin()); };
         if (!same_shape(self.extents(), other.extents())) {
-            throw std::runtime_error("Tensor dimensions must match for element-wise operations");
+            gr::log::fatal("Tensor dimensions must match for element-wise operations");
         }
 #if defined(__GLIBCXX__) && !defined(__ACPP__)
         std::transform(std::execution::unseq, self.begin(), self.end(), other.begin(), self.begin(), std::minus<>{});
@@ -194,8 +194,10 @@ struct TensorOps {
     }
 
     [[maybe_unused]] static constexpr TensorType& divide_scalar_inplace(TensorType& self, const T& scalar) {
-        if (scalar == T{0}) {
-            throw std::runtime_error("Division by zero");
+        if constexpr (std::is_integral_v<T>) { // floating point divides by zero as IEEE 754 defines it
+            if (scalar == T{0}) {
+                gr::log::fatal("Division by zero");
+            }
         }
 #if defined(__GLIBCXX__) && !defined(__ACPP__)
         std::transform(std::execution::unseq, self.begin(), self.end(), self.begin(), [scalar](const T& x) { return x / scalar; });
@@ -214,7 +216,7 @@ struct TensorOps {
     [[maybe_unused]] static constexpr TensorType& multiply_elementwise_inplace(TensorType& self, const TensorType& other) {
         auto same_shape = [](std::span<const std::size_t> a1, std::span<const std::size_t> b1) { return a1.size() == b1.size() && std::equal(a1.begin(), a1.end(), b1.begin()); };
         if (!same_shape(self.extents(), other.extents())) {
-            throw std::runtime_error("Tensor dimensions must match for element-wise operations");
+            gr::log::fatal("Tensor dimensions must match for element-wise operations");
         }
 
 #if defined(__GLIBCXX__) && !defined(__ACPP__)
@@ -233,7 +235,7 @@ struct TensorOps {
     [[maybe_unused]] static constexpr TensorType& divide_elementwise_inplace(TensorType& self, const TensorType& other) {
         auto same_shape = [](std::span<const std::size_t> a1, std::span<const std::size_t> b1) { return a1.size() == b1.size() && std::equal(a1.begin(), a1.end(), b1.begin()); };
         if (!same_shape(self.extents(), other.extents())) {
-            throw std::runtime_error("Tensor dimensions must match for element-wise operations");
+            gr::log::fatal("Tensor dimensions must match for element-wise operations");
         }
 #if defined(__GLIBCXX__) && !defined(__ACPP__)
         std::ranges::transform(std::execution::unseq, self, other.begin(), self.begin(), std::divides<>{});
@@ -254,7 +256,7 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr auto mean(const TensorType& self) {
         if (self.empty()) {
-            throw std::runtime_error("Cannot compute mean of empty tensor");
+            gr::log::fatal("Cannot compute mean of empty tensor");
         }
         if constexpr (std::is_integral_v<T>) {
             return static_cast<double>(sum(self)) / static_cast<double>(self.size());
@@ -277,21 +279,21 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr T min(const TensorType& self) {
         if (self.empty()) {
-            throw std::runtime_error("Cannot find min of empty tensor");
+            gr::log::fatal("Cannot find min of empty tensor");
         }
         return *std::min_element(self.begin(), self.end());
     }
 
     [[nodiscard]] static constexpr T max(const TensorType& self) {
         if (self.empty()) {
-            throw std::runtime_error("Cannot find max of empty tensor");
+            gr::log::fatal("Cannot find max of empty tensor");
         }
         return *std::max_element(self.begin(), self.end());
     }
 
     [[nodiscard]] static constexpr std::size_t argmin(const TensorType& self) {
         if (self.empty()) {
-            throw std::runtime_error("Cannot find argmin of empty tensor");
+            gr::log::fatal("Cannot find argmin of empty tensor");
         }
         auto it = std::min_element(self.begin(), self.end());
         return static_cast<std::size_t>(std::distance(self.begin(), it));
@@ -299,7 +301,7 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr std::size_t argmax(const TensorType& self) {
         if (self.empty()) {
-            throw std::runtime_error("Cannot find argmax of empty tensor");
+            gr::log::fatal("Cannot find argmax of empty tensor");
         }
         auto it = std::max_element(self.begin(), self.end());
         return static_cast<std::size_t>(std::distance(self.begin(), it));
@@ -307,7 +309,7 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr TensorType sum_axis(const TensorType& self, std::size_t axis) {
         if (axis >= self.rank()) {
-            throw std::out_of_range("Axis out of range");
+            gr::log::fatal("Axis out of range");
         }
 
         auto                     extents = self.extents();
@@ -429,7 +431,7 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr TensorType transpose(const TensorType& self) {
         if (self.rank() != 2) {
-            throw std::runtime_error("Transpose currently only supports 2D tensors");
+            gr::log::fatal("Transpose currently only supports 2D tensors");
         }
 
         auto       extents = self.extents();
@@ -446,7 +448,7 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr TensorType diag(const TensorType& self) {
         if (self.rank() != 2) {
-            throw std::runtime_error("Diagonal extraction requires 2D tensor");
+            gr::log::fatal("Diagonal extraction requires 2D tensor");
         }
 
         auto        extents = self.extents();
@@ -462,7 +464,7 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr TensorType diag_matrix(const TensorType& self) {
         if (self.rank() != 1) {
-            throw std::runtime_error("Creating diagonal matrix requires 1D tensor");
+            gr::log::fatal("Creating diagonal matrix requires 1D tensor");
         }
 
         std::size_t n = self.size();
@@ -480,18 +482,18 @@ struct TensorOps {
     [[nodiscard]] static constexpr TensorType concatenate(std::size_t axis, const TensorType& first, const Tensors&... rest) {
         std::vector<const TensorType*> tensors{&first, &rest...};
         if (axis >= first.rank()) {
-            throw std::out_of_range("concatenation axis out of range");
+            gr::log::fatal("concatenation axis out of range");
         }
 
         auto ref_extents = first.extents();
         for (auto* t : tensors) {
             if (t->rank() != first.rank()) {
-                throw std::runtime_error("all tensors must have same rank for concatenation");
+                gr::log::fatal("all tensors must have same rank for concatenation");
             }
             auto te = t->extents();
             for (std::size_t i = 0; i < first.rank(); ++i) {
                 if (i != axis && te[i] != ref_extents[i]) {
-                    throw std::runtime_error("all dimensions except concatenation axis must match");
+                    gr::log::fatal("all dimensions except concatenation axis must match");
                 }
             }
         }
@@ -539,12 +541,12 @@ struct TensorOps {
 
     [[nodiscard]] static constexpr std::vector<TensorType> split(const TensorType& self, std::size_t axis, std::size_t n_splits) {
         if (axis >= self.rank()) {
-            throw std::out_of_range("Split axis out of range");
+            gr::log::fatal("Split axis out of range");
         }
 
         std::size_t axis_size = self.extent(axis);
         if (axis_size % n_splits != 0) {
-            throw std::runtime_error("Tensor size along axis must be divisible by number of splits");
+            gr::log::fatal("Tensor size along axis must be divisible by number of splits");
         }
 
         std::size_t             split_size = axis_size / n_splits;
@@ -687,10 +689,10 @@ auto gemm(const Tensor<T, Ex1...>& a, const Tensor<T, Ex2...>& b) {
 template<class T, std::size_t... Ex>
 T dot(const Tensor<T, Ex...>& a, const Tensor<T, Ex...>& b) {
     if (a.rank() != 1 || b.rank() != 1) {
-        throw std::runtime_error("Dot product requires 1D tensors");
+        gr::log::fatal("Dot product requires 1D tensors");
     }
     if (a.size() != b.size()) {
-        throw std::runtime_error("Tensors must have same size for dot product");
+        gr::log::fatal("Tensors must have same size for dot product");
     }
     return std::inner_product(a.begin(), a.end(), b.begin(), T{0});
 }
@@ -729,7 +731,7 @@ std::pair<Tensor<T>, Tensor<T>> broadcast(const Tensor<T>& a, const Tensor<T>& b
         return {a, broadcast_b};
     }
 
-    throw std::runtime_error("Broadcasting not supported for these tensor shapes");
+    gr::log::fatal("Broadcasting not supported for these tensor shapes");
 }
 
 template<typename T>
@@ -775,7 +777,7 @@ template<TensorLike Tensor>
 [[nodiscard]] auto conjTranspose(const Tensor& A) {
     using T = typename tensor_traits<std::remove_cvref_t<Tensor>>::value_type;
     if (A.rank() != 2) {
-        throw std::runtime_error("conjTranspose requires 2D tensor");
+        gr::log::fatal("conjTranspose requires 2D tensor");
     }
 
     auto          extents = A.extents();

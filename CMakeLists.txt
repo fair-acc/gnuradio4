@@ -386,6 +386,12 @@ if(NOT GR_ENABLE_RTTI)
   target_compile_options(gnuradio-options INTERFACE -fno-rtti)
 endif()
 
+# one flavour in MinSizeRel: the tree and its consumers compile without exceptions, and what needs them is left out of
+# the build (AdaptiveCpp's SYCL headers report errors by throwing)
+if(NOT MSVC AND NOT GR_USE_ADAPTIVE_CPP AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  target_compile_options(gnuradio-options INTERFACE -fno-exceptions)
+endif()
+
 message(
   STATUS
     "Is block registry enabled? (faster compile-times and when runtime or Python wrapping APIs are not required) ${GR_ENABLE_BLOCK_REGISTRY}"
@@ -907,6 +913,13 @@ if(Python3_FOUND AND NOT EMSCRIPTEN)
   else()
     message(STATUS "Python and Numpy Include headers not found!!")
   endif()
+endif()
+
+# MinSizeRel compiles the tree without exceptions (`gnuradio-options`); what reports errors by throwing is left out
+set(GR_EXCEPTIONS_DISABLED OFF)
+if(NOT MSVC AND NOT GR_USE_ADAPTIVE_CPP AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  set(GR_EXCEPTIONS_DISABLED ON)
+  set(ENABLE_BENCHMARKS OFF) # the benchmark harness reports through exceptions
 endif()
 
 add_subdirectory(bench) # custom ut addon for microbenchmarking

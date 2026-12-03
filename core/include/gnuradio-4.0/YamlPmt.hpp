@@ -945,7 +945,10 @@ struct ConvertList {
         } else {
             if constexpr (!std::is_same_v<T, bool>) { // nested lists of one element type and equal extents stack into a tensor of one rank more
                 if (!list.empty() && std::ranges::all_of(list, [](const auto& item) { return item.template holds<Tensor<T>>(); })) {
-                    const Tensor<T>          first = list[0UZ].template value_or<Tensor<T>>(Tensor<T>{});
+                    const Tensor<T> first = list[0UZ].template value_or<Tensor<T>>(Tensor<T>{});
+                    if (first.rank() >= pmt::kMaxTensorRank) {
+                        return pmt::Value(list); // one rank more than a tensor holds: kept as a list of tensors
+                    }
                     std::vector<std::size_t> extents{list.size()};
                     extents.insert(extents.end(), first.extents().begin(), first.extents().end());
                     Tensor<T> stacked(gr::extents_from, extents);

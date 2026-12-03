@@ -220,13 +220,6 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
 
     constexpr PortMetaInfo() noexcept = default;
     explicit PortMetaInfo(std::string_view dataTypeName) noexcept : data_type(dataTypeName) {};
-    explicit PortMetaInfo(std::initializer_list<std::pair<const std::string, Value>> initMetaInfo) noexcept(false) //
-        : PortMetaInfo(property_map{initMetaInfo.begin(), initMetaInfo.end()}) {}
-    explicit PortMetaInfo(const property_map& metaInfo) noexcept(false) {
-        if (auto res = update(metaInfo); !res.has_value()) {
-            gr::log::fatal(res.error().message, res.error().sourceLocation);
-        }
-    }
 
     [[nodiscard]] std::expected<void, Error> update(const property_map_view& metaInfo, const std::source_location location = std::source_location::current()) noexcept {
         static const auto metaKeyIds = pmt::keys::idFlagsWhere([](std::string_view fieldKey) {

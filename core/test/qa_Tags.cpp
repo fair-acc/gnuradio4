@@ -405,7 +405,7 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -476,7 +476,7 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -556,7 +556,7 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -589,7 +589,7 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -739,7 +739,7 @@ const boost::ut::suite<"RepeatedTags"> _RepeatedTags = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 

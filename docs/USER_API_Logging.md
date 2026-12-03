@@ -17,7 +17,7 @@ gr::log::info("block {} started", blockName); // debug builds only
 gr::log::debug("state={}", state);            // debug builds only
 gr::log::trace("chunk={}", chunk);            // debug builds only
 
-gr::log::fatal("invalid invariant: {}", reason); // throws on hosted targets, aborts without exceptions
+gr::log::fatal("invalid invariant: {}", reason); // aborts in every build: a broken invariant, not a recoverable failure
 ```
 
 ## Log levels

@@ -117,6 +117,9 @@ struct StaticDeviceLogSlab {
     [[nodiscard]] DeviceLogSlab view() noexcept { return DeviceLogSlab{.slots = storage.data(), .cursor = &cursor, .dropped = &dropped, .truncated = &truncated, .slotCount = static_cast<std::uint32_t>(slotCount), .slotBytes = static_cast<std::uint32_t>(slotBytes)}; }
 };
 
+// not constexpr, so that a device format string whose placeholders do not match its arguments fails to compile at this call
+inline void deviceFormatPlaceholderCountDiffersFromArgumentCount() noexcept {}
+
 /**
  * compile-time-checked format string that also captures the call site.
  *
@@ -149,7 +152,7 @@ struct DeviceFormatString {
             ++placeholders;
         }
         if (placeholders != sizeof...(Args)) {
-            throw "gr::log device format string: placeholder count does not match the argument count";
+            deviceFormatPlaceholderCountDiffersFromArgumentCount();
         }
     }
 };

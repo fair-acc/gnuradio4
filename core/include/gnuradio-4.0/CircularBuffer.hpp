@@ -16,6 +16,7 @@ using polymorphic_allocator = std::experimental::pmr::polymorphic_allocator<T>;
 #include <atomic>
 #include <bit>
 #include <cassert> // to assert if compiled for debugging
+#include <expected>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -77,29 +78,29 @@ constexpr std::size_t round_up(std::size_t num_to_round, std::size_t multiple) n
 } // namespace util
 
 class double_mapped_memory_resource : public std::pmr::memory_resource {
+    static constexpr int kMaxMappingAttempts = 4;
+
     [[nodiscard]] void* do_allocate(const std::size_t required_size, std::size_t alignment) override {
-#if __cpp_exceptions
-        // the 2nd double mapped memory call mmap may fail and/or return an unsuitable return address which is unavoidable
-        // this workaround retries to get a more favourable allocation up to three times before it throws the regular exception
-        for (int retry_attempt = 0; retry_attempt < 3; retry_attempt++) {
-            try {
-                return do_allocate_internal(required_size, alignment);
-            } catch (const gr::exception& e) { // do_allocate_internal panics via gr::log::fatal (gr::exception); retry the rare mmap-placement miss
-                std::print("allocation failed (VERY RARE) '{}' - will retry, attempt: {}\n", e.what(), retry_attempt);
-            }
+        // the second mmap may place the copy away from the first, which is rare and cannot be prevented, so a miss is retried
+        std::expected<void*, Error> mapping = do_allocate_internal(required_size, alignment);
+        for (int attempt = 1; !mapping.has_value() && attempt < kMaxMappingAttempts; ++attempt) {
+            gr::log::warning("allocation failed (very rare) '{}' - will retry, attempt: {}", mapping.error().message, attempt);
+            mapping = do_allocate_internal(required_size, alignment);
         }
-#endif
-        return do_allocate_internal(required_size, alignment);
+        if (!mapping.has_value()) [[unlikely]] {
+            gr::pmr::fail_allocation(mapping.error().message, mapping.error().sourceLocation);
+        }
+        return *mapping;
     }
 #ifdef HAS_POSIX_MAP_INTERFACE
-    [[nodiscard]] static void* do_allocate_internal(const std::size_t required_size, std::size_t alignment) { // NOSONAR
+    [[nodiscard]] static std::expected<void*, Error> do_allocate_internal(const std::size_t required_size, std::size_t alignment) { // NOSONAR
 
         const std::size_t size = 2 * required_size;
         if (size % static_cast<std::size_t>(getpagesize()) != 0LU) {
-            gr::log::fatal("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", required_size, size, alignment, getpagesize());
+            return std::unexpected(Error(std::format("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", required_size, size, alignment, getpagesize())));
         }
         if (alignment > static_cast<std::size_t>(getpagesize())) { // mmap aligns to a page and no further, so anything stricter would be silently unmet
-            gr::log::fatal("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize());
+            return std::unexpected(Error(std::format("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize())));
         }
         const std::size_t size_half = size / 2;
 
@@ -108,25 +109,25 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
         const auto         memfd_create = [name = buffer_name.c_str()](unsigned int flags) { return syscall(__NR_memfd_create, name, flags); };
         auto               shm_fd       = static_cast<int>(memfd_create(0));
         if (shm_fd < 0) {
-            gr::log::fatal("{} - memfd_create error {}: {}", buffer_name, errno, strerror(errno));
+            return std::unexpected(Error(std::format("{} - memfd_create error {}: {}", buffer_name, errno, strerror(errno))));
         }
 
         if (ftruncate(shm_fd, static_cast<off_t>(size)) == -1) {
             close(shm_fd);
-            gr::log::fatal("{} - ftruncate {}: {}", buffer_name, errno, strerror(errno));
+            return std::unexpected(Error(std::format("{} - ftruncate {}: {}", buffer_name, errno, strerror(errno))));
         }
 
         void* first_copy = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, static_cast<off_t>(0));
         if (first_copy == MAP_FAILED) {
             close(shm_fd);
-            gr::log::fatal("{} - failed mmap for first half {}: {}", buffer_name, errno, strerror(errno));
+            return std::unexpected(Error(std::format("{} - failed mmap for first half {}: {}", buffer_name, errno, strerror(errno))));
         }
 
         if (munmap(static_cast<char*>(first_copy) + size_half, size_half) == -1) {
             const int err = errno; // the cleanup below overwrites it
             munmap(first_copy, size);
             close(shm_fd);
-            gr::log::fatal("{} - failed munmap for second half {}: {}", buffer_name, err, strerror(err));
+            return std::unexpected(Error(std::format("{} - failed munmap for second half {}: {}", buffer_name, err, strerror(err))));
         }
 
         // `addr` is only a hint, so the kernel may place the mapping elsewhere; the return has to be compared
@@ -140,11 +141,11 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
             munmap(first_copy, size_half);
             close(shm_fd);
             if (result == MAP_FAILED) {
-                gr::log::fatal("{} - failed mmap for second copy {}: {}", buffer_name, err, strerror(err));
+                return std::unexpected(Error(std::format("{} - failed mmap for second copy {}: {}", buffer_name, err, strerror(err))));
             } else {
                 const ptrdiff_t diff2 = static_cast<char*>(result) - static_cast<char*>(second_copy_addr);
                 const ptrdiff_t diff1 = static_cast<char*>(result) - static_cast<char*>(first_copy);
-                gr::log::fatal("{} - failed mmap for second copy: mismatching address -- result {} first_copy {} second_copy_addr {} - diff result-2nd {} diff result-1st {} size {}", buffer_name, gr::ptr(result), gr::ptr(first_copy), gr::ptr(second_copy_addr), diff2, diff1, 2 * size_half);
+                return std::unexpected(Error(std::format("{} - failed mmap for second copy: mismatching address -- result {} first_copy {} second_copy_addr {} - diff result-2nd {} diff result-1st {} size {}", buffer_name, gr::ptr(result), gr::ptr(first_copy), gr::ptr(second_copy_addr), diff2, diff1, 2 * size_half)));
             }
         }
 
@@ -152,8 +153,8 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
         return first_copy;
     }
 #else
-    [[nodiscard]] static void* do_allocate_internal(const std::size_t, std::size_t) { // NOSONAR
-        gr::log::fatal("OS does not provide POSIX interface for mmap(...) and munmap(...)");
+    [[nodiscard]] static std::expected<void*, Error> do_allocate_internal(const std::size_t, std::size_t) { // NOSONAR
+        return std::unexpected(Error("OS does not provide POSIX interface for mmap(...) and munmap(...)"));
     }
 #endif
 
@@ -954,35 +955,29 @@ public:
         isMmap                                        = isMmap || capabilities.usesMMAP;
         const bool deviceOnly                         = capabilities.deviceOnly;
         if (deviceOnly && !isMmap && capabilities.copyWithin == nullptr) {
-            gr::log::fatal("CircularBuffer: a device-only resource must either double-map or offer copyWithin, else the wrap mirror would fault on the host");
+            gr::pmr::fail_allocation("CircularBuffer: a device-only resource must either double-map or offer copyWithin, else the wrap mirror would fault on the host");
         }
         if (deviceOnly && !std::is_trivially_copyable_v<T>) {
-            gr::log::fatal("CircularBuffer: device-only memory cannot hold a non-trivially-copyable element type — its elements can never be constructed or destroyed on the host");
+            gr::pmr::fail_allocation("CircularBuffer: device-only memory cannot hold a non-trivially-copyable element type — its elements can never be constructed or destroyed on the host");
         }
         const std::size_t size     = CircularBufferView::align_with_page_size(minSize, isMmap, capabilities.granularity);
         const std::size_t dataSize = CircularBufferView::buffer_size(size, isMmap);
 
-        T* data = allocator.allocate(dataSize);
-        // device-only memory faults on host access
-        if (!deviceOnly) {
-            std::size_t constructed = 0;
-#if __cpp_exceptions
-            try {
-                for (; constructed < dataSize; ++constructed) {
-                    AllocatorTraits::construct(allocator, data + constructed);
-                }
-            } catch (...) {
-                for (std::size_t j = 0; j < constructed; ++j) {
-                    AllocatorTraits::destroy(allocator, data + j);
+        T*                      data        = allocator.allocate(dataSize);
+        std::size_t             constructed = 0UZ;
+        bool                    owned       = false;
+        const gr::on_scope_exit rollback{[&owned, &constructed, &allocator, data, dataSize] {
+            if (!owned) [[unlikely]] { // a throwing element constructor or view allocation
+                for (std::size_t i = 0UZ; i < constructed; ++i) {
+                    AllocatorTraits::destroy(allocator, data + i);
                 }
                 allocator.deallocate(data, dataSize);
-                throw;
             }
-#else
+        }};
+        if (!deviceOnly) { // device-only memory faults on host access
             for (; constructed < dataSize; ++constructed) {
                 AllocatorTraits::construct(allocator, data + constructed);
             }
-#endif
         }
 
         auto deleter = [alloc = allocator, dataSize, deviceOnly](CircularBufferView* v) mutable noexcept {
@@ -995,22 +990,8 @@ public:
             alloc.deallocate(v->_data, dataSize);
             delete v;
         };
-        std::unique_ptr<CircularBufferView, decltype(deleter)> viewOwner(nullptr, deleter);
-#if __cpp_exceptions
-        try {
-            viewOwner.reset(new CircularBufferView(size, isMmap, data, allocator.resource(), capabilities));
-        } catch (...) {
-            if (!deviceOnly) {
-                for (std::size_t i = 0; i < dataSize; ++i) {
-                    AllocatorTraits::destroy(allocator, data + i);
-                }
-            }
-            allocator.deallocate(data, dataSize);
-            throw;
-        }
-#else
-        viewOwner.reset(new CircularBufferView(size, isMmap, data, allocator.resource(), capabilities));
-#endif
+        std::unique_ptr<CircularBufferView, decltype(deleter)> viewOwner(new CircularBufferView(size, isMmap, data, allocator.resource(), capabilities), deleter);
+        owned       = true;
         _sharedView = std::shared_ptr<CircularBufferView>(std::move(viewOwner));
     }
     ~CircularBuffer() = default;

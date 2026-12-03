@@ -57,10 +57,10 @@ protected:
 #if GR_DEVICE_HAS_SYCL
             if (_queue) {
                 void* p = _kind == UsmKind::hostPinned ? sycl::aligned_alloc_host(alignment, bytes, *_queue) : _kind == UsmKind::deviceOnly ? sycl::aligned_alloc_device(alignment, bytes, *_queue) : sycl::aligned_alloc_shared(alignment, bytes, *_queue);
-                if (p) {
+                if (p) [[likely]] {
                     return p;
                 }
-                throw std::bad_alloc();
+                gr::pmr::fail_allocation("UsmMemoryResource: the SYCL queue refused the USM allocation");
             }
 #endif
         }

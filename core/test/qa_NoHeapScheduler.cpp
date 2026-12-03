@@ -37,9 +37,11 @@ struct GlobalNewSentinel {
     if (gGlobalNewArmed.load(std::memory_order_acquire)) {
         gGlobalNewCount.fetch_add(1UZ, std::memory_order_relaxed);
     }
+#if __cpp_exceptions
     if (p == nullptr) {
         throw std::bad_alloc();
     }
+#endif
     return p;
 }
 
