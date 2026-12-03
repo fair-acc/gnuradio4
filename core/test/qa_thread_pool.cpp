@@ -214,13 +214,16 @@ const boost::ut::suite<"gr::thread_pool::PooledIoTask"> pooledIoTask = [] {
                 std::this_thread::sleep_for(1ms);
             }
         });
-        while (!task.isRunning()) {
+        // isRunning() turns true before the loop's first check, so a stop requested then may end the loop before its first tick
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        while (ticks.load(std::memory_order_relaxed) == 0 && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(1ms);
         }
+        expect(fatal(gt(ticks.load(), 0))) << "the loop runs before the deadline";
+        expect(task.isRunning());
         expect(task.stopAndJoin());
 
         expect(task.hasFinished());
-        expect(gt(ticks.load(), 0)) << "the loop must actually have run";
     };
 
     // the regression: stop() used to wait on a task that only the blocked worker could ever dispatch
@@ -486,6 +489,30 @@ const boost::ut::suite<"gr::thread_pool Manager WASM"> _wasm = [] {
         validate_split(64UZ, 4UZ);    // typical system config
         validate_split(50000UZ, 4UZ); // upper-bound stress test
     };
+
+    "the default split plans no more CPU workers than the CPUs the process may use"_test = [] {
+        using gr::thread_pool::detail::computeDefaultThreadSplit;
+        expect(eq(computeDefaultThreadSplit(1000UZ, 4UZ, 6UZ).cpuThreadsMax, 6UZ)) << "six allowed CPUs and a generous thread limit: six CPU workers, not one per online CPU";
+#if !defined(__EMSCRIPTEN__)
+        expect(eq(computeDefaultThreadSplit(1000UZ, 4UZ, 1UZ).cpuThreadsMax, 2UZ)) << "one allowed CPU still gets two CPU workers, so a nested scheduler is not queued behind its parent";
+        expect(eq(computeDefaultThreadSplit(8UZ, 4UZ, 6UZ).cpuThreadsMax, 2UZ)) << "half of the four usable threads, below the six allowed CPUs";
+#endif
+    };
+
+#if defined(__linux__)
+    "the available CPU count follows the affinity mask, as taskset narrows it"_test = [] {
+        cpu_set_t allowed;
+        expect(fatal(eq(sched_getaffinity(0, sizeof(allowed), &allowed), 0)));
+        expect(eq(gr::thread_pool::thread::available_cpu_count(), static_cast<std::size_t>(CPU_COUNT(&allowed))));
+        cpu_set_t first;
+        CPU_ZERO(&first);
+        const std::size_t firstCpu = *std::ranges::find_if(std::views::iota(0UZ, static_cast<std::size_t>(CPU_SETSIZE)), [&allowed](std::size_t cpu) { return CPU_ISSET(cpu, &allowed) != 0; });
+        CPU_SET(firstCpu, &first);
+        expect(fatal(eq(sched_setaffinity(0, sizeof(first), &first), 0)));
+        const gr::on_scope_exit restore{[&allowed] { std::ignore = sched_setaffinity(0, sizeof(allowed), &allowed); }};
+        expect(eq(gr::thread_pool::thread::available_cpu_count(), 1UZ));
+    };
+#endif
 
     "Manager: respects thread limit and budget"_test = [] {
         using namespace gr::thread_pool;
