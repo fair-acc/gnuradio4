@@ -871,7 +871,10 @@ public:
     requires(executionPolicy() == ExecutionPolicy::externalStep)
     {
         processScheduledMessages();
-        return traverseBlockListOnce((*_executionOrder)[0]);
+        auto& jobList = (*_executionOrder)[0];
+        cleanupZombieBlocks(jobList);
+        adoptBlocks(0UZ, jobList);
+        return traverseBlockListOnce(jobList);
     }
 
     /*
@@ -2074,8 +2077,10 @@ protected:
             auto& sharedJobList = (*_executionOrder)[runnerID];
             sharedJobList.insert(sharedJobList.end(), newBlocks.begin(), newBlocks.end());
 
-            localBlockList.reserve(localBlockList.size() + newBlocks.size());
-            localBlockList.insert(localBlockList.end(), newBlocks.begin(), newBlocks.end());
+            if (&localBlockList != &sharedJobList) { // externalStep's step() works on the shared job list itself
+                localBlockList.reserve(localBlockList.size() + newBlocks.size());
+                localBlockList.insert(localBlockList.end(), newBlocks.begin(), newBlocks.end());
+            }
             newBlocks.clear();
         }
         gr::atomic_ref(_mayHaveAdoptions).store_release(std::ranges::any_of(_adoptionBlocks, [](const auto& pending) { return !pending.empty(); }));
