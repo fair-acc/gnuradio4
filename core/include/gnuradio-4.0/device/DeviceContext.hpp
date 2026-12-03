@@ -5,11 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <memory_resource>
-#include <mutex>
 #include <new>
 #include <optional>
 #include <string>
+#include <tuple>
 
 #include <gnuradio-4.0/ComputeDomain.hpp>
 #include <gnuradio-4.0/Export.hpp>
@@ -47,25 +48,33 @@ static_assert(std::is_trivially_copyable_v<DeviceBuffer>);
  * AdaptiveCpp delivers a faulting kernel or copy only through `queue::throw_asynchronous()`, never a plain `wait()`,
  * and a CUDA error invalidates the device's primary context that every queue on it shares; a lost WebGPU device takes
  * its memory with it. None has a reset.
+ * Threading: `record` from any thread, lock-free; the first message wins, and once any `record` has returned, `isPoisoned()` holds.
  */
-struct AsyncErrorState {
-    std::atomic<bool> poisoned{false};
-    std::mutex        mtx;
-    std::string       message;
+class AsyncErrorState {
+    std::atomic<const std::string*> _firstFault{nullptr}; // installed once, owned by the latch
+
+public:
+    AsyncErrorState()                                  = default;
+    AsyncErrorState(const AsyncErrorState&)            = delete;
+    AsyncErrorState& operator=(const AsyncErrorState&) = delete;
+    ~AsyncErrorState() { std::default_delete<const std::string>{}(_firstFault.load(std::memory_order_acquire)); }
 
     void record(std::string msg) {
-        std::scoped_lock lock(mtx);
-        if (!poisoned.load(std::memory_order_relaxed)) {
-            message = std::move(msg);
+        if (isPoisoned()) {
+            return;
         }
-        poisoned.store(true, std::memory_order_release);
+        auto               fault    = std::make_unique<const std::string>(std::move(msg));
+        const std::string* expected = nullptr;
+        if (_firstFault.compare_exchange_strong(expected, fault.get(), std::memory_order_acq_rel, std::memory_order_acquire)) {
+            std::ignore = fault.release();
+        }
     }
 
-    [[nodiscard]] bool isPoisoned() const noexcept { return poisoned.load(std::memory_order_acquire); }
+    [[nodiscard]] bool isPoisoned() const noexcept { return _firstFault.load(std::memory_order_acquire) != nullptr; }
 
-    [[nodiscard]] std::string messageCopy() {
-        std::scoped_lock lock(mtx);
-        return message;
+    [[nodiscard]] std::string messageCopy() const {
+        const std::string* fault = _firstFault.load(std::memory_order_acquire);
+        return fault != nullptr ? *fault : std::string{};
     }
 };
 

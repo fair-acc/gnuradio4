@@ -4,10 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <concepts>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -33,53 +31,10 @@ inline constexpr bool isWaitStrategy = requires(T /*const*/ t, const std::size_t
 };
 static_assert(!isWaitStrategy<int>);
 
-/**
- * signal those waiting that the cursor has advanced.
- */
-template<typename T>
-inline constexpr bool hasSignalAllWhenBlocking = requires(T /*const*/ t) {
-    { t.signalAllWhenBlocking() } -> std::same_as<void>;
-};
-static_assert(!hasSignalAllWhenBlocking<int>);
-
 template<typename T>
 concept WaitStrategyLike = isWaitStrategy<T>;
 
 
-
-/**
- * Blocking strategy that uses a lock and condition variable for IEventProcessor's waiting on a barrier.
- * This strategy should be used when performance and low-latency are not as important as CPU resource.
- */
-class BlockingWaitStrategy {
-    std::recursive_mutex        _gate;
-    std::condition_variable_any _conditionVariable;
-
-public:
-    std::size_t waitFor(const std::size_t sequence, const Sequence &cursor, const std::vector<std::shared_ptr<Sequence>> &dependentSequences) {
-        if (cursor.value() < sequence) {
-            std::unique_lock uniqueLock(_gate);
-
-            while (cursor.value() < sequence) {
-                // optional: barrier check alert
-                _conditionVariable.wait(uniqueLock);
-            }
-        }
-
-        std::size_t availableSequence;
-        while ((availableSequence = detail::getMinimumSequence(dependentSequences)) < sequence) {
-            // optional: barrier check alert
-        }
-
-        return availableSequence;
-    }
-
-    void signalAllWhenBlocking() {
-        std::unique_lock uniqueLock(_gate);
-        _conditionVariable.notify_all();
-    }
-};
-static_assert(WaitStrategyLike<BlockingWaitStrategy>);
 
 /**
  * Busy Spin strategy that uses a busy spin loop for IEventProcessor's waiting on a barrier.
@@ -96,7 +51,6 @@ struct BusySpinWaitStrategy {
     }
 };
 static_assert(WaitStrategyLike<BusySpinWaitStrategy>);
-static_assert(!hasSignalAllWhenBlocking<BusySpinWaitStrategy>);
 
 /**
  * Sleeping strategy that initially spins, then uses a std::this_thread::yield(), and eventually sleep. T
@@ -136,48 +90,6 @@ public:
     }
 };
 static_assert(WaitStrategyLike<SleepingWaitStrategy>);
-static_assert(!hasSignalAllWhenBlocking<SleepingWaitStrategy>);
-
-class TimeoutBlockingWaitStrategy {
-    using Clock = std::conditional_t<std::chrono::high_resolution_clock::is_steady, std::chrono::high_resolution_clock, std::chrono::steady_clock>;
-    Clock::duration             _timeout;
-    std::recursive_mutex        _gate;
-    std::condition_variable_any _conditionVariable;
-
-public:
-    explicit TimeoutBlockingWaitStrategy(Clock::duration timeout)
-        : _timeout(timeout) {}
-
-    std::size_t waitFor(const std::size_t sequence, const Sequence &cursor, const std::vector<std::shared_ptr<Sequence>> &dependentSequences) {
-        auto timeSpan = std::chrono::duration_cast<std::chrono::microseconds>(_timeout);
-
-        if (cursor.value() < sequence) {
-            std::unique_lock uniqueLock(_gate);
-
-            while (cursor.value() < sequence) {
-                // optional: barrier check alert
-
-                if (_conditionVariable.wait_for(uniqueLock, timeSpan) == std::cv_status::timeout) {
-                    gr::log::fatal("TimeoutBlockingWaitStrategy: timed out waiting for sequence");
-                }
-            }
-        }
-
-        std::size_t availableSequence;
-        while ((availableSequence = detail::getMinimumSequence(dependentSequences)) < sequence) {
-            // optional: barrier check alert
-        }
-
-        return availableSequence;
-    }
-
-    void signalAllWhenBlocking() {
-        std::unique_lock uniqueLock(_gate);
-        _conditionVariable.notify_all();
-    }
-};
-static_assert(WaitStrategyLike<TimeoutBlockingWaitStrategy>);
-static_assert(hasSignalAllWhenBlocking<TimeoutBlockingWaitStrategy>);
 
 /**
  * Yielding strategy that uses a Thread.Yield() for IEventProcessors waiting on a barrier after an initially spinning.
@@ -208,7 +120,6 @@ public:
     }
 };
 static_assert(WaitStrategyLike<YieldingWaitStrategy>);
-static_assert(!hasSignalAllWhenBlocking<YieldingWaitStrategy>);
 
 struct NoWaitStrategy {
     std::size_t waitFor(const std::size_t sequence, const Sequence & /*cursor*/, const std::vector<std::shared_ptr<Sequence>> & /*dependentSequences*/) const {
@@ -217,7 +128,6 @@ struct NoWaitStrategy {
     }
 };
 static_assert(WaitStrategyLike<NoWaitStrategy>);
-static_assert(!hasSignalAllWhenBlocking<NoWaitStrategy>);
 
 
 /**
@@ -346,7 +256,6 @@ struct SpinWaitWaitStrategy {
     }
 };
 static_assert(WaitStrategyLike<SpinWaitWaitStrategy>);
-static_assert(!hasSignalAllWhenBlocking<SpinWaitWaitStrategy>);
 
 struct NO_SPIN_WAIT {};
 

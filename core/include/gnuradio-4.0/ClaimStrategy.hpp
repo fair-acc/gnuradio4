@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <concepts>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <memory_resource>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -34,50 +36,92 @@ concept ClaimStrategyLike = requires(T /*const*/ t, const std::size_t sequence, 
     { t.publish(offset, nSlotsToClaim) } -> std::same_as<void>;
 };
 
-namespace detail {
-// each cursor is read exactly once: std::ranges::min over a transform view may dereference an element twice (libc++ does), and a cursor re-read between comparison and assignment can return a minimum above a slower reader's cursor
-[[nodiscard]] inline std::size_t minCursorValue(const std::vector<std::shared_ptr<Sequence>>& cursors) noexcept {
-    std::size_t minValue = std::numeric_limits<std::size_t>::max();
-    for (const auto& cursor : cursors) {
-        minValue = std::min(minValue, cursor->value());
+/**
+ * The read positions of a buffer's readers, as a push-only list: a new reader claims a free cursor or pushes one, and a
+ * leaving reader frees its cursor. Cursors live as long as the list, so a writer walking it never meets freed memory
+ * (no reclamation, no ABA) and no operation takes a lock; memory is the peak number of concurrent readers.
+ * Threading: `add` and `release` from any thread, concurrently with a writer's `min`; a cursor's position is written only by its reader.
+ */
+class ReaderCursors {
+public:
+    static constexpr std::size_t kFree = std::numeric_limits<std::size_t>::max(); // a free cursor does not hold back the writer
+
+    struct alignas(kCacheLine) Cursor {
+        std::atomic<std::size_t> position{kFree};
+        Cursor*                  next{nullptr}; // immutable once pushed
+    };
+
+    ReaderCursors()                                = default;
+    ReaderCursors(const ReaderCursors&)            = delete;
+    ReaderCursors& operator=(const ReaderCursors&) = delete;
+    ~ReaderCursors() {
+        for (Cursor* cursor = _head.load(std::memory_order_acquire); cursor != nullptr;) {
+            _allocator.delete_object(std::exchange(cursor, cursor->next));
+        }
     }
-    return minValue;
+
+    /// a cursor at the writer's publish position, owned by the caller until `release`
+    [[nodiscard]] Cursor* add(const Sequence& publishCursor) {
+        const std::size_t joinedAt = publishCursor.value();
+        Cursor*           claimed  = nullptr;
+        for (Cursor* cursor = _head.load(std::memory_order_acquire); cursor != nullptr && claimed == nullptr; cursor = cursor->next) {
+            std::size_t expected = kFree;
+            if (cursor->position.compare_exchange_strong(expected, joinedAt, std::memory_order_acq_rel)) {
+                claimed = cursor;
+            }
+        }
+        if (claimed == nullptr) {
+            claimed = _allocator.new_object<Cursor>();
+            claimed->position.store(joinedAt, std::memory_order_relaxed);
+            claimed->next = _head.load(std::memory_order_relaxed);
+            while (!_head.compare_exchange_weak(claimed->next, claimed, std::memory_order_release, std::memory_order_relaxed)) {
+            }
+        }
+        claimed->position.store(publishCursor.value(), std::memory_order_release); // the writer may have run ahead before the cursor became visible
+        return claimed;
+    }
+
+    static void release(Cursor* cursor) noexcept { cursor->position.store(kFree, std::memory_order_release); }
+
+    /// the slowest reader's position, `kFree` without readers; each position is read once, because one re-read between comparison and assignment can return a minimum above a slower reader's position
+    [[nodiscard]] std::size_t min() const noexcept {
+        std::size_t minPosition = kFree;
+        for (const Cursor* cursor = _head.load(std::memory_order_acquire); cursor != nullptr; cursor = cursor->next) {
+            minPosition = std::min(minPosition, cursor->position.load(std::memory_order_acquire));
+        }
+        return minPosition;
+    }
+
+private:
+    std::atomic<Cursor*>                    _head{nullptr};
+    std::pmr::polymorphic_allocator<Cursor> _allocator{};
+};
+
+/// free capacity of a ring of `size` slots whose writer reserved up to `reserved`; zero, rather than a wrapped count, while a reader still joining sits more than `size` behind
+[[nodiscard]] constexpr std::size_t remainingCapacity(std::size_t size, std::size_t reserved, std::size_t slowestReader) noexcept {
+    const std::size_t inUse = reserved - slowestReader;
+    return inUse < size ? size - inUse : 0UZ;
 }
-} // namespace detail
 
 template<std::size_t SIZE = std::dynamic_extent, WaitStrategyLike TWaitStrategy = BusySpinWaitStrategy>
 class alignas(kCacheLine) SingleProducerStrategy {
-    const std::size_t                                               _size = SIZE;
-    mutable std::size_t                                             _readerListGeneration{0UZ};
-    mutable std::size_t                                             _cachedGeneration{0UZ};
-    mutable std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> _cachedReadSequences;
-    mutable std::size_t                                             _cachedReaderCount{0UZ};
-    mutable Sequence*                                               _cachedSingleReader{nullptr}; // fast path: direct pointer when exactly one reader. value owned by _cachedReadSequences
+    const std::size_t _size = SIZE;
 
 public:
-    Sequence                                                _publishCursor;                      // slots are published and ready to be read until _publishCursor
-    std::size_t                                             _reserveCursor{kInitialCursorValue}; // slots can be reserved starting from _reserveCursor, no need for atomics since this is called by a single publisher
-    TWaitStrategy                                           _waitStrategy;
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> _readSequences{std::make_shared<std::vector<std::shared_ptr<Sequence>>>()}; // list of dependent reader sequences
+    Sequence      _publishCursor;                      // slots are published and ready to be read until _publishCursor
+    std::size_t   _reserveCursor{kInitialCursorValue}; // slots can be reserved starting from _reserveCursor, no need for atomics since this is called by a single publisher
+    ReaderCursors _readers;
 
     explicit SingleProducerStrategy(const std::size_t bufferSize = SIZE) : _size(bufferSize) {};
     SingleProducerStrategy(const SingleProducerStrategy&)  = delete;
     SingleProducerStrategy(const SingleProducerStrategy&&) = delete;
     void operator=(const SingleProducerStrategy&)          = delete;
 
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> loadReadSequences() const { return gr::detail::loadSequences(_readSequences); }
-
-    // call this after mutating _readSequences
-    void invalidateReaderCache() noexcept { gr::atomic_ref(_readerListGeneration).fetch_add(1UZ); }
-
     std::size_t next(const std::size_t nSlotsToClaim = 1) noexcept {
         assert((nSlotsToClaim > 0 && nSlotsToClaim <= _size) && "nSlotsToClaim must be > 0 and <= bufferSize");
 
         SpinWait spinWait;
         while (getRemainingCapacity() < nSlotsToClaim) {
-            if constexpr (hasSignalAllWhenBlocking<TWaitStrategy>) {
-                _waitStrategy.signalAllWhenBlocking();
-            }
             spinWait.spinOnce();
         }
         _reserveCursor += nSlotsToClaim;
@@ -94,33 +138,18 @@ public:
         return _reserveCursor;
     }
 
-    [[nodiscard]] forceinline std::size_t getRemainingCapacity() const noexcept { return _size - (_reserveCursor - getMinReaderCursor()); }
+    [[nodiscard]] forceinline std::size_t getRemainingCapacity() const noexcept { return remainingCapacity(_size, _reserveCursor, getMinReaderCursor()); }
 
     void publish(std::size_t offset, std::size_t nSlotsToClaim) {
         const auto sequence = offset + nSlotsToClaim;
         _publishCursor.setValue(sequence);
         _reserveCursor = sequence;
-        if constexpr (hasSignalAllWhenBlocking<TWaitStrategy>) {
-            _waitStrategy.signalAllWhenBlocking();
-        }
     }
 
 private:
     [[nodiscard]] forceinline std::size_t getMinReaderCursor() const noexcept {
-        const std::size_t generation = gr::atomic_ref(_readerListGeneration).load_acquire();
-        if (generation != _cachedGeneration) [[unlikely]] {
-            _cachedReadSequences = loadReadSequences();
-            _cachedReaderCount   = _cachedReadSequences->size();
-            _cachedSingleReader  = (_cachedReaderCount == 1UZ) ? _cachedReadSequences->front().get() : nullptr;
-            _cachedGeneration    = generation;
-        }
-        if (_cachedSingleReader) {
-            return _cachedSingleReader->value(); // O(1): single atomic load, no shared_ptr indirection
-        }
-        if (_cachedReaderCount == 0UZ) {
-            return _publishCursor.value(); // no readers: everything written counts as read, because nobody will ever read it
-        }
-        return detail::minCursorValue(*_cachedReadSequences);
+        const std::size_t slowest = _readers.min();
+        return slowest == ReaderCursors::kFree ? _publishCursor.value() : slowest; // no readers: everything written counts as read, because nobody will ever read it
     }
 };
 
@@ -169,10 +198,9 @@ class alignas(kCacheLine) MultiProducerStrategy {
     }
 
 public:
-    Sequence                                                _reserveCursor;
-    Sequence                                                _publishCursor;
-    TWaitStrategy                                           _waitStrategy;
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> _readSequences{std::make_shared<std::vector<std::shared_ptr<Sequence>>>()};
+    Sequence      _reserveCursor;
+    Sequence      _publishCursor;
+    ReaderCursors _readers;
 
     [[nodiscard]] forceinline bool tryReleaseClaimTail(std::size_t claimStart, std::size_t nClaimed, std::size_t nUsed) noexcept { return nUsed < nClaimed && _reserveCursor.compareAndSet(claimStart + nClaimed, claimStart + nUsed); }
 
@@ -194,11 +222,6 @@ public:
     MultiProducerStrategy(const MultiProducerStrategy&&) = delete;
     void operator=(const MultiProducerStrategy&)         = delete;
 
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> loadReadSequences() const { return gr::detail::loadSequences(_readSequences); }
-
-    // reader cache is a SingleProducerStrategy concept, just do this to have the same member functions
-    void invalidateReaderCache() noexcept {}
-
     [[nodiscard]] std::size_t next(std::size_t nSlotsToClaim = 1) noexcept {
         assert((nSlotsToClaim > 0 && nSlotsToClaim <= _size) && "nSlotsToClaim must be > 0 and <= bufferSize");
 
@@ -213,9 +236,6 @@ public:
                 const std::size_t freshMin = getMinReaderCursor();
                 gr::atomic_ref(_cachedMinReaderCursor).store_release(freshMin);
                 if (nextReserveCursor - freshMin > _size) {
-                    if constexpr (hasSignalAllWhenBlocking<TWaitStrategy>) {
-                        _waitStrategy.signalAllWhenBlocking();
-                    }
                     spinWait.spinOnce();
                     continue;
                 }
@@ -252,7 +272,7 @@ public:
     [[nodiscard]] forceinline std::size_t getRemainingCapacity() const noexcept {
         const std::size_t minReader = getMinReaderCursor();
         gr::atomic_ref(_cachedMinReaderCursor).store_release(minReader);
-        return _size - (_reserveCursor.value() - minReader);
+        return remainingCapacity(_size, _reserveCursor.value(), minReader);
     }
 
     void publish(std::size_t offset, std::size_t nSlotsToClaim) {
@@ -282,19 +302,12 @@ public:
                 return;
             }
         } while (!_publishCursor.compareAndSet(currentPublishCursor, nextPublishCursor));
-
-        if constexpr (hasSignalAllWhenBlocking<TWaitStrategy>) {
-            _waitStrategy.signalAllWhenBlocking();
-        }
     }
 
 private:
     [[nodiscard]] forceinline std::size_t getMinReaderCursor() const noexcept {
-        const auto readSequences = loadReadSequences();
-        if (readSequences->empty()) {
-            return kInitialCursorValue;
-        }
-        return detail::minCursorValue(*readSequences);
+        const std::size_t slowest = _readers.min();
+        return slowest == ReaderCursors::kFree ? kInitialCursorValue : slowest;
     }
 };
 

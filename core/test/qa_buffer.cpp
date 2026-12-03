@@ -139,26 +139,100 @@ const boost::ut::suite SequenceTests = [] {
         expect(eq(gr::detail::getMinimumSequence(*sequences, 5), 4UZ));
         expect(eq(gr::detail::getMinimumSequence(*sequences, 2), 2UZ));
 
-        auto cursor = std::make_shared<Sequence>(10);
-        auto s3     = std::make_shared<Sequence>(1);
-        expect(eq(sequences->size(), 1UZ));
-        expect(eq(gr::detail::getMinimumSequence(*sequences), 4UZ));
-        expect(nothrow([&sequences, &cursor, &s3] { gr::detail::addSequences(sequences, *cursor, {s3}); }));
-        expect(eq(sequences->size(), 2UZ));
-        // newly added sequences are set automatically to the cursor/write position
-        expect(eq(s3->value(), 10UZ));
-        expect(eq(gr::detail::getMinimumSequence(*sequences), 4UZ));
-
-        expect(nothrow([&sequences, &cursor] { gr::detail::removeSequence(sequences, cursor); }));
-        expect(eq(sequences->size(), 2UZ));
-        expect(nothrow([&sequences, &s3] { gr::detail::removeSequence(sequences, s3); }));
-        expect(eq(sequences->size(), 1UZ));
+        auto s3 = std::make_shared<Sequence>(1);
 
         std::stringstream ss;
         expect(eq(ss.str().size(), 0UZ));
         expect(nothrow([&ss, &s3] { ss << std::format("{}", *s3); }));
         expect(not ss.str().empty());
     };
+};
+
+const boost::ut::suite<"ReaderCursors"> ReaderCursorsTests = [] {
+    using namespace boost::ut;
+    using gr::ReaderCursors;
+
+    "a cursor joins at the publish position, and a released one is reused and no longer holds back the writer"_test = [] {
+        ReaderCursors readers;
+        gr::Sequence  publishCursor{10UZ};
+        expect(eq(readers.min(), ReaderCursors::kFree)) << "no reader";
+
+        ReaderCursors::Cursor* first = readers.add(publishCursor);
+        expect(eq(first->position.load(), 10UZ));
+        publishCursor.setValue(15UZ);
+        ReaderCursors::Cursor* second = readers.add(publishCursor);
+        expect(eq(second->position.load(), 15UZ));
+        expect(eq(readers.min(), 10UZ));
+
+        ReaderCursors::release(first);
+        expect(eq(readers.min(), 15UZ));
+        ReaderCursors::Cursor* third = readers.add(publishCursor);
+        expect(third == first) << "a released cursor is claimed again instead of a new one";
+
+        ReaderCursors::release(second);
+        ReaderCursors::release(third);
+        expect(eq(readers.min(), ReaderCursors::kFree));
+    };
+
+    "the remaining capacity is the ring size less the slots between the slowest reader and the reservation, and never wraps"_test = [] {
+        expect(eq(gr::remainingCapacity(8UZ, 4UZ, 4UZ), 8UZ)) << "empty ring";
+        expect(eq(gr::remainingCapacity(8UZ, 10UZ, 4UZ), 2UZ));
+        expect(eq(gr::remainingCapacity(8UZ, 12UZ, 4UZ), 0UZ)) << "full ring";
+        expect(eq(gr::remainingCapacity(8UZ, 20UZ, 4UZ), 0UZ)) << "a joining reader more than one ring behind";
+    };
+
+    "readers join and leave on other threads while the writer publishes, and each reads contiguous values"_test = []<typename TProducer>() {
+        static constexpr std::size_t kWrites   = 100'000UZ;
+        static constexpr std::size_t kChurners = 3UZ;
+        static constexpr std::size_t kMaxChunk = 7UZ;
+
+        gr::CircularBuffer<std::size_t, std::dynamic_extent, TProducer::value> buffer(256UZ);
+        gr::BufferWriterLike auto                                              writer = buffer.new_writer();
+        gr::BufferReaderLike auto                                              steady = buffer.new_reader();
+        std::atomic<bool>                                                      steadyDone{false};
+        std::atomic<std::size_t>                                               errors{0UZ};
+
+        std::thread              writerThread([&writer] {
+            std::size_t nWritten = 0UZ;
+            while (nWritten < kWrites) {
+                gr::WriterSpanLike auto out = writer.tryReserve(std::min(kMaxChunk, kWrites - nWritten));
+                for (std::size_t i = 0UZ; i < out.size(); ++i) {
+                    out[i] = nWritten + i;
+                }
+                nWritten += out.size();
+                out.publish(out.size());
+            }
+        });
+        std::thread              steadyThread([&steady, &steadyDone, &errors] {
+            std::size_t expected = 0UZ;
+            while (expected < kWrites) {
+                auto in = steady.get();
+                for (const std::size_t value : in) {
+                    errors.fetch_add(value != expected++ ? 1UZ : 0UZ);
+                }
+                errors.fetch_add(in.consume(in.size()) ? 0UZ : 1UZ);
+            }
+            steadyDone.store(true, std::memory_order_release);
+        });
+        std::vector<std::thread> churners;
+        for (std::size_t c = 0UZ; c < kChurners; ++c) {
+            churners.emplace_back([&buffer, &steadyDone, &errors] {
+                while (!steadyDone.load(std::memory_order_acquire)) {
+                    gr::BufferReaderLike auto reader   = buffer.new_reader();
+                    const std::size_t         joinedAt = reader.position();
+                    auto                      in       = reader.get();
+                    for (std::size_t i = 0UZ; i < in.size(); ++i) {
+                        errors.fetch_add(in[i] != joinedAt + i ? 1UZ : 0UZ);
+                    }
+                    errors.fetch_add(in.consume(in.size()) ? 0UZ : 1UZ);
+                }
+            });
+        }
+        writerThread.join();
+        steadyThread.join();
+        std::ranges::for_each(churners, &std::thread::join);
+        expect(eq(errors.load(), 0UZ)) << "values out of order or overwritten while being read";
+    } | std::tuple<std::integral_constant<gr::ProducerType, gr::ProducerType::Single>, std::integral_constant<gr::ProducerType, gr::ProducerType::Multi>>{};
 };
 
 #if defined(HAS_POSIX_MAP_INTERFACE) && !defined(_GLIBCXX_DEBUG)
@@ -240,21 +314,17 @@ const boost::ut::suite WaitStrategiesTests = [] {
     "WaitStrategies"_test = [] {
         using namespace gr;
 
-        expect(isWaitStrategy<BlockingWaitStrategy>);
         expect(isWaitStrategy<BusySpinWaitStrategy>);
         expect(isWaitStrategy<SleepingWaitStrategy>);
         expect(isWaitStrategy<SleepingWaitStrategy>);
         expect(isWaitStrategy<SpinWaitWaitStrategy>);
-        expect(isWaitStrategy<TimeoutBlockingWaitStrategy>);
         expect(isWaitStrategy<YieldingWaitStrategy>);
         expect(not isWaitStrategy<int>);
 
-        expect(WaitStrategyLike<BlockingWaitStrategy>);
         expect(WaitStrategyLike<BusySpinWaitStrategy>);
         expect(WaitStrategyLike<SleepingWaitStrategy>);
         expect(WaitStrategyLike<SleepingWaitStrategy>);
         expect(WaitStrategyLike<SpinWaitWaitStrategy>);
-        expect(WaitStrategyLike<TimeoutBlockingWaitStrategy>);
         expect(WaitStrategyLike<YieldingWaitStrategy>);
         expect(not WaitStrategyLike<int>);
 

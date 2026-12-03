@@ -11,6 +11,7 @@
 #include <gnuradio-4.0/algorithm/ImGraph.hpp>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 
@@ -627,6 +628,43 @@ struct StopRecorder : gr::Block<StopRecorder> {
     constexpr void processOne(float) const noexcept {}
 };
 
+struct DrainWitness {
+    std::atomic<std::size_t> nInside{0UZ};
+    std::atomic<std::size_t> nDrains{0UZ};
+    std::atomic<bool>        overlapped{false};
+    std::atomic<bool>        exchangeReturned{false};
+    std::atomic<std::size_t> nDrainsAfterExchange{0UZ};
+};
+
+struct DrainRecorder : gr::Block<DrainRecorder> { // the first quiescence drain holds on until a second one enters, or kOverlapWindow passes
+    static constexpr std::chrono::milliseconds kOverlapWindow{500};
+
+    gr::PortIn<float> in;
+    DrainWitness*     witness = nullptr;
+
+    GR_MAKE_REFLECTABLE(DrainRecorder, in);
+
+    void houseKeeping(gr::HouseKeepPolicy policy = gr::HouseKeepPolicy::Normal, gr::HouseKeepDepth depth = gr::HouseKeepDepth::Deep) noexcept {
+        if (policy != gr::HouseKeepPolicy::Aggressive) {
+            gr::Block<DrainRecorder>::houseKeeping(policy, depth);
+            return;
+        }
+        if (witness->nInside.fetch_add(1UZ) > 0UZ) {
+            witness->overlapped = true;
+        }
+        if (witness->exchangeReturned) {
+            witness->nDrainsAfterExchange.fetch_add(1UZ);
+        }
+        if (witness->nDrains.fetch_add(1UZ) == 0UZ) {
+            std::ignore = gr::testing::awaitCondition(kOverlapWindow, [this] { return witness->overlapped.load(); });
+        }
+        gr::Block<DrainRecorder>::houseKeeping(policy, depth);
+        witness->nInside.fetch_sub(1UZ);
+    }
+
+    constexpr void processOne(float) const noexcept {}
+};
+
 struct SampleCounter : gr::Block<SampleCounter> {
     gr::PortIn<float> in;
     std::size_t       nSamples = 0UZ;
@@ -809,6 +847,38 @@ const boost::ut::suite<"SchedulerExchange"> SchedulerExchangeTests = [] {
 
         scheduler.requestStop();
         std::ignore = schedulerThreadHandle.get();
+    };
+
+    "exchange() from another thread and the run it stops never drain the stopped graph at once, nor after exchange() returned"_test = [] {
+        DrainWitness witness;
+        Graph        flow;
+        auto&        source   = flow.emplaceBlock<NullSource<float>>();
+        auto&        recorder = flow.emplaceBlock<DrainRecorder>();
+        recorder.witness      = &witness;
+        expect(flow.connect<"out", "in">(source, recorder).has_value()) << fatal;
+
+        scheduler::Simple<scheduler::ExecutionPolicy::singleThreadedBlocking> scheduler;
+        expect(scheduler.exchange(std::move(flow)).has_value()) << fatal;
+        scheduler.timeout_ms = 50U;
+
+        auto       schedulerThreadHandle            = gr::test::thread_pool::executeScheduler("qa_Sched::drain", scheduler);
+        const auto stopAndJoinSchedulerThreadHandle = gr::test::thread_pool::stopAndJoinAtExit(scheduler, schedulerThreadHandle);
+        expect(awaitCondition(scheduler, [&scheduler] { return scheduler.state() == lifecycle::State::RUNNING; })) << fatal << "scheduler up and running";
+        scheduler.blockUntilWorking();
+
+        Graph replacement;
+        auto& otherSource = replacement.emplaceBlock<NullSource<float>>();
+        auto& otherSink   = replacement.emplaceBlock<NullSink<float>>();
+        expect(replacement.connect<"out", "in">(otherSource, otherSink).has_value()) << fatal;
+
+        std::ignore              = scheduler.exchange(std::move(replacement));
+        witness.exchangeReturned = true;
+        scheduler.requestStop();
+        std::ignore = schedulerThreadHandle.get();
+
+        expect(ge(witness.nDrains.load(), 1UZ)) << "the stopped graph returns its buffer storage";
+        expect(!witness.overlapped.load()) << "the caller of exchange() and the stopped run drained the graph at the same time";
+        expect(eq(witness.nDrainsAfterExchange.load(), 0UZ)) << "the stopped run drained the graph after exchange() had replaced it";
     };
 
     "a scheduler in ERROR stops its blocks before destroying them, and a further stop request is a no-op"_test = [] {
