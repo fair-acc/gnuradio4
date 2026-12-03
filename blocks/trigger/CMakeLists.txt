@@ -2,7 +2,7 @@ add_library(gr-trigger INTERFACE)
 add_library(gnuradio4::gr-trigger ALIAS gr-trigger)
 target_include_directories(gr-trigger INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>
                                                 $<INSTALL_INTERFACE:include/>)
-target_link_libraries(gr-trigger INTERFACE gnuradio-core gnuradio-algorithm gr-common gnuradio4::exprtk)
+target_link_libraries(gr-trigger INTERFACE gnuradio-core gnuradio-algorithm gr-common gnuradio4::gnuradio-expression)
 
 install(TARGETS gr-trigger EXPORT gnuradio4Targets)
 install(

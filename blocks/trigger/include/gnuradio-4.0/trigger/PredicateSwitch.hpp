@@ -9,7 +9,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
-#include <gnuradio-4.0/algorithm/ExpressionSymbols.hpp>
+#include <gnuradio-4.0/algorithm/Expression.hpp>
 #include <gnuradio-4.0/trigger/Events.hpp>
 
 namespace gr::blocks::trigger {
@@ -38,9 +38,8 @@ struct PredicateSwitch : gr::Block<PredicateSwitch<T>, gr::NoTagPropagation> {
     GR_MAKE_REFLECTABLE(PredicateSwitch, in, out, predicates, n_unmatched);
 
     struct Route {
-        gr::algorithm::ExpressionSymbols<T> symbols;
-        exprtk::expression<T>               expression;
-        bool                                compiled = false;
+        gr::algorithm::Expression<T> expression;
+        bool                         compiled = false;
     };
 
     T                        _sample = T{};
@@ -68,14 +67,14 @@ struct PredicateSwitch : gr::Block<PredicateSwitch<T>, gr::NoTagPropagation> {
             const std::size_t at       = inSpan.streamIndex + consumed;
             auto              tagsHere = nextTag;
             while (nextTag != tags.end() && (*nextTag).index <= at) {
-                std::ranges::for_each(_routes, [&](Route& route) { route.symbols.assign(gr::property_map_view{(*nextTag).map}); });
+                std::ranges::for_each(_routes, [&](Route& route) { route.expression.readTagFields(gr::property_map_view{(*nextTag).map}); });
                 ++nextTag;
             }
 
             _sample            = inSpan[consumed];
             std::size_t target = routes;
             for (std::size_t k = 0UZ; k < routes && target == routes; ++k) {
-                if (_routes[k].compiled && _routes[k].expression.value() != T{}) {
+                if (_routes[k].compiled && _routes[k].expression.evaluate() != T{}) {
                     target = k;
                 }
             }
@@ -105,16 +104,15 @@ struct PredicateSwitch : gr::Block<PredicateSwitch<T>, gr::NoTagPropagation> {
 private:
     void compileRoutes() {
         _routes.clear();
-        /** exprtk keeps references into each route's symbol table */
         _routes.reserve(predicates.value.size());
         for (const std::string& predicate : predicates.value) {
             Route& route = _routes.emplace_back();
-            route.symbols.table.add_variable("x", _sample);
-            gr::algorithm::bindSettings(route.symbols.table, *this);
-            if (const auto compiled = route.symbols.compile(predicate, route.expression, gr::algorithm::UnknownIdentifiers::readFromTags); compiled) {
+            route.expression.bindVariable("x", _sample);
+            gr::algorithm::bindSettings(route.expression, *this);
+            if (const auto compiled = route.expression.compile(predicate, gr::algorithm::UnknownIdentifiers::readFromTags); compiled) {
                 route.compiled = true;
             } else {
-                detail::reportError(*this, "processBulk()", std::format("predicate '{}' never matches: {}", predicate, compiled.error()));
+                detail::reportError(*this, "processBulk()", std::format("predicate '{}' never matches: {}", predicate, compiled.error().message));
             }
         }
     }

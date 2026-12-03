@@ -9,6 +9,12 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/algorithm"
 target_link_libraries(gnuradio-algorithm INTERFACE gnuradio4::gnuradio-options gnuradio4::gnuradio-meta gnuradio4::vir
                                                    gnuradio4::magic_enum)
 
+# `gr::algorithm::Expression` is compiled with ExprTk, once, so its users neither parse ExprTk nor need its RTTI
+add_library(gnuradio-expression STATIC src/Expression.cpp)
+add_library(gnuradio4::gnuradio-expression ALIAS gnuradio-expression)
+target_link_libraries(gnuradio-expression PUBLIC gnuradio-algorithm gnuradio-core PRIVATE exprtk)
+install(TARGETS gnuradio-expression EXPORT gnuradio4Targets)
+
 # Native HTTP(S) support: cpr + system libcurl. Emscripten uses the browser Fetch API and does not need cpr. cpr is
 # patched and ABI-shared (fetch-only); declared centrally in cmake/Dependencies.cmake.
 set(GR_HTTP_ENABLED FALSE)
