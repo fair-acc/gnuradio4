@@ -45,7 +45,7 @@ public:
 
     TestScheduler(gr::Graph&& graph, bool addTestSourceAndSink = true, bool shouldRun = true) {
         if (auto ret = scheduler_.exchange(addTestSourceAndSink ? std::move(withTestingSourceAndSink(std::move(graph))) : std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            boost::ut::expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << boost::ut::fatal;
         }
         using namespace gr::testing;
         expect(toScheduler.connect(scheduler_.msgIn).has_value());

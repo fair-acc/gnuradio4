@@ -1214,11 +1214,18 @@ const boost::ut::suite<"Value - or_else lazy evaluation"> _or_else_suite = [] {
     "or_else does not call factory on match"_test = [] {
         Value v{std::int64_t{42}};
 
-        auto result = v.or_else<std::int64_t>([]() -> std::int64_t { throw std::runtime_error("should not be called"); });
+        auto result = v.or_else<std::int64_t>([]() -> std::int64_t {
+#if __cpp_exceptions
+            throw std::runtime_error("should not be called");
+#else
+            std::abort();
+#endif
+        });
 
         expect(eq(result, std::int64_t{42}));
     };
 
+#if __cpp_exceptions
     "or_else propagates exception from factory"_test = [] {
         Value v{std::int64_t{42}};
 
@@ -1229,6 +1236,7 @@ const boost::ut::suite<"Value - or_else lazy evaluation"> _or_else_suite = [] {
             });
         }));
     };
+#endif
 };
 
 const boost::ut::suite<"Value - transform"> _transform_suite = [] {

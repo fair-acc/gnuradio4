@@ -20,6 +20,7 @@
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/meta/CacheLineSize.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
 namespace gr::allocator {
@@ -212,33 +213,29 @@ template<class T>
         return source_ptr;
     }
 
-    T*                           target_ptr  = static_cast<T*>(target_resource.allocate(count * sizeof(T), alignof(T)));
-    [[maybe_unused]] std::size_t constructed = 0;
-
-#if __cpp_exceptions
-    try {
-#endif
-        // move or copy elements
+    T* target_ptr = static_cast<T*>(target_resource.allocate(count * sizeof(T), alignof(T)));
+    {
+        std::size_t             constructed = 0UZ;
+        const gr::on_scope_exit rollback{[&] {
+            if (constructed < count) [[unlikely]] { // a throwing element copy: the source stays intact (strong guarantee)
+                if constexpr (!std::is_trivially_destructible_v<T>) {
+                    std::destroy_n(target_ptr, constructed);
+                }
+                target_resource.deallocate(target_ptr, count * sizeof(T), alignof(T));
+            }
+        }};
         if constexpr (std::is_trivially_copyable_v<T>) {
             std::memcpy(target_ptr, source_ptr, count * sizeof(T));
             constructed = count;
         } else if constexpr (std::is_nothrow_move_constructible_v<T>) {
             std::uninitialized_move_n(source_ptr, count, target_ptr);
             constructed = count;
-        } else { // copy with exception safety for throwing move constructors
+        } else { // copy, so a throwing copy leaves the source intact
             for (; constructed < count; ++constructed) {
                 std::construct_at(target_ptr + constructed, source_ptr[constructed]);
             }
         }
-#if __cpp_exceptions
-    } catch (...) { // clean up partially constructed target
-        if constexpr (!std::is_trivially_destructible_v<T>) {
-            std::destroy_n(target_ptr, constructed);
-        }
-        target_resource.deallocate(target_ptr, count * sizeof(T), alignof(T));
-        throw; // Source remains intact (strong guarantee)
     }
-#endif
 
     // Destroy source objects
     if constexpr (!std::is_trivially_destructible_v<T>) {
@@ -395,13 +392,23 @@ struct CountingResource : std::pmr::memory_resource {
 
 namespace gr::pmr {
 
+/// a resource that cannot serve a request: logs the reason, then throws `std::bad_alloc` as the `std::pmr::memory_resource` contract asks, or aborts without exceptions
+[[noreturn]] neverinline inline void fail_allocation(std::string_view reason, std::source_location location = std::source_location::current()) {
+#if __cpp_exceptions
+    gr::log::error(reason, location);
+    throw std::bad_alloc();
+#else
+    gr::log::fatal(reason, location);
+#endif
+}
+
 /**
  * @brief non-owning bump-arena over externally supplied storage
  *
  * Bump-pointer `std::pmr::memory_resource` over a caller-supplied byte span. Deallocate
  * is a no-op (monotonic semantics); the only way to reclaim is `reset()`, which
- * invalidates every live pointer. On exhaustion `do_allocate` calls `gr::log::fatal`
- * (`throws gr::exception` on hosted, `std::abort` on AOT).
+ * invalidates every live pointer. On exhaustion `do_allocate` fails through `fail_allocation`
+ * (`std::bad_alloc` on hosted, `std::abort` without exceptions).
  *
  * Non-owning by design: real embedded use places the storage via the linker
  * (DTCM/ITCM, DMA-coherent SRAM, USM, backup-SRAM) and hands the resource a span over
@@ -423,7 +430,7 @@ class StaticArenaResource : public std::pmr::memory_resource {
         void*       aligned = _data + _used;
         std::size_t space   = _capacity - _used;
         if (std::align(alignment, bytes, aligned, space) == nullptr) { // also guards overflow: returns nullptr when the request cannot fit
-            gr::log::fatal("gr::pmr::StaticArenaResource: exhausted (request {} bytes, alignment {}; {} used / {} capacity)", bytes, alignment, _used, _capacity);
+            fail_allocation(std::format("gr::pmr::StaticArenaResource: exhausted (request {} bytes, alignment {}; {} used / {} capacity)", bytes, alignment, _used, _capacity));
         }
         const std::size_t padding = static_cast<std::size_t>(static_cast<std::byte*>(aligned) - (_data + _used));
         _used += padding + bytes;

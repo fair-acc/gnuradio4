@@ -125,10 +125,10 @@ namespace detail {
     return within != isNegated(term);
 }
 
-inline void parse(const std::string_view& trigger, std::string& triggerName, bool& triggerNameEnds, std::string& triggerCtx, bool& triggerCtxEnds) {
+[[nodiscard]] inline std::expected<void, Error> parse(const std::string_view& trigger, std::string& triggerName, bool& triggerNameEnds, std::string& triggerCtx, bool& triggerCtxEnds) {
     if (const size_t first_pos = trigger.find(SEPARATOR); first_pos != std::string::npos) {
         if (trigger.find(SEPARATOR, first_pos + SEPARATOR.size()) != std::string::npos) {
-            throw gr::exception(std::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, trigger));
+            return std::unexpected(Error(std::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, trigger)));
         }
 
         // separator found, split the trigger name and context
@@ -147,7 +147,8 @@ inline void parse(const std::string_view& trigger, std::string& triggerName, boo
         }
         triggerCtx = "";
     }
-};
+    return {};
+}
 } // namespace detail
 
 namespace BasicTriggerNameCtxMatcher {
@@ -383,11 +384,11 @@ inline void reset(property_map& state) noexcept {
     return startDefined != nullptr && endDefined != nullptr && (*startDefined xor *endDefined);
 }
 
-inline void verifyFilterState(std::string_view matchCriteria, property_map& state) {
+[[nodiscard]] inline std::expected<void, Error> verifyFilterState(std::string_view matchCriteria, property_map& state) {
     using namespace std::string_literals;
     using namespace gr::trigger::detail;
     if (auto it = state.find(key::kFilter); it != state.end() && (*it).second.value_or(std::string_view{}) == matchCriteria) {
-        return;
+        return {};
     }
 
     state.insert_or_assign(key::kFilter, std::string(matchCriteria));
@@ -408,13 +409,13 @@ inline void verifyFilterState(std::string_view matchCriteria, property_map& stat
     reset(state);
 
     if (matchCriteria.empty()) {
-        return;
+        return {};
     }
     std::string_view criteria = matchCriteria;
     if ((criteria.front() == '[') && (criteria.back() == ']')) { // strip surrounding brackets if needed
         criteria = criteria.substr(1, criteria.size() - 2);
     } else if ((criteria.front() == '[') xor (criteria.back() == ']')) {
-        throw gr::exception(std::format("unmatched bracket pair: '{}'", criteria));
+        return std::unexpected(Error(std::format("unmatched bracket pair: '{}'", criteria)));
     }
 
     std::string_view startPart;
@@ -431,7 +432,9 @@ inline void verifyFilterState(std::string_view matchCriteria, property_map& stat
         std::string startCtx             = state[key::kStartCtx].value_or(std::string{});
         bool        startTriggerNameEnds = state[key::kStartTriggerNameEnds].value_or(false);
         bool        startCtxEnds         = state[key::kStartCtxEnds].value_or(false);
-        detail::parse(startPart, startTriggerName, startTriggerNameEnds, startCtx, startCtxEnds);
+        if (auto parsed = detail::parse(startPart, startTriggerName, startTriggerNameEnds, startCtx, startCtxEnds); !parsed) {
+            return parsed;
+        }
         state.insert_or_assign(key::kStartTriggerName, std::move(startTriggerName));
         state.insert_or_assign(key::kStartCtx, std::move(startCtx));
         state.insert_or_assign(key::kStartTriggerNameEnds, startTriggerNameEnds);
@@ -447,7 +450,9 @@ inline void verifyFilterState(std::string_view matchCriteria, property_map& stat
         std::string stopCtx             = state[key::kStopCtx].value_or(std::string{});
         bool        stopTriggerNameEnds = state[key::kStopTriggerNameEnds].value_or(false);
         bool        stopCtxEnds         = state[key::kStopCtxEnds].value_or(false);
-        detail::parse(stopPart, stopTriggerName, stopTriggerNameEnds, stopCtx, stopCtxEnds);
+        if (auto parsed = detail::parse(stopPart, stopTriggerName, stopTriggerNameEnds, stopCtx, stopCtxEnds); !parsed) {
+            return parsed;
+        }
         state.insert_or_assign(key::kStopTriggerName, std::move(stopTriggerName));
         state.insert_or_assign(key::kStopCtx, std::move(stopCtx));
         state.insert_or_assign(key::kStopTriggerNameEnds, stopTriggerNameEnds);
@@ -492,11 +497,17 @@ inline void verifyFilterState(std::string_view matchCriteria, property_map& stat
     const auto  startDefined = checked_access_ptr{startDefVal.get_if<bool>()};
     const auto  stopDefined  = checked_access_ptr{stopDefVal.get_if<bool>()};
     state.insert_or_assign(key::kIsSingleTrigger, startDefined.ptr != nullptr && stopDefined.ptr != nullptr && (*startDefined xor *stopDefined));
+    return {};
 }
 
 [[nodiscard]] inline trigger::MatchResult filter(std::string_view filterDefinition, const Tag& tag, property_map& filterState) {
     using namespace gr::trigger::detail;
-    verifyFilterState(filterDefinition, filterState); // N.B. automatically generates config and state variables if needed
+    if (auto verified = verifyFilterState(filterDefinition, filterState); !verified) { // N.B. automatically generates config and state variables if needed
+        gr::log::warning("trigger filter '{}' matches nothing: {}", filterDefinition, verified.error().message);
+        filterState.insert_or_assign(key::kStartDefined, false);
+        filterState.insert_or_assign(key::kStopDefined, false);
+        return trigger::MatchResult::Ignore;
+    }
 
     // ValueMap: state[k] returns Value by value; copy-out the bool flags + strings before use.
     const bool startDefined = filterState[key::kStartDefined].value_or(false);

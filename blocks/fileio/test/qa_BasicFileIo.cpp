@@ -66,7 +66,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
 
         scheduler sched;
         if (auto ret = sched.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 2s);
         expect(runSchedulerAndWait(sched).has_value()) << testCaseName;
@@ -107,7 +107,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
 
         scheduler schedRead;
         if (auto ret = schedRead.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         auto [watchdogThreadRead, externalInterventionNeededRead] = createWatchdog(schedRead, 2s);
         expect(runSchedulerAndWait(schedRead).has_value()) << testCaseName;
@@ -133,7 +133,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
 
         scheduler schedRead;
         if (auto ret = schedRead.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         auto [watchdogThreadRead, externalInterventionNeededRead] = createWatchdog(schedRead, 2s);
         expect(runSchedulerAndWait(schedRead).has_value()) << testCaseName;

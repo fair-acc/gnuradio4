@@ -117,6 +117,16 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
 #endif
     };
 
+#if __cpp_exceptions // without exceptions a resource that cannot serve aborts (`gr::pmr::fail_allocation`)
+    "an output buffer its memory resource cannot serve is refused with an error"_test = [] {
+        PortOut<float>                           out;
+        gr::pmr::OwnedStaticArenaResource<256UZ> arena;
+        const std::expected<void, Error>         resized = out.resizeBuffer(4096UZ, &arena, &arena);
+        expect(!resized.has_value());
+        expect(resized.error().message.contains("4096")) << resized.error().message;
+    };
+#endif
+
     "ResizeBuffer is no-op for input"_test = [] {
         PortIn<int> in;
         auto        before = in.buffer().streamBuffer.size();
@@ -491,10 +501,12 @@ const boost::ut::suite<"PortMetaInfo"> _pmi = [] { // NOSONAR (N.B. lambda size)
         expect(eq(metaInfo.data_type.value, "float32"s));
     };
 
-    "initializer list ctor"_test = [] {
-        PortMetaInfo portMetaInfo({{gr::tag::kSampleRate.shortKey(), 48000.f}, {gr::tag::kSignalName.shortKey(), "TestSignal"}, //
-            {gr::tag::kSignalQuantity.shortKey(), "voltage"}, {gr::tag::kSignalUnit.shortKey(), "V"},                           //
-            {gr::tag::kSignalMin.shortKey(), -1.f}, {gr::tag::kSignalMax.shortKey(), 1.f}});
+    "update from a property_map sets every field it names"_test = [] {
+        const property_map metaInfo{{gr::tag::kSampleRate.shortKey(), 48000.f}, {gr::tag::kSignalName.shortKey(), "TestSignal"}, //
+            {gr::tag::kSignalQuantity.shortKey(), "voltage"}, {gr::tag::kSignalUnit.shortKey(), "V"},                            //
+            {gr::tag::kSignalMin.shortKey(), -1.f}, {gr::tag::kSignalMax.shortKey(), 1.f}};
+        PortMetaInfo       portMetaInfo;
+        expect(portMetaInfo.update(metaInfo).has_value());
 
         expect(eq(48000.f, portMetaInfo.sample_rate.value));
         expect(eq("TestSignal"_spmr, portMetaInfo.signal_name.value));
@@ -504,13 +516,11 @@ const boost::ut::suite<"PortMetaInfo"> _pmi = [] { // NOSONAR (N.B. lambda size)
         expect(eq(+1.f, portMetaInfo.signal_max.value));
     };
 
-    "initializer list ctor throw"_test = [] { //
-        expect(throws<std::exception>([&] { PortMetaInfo portMetaInfo({{gr::tag::kSampleRate.shortKey(), "WRONG TYPE STRING"s}}); }));
-    };
-
-    "property_map ctor throw"_test = [] {
-        property_map props = {{gr::tag::kSampleRate.shortKey(), "WRONG TYPE STRING"s}};
-        expect(throws<std::exception>([&] { PortMetaInfo portMetaInfo(props); }));
+    "update refuses a value of the wrong type and keeps the field as it was"_test = [] {
+        PortMetaInfo portMetaInfo;
+        const float  defaultSampleRate = portMetaInfo.sample_rate.value;
+        expect(!portMetaInfo.update(property_map{{gr::tag::kSampleRate.shortKey(), "WRONG TYPE STRING"s}}).has_value());
+        expect(eq(portMetaInfo.sample_rate.value, defaultSampleRate));
     };
 
     "update & get roundtrip"_test = [] {

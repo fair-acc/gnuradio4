@@ -2,11 +2,13 @@
 
 #include <gnuradio-4.0/MemoryAllocators.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <memory_resource>
 #include <numeric>
@@ -254,7 +256,9 @@ const boost::ut::suite<"Tensor<T> Basic Functionality"> _tensorBasic = [] {
             expect(eq((tensor[1, 2]), 6));
         };
 
-        "size mismatch throws"_test = [&] { expect(throws([&] { Tensor<int>({2UZ, 2UZ}, data); })); };
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        "size mismatch aborts"_test = [&] { expect(gr::test::abortsWith("data size doesn't match", [&] { Tensor<int>({2UZ, 2UZ}, data); })); };
+#endif
     };
 };
 
@@ -283,10 +287,14 @@ const boost::ut::suite<"Tensor<T> Conversion"> _tensorConversion = [] {
             expect(std::ranges::equal(target, source));
 
             Tensor<double> wrong_size({2UZ, 3UZ});
-            expect(throws([&] { Tensor<double, 2UZ, 2UZ>{wrong_size}; })) << "wrong size should throw";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("extent mismatch", [&] { Tensor<double, 2UZ, 2UZ>{wrong_size}; })) << "wrong size should abort";
+#endif
 
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
             Tensor<double, 2UZ, 2UZ> dest;
-            expect(throws([&] { dest = wrong_size; }));
+            expect(gr::test::abortsWith("extent mismatch", [&] { dest = wrong_size; }));
+#endif
         };
     };
 
@@ -339,13 +347,15 @@ const boost::ut::suite<"Tensor<T> Conversion"> _tensorConversion = [] {
         }
     };
 
-    "conversion throws for non-1D tensors"_test = [] {
+    "conversion aborts for non-1D tensors"_test = [] {
         Tensor<int, 2UZ, 2UZ> tensor{};
         static_assert(tensor.rank() == 2UZ);
 
-        expect(throws([&] { [[maybe_unused]] auto v = static_cast<std::vector<int>>(tensor); }));
-        expect(throws([&] { [[maybe_unused]] auto pv = static_cast<std::pmr::vector<int>>(tensor); }));
-        expect(throws([&] { [[maybe_unused]] auto a = static_cast<std::array<int, 4UZ>>(tensor); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("convert 1D tensors", [&] { [[maybe_unused]] auto v = static_cast<std::vector<int>>(tensor); }));
+        expect(gr::test::abortsWith("convert 1D tensors", [&] { [[maybe_unused]] auto pv = static_cast<std::pmr::vector<int>>(tensor); }));
+        expect(gr::test::abortsWith("convert 1D tensors", [&] { [[maybe_unused]] auto a = static_cast<std::array<int, 4UZ>>(tensor); }));
+#endif
     };
 
     "const Tensor -> Tensor<non-const>"_test = [] {
@@ -391,7 +401,7 @@ const boost::ut::suite<"Tensor<T> access"> _tensorAccess = [] {
             expect(eq(tensor[4], 14));
         };
 
-        "at() with bounds checking"_test = [&] { expect(nothrow([&] { std::ignore = tensor.at(0); })); };
+        "at() with bounds checking"_test = [&] { expect(eq(tensor.at(0), tensor[0])); };
 
         "front/back"_test = [&] {
             expect(eq(tensor.front(), 10));
@@ -424,11 +434,15 @@ const boost::ut::suite<"Tensor<T> access"> _tensorAccess = [] {
         };
 
         "out of bounds"_test = [&] {
-            expect(throws([&] { std::ignore = tensor.at(3, 0, 0); }));
-            expect(throws([&] { std::ignore = tensor.at(0, 4, 0); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("index out of bounds", [&] { std::ignore = tensor.at(3, 0, 0); }));
+            expect(gr::test::abortsWith("index out of bounds", [&] { std::ignore = tensor.at(0, 4, 0); }));
+#endif
         };
 
-        "wrong arity"_test = [&] { expect(throws([&] { std::ignore = tensor.at(0, 0); })); };
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        "wrong arity"_test = [&] { expect(gr::test::abortsWith("incorrect number of indices", [&] { std::ignore = tensor.at(0, 0); })); };
+#endif
     };
 
     "std::span-based access"_test = [] {
@@ -438,11 +452,13 @@ const boost::ut::suite<"Tensor<T> access"> _tensorAccess = [] {
         std::array<std::size_t, 2UZ> indices{1, 2};
         expect(eq(tensor.at(indices), (tensor[1, 2])));
 
-        std::array<std::size_t, 3> wrong_dim{0UZ};
-        expect(throws([wrong_dim, &tensor] { std::ignore = tensor.at(std::span(wrong_dim)); })) << "wrong span dimension";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        std::array<std::size_t, 3> wrongDim{0UZ};
+        expect(gr::test::abortsWith("incorrect number of indices", [wrongDim, &tensor] { std::ignore = tensor.at(std::span(wrongDim)); })) << "wrong span dimension";
 
-        std::array<std::size_t, 1> wrong_size{7UZ};
-        expect(throws([wrong_size, &tensor] { std::ignore = tensor.at(std::span(wrong_size)); })) << "wrong span size";
+        std::array<std::size_t, 1> wrongSize{7UZ};
+        expect(gr::test::abortsWith("linear index out of bounds", [wrongSize, &tensor] { std::ignore = tensor.at(std::span(wrongSize)); })) << "wrong span size";
+#endif
     };
 };
 
@@ -470,8 +486,10 @@ const boost::ut::suite<"Tensor<T> Shape Operations"> _tensorShape = [] {
     "Reshape errors"_test = [] {
         Tensor<int> tensor({2UZ, 3UZ});
 
-        expect(throws([&] { tensor.reshape({2UZ, 4UZ}); }));
-        expect(throws([&] { tensor.reshape({7UZ}); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("size mismatch", [&] { tensor.reshape({2UZ, 4UZ}); }));
+        expect(gr::test::abortsWith("size mismatch", [&] { tensor.reshape({7UZ}); }));
+#endif
     };
 
     "Multi-dimensional resize"_test = [] {
@@ -508,7 +526,9 @@ const boost::ut::suite<"Tensor<T> Shape Operations"> _tensorShape = [] {
         expect(eq(tensor.size(), 18UZ));
 
         // Invalid dimension
-        expect(throws([&] { tensor.resize_dim(5UZ, 10UZ); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("dimension out of range", [&] { tensor.resize_dim(5UZ, 10UZ); }));
+#endif
     };
 
     "Strides"_test = [] {
@@ -620,8 +640,10 @@ const boost::ut::suite<"Tensor<T> Vector Compatibility"> _tensorVector = [] {
     "Vector assignment"_test = [] {
         Tensor<double> tensor({2, 2}); // type mismatch: int literals with double T → extents
 
-        expect(throws([&tensor] { tensor = std::vector<double>{1.5, 2.5, 3.5}; })) << "wrong RHS size";
-        expect(not throws([&tensor] { tensor = std::vector<double>{1.5, 2.5, 3.5, 4.5}; })) << "correct RHS size";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("size mismatch", [&tensor] { tensor = std::vector<double>{1.5, 2.5, 3.5}; })) << "wrong RHS size";
+#endif
+        tensor = std::vector<double>{1.5, 2.5, 3.5, 4.5};
         expect(eq(tensor.rank(), 2UZ));
         expect(eq(tensor.size(), 4UZ));
         expect(std::ranges::equal(tensor, std::vector<double>{1.5, 2.5, 3.5, 4.5}));
@@ -636,7 +658,9 @@ const boost::ut::suite<"Tensor<T> Vector Compatibility"> _tensorVector = [] {
 
         // Multi-dimensional should throw
         Tensor<int> matrix({2UZ, 3UZ});
-        expect(throws([&] { std::ignore = static_cast<std::vector<int>>(matrix); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("convert 1D tensors", [&] { std::ignore = static_cast<std::vector<int>>(matrix); }));
+#endif
     };
 
     "Cross-type comparisons"_test = [] {
@@ -693,20 +717,23 @@ const boost::ut::suite<"Tensor<T> Assignment"> _tensorAssignment = [] {
     using gr::Tensor;
 
     "Static to static same type different size"_test = [] {
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
         Tensor<int, 2, 2> source{1, 2, 3, 4};
         Tensor<int, 3, 3> target;
-
-        expect(throws([&] { target = source; }));
+        expect(gr::test::abortsWith("size mismatch in converting ctor", [&] { target = source; }));
+#endif
     };
 
     "Dynamic to static size check"_test = [] {
         Tensor<double>           source({3UZ, 3UZ}, std::vector{1., 2., 3., 4., 5., 6., 7., 8., 9.});
         Tensor<double, 2UZ, 2UZ> target;
 
-        expect(throws([&] { target = source; }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("extent mismatch", [&] { target = source; }));
+#endif
 
         Tensor<double> correct_source({2UZ, 2UZ}, std::vector{1., 2., 3., 4.});
-        expect(nothrow([&] { target = correct_source; }));
+        target = correct_source;
     };
 
     "Self assignment safety"_test = [] {
@@ -867,11 +894,13 @@ const boost::ut::suite<"Tensor<T> Edge Cases"> _tensorEdgeCases = [] {
     "Empty tensor operations"_test = [] {
         Tensor<int> tensor;
 
-        expect(throws([&] { std::ignore = tensor.front(); }));
-        expect(throws([&] { std::ignore = tensor.back(); }));
-        expect(throws([&] { tensor.pop_back(); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("front() on empty tensor", [&] { std::ignore = tensor.front(); }));
+        expect(gr::test::abortsWith("back() on empty tensor", [&] { std::ignore = tensor.back(); }));
+        expect(gr::test::abortsWith("pop_back on empty tensor", [&] { tensor.pop_back(); }));
+#endif
 
-        expect(nothrow([&] { tensor.reserve(100UZ); }));
+        tensor.reserve(100UZ);
         expect(ge(tensor.capacity(), 100UZ));
     };
 
@@ -933,34 +962,45 @@ const boost::ut::suite<"Tensor<T> Error Handling"> _tensorErrors = [] {
     using gr::Tensor;
 
     "Overflow detection"_test = [] {
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
         const std::size_t big = std::numeric_limits<std::size_t>::max() / 2UZ + 1UZ;
-        expect(throws([&] { Tensor<float>({big, 3}); }));
+        expect(gr::test::abortsWith("extents product overflow", [&] { Tensor<float>({big, 3}); }));
+#endif
     };
 
     "Bounds checking"_test = [] {
         Tensor<int> tensor({2UZ, 3UZ});
 
-        expect(throws([&] { std::ignore = tensor.at(2, 0); }));
-        expect(throws([&] { std::ignore = tensor.at(0, 3); }));
-        expect(throws([&] { std::ignore = tensor.at(0, 0, 0); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("index out of bounds", [&] { std::ignore = tensor.at(2, 0); }));
+        expect(gr::test::abortsWith("index out of bounds", [&] { std::ignore = tensor.at(0, 3); }));
+        expect(gr::test::abortsWith("incorrect number of indices", [&] { std::ignore = tensor.at(0, 0, 0); }));
+#endif
 
-        std::array<std::size_t, 2UZ> bad_idx{2UZ, 0UZ};
-        expect(throws([&] { std::ignore = tensor.at(std::span(bad_idx)); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        std::array<std::size_t, 2UZ> badIndex{2UZ, 0UZ};
+        expect(gr::test::abortsWith("index out of bounds", [&] { std::ignore = tensor.at(std::span(badIndex)); }));
+#endif
     };
 
     "Conversion errors"_test = [] {
         Tensor<int> dynamic_source(gr::extents_from, {2, 2, 2});
-        expect(throws([&] { Tensor<int, std::dynamic_extent, std::dynamic_extent>{dynamic_source}; }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("rank incompatible", [&] { Tensor<int, std::dynamic_extent, std::dynamic_extent>{dynamic_source}; }));
+#endif
     };
 
     "Extents-data mismatch"_test = [] {
         std::vector<int> data{1, 2, 3, 4, 5, 6};
 
-        expect(throws([&] { Tensor<int>({2, 4}, data); }));
-        expect(throws([&] { Tensor<int>({3, 3}, data); }));
-        expect(throws([&] { Tensor<int>({}, data); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("data size doesn't match", [&] { Tensor<int>({2, 4}, data); }));
+        expect(gr::test::abortsWith("data size doesn't match", [&] { Tensor<int>({3, 3}, data); }));
+        expect(gr::test::abortsWith("data size doesn't match", [&] { Tensor<int>({}, data); }));
+#endif
     };
 
+#if __cpp_exceptions
     "PMR resource exhaustion"_test = [] {
         auto* null_resource = std::pmr::null_memory_resource();
 
@@ -971,10 +1011,13 @@ const boost::ut::suite<"Tensor<T> Error Handling"> _tensorErrors = [] {
             tensor.push_back(42);
         }));
     };
+#endif
 
     "Initializer list size errors"_test = [] {
-        expect(throws([] { Tensor<int, 2, 2>{1, 2, 3}; }));
-        expect(throws([] { Tensor<int, 2, 2>{1, 2, 3, 4, 5}; }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("Initializer list size doesn't match", [] { Tensor<int, 2, 2>{1, 2, 3}; }));
+        expect(gr::test::abortsWith("Initializer list size doesn't match", [] { Tensor<int, 2, 2>{1, 2, 3, 4, 5}; }));
+#endif
     };
 };
 
@@ -998,7 +1041,9 @@ const boost::ut::suite<"Tensor<T> Nested Initializers"> _tensorNestedInit = [] {
         expect(eq((tensor[1, 0, 0]), 5));
         expect(eq((tensor[1, 1, 1]), 8));
 
-        expect(throws([] { Tensor<int, 2, 2, 2>{{{1, 2, 3}, {4, 5, 6}}}; }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("Wrong dimension", [] { Tensor<int, 2, 2, 2>{{{1, 2, 3}, {4, 5, 6}}}; }));
+#endif
     };
 };
 
@@ -1158,7 +1203,7 @@ const boost::ut::suite<"Tensor<T> Boundary Cases"> _tensorBoundary = [] {
         expect(eq(high_rank_tensor.size(), 2UZ << (gr::detail::kMaxRank - 1UZ)));
 
         constexpr static std::array<std::size_t, gr::detail::kMaxRank> zero_indices{0UZ};
-        expect(nothrow([&] { high_rank_tensor.at(std::span<const std::size_t>(zero_indices)) = 42; })) << "at(..) not throwing for maximum rank";
+        high_rank_tensor.at(std::span<const std::size_t>(zero_indices)) = 42;
         expect(eq(high_rank_tensor.at(std::span<const std::size_t>(zero_indices)), 42));
     };
 
@@ -1208,8 +1253,10 @@ const boost::ut::suite<"Tensor<T> Boundary Cases"> _tensorBoundary = [] {
         Tensor<int> all_zero(gr::extents_from, {0, 0, 0});
         expect(eq(all_zero.size(), 0UZ));
 
-        expect(nothrow([&] { tensor.reshape({0}); }));
-        expect(throws([&] { std::ignore = tensor.front(); }));
+        tensor.reshape({0});
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("front() on empty tensor", [&] { std::ignore = tensor.front(); }));
+#endif
     };
 };
 

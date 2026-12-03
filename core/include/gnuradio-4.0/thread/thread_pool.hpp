@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -512,15 +513,20 @@ private:
     }
 
     void updateThreadConstraints(const std::size_t threadID, std::thread& thread) const {
+        const auto warnIfRefused = [this](const std::expected<void, Error>& applied) {
+            if (!applied.has_value()) {
+                gr::log::warning("pool({}): thread constraint not applied: {}", _poolName, applied.error().message);
+            }
+        };
         thread::setThreadName(std::format("{}#{}", _poolName, threadID), thread);
-        thread::setThreadSchedulingParameter(_schedulingPolicy, _schedulingPriority, thread);
+        warnIfRefused(thread::setThreadSchedulingParameter(_schedulingPolicy, _schedulingPriority, thread));
         if (!_affinityMask.empty()) {
             if (_taskType == TaskType::IO_BOUND) {
-                thread::setThreadAffinity(_affinityMask);
+                warnIfRefused(thread::setThreadAffinity(_affinityMask));
                 return;
             }
             const std::vector<bool> affinityMask = distributeThreadAffinityAcrossCores(_affinityMask, threadID);
-            thread::setThreadAffinity(affinityMask);
+            warnIfRefused(thread::setThreadAffinity(affinityMask));
         }
     }
 
@@ -720,8 +726,10 @@ inline std::size_t getTotalThreadCount() {
     std::string   line;
     while (std::getline(status, line)) {
         if (line.starts_with("Threads:")) {
-            if (int val = std::stoi(line.substr(8)); val >= 0) {
-                return static_cast<std::size_t>(val);
+            std::string_view count = std::string_view(line).substr(8UZ);
+            count.remove_prefix(std::min(count.find_first_not_of(" \t"), count.size()));
+            if (std::size_t val = 0UZ; std::from_chars(count.data(), count.data() + count.size(), val).ec == std::errc{}) {
+                return val;
             }
             gr::log::fatal("could not get total thread count");
             return 0UZ;

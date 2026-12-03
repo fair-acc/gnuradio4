@@ -194,7 +194,7 @@ const auto fftTests = [] {
         Scheduler sched1;
         ;
         if (auto ret = sched1.exchange(std::move(flow1)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         // run 2 times to check potential memory problems
@@ -206,7 +206,7 @@ const auto fftTests = [] {
             Scheduler sched2;
             ;
             if (auto ret = sched2.exchange(std::move(flow2)); !ret) {
-                throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+                expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
             }
             expect(sched2.runAndWait().has_value());
             expect(eq(source2._nSamplesProduced, source2.n_samples_max));

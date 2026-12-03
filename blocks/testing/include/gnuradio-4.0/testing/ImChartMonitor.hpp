@@ -30,22 +30,22 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
 
     PortIn<T> in;
 
-    gr::SampleRate                                                                                                                                        sample_rate          = 1000.0f;
-    gr::SignalName                                                                                                                                        signal_name          = "unknown signal";
-    A<int, "signal index", Doc<"which sub-DataSet-signal to display. -1: plot all">>                                                                      signal_index         = -1;
-    A<gr::Size_t, "history length", Doc<"number of samples retained in ring buffer">>                                                                     n_history            = isDataSetLike ? 3ULL : 1000ULL;
-    A<gr::Size_t, "tag history length", Doc<"number of tag entries retained in tag buffer">>                                                              n_tag_history        = 20ULL;
-    A<bool, "reset view", Doc<"true: triggers a view reset">>                                                                                             reset_view           = true;
-    A<bool, "plot graph", Doc<"controls whether to draw the main data graph">>                                                                            plot_graph           = true;
-    A<bool, "plot timing", Doc<"controls whether to display timing info">>                                                                                plot_timing          = false;
-    A<bool, "plot merged tags", Doc<"controls whether to display merged timing info">>                                                                    plot_merged_tags     = false;
-    A<std::uint64_t, "timeout", Unit<"ms">, Limits<std::uint64_t(0), std::numeric_limits<std::uint64_t>::max()>, Doc<"Timeout duration in milliseconds">> timeout_ms           = 40ULL;
-    A<gr::Size_t, "chart width", Doc<"chart character width in terminal">>                                                                                chart_width          = 130U;
-    A<gr::Size_t, "chart height", Doc<"chart character height in terminal">>                                                                              chart_height         = 28U;
-    A<bool, "mountain range", Doc<"enable mountain range (waterfall) visualization for DataSet inputs">>                                                  mountain_range       = false;
-    A<gr::Size_t, "mountain x offset", Doc<"horizontal offset in characters per trace for mountain range">>                                               mountain_x_offset    = 2U;
-    A<gr::Size_t, "mountain y offset", Doc<"vertical offset in characters per trace for mountain range">>                                                 mountain_y_offset    = 2U;
-    A<gr::Size_t, "mountain color index", Doc<"color index for mountain range (max=rotating, 0=blue, 1=red, etc.)">>                                      mountain_color_index = std::numeric_limits<gr::Size_t>::max();
+    gr::SampleRate                                                                                                                                          sample_rate          = 1000.0f;
+    gr::SignalName                                                                                                                                          signal_name          = "unknown signal";
+    A<int, "signal index", Doc<"which sub-DataSet-signal to display. -1: plot all">>                                                                        signal_index         = -1;
+    A<gr::Size_t, "history length", Limits<gr::Size_t(1), std::numeric_limits<gr::Size_t>::max()>, Doc<"number of samples retained in ring buffer">>        n_history            = isDataSetLike ? 3ULL : 1000ULL;
+    A<gr::Size_t, "tag history length", Limits<gr::Size_t(1), std::numeric_limits<gr::Size_t>::max()>, Doc<"number of tag entries retained in tag buffer">> n_tag_history        = 20ULL;
+    A<bool, "reset view", Doc<"true: triggers a view reset">>                                                                                               reset_view           = true;
+    A<bool, "plot graph", Doc<"controls whether to draw the main data graph">>                                                                              plot_graph           = true;
+    A<bool, "plot timing", Doc<"controls whether to display timing info">>                                                                                  plot_timing          = false;
+    A<bool, "plot merged tags", Doc<"controls whether to display merged timing info">>                                                                      plot_merged_tags     = false;
+    A<std::uint64_t, "timeout", Unit<"ms">, Limits<std::uint64_t(0), std::numeric_limits<std::uint64_t>::max()>, Doc<"Timeout duration in milliseconds">>   timeout_ms           = 40ULL;
+    A<gr::Size_t, "chart width", Doc<"chart character width in terminal">>                                                                                  chart_width          = 130U;
+    A<gr::Size_t, "chart height", Doc<"chart character height in terminal">>                                                                                chart_height         = 28U;
+    A<bool, "mountain range", Doc<"enable mountain range (waterfall) visualization for DataSet inputs">>                                                    mountain_range       = false;
+    A<gr::Size_t, "mountain x offset", Doc<"horizontal offset in characters per trace for mountain range">>                                                 mountain_x_offset    = 2U;
+    A<gr::Size_t, "mountain y offset", Doc<"vertical offset in characters per trace for mountain range">>                                                   mountain_y_offset    = 2U;
+    A<gr::Size_t, "mountain color index", Doc<"color index for mountain range (max=rotating, 0=blue, 1=red, etc.)">>                                        mountain_color_index = std::numeric_limits<gr::Size_t>::max();
 
     GR_MAKE_REFLECTABLE(ImChartMonitor, in, sample_rate, signal_name, signal_index, n_history, n_tag_history, reset_view, plot_graph, plot_timing, plot_merged_tags, timeout_ms, chart_width, chart_height, mountain_range, mountain_x_offset, mountain_y_offset, mountain_color_index);
 

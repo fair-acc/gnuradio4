@@ -1,6 +1,9 @@
+#include <cstdio>
+
 #include <boost/ut.hpp>
 
 #include <gnuradio-4.0/PmtCollections.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 
 struct NonTrivial {
     int               x{0};
@@ -31,6 +34,7 @@ struct CopyableNT {
     ~CopyableNT() { --live; }
 };
 
+#if __cpp_exceptions
 struct ThrowCopy {
     static inline std::size_t copies_before_throw = ~0UZ;
     static inline std::size_t copies_done         = 0UZ;
@@ -46,6 +50,7 @@ struct ThrowCopy {
     ThrowCopy(ThrowCopy&&) noexcept        = default;
     ThrowCopy& operator=(ThrowCopy&&)      = delete;
 };
+#endif
 
 struct MoveOnly {
     MoveOnly()                               = default;
@@ -58,6 +63,8 @@ struct MoveOnly {
 
 const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
     using namespace boost::ut;
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+#endif
     static_assert(!std::is_trivially_copyable_v<gr::pmr::vector<double, true>>);
     static_assert(std::is_trivially_copyable_v<gr::pmr::vector<double, false>>);
 
@@ -74,7 +81,7 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect(eq(v.size(), 0UZ));
     };
 
-    "pmr::vector<T,false> - at() bounds checking"_test = [] {
+    "pmr::vector<T,false> - at() bounds checking"_test = [&] {
         gr::pmr::vector<int, false> v;
         int                         buf[3]{10, 20, 30};
         v.attach(buf, 3);
@@ -82,8 +89,11 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect(eq(v.at(0), 10));
         expect(eq(v.at(2), 30));
 
-        expect(throws<std::out_of_range>([&] { [[maybe_unused]] auto x = v.at(3); }));
-        expect(throws<std::out_of_range>([&] { [[maybe_unused]] auto x = v.at(10); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("gr::pmr::vector::at: index", [&] { [[maybe_unused]] auto x = v.at(3); }));
+        expect(gr::test::abortsWith("gr::pmr::vector::at: index", [&] { [[maybe_unused]] auto x = v.at(10); }));
+        expect(gr::test::abortsWith("gr::pmr::vector::emplace_back: capacity", [&] { std::ignore = v.emplace_back(40); })) << "an attached vector at its capacity does not grow";
+#endif
     };
 
     "pmr::vector<T,false> - reverse iterators"_test = [] {
@@ -166,20 +176,24 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect((a <=> b) == std::strong_ordering::less);
     };
 
-    "pmr::vector<T,true> - at() bounds checking"_test = [] {
+    "pmr::vector<T,true> - at() bounds checking"_test = [&] {
         gr::pmr::vector<int, true> v({1, 2, 3});
 
         expect(eq(v.at(0), 1));
         expect(eq(v.at(1), 2));
         expect(eq(v.at(2), 3));
 
-        expect(throws<std::out_of_range>([&] { [[maybe_unused]] auto x = v.at(3); })) << "out of bounds throws";
-        expect(throws<std::out_of_range>([&] { [[maybe_unused]] auto x = v.at(100); })) << "far out of bounds throws";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("gr::pmr::vector::at: index", [&] { [[maybe_unused]] auto x = v.at(3); })) << "out of bounds aborts";
+        expect(gr::test::abortsWith("gr::pmr::vector::at: index", [&] { [[maybe_unused]] auto x = v.at(100); })) << "far out of bounds aborts";
+#endif
 
-        "const version"_test = [&v] {
+        "const version"_test = [&] {
             const auto& cv = v;
             expect(eq(cv.at(1), 2));
-            expect(throws<std::out_of_range>([&] { [[maybe_unused]] auto x = cv.at(3); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+            expect(gr::test::abortsWith("gr::pmr::vector::at: index", [&] { [[maybe_unused]] auto x = cv.at(3); }));
+#endif
         };
     };
 
@@ -267,6 +281,7 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect(eq(v2[0], 7) and eq(v2[1], 8) and eq(v2[2], 9));
     };
 
+#if __cpp_exceptions
     "pmr::vector<ThrowCopy,true> iterator-ctor throws & frees on partial copy"_test = [] {
         counting_resource mr;
 
@@ -290,6 +305,7 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect(eq(guard.size(), 1UZ));
         expect(eq(guard[0].v, 42));
     };
+#endif
 
     "pmr::vector<T> - cross-resource copy"_test = [] {
         counting_resource          mr1, mr2;
@@ -507,6 +523,7 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect(eq(mr.bytes, 0UZ)) << "destructors freed all memory";
     };
 
+#if __cpp_exceptions
     "pmr::vector<T> strong guarantee ctor from iter throws"_test = [] {
         counting_resource mr;
 
@@ -535,6 +552,7 @@ const boost::ut::suite<"gr::pmr::vector"> _pmr = [] {
         expect(eq(target[0].v, 99));
         target.clear();
     };
+#endif
 
     "pmr::vector<T,true> push/emplace/pop & capacity"_test = [] {
         counting_resource          mr;

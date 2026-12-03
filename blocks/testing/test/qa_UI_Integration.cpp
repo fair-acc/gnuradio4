@@ -81,7 +81,7 @@ const boost::ut::suite TagTests = [] {
 
         scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         std::thread uiLoop([&uiSink]() {
@@ -118,7 +118,7 @@ const boost::ut::suite TagTests = [] {
 
         scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
     };
@@ -129,6 +129,15 @@ const boost::ut::suite TagTests = [] {
         expect(eq(monitor.signal_index.value, 2));
         expect(eq(monitor.chart_height.value, gr::Size_t{12U}));
         expect(monitor.settings().get().contains("signal_index")) << "reflected, so a flow graph can set it";
+    };
+
+    "an ImChartMonitor refuses a history length of zero and keeps the previous one"_test = [] {
+        testing::ImChartMonitor<float> monitor({{"n_history", gr::Size_t{0U}}, {"n_tag_history", gr::Size_t{0U}}});
+        monitor.init(monitor.progress);
+        expect(eq(monitor.n_history.value, gr::Size_t{1000U}));
+        expect(eq(monitor.n_tag_history.value, gr::Size_t{20U}));
+        expect(eq(monitor._historyBufferX.capacity(), 1000UZ));
+        expect(eq(monitor._historyTags.capacity(), 20UZ));
     };
 
     "a chart that stdout cannot take costs the monitor its frame, not the process"_test = [] {

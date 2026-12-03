@@ -222,7 +222,7 @@ const boost::ut::suite SettingsTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -532,7 +532,7 @@ const boost::ut::suite SettingsTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -708,6 +708,24 @@ const boost::ut::suite AnnotationTests = [] {
         const std::string reason = messages[0].data.has_value() ? messages[0].data->value_or<std::string>("error", std::string()) : std::string();
         expect(reason.contains("sample_rate")) << reason;
         std::ignore = messages.consume(messages.size());
+    };
+
+    "an init parameter that cannot be converted is refused at construction and the setting keeps its default"_test = [] {
+        Graph                                testGraph;
+        const SettingsChangeRecorder<float>& reference = testGraph.emplaceBlock<SettingsChangeRecorder<float>>();
+        const SettingsChangeRecorder<float>& block     = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"scaling_factor", std::string("not a number")}, {"not_a_setting_here", 1.0}});
+
+        expect(eq(block.scaling_factor.value, reference.scaling_factor.value));
+        expect(eq(block.meta_information.value.value_or<double>("not_a_setting_here", 0.0), 1.0)) << "an unknown key is kept as meta-information";
+    };
+
+    "loading settings from a property_map reports the values it could not apply"_test = [] {
+        Graph                          testGraph;
+        SettingsChangeRecorder<float>& block  = testGraph.emplaceBlock<SettingsChangeRecorder<float>>();
+        const auto                     loaded = block.settings().loadParametersFromPropertyMap({{"scaling_factor", std::string("not a number")}});
+
+        expect(!loaded.has_value()) << fatal;
+        expect(loaded.error().message.contains("scaling_factor")) << loaded.error().message;
     };
 
     "settings::metaInformation reads back what a block publishes of each kind of setting"_test = [] {
@@ -1146,7 +1164,7 @@ const boost::ut::suite CtxSettingsTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -1258,7 +1276,7 @@ connections:
         try {
             gr::scheduler::Simple<> sched;
             if (auto ret = sched.exchange(loadGrc(loader, std::string(grc)).value()); !ret) {
-                throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+                expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
             }
             expect(sched.runAndWait().has_value());
             gr::graph::forEachBlock<gr::block::Category::NormalBlock>(sched.graph(), [](std::shared_ptr<BlockModel> block) { //

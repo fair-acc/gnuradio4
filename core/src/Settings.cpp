@@ -115,7 +115,7 @@ std::optional<SettingsCtx> CtxSettingsBase::activateContext(SettingsCtx ctx) {
                 auto inherited                                      = getBestMatchAutoUpdateParameters(bestMatchSettingsCtx.value());
                 _autoUpdateParameters[bestMatchSettingsCtx.value()] = inherited ? std::move(*inherited) : allWritableBits();
             }
-            const AutoUpdateBits& currentAutoUpdateParams = _autoUpdateParameters.at(bestMatchSettingsCtx.value());
+            const AutoUpdateBits& currentAutoUpdateParams = _autoUpdateParameters.find(*bestMatchSettingsCtx)->second;
 
             const auto followsTags = [&](std::string_view name) {
                 const SettingRow* row = findRow(name);
@@ -299,11 +299,11 @@ AutoUpdateBits CtxSettingsBase::allWritableBits() const { return AutoUpdateBits(
 
 std::optional<AutoUpdateBits> CtxSettingsBase::getBestMatchAutoUpdateParameters(const SettingsCtx& ctx) const {
     const auto bestMatchSettingsCtx = findBestMatchSettingsCtx(ctx);
-    if (bestMatchSettingsCtx == std::nullopt || !_autoUpdateParameters.contains(bestMatchSettingsCtx.value())) {
+    if (!bestMatchSettingsCtx) {
         return std::nullopt;
-    } else {
-        return _autoUpdateParameters.at(bestMatchSettingsCtx.value());
     }
+    const auto found = _autoUpdateParameters.find(*bestMatchSettingsCtx);
+    return found != _autoUpdateParameters.end() ? std::optional(found->second) : std::nullopt;
 }
 
 void CtxSettingsBase::resolveDuplicateTimestamp(SettingsCtx& ctx) {
@@ -485,20 +485,19 @@ property_map CtxSettingsBase::stage(const property_map& parameters) {
     return ret;
 }
 
-void CtxSettingsBase::init() {
+property_map CtxSettingsBase::init() {
     if (_layout->publishMetaInformation != nullptr) {
         _layout->publishMetaInformation(_block);
     }
 
     storeDefaults();
 
-    if (const property_map failed = set(_initBlockParameters); !failed.empty()) {
-        gr::log::fatal("settings could not be applied: {}", failed);
-    }
+    property_map refused = set(_initBlockParameters);
 
     if (const auto failed = activateContext(); failed == std::nullopt) {
         gr::log::fatal("Settings for context could not be activated");
     }
+    return refused;
 }
 
 property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ctx) {
@@ -722,7 +721,7 @@ void CtxSettingsBase::updateActiveParameters() noexcept {
     updateActiveParametersUnlocked();
 }
 
-void CtxSettingsBase::loadParametersFromPropertyMap(const property_map& parameters, SettingsCtx ctx) {
+std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const property_map& parameters, SettingsCtx ctx) {
     property_map newProperties;
     for (const auto& [key, value] : parameters) {
         if (findRow(key) != nullptr) {
@@ -733,8 +732,9 @@ void CtxSettingsBase::loadParametersFromPropertyMap(const property_map& paramete
     }
 
     if (const property_map failed = set(newProperties, ctx); !failed.empty()) {
-        gr::log::fatal("settings from property_map could not be loaded: {}", failed);
+        return std::unexpected(Error(std::format("settings from property_map could not be loaded: {}", failed)));
     }
+    return {};
 }
 
 void CtxSettingsBase::updateActiveParametersUnlocked() noexcept { storeCurrentParameters(_activeParameters); }

@@ -338,7 +338,7 @@ const boost::ut::suite<"Soapy Block API "> soapyBlockAPI = [] {
 
             scheduler sched;
             if (auto ret = sched.exchange(std::move(flow)); !ret) {
-                throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+                expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
             }
             auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 6s);
 
@@ -391,7 +391,7 @@ const boost::ut::suite<"Soapy Block API "> soapyBlockAPI = [] {
 
             scheduler sched;
             if (auto ret = sched.exchange(std::move(flow)); !ret) {
-                throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+                expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
             }
             auto [watchdogThread, externalInterventionNeeded] = createWatchdog(sched, 6s);
 

@@ -3,24 +3,27 @@
 #include <boost/ut.hpp>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
+#include <ranges>
 #include <thread>
 #include <tuple>
 
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/meta/utils.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
 
 const boost::ut::suite<"gr::thread_pool GR4 default"> defaultThreadPool = [] {
     using namespace boost::ut;
-
     "Basic ThreadPool tests"_test = [] {
-        expect(nothrow([] { gr::thread_pool::BasicThreadPool("test", gr::thread_pool::IO_BOUND, 4UL); }));
-        expect(nothrow([] { gr::thread_pool::BasicThreadPool("test2", gr::thread_pool::CPU_BOUND, 4UL); }));
+        gr::thread_pool::BasicThreadPool("test", gr::thread_pool::IO_BOUND, 4UL);
+        gr::thread_pool::BasicThreadPool("test2", gr::thread_pool::CPU_BOUND, 4UL);
 
         std::atomic<int>                 enqueueCount{0};
         std::atomic<int>                 executeCount{0};
         gr::thread_pool::BasicThreadPool pool("TestPool", gr::thread_pool::IO_BOUND, 1, 2);
-        expect(nothrow([&] { pool.sleepDuration = std::chrono::milliseconds(1); }));
-        expect(nothrow([&] { pool.keepAliveDuration = std::chrono::seconds(10); }));
+        pool.sleepDuration     = std::chrono::milliseconds(1);
+        pool.keepAliveDuration = std::chrono::seconds(10);
         pool.waitUntilInitialised();
         expect(that % pool.isInitialised());
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -56,8 +59,8 @@ const boost::ut::suite<"gr::thread_pool GR4 default"> defaultThreadPool = [] {
         expect(taskName.get() == "taskName"_b);
 #endif
 
-        expect(nothrow([&] { pool.setAffinityMask(pool.getAffinityMask()); }));
-        expect(nothrow([&] { pool.setThreadSchedulingPolicy(pool.getSchedulingPolicy(), pool.getSchedulingPriority()); }));
+        pool.setAffinityMask(pool.getAffinityMask());
+        pool.setThreadSchedulingPolicy(pool.getSchedulingPolicy(), pool.getSchedulingPriority());
     };
 
     "contention tests"_test = [] {
@@ -125,7 +128,7 @@ const boost::ut::suite<"gr::thread_pool GR4 default"> defaultThreadPool = [] {
         }
     };
 
-    "ThreadPool: CPU affinity rejection"_test = [] {
+    "ThreadPool: CPU affinity rejection"_test = [&] {
         using namespace gr::thread_pool;
 
         BasicThreadPool pool("AffinityReject", TaskType::CPU_BOUND, 1U, 2U);
@@ -134,9 +137,12 @@ const boost::ut::suite<"gr::thread_pool GR4 default"> defaultThreadPool = [] {
         // Set affinity mask to enable only CPU 0
         pool.setAffinityMask({true, false, false});
 
-        expect(throws<gr::exception>([&] { pool.execute<"bad_affinity", 0, 1>([] { std::println("should not run"); }); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("incompatible with set affinity mask", [&] { pool.execute<"bad_affinity", 0, 1>([] { std::println("should not run"); }); }));
+#endif
     };
 
+#if __cpp_exceptions
     "ThreadPool: exception propagation"_test = [] {
         using namespace gr::thread_pool;
 
@@ -147,6 +153,7 @@ const boost::ut::suite<"gr::thread_pool GR4 default"> defaultThreadPool = [] {
 
         expect(throws<std::runtime_error>([&] { (void)fut.get(); }));
     };
+#endif
 
     "ThreadPool: recycled task count increases"_test = [] {
         using namespace gr::thread_pool;
@@ -170,21 +177,23 @@ const boost::ut::suite<"gr::thread_pool GR4 default"> defaultThreadPool = [] {
         expect(gt(pool.numTasksRecycled(), before)); // conservatively ≥
     };
 
-    "ThreadPool: setThreadBounds valid and invalid cases"_test = [] {
+    "ThreadPool: setThreadBounds valid and invalid cases"_test = [&] {
         using namespace gr::thread_pool;
 
         BasicThreadPool pool("BoundsTest", TaskType::CPU_BOUND, 2U, 4U);
         pool.waitUntilInitialised();
 
-        expect(nothrow([&] { pool.setThreadBounds(1U, 8U); }));
+        pool.setThreadBounds(1U, 8U);
         expect(pool.minThreads() == 1U);
         expect(pool.maxThreads() == 8U);
 
-        expect(nothrow([&] { pool.setThreadBounds(0U, 8U); }));
-        expect(throws<gr::exception>([&] { pool.setThreadBounds(2U, 0U); }));
-        expect(throws<gr::exception>([&] { pool.setThreadBounds(5U, 4U); }));
+        pool.setThreadBounds(0U, 8U);
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("maxThreads must be > 0", [&] { pool.setThreadBounds(2U, 0U); }));
+        expect(gr::test::abortsWith("minThreads must be <= maxThreads", [&] { pool.setThreadBounds(5U, 4U); }));
+#endif
 
-        expect(nothrow([&] { pool.setThreadBounds(3U, 3U); }));
+        pool.setThreadBounds(3U, 3U);
         expect(pool.minThreads() == 3U);
         expect(pool.maxThreads() == 3U);
     };
@@ -420,6 +429,7 @@ const boost::ut::suite<"gr::thread_pool Manager WASM"> _wasm = [] {
             if (i >= (poolMaxThreads - 10UZ)) {
                 std::println("start thread {}", i);
             }
+#if __cpp_exceptions
             try {
                 pool->execute([taskSleep] {
                     std::this_thread::sleep_for(taskSleep); // purposeful sleep
@@ -431,6 +441,11 @@ const boost::ut::suite<"gr::thread_pool Manager WASM"> _wasm = [] {
                 std::println("unknown exception thrown for {} threads", gr::thread_pool::getTotalThreadCount());
                 unexpectedExceptions.fetch_add(1UZ, std::memory_order_relaxed);
             }
+#else
+            pool->execute([taskSleep] {
+                std::this_thread::sleep_for(taskSleep); // purposeful sleep
+            });
+#endif
             if ((expectedExceptions.load() + unexpectedExceptions.load()) >= 10UZ) {
                 break;
             }

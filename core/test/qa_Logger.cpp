@@ -2,6 +2,8 @@
 #include <array>
 #include <concepts>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <semaphore>
 #include <source_location>
 #include <string>
@@ -14,6 +16,7 @@
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/device/DeviceContext.hpp>
 #include <gnuradio-4.0/device/DeviceLog.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 
 using namespace boost::ut;
 using namespace std::string_view_literals;
@@ -54,92 +57,59 @@ static_assert(std::same_as<decltype(gr::log::error(std::string_view{})), void>);
 static_assert(std::same_as<decltype(gr::log::failure(std::string_view{})), void>);
 
 const boost::ut::suite<"gr::log"> _fatal = [] {
-    "throws gr::exception"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        expect(throws<gr::exception>([] { gr::log::fatal("oops"); }));
-        const auto records = snapshot(capture);
-        expect(eq(records.count, 1UZ));
-        expect(records.records[0].level == gr::log::Level::fatal);
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+    "fatal ends the program with its message, plain or formatted"_test = [] {
+        expect(gr::test::abortsWith("oops", [] { gr::log::fatal("oops"); }));
+        expect(gr::test::abortsWith("fatal 42", [] { gr::log::fatal("fatal {}", 42); }));
     };
 
-    "exception carries supplied message"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        try {
-            gr::log::fatal("specific-error-string");
-            expect(false) << "fatal should have thrown";
-        } catch (const gr::exception& e) {
-            expect(eq(e.message, "specific-error-string"sv));
-        }
-    };
-
-    "captures source_location at call site by default"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        try {
-            gr::log::fatal("loc test");
-            expect(false) << "fatal should have thrown";
-        } catch (const gr::exception& e) {
-            const std::string_view file = e.sourceLocation.file_name();
-            expect(file.contains("qa_Logger.cpp"sv));
-        }
-    };
-
-    "accepts explicit source_location"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        const auto loc = std::source_location::current();
-        try {
-            gr::log::fatal("explicit loc", loc);
-            expect(false) << "fatal should have thrown";
-        } catch (const gr::exception& e) {
-            expect(eq(e.sourceLocation.line(), loc.line()));
-            expect(std::string_view{e.sourceLocation.function_name()}.contains(std::string_view{loc.function_name()}));
-        }
-    };
-
-    "what() includes message and location"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        try {
-            gr::log::fatal("what-test");
-            expect(false) << "fatal should have thrown";
-        } catch (const gr::exception& e) {
-            const std::string_view rendered = e.what();
-            expect(rendered.contains("what-test"sv));
-            expect(rendered.contains("qa_Logger.cpp"sv));
-        }
-    };
-
-    "empty message is permitted"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        try {
-            gr::log::fatal({});
-            expect(false) << "fatal should have thrown";
-        } catch (const gr::exception& e) {
-            expect(eq(e.message, ""sv));
-        }
-    };
-
-    "fatal(fmt, args...) formats the message before throwing"_test = [] {
-        gr::log::HistoryLoggerBackend capture;
-        ScopedBackend                 scoped(capture);
-
-        expect(throws<gr::exception>([] { gr::log::fatal("fatal {}", 42); }));
-        try {
+    "fatal publishes its record with the formatted message and the caller's location before aborting"_test = [] {
+        // in the forked child, a backend ends the process normally on the expected record, before fatal can abort:
+        // aborts(...) is false exactly when that record was published
+        struct ExitOnExpectedRecord : gr::log::Backend {
+            bool publish(const gr::log::LogRecord& record) noexcept override {
+                const std::string_view text{record.text, record.textLength};
+                const std::string_view location{record.location, record.locationLength};
+                std::_Exit(record.level == gr::log::Level::fatal && text == "fatal 42" && location.contains("qa_Logger.cpp") ? 0 : 1);
+            }
+        };
+        expect(!aborts([] {
+            std::ignore = std::freopen("/dev/null", "w", stderr);
+            ExitOnExpectedRecord backend;
+            std::ignore = gr::log::setBackend(&backend);
             gr::log::fatal("fatal {}", 42);
-            expect(false) << "fatal should have thrown";
-        } catch (const gr::exception& e) {
-            expect(eq(e.message, "fatal 42"sv));
-        }
+        })) << "the child must end on the fatal record, not in the abort after it";
+    };
+#endif
+
+    "gr::exception carries the supplied message"_test = [] {
+        const gr::exception e("specific-error-string");
+        expect(eq(e.message, "specific-error-string"sv));
+    };
+
+    "gr::exception captures source_location at the construction site by default"_test = [] {
+        const gr::exception    e("loc test");
+        const std::string_view file = e.sourceLocation.file_name();
+        expect(file.contains("qa_Logger.cpp"sv));
+    };
+
+    "gr::exception accepts an explicit source_location"_test = [] {
+        const auto          loc = std::source_location::current();
+        const gr::exception e("explicit loc", loc);
+        expect(eq(e.sourceLocation.line(), loc.line()));
+        expect(std::string_view{e.sourceLocation.function_name()}.contains(std::string_view{loc.function_name()}));
+    };
+
+    "gr::exception what() includes message and location"_test = [] {
+        const gr::exception    e("what-test");
+        const std::string_view rendered = e.what();
+        expect(rendered.contains("what-test"sv));
+        expect(rendered.contains("qa_Logger.cpp"sv));
+    };
+
+    "gr::exception permits an empty message"_test = [] {
+        const gr::exception e(std::string_view{});
+        expect(eq(e.message, ""sv));
     };
 
     "warning publishes message + source_location"_test = [] {
@@ -231,6 +201,7 @@ const boost::ut::suite<"gr::log"> _fatal = [] {
         expect(eq(std::string_view{records.records[0].text, records.records[0].textLength}, "w 1"sv));
     };
 
+#if !defined(EMBEDDED) // `EMBEDDED` compiles the core without exceptions: a malformed run-time format string ends the program
     "runtime format failure yields diagnostic record instead of throwing"_test = [] {
         gr::log::HistoryLoggerBackend capture;
         ScopedBackend                 scoped(capture);
@@ -241,6 +212,7 @@ const boost::ut::suite<"gr::log"> _fatal = [] {
         expect(records.records[0].level == gr::log::Level::error);
         expect(std::string_view{records.records[0].text, records.records[0].textLength}.starts_with("<log format failed"sv));
     };
+#endif
 
     "failure publishes formatted failure records"_test = [] {
         gr::log::HistoryLoggerBackend capture;

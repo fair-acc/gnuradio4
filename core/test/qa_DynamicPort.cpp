@@ -86,7 +86,7 @@ static_assert(gr::BlockLike<repeater_source<int, 42>>);
 const boost::ut::suite PortApiTests = [] {
     using namespace boost::ut;
     using namespace boost::ut::literals;
-    using boost::ut::expect, boost::ut::eq, boost::ut::ge, boost::ut::nothrow, boost::ut::throws;
+    using boost::ut::expect, boost::ut::eq, boost::ut::ge;
     using namespace gr;
     using namespace gr;
 
@@ -217,7 +217,7 @@ const boost::ut::suite PortApiTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
     };
@@ -237,10 +237,12 @@ const boost::ut::suite PortApiTests = [] {
         expect(eq(source->dynamic_input_ports().size(), 0U));
 
         auto sink = std::make_shared<dynamicBlock>("sink");
-        expect(nothrow([&sink, &input_port]() { sink->add_port(input_port); }));
-        expect(nothrow([&sink]() { sink->add_port(IN<float, "in1">()); }));
-        expect(nothrow([&sink]() { sink->add_port(IN<float>("in2")); }));
-        expect(throws([&sink]() { sink->add_port(IN<float>("in1")); }));
+        sink->add_port(input_port);
+        sink->add_port(IN<float, "in1">());
+        sink->add_port(IN<float>("in2"));
+#if __cpp_exceptions
+        expect(boost::ut::throws([&sink]() { sink->add_port(IN<float>("in1")); }));
+#endif
         expect(eq(sink->dynamic_output_ports().size(), 0U));
         expect(eq(sink->dynamic_input_ports().size(), 3U));
 

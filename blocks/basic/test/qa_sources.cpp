@@ -65,7 +65,7 @@ const boost::ut::suite TagTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         if (verbose) {
@@ -200,7 +200,7 @@ const boost::ut::suite TagTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -283,7 +283,7 @@ const boost::ut::suite TagTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         expect(eq(N, static_cast<std::uint32_t>(sink._samples.size()))) << "Number of samples does not match";
@@ -355,7 +355,7 @@ const boost::ut::suite TagTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         expect(eq(N, static_cast<std::uint32_t>(sink._samples.size()))) << "Number of samples does not match";
@@ -401,7 +401,7 @@ const boost::ut::suite TagTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         expect(eq(N, static_cast<gr::Size_t>(sink._nSamplesProduced))) << "sample count mismatch";
@@ -597,7 +597,7 @@ const boost::ut::suite TagTests = [] {
 
         gr::scheduler::Simple sched;
         if (auto ret = sched.exchange(std::move(testGraph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
         expect(eq(N, static_cast<std::uint32_t>(sink._samples.size()))) << "number of samples does not match";
@@ -992,6 +992,30 @@ int main() {
             expect(eq(dated[1].map.value_or<std::uint64_t>(gr::tag::kTriggerTime, 0U), kT0 + 20'000'000U)) << domain << ": start_time + 20 ms";
         }
     } | gr::testing::overGraphs(gr::testing::kAllDomains);
+
+    "a tag value that does not parse is reported, and no tag is published for it"_test = [&] {
+        gr::Graph flow;
+        auto&     source = flow.emplaceBlock<gr::basic::ClockSource<std::uint8_t>>({
+            {"sample_rate", 1000.f},
+            {"n_samples_max", gr::Size_t{40U}},
+            {"use_internal_thread", false},
+            {"start_time", kT0},
+            {"tag_times", gr::Tensor<std::uint64_t>(gr::data_from, {10'000'000U, 20'000'000U})},
+            {"tag_values", std::vector<std::string>{"two/separa/tors", "tick/"}},
+        });
+        auto&     sink   = flow.emplaceBlock<gr::testing::TagSink<std::uint8_t, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
+        expect(flow.connect<"out", "in">(source, sink).has_value()) << fatal;
+        gr::scheduler::Simple scheduler({{"block_error_policy", "isolateBlock"}}); // the source keeps running after its error message
+        expect(scheduler.exchange(std::move(flow)).has_value()) << fatal;
+        const std::expected<void, gr::Error> ran = scheduler.runAndWait();
+        expect(!ran.has_value() && ran.error().message.contains("two/separa/tors")) << "the malformed value is an error message, and an unhandled one fails the run";
+
+        std::vector<gr::testing::OwningTag> dated;
+        std::ranges::copy_if(sink._tags, std::back_inserter(dated), [](const auto& recorded) { return recorded.map.contains(gr::tag::kTriggerTime); });
+        expect(eq(dated.size(), 2UZ)) << "the first sample's and the parsed one's";
+        expect(std::ranges::none_of(dated, [](const auto& recorded) { return recorded.index == 10UL; })) << "the malformed value at 10 ms";
+        expect(std::ranges::any_of(dated, [](const gr::testing::OwningTag& recorded) { return recorded.index == 20UL && recorded.map.value_or<std::string>(gr::tag::kTriggerName, "") == "tick"; }));
+    };
 
     "an undated clock publishes no tag of its own on its first sample"_test = [] {
         gr::testing::GraphFixture fixture;

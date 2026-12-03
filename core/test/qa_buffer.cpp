@@ -6,6 +6,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -20,6 +21,7 @@
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/Sequence.hpp>
 #include <gnuradio-4.0/WaitStrategy.hpp>
+#include <gnuradio-4.0/test/AbortsWith.hpp>
 #include <gnuradio-4.0/thread/thread_affinity.hpp>
 
 template<gr::WaitStrategyLike auto wait = gr::NoWaitStrategy()>
@@ -77,8 +79,8 @@ const boost::ut::suite BasicConceptsTests = [] {
         expect(eq(reader.available(), 0UZ));
         expect(eq(reader.position(), kInitialCursorValue));
         ReaderSpanLike auto cSpan = reader.get(0UZ);
-        expect(nothrow([&cSpan] { expect(eq(cSpan.size(), 0UZ)); })) << typeName << "throws" << "\n";
-        expect(nothrow([&cSpan] { expect(cSpan.consume(0UZ)); }));
+        expect(eq(cSpan.size(), 0UZ)) << typeName << "\n";
+        expect(cSpan.consume(0UZ));
 
         expect(writer.available() >= buffer.size());
 
@@ -109,8 +111,8 @@ const boost::ut::suite SequenceTests = [] {
         expect(eq(alignof(Sequence), 64UZ));
 #endif
         expect(eq(0UZ, kInitialCursorValue));
-        expect(nothrow([] { Sequence(); }));
-        expect(nothrow([] { Sequence(2); }));
+        std::ignore = Sequence();
+        std::ignore = Sequence(2);
 
         auto s1 = Sequence();
         expect(eq(s1.value(), kInitialCursorValue));
@@ -118,12 +120,12 @@ const boost::ut::suite SequenceTests = [] {
         const auto s2 = Sequence(2);
         expect(eq(s2.value(), 2UZ));
 
-        expect(nothrow([&s1] { s1.setValue(3); }));
+        s1.setValue(3);
         expect(eq(s1.value(), 3UZ));
 
-        expect(nothrow([&s1] { expect(s1.compareAndSet(3, 4)); }));
-        expect(nothrow([&s1] { expect(eq(s1.value(), 4UZ)); }));
-        expect(nothrow([&s1] { expect(!s1.compareAndSet(3, 5)); }));
+        expect(s1.compareAndSet(3, 4));
+        expect(eq(s1.value(), 4UZ));
+        expect(!s1.compareAndSet(3, 5));
         expect(eq(s1.value(), 4UZ));
 
         expect(eq(s1.incrementAndGet(), 5UZ));
@@ -143,7 +145,7 @@ const boost::ut::suite SequenceTests = [] {
 
         std::stringstream ss;
         expect(eq(ss.str().size(), 0UZ));
-        expect(nothrow([&ss, &s3] { ss << std::format("{}", *s3); }));
+        ss << std::format("{}", *s3);
         expect(not ss.str().empty());
     };
 };
@@ -385,7 +387,7 @@ const boost::ut::suite UserApiExamples = [] {
                 // N.B. lock-free buffer and other writer may add while processing
                 std::print("iteration {} - consumed {} elements - still available: {}\n", i, fixedLength.size(), reader.available());
             } else {
-                throw std::runtime_error("could not consume data");
+                expect(false) << "could not consume data";
             }
         }
     };
@@ -415,9 +417,9 @@ const boost::ut::suite<"CircularBuffer<T>"> _circ0 = [] {
         expect(ge(buffer.size(), 1024u));
 
         BufferWriterLike auto writer = buffer.new_writer();
-        expect(nothrow([&writer] { expect(eq(writer.buffer().n_readers(), 0UZ)); })); // no reader, just writer
+        expect(eq(writer.buffer().n_readers(), 0UZ)); // no reader, just writer
         BufferReaderLike auto reader = buffer.new_reader();
-        expect(nothrow([&reader] { expect(eq(reader.buffer().n_readers(), 1UZ)); })); // created one reader
+        expect(eq(reader.buffer().n_readers(), 1UZ)); // created one reader
 
         expect(eq(reader.available(), 0UZ));
         expect(eq(reader.get().size(), 0UZ));
@@ -425,10 +427,10 @@ const boost::ut::suite<"CircularBuffer<T>"> _circ0 = [] {
         expect(aborts([&reader] { std::ignore = reader.get(1); }));
 #endif
         expect(eq(writer.available(), buffer.size()));
-        expect(nothrow([&writer, &buffer] {
+        { // fully fill buffer
             WriterSpanLike auto pSpan = writer.tryReserve(buffer.size());
             pSpan.publish(buffer.size());
-        })); // fully fill buffer
+        }
         expect(eq(writer.available(), 0UZ));
         expect(eq(reader.available(), buffer.size()));
         expect(eq(reader.get().size(), buffer.size()));
@@ -860,6 +862,8 @@ const boost::ut::suite<"Small Buffers"> _smallBufferTests = [] {
 const boost::ut::suite HistoryBufferTest = [] {
     using namespace boost::ut;
     using namespace gr;
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+#endif
 
     "HistoryBuffer<double>"_test = [](const std::size_t& capacity) {
         HistoryBuffer<int> hb(capacity);
@@ -989,13 +993,15 @@ const boost::ut::suite HistoryBufferTest = [] {
         expect(eq(buffer8[0], 8));
     };
 
-    "HistoryBuffer<T> edge cases"_test = [] {
+    "HistoryBuffer<T> edge cases"_test = [&] {
         std::print("\n\ntesting edge cases:\n");
-        expect(throws<std::out_of_range>([] { HistoryBuffer<int>(0); })) << "throws for 0 capacity";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("HistoryBuffer: capacity is zero", [] { HistoryBuffer<int>(0); })) << "aborts for 0 capacity";
+        expect(gr::test::abortsWith("new capacity is zero", [] { HistoryBuffer<int>(1).resize(0UZ); })) << "aborts for resizing to 0 capacity";
+#endif
 
         // Create a history buffer of size 1
         HistoryBuffer<int> hb_one(1);
-        const auto&        const_hb_one = hb_one; // tests const access
         expect(eq(hb_one.capacity(), 1UZ));
         expect(eq(hb_one.size(), 0UZ));
         hb_one.push_front(41);
@@ -1004,8 +1010,11 @@ const boost::ut::suite HistoryBufferTest = [] {
         expect(eq(hb_one.size(), 1UZ));
         expect(eq(hb_one[0], 42));
 
-        expect(throws<std::out_of_range>([&hb_one] { [[maybe_unused]] auto a = hb_one.at(2); })) << "throws for index > size";
-        expect(throws<std::out_of_range>([&const_hb_one] { [[maybe_unused]] auto a = const_hb_one.at(2); })) << "throws for index > size";
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        const HistoryBuffer<int>& constHbOne = hb_one;
+        expect(gr::test::abortsWith("HistoryBuffer: index", [&hb_one] { [[maybe_unused]] auto a = hb_one.at(2); })) << "aborts for index > size";
+        expect(gr::test::abortsWith("HistoryBuffer: index", [&constHbOne] { [[maybe_unused]] auto a = constHbOne.at(2); })) << "aborts for index > size, through a const reference";
+#endif
 
         // Push more elements than buffer size
         HistoryBuffer<int> hb_overflow(5);
@@ -1025,10 +1034,10 @@ const boost::ut::suite HistoryBufferTest = [] {
         expect(eq(hb_double.capacity(), 5UZ));
         expect(eq(hb_double.size(), 5UZ));
 
-        expect(nothrow([&hb_double] { hb_double.reset(); })) << "reset (default) does not throw";
+        hb_double.reset();
         expect(eq(hb_double.size(), 0UZ));
         expect(std::all_of(hb_double.begin(), hb_double.end(), [](const auto& elem) { return elem == 0.0; }));
-        expect(nothrow([&hb_double] { hb_double.reset(2.0); })) << "reset (2.0) does not throw";
+        hb_double.reset(2.0);
         const auto& const_hb_double = hb_double; // tests const access
         expect(std::all_of(const_hb_double.begin(), const_hb_double.end(), [](const auto& elem) { return elem == 2.0; }));
 
@@ -1042,7 +1051,7 @@ const boost::ut::suite HistoryBufferTest = [] {
         static_assert(std::is_const_v<std::remove_pointer_t<decltype(const_buffer.data())>>, "is const");
     };
 
-    "HistoryBuffer - forward/reversed usage"_test = [] {
+    "HistoryBuffer - forward/reversed usage"_test = [&] {
         HistoryBuffer<int> forward(5);  // stores push_front(..) with forward[0] being newest sample
         HistoryBuffer<int> backward(5); // stores push_back(..) with backward[0] being the oldest sample
 
@@ -1072,7 +1081,9 @@ const boost::ut::suite HistoryBufferTest = [] {
         expect(eq(backward[0], 12));
         expect(eq(backward[4], 16));
 
-        expect(throws<std::out_of_range>([&] { (void)backward.at(5); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("HistoryBuffer: index", [&] { (void)backward.at(5); }));
+#endif
     };
 
     "HistoryBuffer - resize test"_test = [] {
@@ -1177,7 +1188,7 @@ const boost::ut::suite HistoryBufferTest = [] {
         expect(eq(hb.back(), 6)) << "back == [size-1] => newest sample";
     };
 
-    "HistoryBuffer - pop_front/pop_back"_test = [] {
+    "HistoryBuffer - pop_front/pop_back"_test = [&] {
         using namespace boost::ut;
         using namespace gr;
 
@@ -1205,8 +1216,10 @@ const boost::ut::suite HistoryBufferTest = [] {
         hb.pop_front(); // remove '3' => size=1
         hb.pop_back();  // remove '2' => size=0
         expect(eq(hb.size(), 0UZ));
-        expect(throws<std::out_of_range>([&] { hb.pop_back(); }));
-        expect(throws<std::out_of_range>([&] { hb.pop_front(); }));
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+        expect(gr::test::abortsWith("pop_back() called on an empty", [&] { hb.pop_back(); }));
+        expect(gr::test::abortsWith("pop_front() called on an empty", [&] { hb.pop_front(); }));
+#endif
 
         // test push_front orientation
         HistoryBuffer<int> hb2(5);
@@ -2286,6 +2299,51 @@ const boost::ut::suite<"CircularBuffer::Writer::resource"> writerResourceTests =
         expect(eq(writer.resource(), static_cast<std::pmr::memory_resource*>(&customResource)));
     };
 };
+
+#if __cpp_exceptions
+struct ThrowsOnNthConstruction {
+    static inline std::size_t nConstructed = 0UZ;
+    static inline std::size_t nLive        = 0UZ;
+    static inline std::size_t throwAt      = 0UZ;
+
+    ThrowsOnNthConstruction() {
+        if (++nConstructed == throwAt) {
+            throw std::runtime_error("element constructor refused");
+        }
+        ++nLive;
+    }
+    ThrowsOnNthConstruction(const ThrowsOnNthConstruction&) { ++nLive; }
+    ThrowsOnNthConstruction& operator=(const ThrowsOnNthConstruction&) = default;
+    ~ThrowsOnNthConstruction() { --nLive; }
+};
+
+const boost::ut::suite<"CircularBuffer construction rollback"> _circularBufferRollbackTests = [] {
+    using namespace boost::ut;
+
+    "a CircularBuffer whose element constructor throws destroys the elements it built and returns its memory"_test = [] {
+        struct OutstandingBytes : std::pmr::memory_resource {
+            std::size_t bytes{0UZ};
+            void*       do_allocate(std::size_t n, std::size_t alignment) override {
+                bytes += n;
+                return std::pmr::new_delete_resource()->allocate(n, alignment);
+            }
+            void do_deallocate(void* p, std::size_t n, std::size_t alignment) override {
+                bytes -= n;
+                std::pmr::new_delete_resource()->deallocate(p, n, alignment);
+            }
+            bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
+        };
+        OutstandingBytes resource;
+        ThrowsOnNthConstruction::nConstructed = 0UZ;
+        ThrowsOnNthConstruction::nLive        = 0UZ;
+        ThrowsOnNthConstruction::throwAt      = 5UZ;
+
+        expect(throws<std::runtime_error>([&resource] { gr::CircularBuffer<ThrowsOnNthConstruction> buffer(64UZ, std::pmr::polymorphic_allocator<ThrowsOnNthConstruction>(&resource)); }));
+        expect(eq(ThrowsOnNthConstruction::nLive, 0UZ)) << "the four elements built before the throw are destroyed";
+        expect(eq(resource.bytes, 0UZ)) << "the element storage is returned";
+    };
+};
+#endif
 
 namespace span_concepts {
 struct ViewOnlySpan {

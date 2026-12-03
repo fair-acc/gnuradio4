@@ -64,21 +64,13 @@ struct vector<T, false> { // trivially copyable, no lifetime management
 
     [[nodiscard]] constexpr T& at(std::size_t i) {
         if (i >= _size) [[unlikely]] {
-#if __cpp_exceptions
-            throw std::out_of_range("gr::pmr::vector::at");
-#else
-            gr::log::fatal("gr::pmr::vector::at");
-#endif
+            gr::log::fatal("gr::pmr::vector::at: index {} out of range [0, {})", i, _size);
         }
         return _data[i];
     }
     [[nodiscard]] constexpr const T& at(std::size_t i) const {
         if (i >= _size) [[unlikely]] {
-#if __cpp_exceptions
-            throw std::out_of_range("gr::pmr::vector::at");
-#else
-            gr::log::fatal("gr::pmr::vector::at");
-#endif
+            gr::log::fatal("gr::pmr::vector::at: index {} out of range [0, {})", i, _size);
         }
         return _data[i];
     }
@@ -120,11 +112,7 @@ struct vector<T, false> { // trivially copyable, no lifetime management
     template<class... Args>
     T& emplace_back(Args&&... args) {
         if (_size >= _capacity) [[unlikely]] {
-#if __cpp_exceptions
-            throw std::bad_alloc{};
-#else
-            gr::log::fatal("<unknown>");
-#endif
+            gr::log::fatal("gr::pmr::vector::emplace_back: capacity {} exhausted, the vector does not grow", _capacity);
         }
         T* where = _data + _size;
         std::construct_at(where, std::forward<Args>(args)...);
@@ -236,34 +224,18 @@ struct vector<T, true> { // managed vector
     vector(It first, End last, std::pmr::memory_resource* mr = std::pmr::get_default_resource()) : _resource{mr} {
         const auto n = static_cast<std::size_t>(std::ranges::distance(first, last));
         if (n > 0) {
-            _data     = static_cast<T*>(_resource->allocate(n * sizeof(T), alignof(T)));
-            _capacity = n;
-            _size     = n;
-#if __cpp_exceptions
-            try {
-                if constexpr (detail::iter_yields_nonconst_T_ref<T, It>) {
-                    if constexpr (std::contiguous_iterator<It> && std::is_trivially_copyable_v<T>) {
-                        std::memcpy(_data, std::to_address(first), n * sizeof(T));
-                    } else {
-
-#ifdef _LIBCPP_VERSION
-                        libcxx_fixed_uninitialized_move(first, last, _data); // only use move for non-integral types where it matters
-#else
-                        std::uninitialized_move(first, last, _data);
-#endif
-                    }
-                } else {
-                    std::uninitialized_copy(first, last, _data);
+            _data                               = static_cast<T*>(_resource->allocate(n * sizeof(T), alignof(T)));
+            _capacity                           = n;
+            _size                               = n;
+            bool                    constructed = false;
+            const gr::on_scope_exit rollback{[&] {
+                if (!constructed) [[unlikely]] { // a throwing element copy: the elements are already destroyed
+                    _resource->deallocate(_data, n * sizeof(T), alignof(T));
+                    _data     = nullptr;
+                    _size     = 0UZ;
+                    _capacity = 0UZ;
                 }
-            } catch (...) {
-                _resource->deallocate(_data, n * sizeof(T), alignof(T));
-                _data     = nullptr;
-                _size     = 0;
-                _capacity = 0;
-                throw;
-            }
-#else
-
+            }};
             if constexpr (detail::iter_yields_nonconst_T_ref<T, It>) {
                 if constexpr (std::contiguous_iterator<It> && std::is_trivially_copyable_v<T>) {
                     std::memcpy(_data, std::to_address(first), n * sizeof(T));
@@ -278,7 +250,7 @@ struct vector<T, true> { // managed vector
             } else {
                 std::uninitialized_copy(first, last, _data);
             }
-#endif
+            constructed = true;
         }
     }
 
@@ -331,21 +303,13 @@ struct vector<T, true> { // managed vector
 
     [[nodiscard]] constexpr T& at(std::size_t i) {
         if (i >= _size) [[unlikely]] {
-#if __cpp_exceptions
-            throw std::out_of_range("gr::pmr::vector::at");
-#else
-            gr::log::fatal("gr::pmr::vector::at");
-#endif
+            gr::log::fatal("gr::pmr::vector::at: index {} out of range [0, {})", i, _size);
         }
         return _data[i];
     }
     [[nodiscard]] constexpr const T& at(std::size_t i) const {
         if (i >= _size) [[unlikely]] {
-#if __cpp_exceptions
-            throw std::out_of_range("gr::pmr::vector::at");
-#else
-            gr::log::fatal("gr::pmr::vector::at");
-#endif
+            gr::log::fatal("gr::pmr::vector::at: index {} out of range [0, {})", i, _size);
         }
         return _data[i];
     }
@@ -486,23 +450,20 @@ struct vector<T, true> { // managed vector
                     }
                     _resource->deallocate(_data, _capacity * sizeof(T), alignof(T));
                 }
-                _data     = static_cast<T*>(_resource->allocate(new_size * sizeof(T), alignof(T)));
-                _capacity = new_size;
-#if __cpp_exceptions
-                try {
-                    std::uninitialized_copy(first, last, _data);
-                    _size = new_size;
-                } catch (...) {
-                    _resource->deallocate(_data, new_size * sizeof(T), alignof(T));
-                    _data     = nullptr;
-                    _capacity = 0;
-                    throw;
-                }
-#else
-
+                _data                          = static_cast<T*>(_resource->allocate(new_size * sizeof(T), alignof(T)));
+                _capacity                      = new_size;
+                bool                    copied = false;
+                const gr::on_scope_exit rollback{[&] {
+                    if (!copied) [[unlikely]] { // a throwing element copy: the elements are already destroyed
+                        _resource->deallocate(_data, new_size * sizeof(T), alignof(T));
+                        _data     = nullptr;
+                        _size     = 0UZ;
+                        _capacity = 0UZ;
+                    }
+                }};
                 std::uninitialized_copy(first, last, _data);
-                _size = new_size;
-#endif
+                _size  = new_size;
+                copied = true;
             }
         }
     }
@@ -556,27 +517,21 @@ private:
             _size = count;
         } else { // need to reallocate
             T* new_data = static_cast<T*>(_resource->allocate(count * sizeof(T), alignof(T)));
-#if __cpp_exceptions
-            try {
+            {
+                bool                    copied = false;
+                const gr::on_scope_exit rollback{[&] {
+                    if (!copied) [[unlikely]] { // a throwing element copy: the elements are already destroyed, the old ones untouched
+                        _resource->deallocate(new_data, count * sizeof(T), alignof(T));
+                    }
+                }};
                 if constexpr (std::is_trivially_copyable_v<T>) {
                     std::memcpy(new_data, src, count * sizeof(T));
                 } else {
                     std::uninitialized_copy_n(src, count, new_data);
                 }
-            } catch (...) {
-                _resource->deallocate(new_data, count * sizeof(T), alignof(T));
-                throw;
+                copied = true;
             }
-#else
 
-            if constexpr (std::is_trivially_copyable_v<T>) {
-                std::memcpy(new_data, src, count * sizeof(T));
-            } else {
-                std::uninitialized_copy_n(src, count, new_data);
-            }
-#endif
-
-            // success - clean up old data
             if (_data) {
                 if constexpr (!std::is_trivially_destructible_v<T>) {
                     std::destroy_n(_data, _size);
@@ -591,14 +546,16 @@ private:
 
     void _grow_capacity(std::size_t new_cap) {
         T* q = static_cast<T*>(_resource->allocate(new_cap * sizeof(T), alignof(T)));
-
-        [[maybe_unused]] std::size_t constructed = 0UZ;
-#if __cpp_exceptions
-        try {
+        {
+            bool                    moved = false;
+            const gr::on_scope_exit rollback{[&] {
+                if (!moved) [[unlikely]] { // a throwing element copy: the elements are already destroyed, the old ones untouched
+                    _resource->deallocate(q, new_cap * sizeof(T), alignof(T));
+                }
+            }};
             if (_size > 0) {
                 if constexpr (std::is_trivially_copyable_v<T>) {
                     std::memcpy(q, _data, _size * sizeof(T));
-                    constructed = _size;
                 } else {
 #if !defined(__clang__) // issue with clang's libc++ std::uninitialized_move as of clang20
                     std::uninitialized_move_n(_data, _size, q);
@@ -609,36 +566,10 @@ private:
                         std::uninitialized_copy_n(_data, _size, q);
                     }
 #endif
-                    constructed = _size;
                 }
             }
-        } catch (...) {
-            if constexpr (!std::is_trivially_destructible_v<T>) {
-                std::destroy_n(q, constructed);
-            }
-            _resource->deallocate(q, new_cap * sizeof(T), alignof(T));
-            throw;
+            moved = true;
         }
-#else
-
-        if (_size > 0) {
-            if constexpr (std::is_trivially_copyable_v<T>) {
-                std::memcpy(q, _data, _size * sizeof(T));
-                constructed = _size;
-            } else {
-#if !defined(__clang__) // issue with clang's libc++ std::uninitialized_move as of clang20
-                std::uninitialized_move_n(_data, _size, q);
-#else
-                if constexpr (detail::iter_yields_nonconst_T_ref<T, decltype(_data)> && !std::is_integral_v<T>) {
-                    std::uninitialized_move_n(_data, _size, q); // only use move for non-integral types where it matters
-                } else {
-                    std::uninitialized_copy_n(_data, _size, q);
-                }
-#endif
-                constructed = _size;
-            }
-        }
-#endif
 
         if (_data) {
             if constexpr (!std::is_trivially_destructible_v<T>) {

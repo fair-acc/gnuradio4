@@ -216,11 +216,11 @@ template<TransposeOp TransA = TransposeOp::NoTrans, TransposeOp TransB = Transpo
 requires TensorOf<TensorC, T> && TensorOf<TensorA, T> && TensorOf<TensorB, T>
 void gemm(ExecutionPolicy&& /*policy*/, TensorC& C, const TensorA& A, const TensorB& B, T alpha = T{1}, T beta = T{0}) {
     if (C.rank() != 2 || A.rank() != 2 || B.rank() != 2) {
-        throw std::runtime_error("gemm requires 2D tensors");
+        gr::log::fatal("gemm requires 2D tensors");
     }
 
     if (!C.is_contiguous() || !A.is_contiguous() || !B.is_contiguous()) {
-        throw std::runtime_error("gemm requires contiguous tensors");
+        gr::log::fatal("gemm requires contiguous tensors");
     }
 
     constexpr auto apply_transpose = []<TransposeOp trans, TensorOf<T> Tensor>(const Tensor& tensor) {
@@ -242,7 +242,7 @@ void gemm(ExecutionPolicy&& /*policy*/, TensorC& C, const TensorA& A, const Tens
     const auto C_ext = C.extents();
 
     if (A_ext[0] != C_ext[0] || B_ext[1] != C_ext[1] || A_ext[1] != B_ext[0]) {
-        throw std::runtime_error("gemm: incompatible matrix dimensions");
+        gr::log::fatal("gemm: incompatible matrix dimensions");
     }
 
     const std::size_t M = C_ext[0];
