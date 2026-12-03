@@ -464,11 +464,9 @@ constexpr decltype(auto) dispatchValueType(Value::ValueType vt, F&& f) {
     }
 }
 
-// True for value_types that map to a fixed-size scalar/complex element (i.e. a Tensor<T> with
-// well-defined `sizeof(T)`-stride wire format). Excludes String / Value / Map (variable-size or
-// no usable T at all). Used by encodeTensorBlob to detect when a homogeneous Tensor<Value> can
-// be re-routed through the typed Tensor<T> encoder.
-[[nodiscard]] inline bool isFixedSizeTensorElementType(Value::ValueType vt) noexcept;
+// wire bytes of one element of a fixed-size scalar or complex tensor element type, the stride of its contiguous layout;
+// 0 for String, Value and Map, which are variable-size or have no tensor element type at all
+[[nodiscard]] inline std::size_t fixedSizeTensorElementBytes(Value::ValueType vt) noexcept;
 
 // Trait: T fits in the 8-byte inlineValue slot (numeric scalars + std::complex<float>).
 template<typename T>
@@ -504,12 +502,12 @@ concept StringLike = std::convertible_to<T, std::string_view> && !InlineScalar<T
 template<typename T>
 concept TensorElementType = InlineScalar<T> || PayloadScalar<T> || std::same_as<T, Value>;
 
-inline bool isFixedSizeTensorElementType(Value::ValueType vt) noexcept {
-    return dispatchValueType(vt, []<typename T>(std::type_identity<T>) -> bool {
-        if constexpr (TensorElementType<T> && !std::same_as<T, Value> && !std::same_as<T, std::string_view>) {
-            return true;
+inline std::size_t fixedSizeTensorElementBytes(Value::ValueType vt) noexcept {
+    return dispatchValueType(vt, []<typename T>(std::type_identity<T>) {
+        if constexpr (TensorElementType<T> && !std::same_as<T, Value>) {
+            return sizeof(T);
         } else {
-            return false;
+            return 0UZ;
         }
     });
 }
@@ -681,9 +679,8 @@ template<typename Tens>
     });
 }
 
-// Read a tensor sub-blob at `tensorBase` (length `tensorBytes`) and rehydrate a Value
-// holding gr::Tensor<ElemT> for the dispatched element type. Element-type re-dispatch via
-// dispatchValueType lets the same routine cover Tensor<float> through Tensor<Value>.
+// fixed-size elements are copied into the sub-blob `encodeTensorBlob` writes, without a typed `Tensor<T>`, so one compiled path serves every element type;
+// `Tensor<Value>` elements are decoded one by one.
 [[nodiscard]] inline Value decodeTensorBlob(const std::byte* tensorBase, std::uint32_t tensorBytes, std::pmr::memory_resource* resource, std::uint32_t depth) {
     if (tensorBytes < kTensorBlobHeaderSize) {
         return Value{resource};
@@ -706,6 +703,9 @@ template<typename Tens>
     if (kTensorBlobHeaderSize + extentsBytes > tensorBytes) {
         return Value{resource};
     }
+    if (!tensorElementCountMatchesExtents(tensorBase + kTensorBlobHeaderSize, rank, elementCount)) {
+        return Value{resource};
+    }
     std::array<std::size_t, kMaxTensorRank> extentsBuf{};
     for (std::size_t i = 0UZ; i < rank; ++i) {
         std::uint32_t ext;
@@ -716,47 +716,51 @@ template<typename Tens>
     const std::byte*                   elementData  = tensorBase + kTensorBlobHeaderSize + extentsBytes;
     const std::uint32_t                elementBytes = tensorBytes - static_cast<std::uint32_t>(kTensorBlobHeaderSize + extentsBytes);
 
-    return dispatchValueType(elementVT, [&]<typename T>(std::type_identity<T>) -> Value {
-        if constexpr (std::same_as<T, std::string_view>) {
-            return Value{resource}; // Tensor<std::string> not a valid C++ type — string arrays go through Tensor<Value>
-        } else if constexpr (TensorElementType<T>) {
-            if (variableSize != std::same_as<T, Value>) {
-                return Value{resource}; // wire/element-type mismatch
-            }
-            if constexpr (std::same_as<T, Value>) {
-                gr::pmr::vector<Value, true> elems(elementCount, Value{resource}, resource);
-                std::uint32_t                offset = 0U;
-                for (std::uint32_t i = 0U; i < elementCount; ++i) {
-                    if (offset + sizeof(PackedTensorElement) > elementBytes) {
-                        return Value{resource};
-                    }
-                    PackedTensorElement headerCopy;
-                    std::memcpy(&headerCopy, elementData + offset, sizeof(headerCopy));
-                    offset += static_cast<std::uint32_t>(sizeof(headerCopy));
-                    if (headerCopy.payloadLength > elementBytes - offset) {
-                        return Value{resource};
-                    }
-                    elems[i]            = decodeTensorElement(headerCopy, elementData + offset, resource, depth);
-                    const auto paddedPL = paddedElementPayloadBytes(headerCopy.payloadLength);
-                    offset += std::min<std::uint32_t>(paddedPL, elementBytes - offset);
-                }
-                gr::Tensor<Value> tensor(gr::extents_from, extents, resource);
-                tensor._data = std::move(elems);
-                return Value{std::move(tensor), resource};
-            } else {
-                if (elementCount != 0U && static_cast<std::size_t>(elementCount) > elementBytes / sizeof(T)) {
-                    return Value{resource};
-                }
-                gr::Tensor<T> tensor(gr::extents_from, extents, resource);
-                if (elementCount > 0U) {
-                    std::memcpy(std::to_address(tensor._data.begin()), elementData, sizeof(T) * elementCount);
-                }
-                return Value{std::move(tensor), resource};
-            }
-        } else {
+    if (!variableSize) {
+        const std::size_t elementSize = fixedSizeTensorElementBytes(elementVT);
+        if (elementSize == 0UZ || static_cast<std::size_t>(elementCount) > elementBytes / elementSize) {
+            return Value{resource}; // wire/element-type mismatch, or fewer element bytes than elements
+        }
+        const std::size_t           blobBytes   = kTensorBlobHeaderSize + extentsBytes + elementSize * elementCount;
+        const auto                  recordBytes = static_cast<std::uint32_t>(std::max<std::size_t>(Value::kRecOffsetPayload + blobBytes, Value::kRecMinSize));
+        std::pmr::memory_resource*  memory      = resource != nullptr ? resource : std::pmr::get_default_resource();
+        std::pmr::vector<std::byte> record(recordBytes, memory);
+        std::byte* const            recordBase = record.data();
+        [[assume(recordBase != nullptr)]]; // recordBytes >= kRecMinSize is non-null; silence GCC -Wnull-dereference
+        gr::wire::writeHeaderSized(recordBase, recordBytes, std::to_underlying(elementVT), std::to_underlying(Value::ContainerType::Tensor));
+        std::byte* const blob = recordBase + Value::kRecOffsetPayload;
+        std::memcpy(blob, tensorBase, 2UZ); // element type, rank; encoding flags 0: fixed size
+        blob[3] = gr::meta::kDebugBuild ? kTensorSubBlobSignature : std::byte{0U};
+        std::memcpy(blob + 4, tensorBase + 4, sizeof(elementCount) + 4UZ * rank); // extents padding stays zero
+        std::byte* const elements = blob + kTensorBlobHeaderSize + extentsBytes;
+        std::memcpy(elements, elementData, elementSize * elementCount);
+        if (elementVT == Value::ValueType::Bool) {
+            std::ranges::transform(std::span(elements, elementCount), elements, [](std::byte b) { return b != std::byte{0U} ? std::byte{1U} : std::byte{0U}; });
+        }
+        return Value{static_cast<const ValueView&>(Value::makeView(elementVT, Value::ContainerType::Tensor, record.data(), recordBytes, nullptr)), memory};
+    }
+    if (elementVT != Value::ValueType::Value) {
+        return Value{resource}; // wire/element-type mismatch
+    }
+    gr::pmr::vector<Value, true> elems(elementCount, Value{resource}, resource);
+    std::uint32_t                offset = 0U;
+    for (std::uint32_t i = 0U; i < elementCount; ++i) {
+        if (offset + sizeof(PackedTensorElement) > elementBytes) {
             return Value{resource};
         }
-    });
+        PackedTensorElement headerCopy;
+        std::memcpy(&headerCopy, elementData + offset, sizeof(headerCopy));
+        offset += static_cast<std::uint32_t>(sizeof(headerCopy));
+        if (headerCopy.payloadLength > elementBytes - offset) {
+            return Value{resource};
+        }
+        elems[i]            = decodeTensorElement(headerCopy, elementData + offset, resource, depth);
+        const auto paddedPL = paddedElementPayloadBytes(headerCopy.payloadLength);
+        offset += std::min<std::uint32_t>(paddedPL, elementBytes - offset);
+    }
+    gr::Tensor<Value> tensor(gr::extents_from, extents, resource);
+    tensor._data = std::move(elems);
+    return Value{std::move(tensor), resource};
 }
 
 // Decode a single PackedTensorElement (+ trailing payload bytes) into a Value. Mirrors
@@ -848,38 +852,29 @@ template<typename Tens>
     }
 
     if constexpr (variableSize) {
-        // F2: re-route homogeneous fixed-size content through the typed Tensor<T> encoder so
-        // the wire format collapses to contiguous bytes (no per-element PackedTensorElement
-        // headers). The variable-size path below is reached only for genuinely heterogeneous
+        // homogeneous fixed-size content is written in the contiguous layout of a typed Tensor<T>
+        // (no per-element PackedTensorElement headers). The variable-size path below is reached only for genuinely heterogeneous
         // content or for variable-size element types (String / Map / nested Tensor).
-        Value::ValueType commonVT               = Value::ValueType::Monostate;
-        bool             isHomogeneousFixedSize = elementCount > 0UZ;
-        if (isHomogeneousFixedSize) {
+        Value::ValueType commonVT      = Value::ValueType::Monostate;
+        bool             isHomogeneous = elementCount > 0UZ;
+        if (isHomogeneous) {
             commonVT = (tensor._data.data() + 0)->value_type();
             for (std::size_t i = 0UZ; i < elementCount; ++i) {
                 if (!(tensor._data.data() + i)->is_arithmetic() || (tensor._data.data() + i)->value_type() != commonVT) {
-                    isHomogeneousFixedSize = false;
+                    isHomogeneous = false;
                     break;
                 }
             }
-            if (isHomogeneousFixedSize) {
-                isHomogeneousFixedSize = isFixedSizeTensorElementType(commonVT);
-            }
         }
-        if (isHomogeneousFixedSize) {
-            return dispatchValueType(commonVT, [&]<typename T>(std::type_identity<T>) -> std::pmr::vector<std::byte> {
-                if constexpr (TensorElementType<T> && !std::same_as<T, Value> && !std::same_as<T, std::string_view>) {
-                    gr::Tensor<T> typedTensor(gr::extents_from, std::span<const std::size_t>{extents.begin(), extents.end()}, resource);
-                    for (std::size_t i = 0UZ; i < elementCount; ++i) {
-                        if (const auto* scalar = (tensor._data.data() + i)->template get_if<T>()) {
-                            typedTensor._data[i] = *scalar;
-                        }
-                    }
-                    return encodeTensorBlob(typedTensor, resource, depth);
-                } else {
-                    return std::pmr::vector<std::byte>(resource); // unreachable — gated by isFixedSizeTensorElementType
-                }
-            });
+        if (const std::size_t commonElementSize = isHomogeneous ? fixedSizeTensorElementBytes(commonVT) : 0UZ; commonElementSize != 0UZ) {
+            outBase[0] = static_cast<std::byte>(commonVT);
+            outBase[2] = std::byte{0U};
+            out.resize(out.size() + elementCount * commonElementSize);
+            std::byte* const elements = out.data() + kTensorBlobHeaderSize + extentsBytes;
+            for (std::size_t i = 0UZ; i < elementCount; ++i) {
+                std::memcpy(elements + i * commonElementSize, (tensor._data.data() + i)->recPayload(), commonElementSize); // a scalar's bytes start its record's payload
+            }
+            return out;
         }
 
         out.reserve(out.size() + elementCount * sizeof(PackedTensorElement));
@@ -2590,6 +2585,9 @@ public:
         }
         const std::size_t extentsBytes = paddedTensorExtentsBytes(rank);
         if (kTensorBlobHeaderSize + extentsBytes > tensorBytes.size()) {
+            return std::unexpected{DeserialiseError::CorruptOffset};
+        }
+        if (!tensorElementCountMatchesExtents(tensorBytes.data() + kTensorBlobHeaderSize, rank, elementCount)) {
             return std::unexpected{DeserialiseError::CorruptOffset};
         }
         const std::size_t elementDataOff = kTensorBlobHeaderSize + extentsBytes;

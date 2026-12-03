@@ -2314,6 +2314,90 @@ const boost::ut::suite<"ValueMap - wire format"> _wire_format_suite = [] {
         }
     };
 
+    "from_blob rejects a tensor sub-blob whose element count is not the product of its extents"_test = [] {
+        ValueMap outer;
+        outer.emplace("t", gr::Tensor<float>(gr::extents_from, std::array<std::size_t, 1>{4UZ}));
+        const auto                                                   srcBytes = outer.blob();
+        alignas(gr::pmt::kBlobAlignment) std::array<std::byte, 4096> alignedBuf{};
+        expect(fatal(srcBytes.size() <= alignedBuf.size())) << "alignedBuf too small for outer blob";
+        std::memcpy(alignedBuf.data(), srcBytes.data(), srcBytes.size());
+        expect(ValueMap::from_blob(std::span<const std::byte>{alignedBuf.data(), srcBytes.size()}).has_value()) << "the unforged blob is accepted";
+
+        const auto*       outerEntries = reinterpret_cast<const gr::pmt::PackedEntry*>(alignedBuf.data() + sizeof(gr::pmt::Header));
+        const std::size_t extent0At    = static_cast<std::size_t>(outerEntries[0].payloadOffset) + 8UZ + gr::pmt::kTensorBlobHeaderSize;
+        for (const std::uint32_t forgedExtent : {1U, 1024U}) { // four elements into one slot; 1024 slots for four elements
+            alignas(gr::pmt::kBlobAlignment) std::array<std::byte, 4096> forged = alignedBuf;
+            std::memcpy(forged.data() + extent0At, &forgedExtent, sizeof(forgedExtent));
+            const auto r = ValueMap::from_blob(std::span<const std::byte>{forged.data(), srcBytes.size()});
+            expect(!r.has_value()) << std::format("extent {} with four elements must be rejected", forgedExtent);
+            if (!r.has_value()) {
+                expect(r.error() == gr::pmt::DeserialiseError::CorruptOffset) << std::format("expected CorruptOffset, got {}", static_cast<int>(r.error()));
+            }
+        }
+    };
+
+    "a tensor sub-blob holding more elements than its extents decodes to no value"_test = [] {
+        constexpr std::uint32_t kElementCount = 4U;
+        constexpr std::uint32_t kExtent       = 1U;
+        std::vector<std::byte>  blob(gr::pmt::kTensorBlobHeaderSize + gr::pmt::paddedTensorExtentsBytes(1UZ) + kElementCount * sizeof(float), std::byte{0x41});
+        blob[0] = static_cast<std::byte>(Value::ValueType::Float32);
+        blob[1] = std::byte{1};
+        blob[2] = std::byte{0};
+        blob[3] = std::byte{0};
+        std::memcpy(blob.data() + 4, &kElementCount, sizeof(kElementCount));
+        std::memcpy(blob.data() + gr::pmt::kTensorBlobHeaderSize, &kExtent, sizeof(kExtent));
+
+        expect(!ValueMap::_validateTensorSubBlob(std::span<const std::byte>(blob), 0U).has_value());
+        const Value decoded = gr::pmt::detail::decodeTensorBlob(blob.data(), static_cast<std::uint32_t>(blob.size()), std::pmr::get_default_resource(), 0U);
+        expect(decoded.is_monostate());
+    };
+
+    "a tensor sub-blob's bool bytes other than zero decode as true, stored as 1"_test = [] {
+        constexpr std::uint32_t kElementCount   = 3U;
+        constexpr std::size_t   kElementsOffset = gr::pmt::kTensorBlobHeaderSize + gr::pmt::paddedTensorExtentsBytes(1UZ);
+        std::vector<std::byte>  blob(kElementsOffset + kElementCount, std::byte{0});
+        blob[0] = static_cast<std::byte>(Value::ValueType::Bool);
+        blob[1] = std::byte{1};
+        std::memcpy(blob.data() + 4, &kElementCount, sizeof(kElementCount));
+        std::memcpy(blob.data() + gr::pmt::kTensorBlobHeaderSize, &kElementCount, sizeof(kElementCount));
+        blob[kElementsOffset + 0UZ] = std::byte{0x02};
+        blob[kElementsOffset + 2UZ] = std::byte{0xFF};
+
+        const Value decoded = gr::pmt::detail::decodeTensorBlob(blob.data(), static_cast<std::uint32_t>(blob.size()), std::pmr::get_default_resource(), 0U);
+        const auto  stored  = decoded.fixedSizeTensorBlob(Value::ValueType::Bool);
+        expect(stored.has_value());
+        if (!stored) {
+            return;
+        }
+        expect(eq(stored->elementCount, kElementCount));
+        expect(std::ranges::equal(std::span(stored->elementData, kElementCount), std::array{std::byte{1}, std::byte{0}, std::byte{1}}));
+    };
+
+    "element counts match extents: their product, and 0 or 1 at rank 0"_test = [] {
+        const auto matches = [](std::span<const std::uint32_t> extents, std::uint32_t elementCount) { return gr::pmt::tensorElementCountMatchesExtents(reinterpret_cast<const std::byte*>(extents.data()), extents.size(), elementCount); };
+        expect(matches({}, 0U)) << "a default-constructed tensor";
+        expect(matches({}, 1U)) << "a scalar";
+        expect(!matches({}, 2U));
+        expect(matches(std::array{2U, 3U}, 6U));
+        expect(!matches(std::array{2U, 3U}, 5U));
+        expect(matches(std::array{4U, 0U}, 0U));
+        expect(matches(std::array{1U << 16, 1U << 16, 0U}, 0U)) << "an empty tensor whose other extents multiply past kMaxTensorElements";
+        expect(!matches(std::array{1U << 16, 1U << 16, 0U}, 1U));
+        expect(!matches(std::array{1U << 16, 1U << 16}, 0U)) << "a product above kMaxTensorElements";
+        expect(!matches(std::array{0xFFFF'FFFFU, 0xFFFF'FFFFU, 0xFFFF'FFFFU}, 0U)) << "a product that would overflow 64 bits";
+    };
+
+    "from_blob accepts rank-0 tensors, empty or holding one scalar"_test = [] {
+        ValueMap map;
+        map.emplace("empty", gr::Tensor<float>{});
+        map.emplace("scalar", gr::Tensor<float>(gr::extents_from, std::span<const std::size_t>{}));
+        const auto                                                   srcBytes = map.blob();
+        alignas(gr::pmt::kBlobAlignment) std::array<std::byte, 4096> alignedBuf{};
+        expect(fatal(srcBytes.size() <= alignedBuf.size()));
+        std::memcpy(alignedBuf.data(), srcBytes.data(), srcBytes.size());
+        expect(ValueMap::from_blob(std::span<const std::byte>{alignedBuf.data(), srcBytes.size()}).has_value());
+    };
+
     // --- 5. Advisory flags ---
 
     "freeze sets the advisory flag; is_frozen reports it"_test = [] {

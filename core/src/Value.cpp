@@ -212,6 +212,31 @@ Value& Value::operator=(ValueMap map) {
     return *this;
 }
 
+std::optional<ValueView::FixedSizeTensorBlob> ValueView::fixedSizeTensorBlob(ValueType elementType) const noexcept {
+    if (!is_tensor() || value_type() != elementType) {
+        return std::nullopt;
+    }
+    const auto* base = payloadAs<std::byte>();
+    if (base == nullptr || payloadByteCount() < kTensorBlobHeaderSize) {
+        return std::nullopt;
+    }
+    const auto rank = std::to_underlying(base[1]);
+    if (const std::byte encodingFlags = base[2]; rank > kMaxTensorRank || (encodingFlags & std::byte{kTensorEncodingVariableSize}) != std::byte{0U}) {
+        return std::nullopt; // variable-size element types can't alias contiguous bytes
+    }
+    // precondition: makeView-injected bytes are well-formed (untrusted input goes through from_blob -> _validateTensorSubBlob)
+    const std::size_t extentsBytes = paddedTensorExtentsBytes(rank);
+    assert(payloadByteCount() >= kTensorBlobHeaderSize + extentsBytes);
+    FixedSizeTensorBlob blob{.elementData = base + kTensorBlobHeaderSize + extentsBytes, .elementBytes = payloadByteCount() - (kTensorBlobHeaderSize + extentsBytes), .rank = rank};
+    for (std::size_t i = 0UZ; i < rank; ++i) {
+        std::uint32_t ext;
+        std::memcpy(&ext, base + kTensorBlobHeaderSize + 4UZ * i, sizeof(ext));
+        blob.extents[i] = static_cast<std::size_t>(ext);
+    }
+    std::memcpy(&blob.elementCount, base + 4, sizeof(blob.elementCount));
+    return blob;
+}
+
 bool ValueView::compare_scalar_eq(const ValueView& other) const noexcept {
 #if defined(__cpp_assume) && __cpp_assume >= 202207L
     [[assume(recValueTypeByte() == other.recValueTypeByte() && container_type() == ContainerType::Scalar)]];

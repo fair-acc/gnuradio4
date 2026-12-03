@@ -7,6 +7,7 @@
 #include <complex>
 #include <concepts>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <memory_resource>
 #include <optional>
@@ -104,6 +105,23 @@ inline constexpr std::uint8_t  kMaxTensorRank              = 8U;       // mirror
 inline constexpr std::uint32_t kMaxTensorElements          = 1U << 24; // sanity cap (~16M elements per tensor)
 inline constexpr std::size_t   kTensorBlobHeaderSize       = 8UZ;      // elementValueType[1] + rank[1] + encodingFlags[1] + reserved[1] + elementCount[4]
 inline constexpr std::uint8_t  kTensorEncodingVariableSize = 0x01;
+
+/// whether a tensor sub-blob's `elementCount` is the one its u32 `extents` describe: their product, or 0 or 1 at rank 0
+/// (a default-constructed tensor or a scalar); the product saturates above kMaxTensorElements, so hostile extents cannot overflow it
+[[nodiscard]] inline bool tensorElementCountMatchesExtents(const std::byte* extents, std::size_t rank, std::uint32_t elementCount) noexcept {
+    if (rank == 0UZ) {
+        return elementCount <= 1U;
+    }
+    constexpr std::uint64_t kAboveCap = std::uint64_t{kMaxTensorElements} + 1U;
+    std::uint64_t           product   = 1U;
+    for (std::size_t i = 0UZ; i < rank; ++i) {
+        std::uint32_t extent;
+        std::memcpy(&extent, extents + 4UZ * i, sizeof(extent));
+        const std::uint64_t next = product * extent;
+        product                  = next > kMaxTensorElements ? kAboveCap : next;
+    }
+    return product <= kMaxTensorElements && product == elementCount;
+}
 
 namespace detail {
 [[noreturn, gnu::cold]] inline void value_type_mismatch() noexcept {
@@ -446,36 +464,28 @@ struct ValueView {
         return std::string_view{payloadAs<char>(), strLen()};
     }
 
+    struct FixedSizeTensorBlob { // what a fixed-size tensor blob holds apart from its elements' type, decoded by one compiled function for all element types
+        const std::byte*                        elementData  = nullptr;
+        std::size_t                             elementBytes = 0UZ; // payload bytes from `elementData` to the end
+        std::array<std::size_t, kMaxTensorRank> extents{};
+        std::uint8_t                            rank         = 0U;
+        std::uint32_t                           elementCount = 0U;
+    };
+    // empty unless this holds a tensor of fixed-size `elementType` elements
+    [[nodiscard]] std::optional<FixedSizeTensorBlob> fixedSizeTensorBlob(ValueType elementType) const noexcept;
+
     template<typename T>
     requires(gr::TensorViewLike<T> && !std::same_as<std::remove_const_t<typename T::value_type>, gr::pmt::Value>)
     [[nodiscard]] std::optional<T> get_if() const noexcept {
-        using ElemT = std::remove_const_t<typename T::value_type>;
-        if (!is_tensor() || value_type() != get_value_type<ElemT>()) {
+        using ElemT                                   = std::remove_const_t<typename T::value_type>;
+        const std::optional<FixedSizeTensorBlob> blob = fixedSizeTensorBlob(get_value_type<ElemT>());
+        if (!blob) {
             return std::nullopt;
         }
-        const auto* base = payloadAs<std::byte>();
-        if (base == nullptr || payloadByteCount() < kTensorBlobHeaderSize) {
-            return std::nullopt;
-        }
-        const auto rank          = static_cast<std::uint8_t>(base[1]);
-        const auto encodingFlags = static_cast<std::uint8_t>(base[2]);
-        if (rank > kMaxTensorRank || (encodingFlags & kTensorEncodingVariableSize) != 0U) {
-            return std::nullopt; // variable-size element types can't alias contiguous bytes
-        }
-        // precondition: makeView-injected bytes are well-formed (untrusted input goes through from_blob -> _validateTensorSubBlob)
-        const std::size_t extentsBytes = paddedTensorExtentsBytes(rank);
-        assert(payloadByteCount() >= kTensorBlobHeaderSize + extentsBytes);
-        std::array<std::size_t, kMaxTensorRank> extentsBuf{};
-        for (std::size_t i = 0UZ; i < rank; ++i) {
-            std::uint32_t ext;
-            std::memcpy(&ext, base + kTensorBlobHeaderSize + 4UZ * i, sizeof(ext));
-            extentsBuf[i] = static_cast<std::size_t>(ext);
-        }
-        const std::span<const std::size_t> extents{extentsBuf.data(), rank};
-        const auto*                        elementData = base + kTensorBlobHeaderSize + extentsBytes;
-        std::uint32_t                      elementCount;
-        std::memcpy(&elementCount, base + 4, sizeof(elementCount));
-        assert(static_cast<std::uint64_t>(elementCount) * sizeof(ElemT) <= payloadByteCount() - (kTensorBlobHeaderSize + extentsBytes));
+        const std::span<const std::size_t> extents{blob->extents.data(), blob->rank};
+        const auto*                        elementData  = blob->elementData;
+        const std::uint32_t                elementCount = blob->elementCount;
+        assert(static_cast<std::uint64_t>(elementCount) * sizeof(ElemT) <= blob->elementBytes);
         if constexpr (std::same_as<ElemT, bool>) {
             return T{elementData, extents, static_cast<std::size_t>(elementCount)};
         } else {
