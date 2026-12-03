@@ -1818,12 +1818,19 @@ protected:
             auto it = messageData.find(key);
             return it != messageData.end() ? (*it).second : Value{};
         };
-        const Value sourceBlockVal = findOr(gr::serialization_fields::EDGE_SOURCE_BLOCK);
-        const Value sourcePortVal  = findOr(gr::serialization_fields::EDGE_SOURCE_PORT);
-        const auto  sourceBlock    = sourceBlockVal.value_or(std::string_view{});
-        const auto  sourcePort     = sourcePortVal.value_or(std::string_view{});
-        if (sourceBlock.empty() || sourcePort.empty()) {
-            message.data = std::unexpected(Error{std::format("No source definition for the message {}", message)});
+        const Value sourceBlockVal      = findOr(gr::serialization_fields::EDGE_SOURCE_BLOCK);
+        const Value sourcePortVal       = findOr(gr::serialization_fields::EDGE_SOURCE_PORT);
+        const Value destinationBlockVal = findOr(gr::serialization_fields::EDGE_DESTINATION_BLOCK);
+        const Value destinationPortVal  = findOr(gr::serialization_fields::EDGE_DESTINATION_PORT);
+        const auto  sourceBlock         = sourceBlockVal.value_or(std::string_view{});
+        const auto  sourcePort          = sourcePortVal.value_or(std::string_view{});
+        const auto  destinationBlock    = destinationBlockVal.value_or(std::string_view{});
+        const auto  destinationPort     = destinationPortVal.value_or(std::string_view{});
+
+        const bool hasSource      = !sourceBlock.empty() && !sourcePort.empty();
+        const bool hasDestination = !destinationBlock.empty() && !destinationPort.empty();
+        if (const bool hasPartialEndpoint = sourceBlock.empty() != sourcePort.empty() || destinationBlock.empty() != destinationPort.empty(); hasPartialEndpoint || (!hasSource && !hasDestination)) {
+            message.data = std::unexpected(Error{std::format("RemoveEdge needs a source block and port, a destination block and port, or both: {}", message)});
             return message;
         }
 
@@ -1839,7 +1846,16 @@ protected:
         messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         {
             WorkQuiescenceGuard quiescence(this);
-            if (auto result = targetGraph->removeEdgeBySourcePort(sourceBlock, sourcePort); !result.has_value()) {
+            const auto          result = [targetGraph, hasSource, hasDestination, sourceBlock, sourcePort, destinationBlock, destinationPort] {
+                if (hasSource && hasDestination) {
+                    return targetGraph->removeEdgeBySourceAndDestinationPorts(sourceBlock, sourcePort, destinationBlock, destinationPort);
+                }
+                if (hasSource) {
+                    return targetGraph->removeEdgesBySourcePort(sourceBlock, sourcePort);
+                }
+                return targetGraph->removeEdgesByDestinationPort(destinationBlock, destinationPort);
+            }();
+            if (!result.has_value()) {
                 message.data = std::unexpected(result.error());
             }
         }
