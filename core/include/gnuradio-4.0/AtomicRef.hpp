@@ -3,15 +3,12 @@
 
 #include <atomic>
 #include <cstddef>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <type_traits>
 
 #if __has_include(<sycl/sycl.hpp>) && (defined(__ACPP__) || defined(SYCL_LANGUAGE_VERSION))
 #include <sycl/sycl.hpp>
 #define GR_HAS_SYCL 1
-#endif
-
-#ifndef forceinline
-#define forceinline inline __attribute__((always_inline))
 #endif
 
 namespace gr {
@@ -162,9 +159,5 @@ inline void atomicThreadFence() noexcept {
 }
 
 } // namespace gr
-
-#ifdef forceinline
-#undef forceinline
-#endif
 
 #endif // GNURADIO_ATOMICREF_HPP
