@@ -37,12 +37,12 @@ jobs:
         compiler:
           - cc: gcc-16
             cxx: g++-16
-            cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=3"
+            cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=4"
             debug_flags: "-DADDRESS_SANITIZER=ON"
           # Release measures the hot paths: benchmarks for x86-64-v3, which valgrind emulates on any runner
           - cc: gcc-15
             cxx: g++-15
-            cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=3"
+            cmake_flags: "-DGR_BUILD_PARALLEL_LEVEL=4"
             keep_ccache_for: Debug
             debug_flags: "-DADDRESS_SANITIZER=ON"
             release_flags: "-DGR_BENCHMARK_ARCH=x86-64-v3"
