@@ -3,6 +3,7 @@
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
 
@@ -160,7 +161,7 @@ public:
 
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(this->_resources.mechanicsResource()));
-        std::format_to(std::back_inserter(result), "MergeByIndex<{}:{},{}:{}>#{}", gr::meta::type_name<Left>(), OutId, gr::meta::type_name<Right>(), InId, this->unique_id);
+        gr::formatTo(result, "MergeByIndex<{}:{},{}:{}>#{}", gr::meta::type_name<Left>(), OutId, gr::meta::type_name<Right>(), InId, this->unique_id.value());
         return result;
     }();
 
@@ -420,7 +421,7 @@ struct SplitMergeCombine<Paths...> : Block<SplitMergeCombine<Paths...>> {
 
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(this->_resources.mechanicsResource()));
-        std::format_to(std::back_inserter(result), "SplitMergeCombine<{}>#{}", gr::meta::type_name<typename Traits::FirstPath>(), this->unique_id);
+        gr::formatTo(result, "SplitMergeCombine<{}>#{}", gr::meta::type_name<typename Traits::FirstPath>(), this->unique_id.value());
         return result;
     }();
 
@@ -433,7 +434,7 @@ struct SplitMergeCombine<Paths...> : Block<SplitMergeCombine<Paths...>> {
     explicit constexpr SplitMergeCombine(gr::property_map init = {}) {
         [&]<std::size_t... Is>(std::index_sequence<Is...>) {
             (detail::forwardSettings(std::get<Is>(_paths), init), ...);
-            (detail::forwardNestedSettings(std::get<Is>(_paths), init, std::format("path{}", Is)), ...);
+            (detail::forwardNestedSettings(std::get<Is>(_paths), init, gr::format("path{}", Is)), ...);
         }(std::make_index_sequence<sizeof...(Paths)>());
     }
 
@@ -452,7 +453,7 @@ struct SplitMergeCombine<Paths...> : Block<SplitMergeCombine<Paths...>> {
             (
                 [&] {
                     if (auto result = std::get<Is>(_paths).changeStateTo(newState); !result) {
-                        this->emitErrorMessage(std::format("SplitMergeCombine::stateChanged(path{})", Is), result.error());
+                        this->emitErrorMessage(gr::format("SplitMergeCombine::stateChanged(path{})", Is), result.error());
                     }
                 }(),
                 ...);
@@ -522,7 +523,7 @@ struct SplitMergeCombine<OutputSigns<Vs...>, Paths...> : Block<SplitMergeCombine
 
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(this->_resources.mechanicsResource()));
-        std::format_to(std::back_inserter(result), "SplitMergeCombine<OutputSigns,{}>#{}", gr::meta::type_name<typename Traits::FirstPath>(), this->unique_id);
+        gr::formatTo(result, "SplitMergeCombine<OutputSigns,{}>#{}", gr::meta::type_name<typename Traits::FirstPath>(), this->unique_id.value());
         return result;
     }();
 
@@ -535,7 +536,7 @@ struct SplitMergeCombine<OutputSigns<Vs...>, Paths...> : Block<SplitMergeCombine
     explicit constexpr SplitMergeCombine(gr::property_map init = {}) {
         [&]<std::size_t... Is>(std::index_sequence<Is...>) {
             (detail::forwardSettings(std::get<Is>(_paths), init), ...);
-            (detail::forwardNestedSettings(std::get<Is>(_paths), init, std::format("path{}", Is)), ...);
+            (detail::forwardNestedSettings(std::get<Is>(_paths), init, gr::format("path{}", Is)), ...);
         }(std::make_index_sequence<sizeof...(Paths)>());
     }
 
@@ -554,7 +555,7 @@ struct SplitMergeCombine<OutputSigns<Vs...>, Paths...> : Block<SplitMergeCombine
             (
                 [&] {
                     if (auto result = std::get<Is>(_paths).changeStateTo(newState); !result) {
-                        this->emitErrorMessage(std::format("SplitMergeCombine::stateChanged(path{})", Is), result.error());
+                        this->emitErrorMessage(gr::format("SplitMergeCombine::stateChanged(path{})", Is), result.error());
                     }
                 }(),
                 ...);
@@ -746,7 +747,7 @@ class FeedbackMergeByIndex : public Block<FeedbackMergeByIndex<Forward, ForwardO
 public:
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(this->_resources.mechanicsResource()));
-        std::format_to(std::back_inserter(result), "FeedbackMergeByIndex<{}:{},{}:{},feedback_to:{}>#{}", gr::meta::type_name<Forward>(), ForwardOutputPortIndex, gr::meta::type_name<Feedback>(), FeedbackOutputPortIndex, ForwardFeedbackInputPortIndex, this->unique_id);
+        gr::formatTo(result, "FeedbackMergeByIndex<{}:{},{}:{},feedback_to:{}>#{}", gr::meta::type_name<Forward>(), ForwardOutputPortIndex, gr::meta::type_name<Feedback>(), FeedbackOutputPortIndex, ForwardFeedbackInputPortIndex, this->unique_id.value());
         return result;
     }();
 
@@ -809,7 +810,7 @@ public:
 
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(this->_resources.mechanicsResource()));
-        std::format_to(std::back_inserter(result), "FeedbackMergeWithTapByIndex<{}:{},{}:{},feedback_to:{}>#{}", gr::meta::type_name<Forward>(), ForwardOutputPortIndex, gr::meta::type_name<Feedback>(), FeedbackOutputPortIndex, ForwardFeedbackInputPortIndex, this->unique_id);
+        gr::formatTo(result, "FeedbackMergeWithTapByIndex<{}:{},{}:{},feedback_to:{}>#{}", gr::meta::type_name<Forward>(), ForwardOutputPortIndex, gr::meta::type_name<Feedback>(), FeedbackOutputPortIndex, ForwardFeedbackInputPortIndex, this->unique_id.value());
         return result;
     }();
 

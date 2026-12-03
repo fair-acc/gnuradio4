@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Logger.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
 #if !defined(_WIN32) && (defined(__unix__) || defined(__unix) || (defined(__APPLE__) && defined(__MACH__))) || defined(__MINGW32__) // UNIX-style OS
@@ -81,7 +82,7 @@ inline int getPid() { return 0; }
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 inline std::string getProcessName(const int pid = detail::getPid()) {
-    if (std::ifstream in(std::format("/proc/{}/comm", pid), std::ios::in); in.is_open()) {
+    if (std::ifstream in(gr::format("/proc/{}/comm", pid), std::ios::in); in.is_open()) {
         std::string fileContent;
         std::getline(in, fileContent, '\n');
         return fileContent;
@@ -100,9 +101,9 @@ inline std::string getThreadName(thread_type auto&... /*thread*/) { return "unkn
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 [[nodiscard]] inline std::expected<void, Error> setProcessName(const std::string_view& processName, int pid = detail::getPid()) {
-    std::ofstream out(std::format("/proc/{}/comm", pid), std::ios::out);
+    std::ofstream out(gr::format("/proc/{}/comm", pid), std::ios::out);
     if (!out.is_open()) {
-        return std::unexpected(Error(std::format("setProcessName({},{})", processName, pid)));
+        return std::unexpected(Error(gr::format("setProcessName({},{})", processName, pid)));
     }
     out << std::string{processName.cbegin(), std::min(15LU, processName.size())};
     out.close();
@@ -165,7 +166,7 @@ inline constexpr cpu_set_t getAffinityMask(const T& threadMap) {
     }
     cpu_set_t cpuSet;
     if (int rc = pthread_getaffinity_np(handle, sizeof(cpu_set_t), &cpuSet); rc != 0) {
-        return std::unexpected(Error(std::format("getThreadAffinity({}) - pthread_getaffinity_np return code: {}", detail::getThreadName(handle), rc)));
+        return std::unexpected(Error(gr::format("getThreadAffinity({}) - pthread_getaffinity_np return code: {}", detail::getThreadName(handle), rc)));
     }
     return detail::getAffinityMask(cpuSet);
 }
@@ -181,11 +182,11 @@ requires requires(T value) { value[0]; }
 [[nodiscard]] inline std::expected<void, Error> setThreadAffinity(const T& threadMap, thread_type auto&... thread) {
     const pthread_t handle = detail::getPosixHandler(thread...);
     if (handle == 0U) {
-        return std::unexpected(Error(std::format("setThreadAffinity(std::vector<bool, {}> = {{{}}}, thread_type) -- the thread is not running", threadMap.size(), gr::join(threadMap, ", "))));
+        return std::unexpected(Error(gr::format("setThreadAffinity(std::vector<bool, {}> = {{{}}}, thread_type) -- the thread is not running", threadMap.size(), gr::join(threadMap, ", "))));
     }
     cpu_set_t cpuSet = detail::getAffinityMask(threadMap);
     if (int rc = pthread_setaffinity_np(handle, sizeof(cpu_set_t), &cpuSet); rc != 0) {
-        return std::unexpected(Error(std::format("setThreadAffinity(std::vector<bool, {}> = {{{}}}, {}) - pthread_setaffinity_np return code: {}", threadMap.size(), gr::join(threadMap, ", "), detail::getThreadName(handle), rc)));
+        return std::unexpected(Error(gr::format("setThreadAffinity(std::vector<bool, {}> = {{{}}}, {}) - pthread_setaffinity_np return code: {}", threadMap.size(), gr::join(threadMap, ", "), detail::getThreadName(handle), rc)));
     }
     return {};
 }
@@ -198,11 +199,11 @@ requires requires(T value) { value[0]; }
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 [[nodiscard]] inline std::expected<std::vector<bool>, Error> getProcessAffinity(const int pid = detail::getPid()) {
     if (pid <= 0) {
-        return std::unexpected(Error(std::format("getProcessAffinity({}) -- invalid pid", pid)));
+        return std::unexpected(Error(gr::format("getProcessAffinity({}) -- invalid pid", pid)));
     }
     cpu_set_t cpuSet;
     if (int rc = sched_getaffinity(pid, sizeof(cpu_set_t), &cpuSet); rc != 0) {
-        return std::unexpected(Error(std::format("getProcessAffinity({}) - sched_getaffinity error {}: {}", pid, errno, std::system_category().message(errno))));
+        return std::unexpected(Error(gr::format("getProcessAffinity({}) - sched_getaffinity error {}: {}", pid, errno, std::system_category().message(errno))));
     }
     return detail::getAffinityMask(cpuSet);
 }
@@ -217,11 +218,11 @@ template<class T>
 requires requires(T value) { std::get<0>(value); }
 [[nodiscard]] inline std::expected<void, Error> setProcessAffinity(const T& threadMap, const int pid = detail::getPid()) {
     if (pid <= 0) {
-        return std::unexpected(Error(std::format("setProcessAffinity(std::vector<bool, {}> = {{{}}}, {}) -- invalid pid", threadMap.size(), gr::join(threadMap, ", "), pid)));
+        return std::unexpected(Error(gr::format("setProcessAffinity(std::vector<bool, {}> = {{{}}}, {}) -- invalid pid", threadMap.size(), gr::join(threadMap, ", "), pid)));
     }
     cpu_set_t cpuSet = detail::getAffinityMask(threadMap);
     if (int rc = sched_setaffinity(pid, sizeof(cpu_set_t), &cpuSet); rc != 0) {
-        return std::unexpected(Error(std::format("setProcessAffinity(std::vector<bool, {}> = {{{}}}, {}) - sched_setaffinity error {}: {}", threadMap.size(), gr::join(threadMap, ", "), pid, errno, std::system_category().message(errno))));
+        return std::unexpected(Error(gr::format("setProcessAffinity(std::vector<bool, {}> = {{{}}}, {}) - sched_setaffinity error {}: {}", threadMap.size(), gr::join(threadMap, ", "), pid, errno, std::system_category().message(errno))));
     }
     return {};
 }
@@ -232,7 +233,7 @@ requires requires(T value) { std::get<0>(value); }
     return std::unexpected(Error("process affinity is not supported on this platform"));
 }
 #endif
-enum Policy { UNKNOWN = -1, OTHER = 0, FIFO = 1, ROUND_ROBIN = 2 };
+enum Policy : int { UNKNOWN = -1, OTHER = 0, FIFO = 1, ROUND_ROBIN = 2 };
 } // namespace gr::thread_pool::thread
 
 template<>
@@ -281,12 +282,12 @@ inline Policy getEnumPolicy(const int policy) {
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 [[nodiscard]] inline std::expected<SchedulingParameter, Error> getProcessSchedulingParameter(const int pid = detail::getPid()) {
     if (pid <= 0) {
-        return std::unexpected(Error(std::format("getProcessSchedulingParameter({}) -- invalid pid", pid)));
+        return std::unexpected(Error(gr::format("getProcessSchedulingParameter({}) -- invalid pid", pid)));
     }
     struct sched_param param;
     const int          policy = sched_getscheduler(pid);
     if (int rc = sched_getparam(pid, &param); rc != 0) {
-        return std::unexpected(Error(std::format("getProcessSchedulingParameter({}) - sched_getparam return code: {}", pid, rc)));
+        return std::unexpected(Error(gr::format("getProcessSchedulingParameter({}) - sched_getparam return code: {}", pid, rc)));
     }
     return SchedulingParameter{.policy = detail::getEnumPolicy(policy), .priority = param.sched_priority};
 }
@@ -297,12 +298,12 @@ inline Policy getEnumPolicy(const int policy) {
 #if defined(_POSIX_THREADS) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 [[nodiscard]] inline std::expected<void, Error> setProcessSchedulingParameter(Policy scheduler, int priority, const int pid = detail::getPid()) {
     if (pid <= 0) {
-        return std::unexpected(Error(std::format("setProcessSchedulingParameter({}, {}, {}) -- invalid pid", scheduler, priority, pid)));
+        return std::unexpected(Error(gr::format("setProcessSchedulingParameter({}, {}, {}) -- invalid pid", scheduler, priority, pid)));
     }
     const int minPriority = sched_get_priority_min(scheduler);
     const int maxPriority = sched_get_priority_max(scheduler);
     if (priority < minPriority || priority > maxPriority) {
-        return std::unexpected(Error(std::format("setProcessSchedulingParameter({}, {}, {}) -- requested priority out-of-range [{}, {}]", scheduler, priority, pid, minPriority, maxPriority)));
+        return std::unexpected(Error(gr::format("setProcessSchedulingParameter({}, {}, {}) -- requested priority out-of-range [{}, {}]", scheduler, priority, pid, minPriority, maxPriority)));
     }
 
     struct sched_param param {
@@ -310,7 +311,7 @@ inline Policy getEnumPolicy(const int policy) {
     };
 
     if (int rc = sched_setscheduler(pid, scheduler, &param); rc != 0) {
-        return std::unexpected(Error(std::format("setProcessSchedulingParameter({}, {}, {}) - sched_setscheduler return code: {}", scheduler, priority, pid, rc)));
+        return std::unexpected(Error(gr::format("setProcessSchedulingParameter({}, {}, {}) - sched_setscheduler return code: {}", scheduler, priority, pid, rc)));
     }
     return {};
 }
@@ -327,7 +328,7 @@ inline Policy getEnumPolicy(const int policy) {
     struct sched_param param;
     int                policy;
     if (int rc = pthread_getschedparam(handle, &policy, &param); rc != 0) {
-        return std::unexpected(Error(std::format("getThreadSchedulingParameter({}) - pthread_getschedparam return code: {}", detail::getThreadName(handle), rc)));
+        return std::unexpected(Error(gr::format("getThreadSchedulingParameter({}) - pthread_getschedparam return code: {}", detail::getThreadName(handle), rc)));
     }
     return SchedulingParameter{.policy = detail::getEnumPolicy(policy), .priority = param.sched_priority};
 }
@@ -339,12 +340,12 @@ inline Policy getEnumPolicy(const int policy) {
 [[nodiscard]] inline std::expected<void, Error> setThreadSchedulingParameter(Policy scheduler, int priority, thread_type auto&... thread) {
     const pthread_t handle = detail::getPosixHandler(thread...);
     if (handle == 0U) {
-        return std::unexpected(Error(std::format("setThreadSchedulingParameter({}, {}, thread_type) -- the thread is not running", scheduler, priority)));
+        return std::unexpected(Error(gr::format("setThreadSchedulingParameter({}, {}, thread_type) -- the thread is not running", scheduler, priority)));
     }
     const int minPriority = sched_get_priority_min(scheduler);
     const int maxPriority = sched_get_priority_max(scheduler);
     if (priority < minPriority || priority > maxPriority) {
-        return std::unexpected(Error(std::format("setThreadSchedulingParameter({}, {}, {}) -- requested priority out-of-range [{}, {}]", scheduler, priority, detail::getThreadName(handle), minPriority, maxPriority)));
+        return std::unexpected(Error(gr::format("setThreadSchedulingParameter({}, {}, {}) -- requested priority out-of-range [{}, {}]", scheduler, priority, detail::getThreadName(handle), minPriority, maxPriority)));
     }
 
     struct sched_param param {
@@ -352,7 +353,7 @@ inline Policy getEnumPolicy(const int policy) {
     };
 
     if (int rc = pthread_setschedparam(handle, scheduler, &param); rc != 0) {
-        return std::unexpected(Error(std::format("setThreadSchedulingParameter({}, {}, {}) - pthread_setschedparam return code: {}", scheduler, priority, detail::getThreadName(handle), rc)));
+        return std::unexpected(Error(gr::format("setThreadSchedulingParameter({}, {}, {}) - pthread_setschedparam return code: {}", scheduler, priority, detail::getThreadName(handle), rc)));
     }
     return {};
 }

@@ -16,6 +16,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr {
@@ -116,8 +117,8 @@ Backend*                  setBackend(Backend* backend) noexcept;
 void                      publish(Level level, std::string_view message, CallSite loc = {}) noexcept;
 [[nodiscard]] std::size_t drain(RecordConsumer consumer, void* user = nullptr) noexcept;
 [[nodiscard]] std::size_t flush() noexcept;
-[[nodiscard]] std::string formatMessage(std::string_view fmt, std::format_args args) noexcept;
-void                      publishFormatted(Level level, std::string_view fmt, std::format_args args, CallSite loc) noexcept;
+[[nodiscard]] std::string formatMessage(std::string_view fmt, gr::FormatArgs args) noexcept;
+void                      publishFormatted(Level level, std::string_view fmt, gr::FormatArgs args, CallSite loc) noexcept;
 
 } // namespace detail
 
@@ -186,15 +187,13 @@ struct Error {
 static_assert(std::is_default_constructible_v<Error>);
 static_assert(!std::is_trivially_copyable_v<Error>); // because of std::string
 
+/// "{file}:{line}: {message}", the default form of `std::formatter<gr::Error>`
+inline void appendText(std::string& out, const Error& error) { out.append(error.location()).append(": ").append(error.message); }
+
 namespace log {
 
-/**
- * @brief single quarantine point for unrecoverable invariant violations
- *
- * Publishes a best-effort `Level::fatal` record and aborts, in every build: a broken invariant is not a failure a caller can handle.
- * A recoverable failure is a `std::expected`, a `gr::log::error`, or for a memory resource `gr::pmr::fail_allocation`.
- * Lives in `gr::log` so unqualified `fatal` in test TUs resolves to `boost::ut::fatal` without ambiguity.
- */
+/// publishes a best-effort `Level::fatal` record and aborts, in every build: a broken invariant is not a failure a caller can handle;
+/// a recoverable failure is a `std::expected`, a `gr::log::error`, or for a memory resource `gr::pmr::fail_allocation`
 [[noreturn]] inline void fatal(std::string_view msg, CallSite loc = {}) noexcept {
     detail::publish(Level::fatal, msg, loc);
     std::abort();
@@ -204,13 +203,13 @@ namespace log {
 
 template<typename... Args>
 [[noreturn]] inline void fatal(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
-    std::string message = detail::formatMessage(fmt.text(), std::make_format_args(args...));
+    std::string message = detail::formatMessage(fmt.text(), gr::makeFormatArgs(args...));
     fatal(message, fmt.location());
 }
 
 template<typename... Args>
 [[noreturn]] inline void fatal(RuntimeFormatString fmt, Args&&... args) {
-    std::string message = detail::formatMessage(fmt.format, std::make_format_args(args...));
+    std::string message = detail::formatMessage(fmt.format, gr::makeFormatArgs(args...));
     fatal(message, fmt.location);
 }
 
@@ -222,12 +221,12 @@ inline void warning(std::string_view msg, const std::source_location& loc) noexc
 
 template<typename... Args>
 inline void warning(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
-    detail::publishFormatted(Level::warning, fmt.text(), std::make_format_args(args...), fmt.location());
+    detail::publishFormatted(Level::warning, fmt.text(), gr::makeFormatArgs(args...), fmt.location());
 }
 
 template<typename... Args>
 inline void warning(RuntimeFormatString fmt, Args&&... args) {
-    detail::publishFormatted(Level::warning, fmt.format, std::make_format_args(args...), fmt.location);
+    detail::publishFormatted(Level::warning, fmt.format, gr::makeFormatArgs(args...), fmt.location);
 }
 
 /**
@@ -238,12 +237,12 @@ inline void error(std::string_view msg, const std::source_location& loc) noexcep
 
 template<typename... Args>
 inline void error(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
-    detail::publishFormatted(Level::error, fmt.text(), std::make_format_args(args...), fmt.location());
+    detail::publishFormatted(Level::error, fmt.text(), gr::makeFormatArgs(args...), fmt.location());
 }
 
 template<typename... Args>
 inline void error(RuntimeFormatString fmt, Args&&... args) {
-    detail::publishFormatted(Level::error, fmt.format, std::make_format_args(args...), fmt.location);
+    detail::publishFormatted(Level::error, fmt.format, gr::makeFormatArgs(args...), fmt.location);
 }
 
 inline void failure(std::string_view msg, CallSite loc = {}) noexcept { detail::publish(Level::failure, msg, loc); }
@@ -251,12 +250,12 @@ inline void failure(std::string_view msg, const std::source_location& loc) noexc
 
 template<typename... Args>
 inline void failure(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
-    detail::publishFormatted(Level::failure, fmt.text(), std::make_format_args(args...), fmt.location());
+    detail::publishFormatted(Level::failure, fmt.text(), gr::makeFormatArgs(args...), fmt.location());
 }
 
 template<typename... Args>
 inline void failure(RuntimeFormatString fmt, Args&&... args) {
-    detail::publishFormatted(Level::failure, fmt.format, std::make_format_args(args...), fmt.location);
+    detail::publishFormatted(Level::failure, fmt.format, gr::makeFormatArgs(args...), fmt.location);
 }
 
 inline void info(std::string_view msg, CallSite loc = {}) noexcept {
@@ -269,14 +268,14 @@ inline void info(std::string_view msg, const std::source_location& loc) noexcept
 template<typename... Args>
 inline void info(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
     if constexpr (gr::meta::kDebugBuild) {
-        detail::publishFormatted(Level::info, fmt.text(), std::make_format_args(args...), fmt.location());
+        detail::publishFormatted(Level::info, fmt.text(), gr::makeFormatArgs(args...), fmt.location());
     }
 }
 
 template<typename... Args>
 inline void info(RuntimeFormatString fmt, Args&&... args) {
     if constexpr (gr::meta::kDebugBuild) {
-        detail::publishFormatted(Level::info, fmt.format, std::make_format_args(args...), fmt.location);
+        detail::publishFormatted(Level::info, fmt.format, gr::makeFormatArgs(args...), fmt.location);
     }
 }
 
@@ -290,14 +289,14 @@ inline void debug(std::string_view msg, const std::source_location& loc) noexcep
 template<typename... Args>
 inline void debug(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
     if constexpr (gr::meta::kDebugBuild) {
-        detail::publishFormatted(Level::debug, fmt.text(), std::make_format_args(args...), fmt.location());
+        detail::publishFormatted(Level::debug, fmt.text(), gr::makeFormatArgs(args...), fmt.location());
     }
 }
 
 template<typename... Args>
 inline void debug(RuntimeFormatString fmt, Args&&... args) {
     if constexpr (gr::meta::kDebugBuild) {
-        detail::publishFormatted(Level::debug, fmt.format, std::make_format_args(args...), fmt.location);
+        detail::publishFormatted(Level::debug, fmt.format, gr::makeFormatArgs(args...), fmt.location);
     }
 }
 
@@ -311,14 +310,14 @@ inline void trace(std::string_view msg, const std::source_location& loc) noexcep
 template<typename... Args>
 inline void trace(FormatString<std::type_identity_t<Args>...> fmt, Args&&... args) {
     if constexpr (gr::meta::kDebugBuild) {
-        detail::publishFormatted(Level::trace, fmt.text(), std::make_format_args(args...), fmt.location());
+        detail::publishFormatted(Level::trace, fmt.text(), gr::makeFormatArgs(args...), fmt.location());
     }
 }
 
 template<typename... Args>
 inline void trace(RuntimeFormatString fmt, Args&&... args) {
     if constexpr (gr::meta::kDebugBuild) {
-        detail::publishFormatted(Level::trace, fmt.format, std::make_format_args(args...), fmt.location);
+        detail::publishFormatted(Level::trace, fmt.format, gr::makeFormatArgs(args...), fmt.location);
     }
 }
 

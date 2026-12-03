@@ -378,21 +378,23 @@ Backend& activeBackend() noexcept {
 
 void publish(Level level, std::string_view message, CallSite loc) noexcept { activeBackend().publish(makeRecord(level, message, loc, 0UZ)); }
 
-std::string formatMessage(std::string_view fmt, std::format_args args) noexcept {
+std::string formatMessage(std::string_view fmt, gr::FormatArgs args) noexcept {
+    std::string message;
 #if __cpp_exceptions
     try {
-        return std::vformat(fmt, args);
+        gr::vformatTo(message, fmt, args);
     } catch (const std::exception& ex) {
-        return std::format("<log format failed: {}>", ex.what());
+        message = gr::format("<log format failed: {}>", ex.what());
     } catch (...) {
-        return "<log format failed>";
+        message = "<log format failed>";
     }
 #else
-    return std::vformat(fmt, args);
+    gr::vformatTo(message, fmt, args);
 #endif
+    return message;
 }
 
-void publishFormatted(Level level, std::string_view fmt, std::format_args args, CallSite loc) noexcept { publish(level, formatMessage(fmt, args), loc); }
+void publishFormatted(Level level, std::string_view fmt, gr::FormatArgs args, CallSite loc) noexcept { publish(level, formatMessage(fmt, args), loc); }
 
 std::size_t drain(RecordConsumer consumer, void* user) noexcept { return activeBackend().drain(consumer, user); }
 
@@ -408,7 +410,7 @@ exception::exception(std::string_view msg, log::CallSite location) noexcept : me
 
 const char* exception::what() const noexcept {
     if (_formattedMessage.empty()) {
-        _formattedMessage = std::format("{} at {}:{}", message, callSite.file, callSite.line);
+        _formattedMessage = gr::format("{} at {}:{}", message, callSite.file, callSite.line);
     }
     return _formattedMessage.c_str();
 }
@@ -420,11 +422,11 @@ Error::Error(const std::exception& ex, log::CallSite location) noexcept : Error(
 
 Error::Error(const gr::exception& ex) noexcept : Error(ex.message, ex.callSite, ex.errorTime) {}
 
-std::string Error::location() const noexcept { return std::format("{}:{}", callSite.file, callSite.line); }
+std::string Error::location() const noexcept { return gr::format("{}:{}", callSite.file, callSite.line); }
 
 std::string Error::timeText() const noexcept {
 #if defined(EMBEDDED)
-    // the calendar formatter alone is about 9 kB of code, too much for a microcontroller
+    // no calendar formatting under `EMBEDDED`: it does not fit a microcontroller
     return std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(errorTime.time_since_epoch()).count());
 #else
     return std::format("{}", std::chrono::time_point_cast<std::chrono::nanoseconds>(errorTime)); // libc++'s system_clock counts microseconds

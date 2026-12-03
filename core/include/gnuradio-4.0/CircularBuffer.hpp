@@ -31,7 +31,7 @@ using polymorphic_allocator = std::experimental::pmr::polymorphic_allocator<T>;
 // header for creating/opening or POSIX shared memory objects
 #include <cerrno>
 #include <fcntl.h>
-#if defined __has_include && not __EMSCRIPTEN__
+#if defined __has_include && not __EMSCRIPTEN__ && not defined(EMBEDDED) // EMBEDDED keeps heap rings: an MCU has neither mmap nor memfd
 #if __has_include(<sys/mman.h>) && __has_include(<sys/stat.h>) && __has_include(<unistd.h>) && __has_include(<sys/syscall.h>)
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -61,6 +61,7 @@ static constexpr bool has_posix_mmap_interface = false;
 #include "MemoryAllocators.hpp"
 #include "Sequence.hpp"
 #include "WaitStrategy.hpp"
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
 
@@ -97,37 +98,37 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
 
         const std::size_t size = 2 * required_size;
         if (size % static_cast<std::size_t>(getpagesize()) != 0LU) {
-            return std::unexpected(Error(std::format("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", required_size, size, alignment, getpagesize())));
+            return std::unexpected(Error(gr::format("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", required_size, size, alignment, getpagesize())));
         }
         if (alignment > static_cast<std::size_t>(getpagesize())) { // mmap aligns to a page and no further, so anything stricter would be silently unmet
-            return std::unexpected(Error(std::format("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize())));
+            return std::unexpected(Error(gr::format("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize())));
         }
         const std::size_t size_half = size / 2;
 
         static std::size_t _counter{0};
-        const auto         buffer_name  = std::format("/double_mapped_memory_resource-{}-{}-{}", getpid(), size, gr::AtomicRef<std::size_t>(_counter).fetch_add(1));
+        const auto         buffer_name  = gr::format("/double_mapped_memory_resource-{}-{}-{}", getpid(), size, gr::AtomicRef<std::size_t>(_counter).fetch_add(1));
         const auto         memfd_create = [name = buffer_name.c_str()](unsigned int flags) { return syscall(__NR_memfd_create, name, flags); };
         auto               shm_fd       = static_cast<int>(memfd_create(0));
         if (shm_fd < 0) {
-            return std::unexpected(Error(std::format("{} - memfd_create error {}: {}", buffer_name, errno, strerror(errno))));
+            return std::unexpected(Error(gr::format("{} - memfd_create error {}: {}", buffer_name, errno, strerror(errno))));
         }
 
         if (ftruncate(shm_fd, static_cast<off_t>(size)) == -1) {
             close(shm_fd);
-            return std::unexpected(Error(std::format("{} - ftruncate {}: {}", buffer_name, errno, strerror(errno))));
+            return std::unexpected(Error(gr::format("{} - ftruncate {}: {}", buffer_name, errno, strerror(errno))));
         }
 
         void* first_copy = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, static_cast<off_t>(0));
         if (first_copy == MAP_FAILED) {
             close(shm_fd);
-            return std::unexpected(Error(std::format("{} - failed mmap for first half {}: {}", buffer_name, errno, strerror(errno))));
+            return std::unexpected(Error(gr::format("{} - failed mmap for first half {}: {}", buffer_name, errno, strerror(errno))));
         }
 
         if (munmap(static_cast<char*>(first_copy) + size_half, size_half) == -1) {
             const int err = errno; // the cleanup below overwrites it
             munmap(first_copy, size);
             close(shm_fd);
-            return std::unexpected(Error(std::format("{} - failed munmap for second half {}: {}", buffer_name, err, strerror(err))));
+            return std::unexpected(Error(gr::format("{} - failed munmap for second half {}: {}", buffer_name, err, strerror(err))));
         }
 
         // `addr` is only a hint, so the kernel may place the mapping elsewhere; the return has to be compared
@@ -141,11 +142,11 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
             munmap(first_copy, size_half);
             close(shm_fd);
             if (result == MAP_FAILED) {
-                return std::unexpected(Error(std::format("{} - failed mmap for second copy {}: {}", buffer_name, err, strerror(err))));
+                return std::unexpected(Error(gr::format("{} - failed mmap for second copy {}: {}", buffer_name, err, strerror(err))));
             } else {
                 const ptrdiff_t diff2 = static_cast<char*>(result) - static_cast<char*>(second_copy_addr);
                 const ptrdiff_t diff1 = static_cast<char*>(result) - static_cast<char*>(first_copy);
-                return std::unexpected(Error(std::format("{} - failed mmap for second copy: mismatching address -- result {} first_copy {} second_copy_addr {} - diff result-2nd {} diff result-1st {} size {}", buffer_name, gr::ptr(result), gr::ptr(first_copy), gr::ptr(second_copy_addr), diff2, diff1, 2 * size_half)));
+                return std::unexpected(Error(gr::format("{} - failed mmap for second copy: mismatching address -- result {} first_copy {} second_copy_addr {} - diff result-2nd {} diff result-1st {} size {}", buffer_name, gr::ptr(result), gr::ptr(first_copy), gr::ptr(second_copy_addr), diff2, diff1, 2 * size_half)));
             }
         }
 
@@ -475,7 +476,7 @@ private:
 #ifndef NDEBUG
                 if constexpr (!isMultiProducerStrategy()) {
                     if (!_parent->_internalSpan.empty() && !isPublishRequested()) {
-                        std::print(stderr, "CircularBuffer::SingleWriter::WriterSpan() - omitted publish call for {} reserved samples\n", _parent->_internalSpan.size());
+                        gr::print(stderr, "CircularBuffer::SingleWriter::WriterSpan() - omitted publish call for {} reserved samples\n", _parent->_internalSpan.size());
                         std::abort();
                     }
                 }
@@ -666,7 +667,7 @@ private:
             // diagnostic-only: writer-local state checked in single-threaded context
             if constexpr (std::is_base_of_v<MultiProducerStrategy<SIZE, TWaitStrategy>, ClaimType>) {
                 if (_internalSpan.size() - nRequestedSamplesToPublish() != 0) {
-                    std::print(stderr,
+                    gr::print(stderr,
                         "An error occurred: The method CircularBuffer::MultiWriter::reserve() was invoked for the second time in succession, "
                         "a previous WriterSpan was not fully published, {} samples remain unpublished.",
                         _internalSpan.size() - nRequestedSamplesToPublish());
@@ -675,7 +676,7 @@ private:
 
             } else {
                 if (!_internalSpan.empty() && !isPublishRequested()) {
-                    std::print(stderr,
+                    gr::print(stderr,
                         "An error occurred: The method CircularBuffer::SingleWriter::reserve() was invoked for the second time in succession "
                         "without calling publish() for a previous WriterSpan, {} samples was reserved.",
                         _internalSpan.size());

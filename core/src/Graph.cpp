@@ -1,6 +1,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
 
@@ -21,18 +22,18 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(PluginLoad
     } else if (std::shared_ptr<SchedulerModel> scheduler_load = loader.instantiateScheduler(type, std::move(initialSettings)); scheduler_load) {
         return addBlock(SchedulerModel::asBlockModelPtr(scheduler_load));
     }
-    return std::unexpected(Error(std::format("Cannot create block '{}'", type)));
+    return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
 }
 
 std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> Graph::replaceBlock(PluginLoader& loader, std::string_view uniqueName, std::string_view type, const property_map& properties) {
     auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
     if (it == _blocks.end()) {
-        return std::unexpected(Error(std::format("Block {} was not found in {}", uniqueName, this->unique_name)));
+        return std::unexpected(Error(gr::format("Block {} was not found in {}", uniqueName, this->unique_name)));
     }
 
     auto newBlock = loader.instantiate(type, properties);
     if (!newBlock) {
-        return std::unexpected(Error(std::format("Cannot create block '{}'", type)));
+        return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
     }
 
     addBlock(newBlock);
@@ -59,10 +60,10 @@ std::expected<std::string, Error> definedPortName(const std::shared_ptr<BlockMod
     const auto            indexBased  = [direction, &block, &location](const PortDefinition::IndexBased& portdef) -> std::expected<std::string, Error> {
         const auto& ports = direction == PortDirection::INPUT ? block->dynamicInputPorts() : block->dynamicOutputPorts();
         if (portdef.topLevel >= ports.size()) {
-            return std::unexpected(Error(std::format("port index {} out of range for block {}", portdef.topLevel, block->uniqueName()), location));
+            return std::unexpected(Error(gr::format("port index {} out of range for block {}", portdef.topLevel, block->uniqueName()), location));
         }
         auto baseName = BlockModel::portName(ports[portdef.topLevel]);
-        return portdef.subIndex == meta::invalid_index ? baseName : std::format("{}#{}", baseName, portdef.subIndex);
+        return portdef.subIndex == meta::invalid_index ? baseName : gr::format("{}#{}", baseName, portdef.subIndex);
     };
     return std::visit(meta::overloaded{stringBased, indexBased}, definition.definition);
 }
@@ -92,9 +93,9 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(PluginLoade
         }
 
         const auto  isTaken      = [&](std::string_view candidate) { return std::ranges::any_of(exportOperations, [&](const PortExport& exportOperation) { return exportOperation.direction == direction && exportOperation.exportedName == candidate; }); };
-        std::string exportedName = std::format("{}.{}", block->name(), internalName);
+        std::string exportedName = gr::format("{}.{}", block->name(), internalName);
         for (std::size_t suffix = 1; isTaken(exportedName); ++suffix) {
-            exportedName = std::format("{}.{}_{}", block->name(), internalName, suffix);
+            exportedName = gr::format("{}.{}_{}", block->name(), internalName, suffix);
         }
         exportOperations.emplace_back(block, direction, std::move(internalName), exportedName);
         return exportedName;
@@ -130,7 +131,7 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(PluginLoade
     } else if (std::shared_ptr<SchedulerModel> scheduler = loader.instantiateScheduler(schedulerTypename, {}); scheduler) {
         subGraphModel = SchedulerModel::asBlockModelPtr(std::move(scheduler));
     } else {
-        return std::unexpected(Error(std::format("cannot spawn sub-graph/scheduler of type '{}'", schedulerTypename), location));
+        return std::unexpected(Error(gr::format("cannot spawn sub-graph/scheduler of type '{}'", schedulerTypename), location));
     }
     gr::Graph* subGraph = subGraphModel->graph();
 
@@ -170,7 +171,7 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
     assert(subgraphBlock->blockCategory() == block::Category::ScheduledBlockGroup || subgraphBlock->blockCategory() == block::Category::TransparentBlockGroup);
     gr::Graph* subGraph = subgraphBlock->graph();
     if (subGraph == nullptr) {
-        return std::unexpected(Error(std::format("sub-graph '{}' does not expose its graph", subgraphBlock->uniqueName()), location));
+        return std::unexpected(Error(gr::format("sub-graph '{}' does not expose its graph", subgraphBlock->uniqueName()), location));
     }
 
     struct InternalPort {
@@ -241,7 +242,7 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
             const ExportedPortMap& exportedPorts = connectedToOutputs ? exportedOutputs.value() : exportedInputs.value();
             const auto             exportedIt    = exportedPorts.find(exportedName.value());
             if (exportedIt == exportedPorts.end()) {
-                return std::unexpected(Error(std::format("edge references non-exported port '{}' of sub-graph '{}'", exportedName.value(), subgraphBlock->uniqueName()), location));
+                return std::unexpected(Error(gr::format("edge references non-exported port '{}' of sub-graph '{}'", exportedName.value(), subgraphBlock->uniqueName()), location));
             }
 
             connectedEdges.emplace_back(edgeIndex, exportedIt->second, connectedToOutputs);
@@ -312,7 +313,7 @@ std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, co
     const auto blocks = graph.blocks();
     auto       it     = std::ranges::find_if(blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
     if (it == blocks.end()) {
-        reply.data = std::unexpected(Error{std::format("Block {} was not found in {}", uniqueName, graph.unique_name)});
+        reply.data = std::unexpected(Error{gr::format("Block {} was not found in {}", uniqueName, graph.unique_name)});
         return reply;
     }
 

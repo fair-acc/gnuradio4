@@ -1,4 +1,5 @@
 #include <gnuradio-4.0/Settings.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
 
@@ -726,7 +727,7 @@ std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const 
     }
 
     if (const property_map failed = set(newProperties, ctx); !failed.empty()) {
-        return std::unexpected(Error(std::format("settings from property_map could not be loaded: {}", failed)));
+        return std::unexpected(Error(gr::format("settings from property_map could not be loaded: {}", failed)));
     }
     return {};
 }

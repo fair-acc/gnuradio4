@@ -3,6 +3,7 @@
 
 #include "gnuradio-4.0/ValueHelper.hpp"
 #include <gnuradio-4.0/Value.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 
 #include <format>
@@ -99,9 +100,11 @@ inline constexpr std::string value_to_string(const ValueView& v) {
 
                     using TValue = typename T::value_type;
                     if constexpr (std::is_same_v<TValue, std::pmr::string>) {
-                        out += std::format("{}", std::string_view(_v));
+                        out.append(_v);
+                    } else if constexpr (std::is_same_v<TValue, Value>) {
+                        out += value_to_string(_v);
                     } else {
-                        out += std::format("{}", _v);
+                        gr::appendText(out, _v);
                     }
                 }
             }
@@ -158,6 +161,9 @@ namespace gr::pmt {
 
 // optional public helper if you want it
 inline std::string to_string(const Value& v) { return detail::value_to_string(v); }
+
+inline void appendText(std::string& out, const Value& v) { out += detail::value_to_string(v); }
+inline void appendText(std::string& out, const ValueMap& map) { out += detail::map_value_to_string(map); }
 
 // ostream support – thin wrappers used by tests, logging, and boost::ut diagnostics.
 inline std::ostream& operator<<(std::ostream& os, const Value& v) { return os << detail::value_to_string(v); }

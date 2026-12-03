@@ -1572,12 +1572,35 @@ const boost::ut::suite messageFormatter = [] {
 
     "the Error formatter's s and f forms print file, line and message"_test = [] {
         const std::source_location location = std::source_location::current();
-        const Error                error("ErrorMsg", location);
+        const Error                error("ErrorMsg", location, kFixedTime);
         const std::string          expected = std::format("{}:{}: ErrorMsg", location.file_name(), location.line());
         expect(eq(std::format("{}", error), expected));
         expect(eq(std::format("{:s}", error), expected));
         expect(eq(std::format("{:f}", error), expected));
-        expect(std::format("{:t}", error).ends_with(expected));
+#if !defined(EMBEDDED)
+        expect(eq(std::format("{:t}", error), "2026-12-03 12:00:00.000000000: " + expected));
+#else
+        expect(eq(std::format("{:t}", error), "1796299200000000000: " + expected));
+#endif
+    };
+
+    "messages, errors and values print through the embedded text hooks as through std::format"_test = [] {
+        using enum gr::message::Command;
+        const auto renderedEmbedded = [](const auto& value) { // the erased dispatch of one `{}` in an `EMBEDDED` build
+            const std::array erased{gr::detail::FormatArg{&value, &gr::detail::appendErased<std::remove_cvref_t<decltype(value)>>}};
+            std::string      out;
+            gr::detail::renderFields(out, "{}", erased);
+            return out;
+        };
+        const property_map data{{"key", "value"}, {"gain", 2.5}, {"phase", std::complex<double>{1.0, -2.0}}};
+        const Error        error("refused");
+        const Message      accepted{.cmd = Set, .serviceName = "MyCustomBlock", .endpoint = "<propertyName>", .data = data, .rbac = "<rbac token>"};
+        const Message      refused{.cmd = Get, .serviceName = "", .endpoint = "<propertyName>", .data = std::unexpected(error)};
+        expect(eq(renderedEmbedded(accepted), std::format("{}", accepted)));
+        expect(eq(renderedEmbedded(refused), std::format("{}", refused)));
+        expect(eq(renderedEmbedded(error), std::format("{}", error)));
+        expect(eq(renderedEmbedded(data), std::format("{}", data)));
+        expect(eq(renderedEmbedded(pmt::Value{std::int32_t{-7}}), std::format("{}", pmt::Value{std::int32_t{-7}})));
     };
 };
 

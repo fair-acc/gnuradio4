@@ -35,9 +35,8 @@ if(NOT MSVC)
   set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g0 -DNDEBUG -ffunction-sections -fdata-sections")
   set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-O2 -g1 -gz -DNDEBUG -ffunction-sections -fdata-sections")
   set(CMAKE_CXX_FLAGS_RELWITHASSERT "-O2 -DASSERT_ENABLED -ffunction-sections -fdata-sections")
-  # '-s': strip debug symbols, 'EMBEDDED is used to disable/minimise code features for embedded systems (e.g. code-size,
-  # console printouts, etc.)
-  set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -g0 -DNDEBUG -DEMBEDDED -ffunction-sections -fdata-sections")
+  # '-s': strip debug symbols; MinSizeRel also defines `EMBEDDED` for the tree and its consumers (`gnuradio-options`)
+  set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -g0 -DNDEBUG -ffunction-sections -fdata-sections")
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")
   endif()
@@ -285,6 +284,7 @@ set(GR_ENABLE_HTTP
       "HTTP client support (libcurl wrapper): ON=enable and require libcurl (error if not found), OFF=disable, OPTIONAL=enable only if libcurl is found, otherwise disable"
 )
 set(GR4_PKGCONFIG_EXTRA_LIBS "")
+set(GR4_PKGCONFIG_EXTRA_CFLAGS "")
 set_property(CACHE GR_ENABLE_HTTP PROPERTY STRINGS ON OFF OPTIONAL)
 
 if(ENABLE_TESTING AND (UNIX OR APPLE OR WIN32))
@@ -384,12 +384,19 @@ install(TARGETS gnuradio-options EXPORT gnuradio4Targets)
 # core compiled without it does not provide
 if(NOT GR_ENABLE_RTTI)
   target_compile_options(gnuradio-options INTERFACE -fno-rtti)
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-rtti")
 endif()
-
-# one flavour in MinSizeRel: the tree and its consumers compile without exceptions, and what needs them is left out of
-# the build (AdaptiveCpp's SYCL headers report errors by throwing)
-if(NOT MSVC AND NOT GR_USE_ADAPTIVE_CPP AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  target_compile_options(gnuradio-options INTERFACE -fno-exceptions)
+# `EMBEDDED` (code size and features for microcontrollers) changes the core's ABI, e.g. what logging takes as format
+# arguments, so an install built with it passes it on to its consumers
+if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  target_compile_definitions(gnuradio-options INTERFACE EMBEDDED)
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -DEMBEDDED")
+  # one flavour: the tree and its consumers compile without exceptions, and what needs them is left out of the build
+  # (AdaptiveCpp's SYCL headers report errors by throwing)
+  if(NOT GR_USE_ADAPTIVE_CPP)
+    target_compile_options(gnuradio-options INTERFACE -fno-exceptions)
+    string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-exceptions")
+  endif()
 endif()
 
 message(
