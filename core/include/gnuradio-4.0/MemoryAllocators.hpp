@@ -499,20 +499,58 @@ struct MemoryResourceCapabilities {
 
 /// a memory resource that answers for its own capabilities, so a caller needs one identity check rather than a
 /// lookup keyed on the resource's address
-struct MemoryResource : std::pmr::memory_resource {
-    [[nodiscard]] virtual MemoryResourceCapabilities capabilities() const noexcept = 0;
+struct MemoryResource;
+
+namespace detail {
+/// the sentinel `asMemoryResource` passes to `is_equal`: equal to nothing, it only makes a `MemoryResource` name itself
+struct MemoryResourceProbe final : std::pmr::memory_resource {
+    void* do_allocate(std::size_t, std::size_t) override { return nullptr; }
+    void  do_deallocate(void*, std::size_t, std::size_t) override {}
+    bool  do_is_equal(const std::pmr::memory_resource&) const noexcept override { return false; }
 };
 
+// default visibility: one probe and one slot for the whole process, so a resource defined in a plugin is identified by the application too
+[[nodiscard, gnu::visibility("default")]] inline const std::pmr::memory_resource& memoryResourceProbe() noexcept {
+    static const MemoryResourceProbe probe;
+    return probe;
+}
+
+[[nodiscard, gnu::visibility("default")]] inline const MemoryResource*& identifiedMemoryResource() noexcept {
+    thread_local const MemoryResource* identified = nullptr;
+    return identified;
+}
+} // namespace detail
+
+struct MemoryResource : std::pmr::memory_resource {
+    [[nodiscard]] virtual MemoryResourceCapabilities capabilities() const noexcept = 0;
+
+    /// whether `other` can free what this resource allocates; by default only the resource itself
+    [[nodiscard]] virtual bool isInterchangeableWith(const std::pmr::memory_resource& other) const noexcept { return this == &other; }
+
+private:
+    // identification without RTTI: asked by the probe, the resource leaves its address for `asMemoryResource` and compares unequal
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept final {
+        if (&other == &detail::memoryResourceProbe()) {
+            detail::identifiedMemoryResource() = this;
+            return false;
+        }
+        return isInterchangeableWith(other);
+    }
+};
+
+/// the `MemoryResource` behind a plain pmr resource, or nullptr; a wrapper that forwards `is_equal` reads back as its upstream
+[[nodiscard]] inline const MemoryResource* asMemoryResource(const std::pmr::memory_resource* resource) noexcept {
+    if (resource == nullptr) {
+        return nullptr;
+    }
+    detail::identifiedMemoryResource() = nullptr;
+    std::ignore                        = resource->is_equal(detail::memoryResourceProbe());
+    return std::exchange(detail::identifiedMemoryResource(), nullptr);
+}
+
 [[nodiscard]] inline MemoryResourceCapabilities memoryResourceCapabilities(const std::pmr::memory_resource* resource) noexcept {
-#if defined(__cpp_rtti) && __cpp_rtti
-    const auto* self = dynamic_cast<const MemoryResource*>(resource);
+    const MemoryResource* self = asMemoryResource(resource);
     return self != nullptr ? self->capabilities() : MemoryResourceCapabilities{};
-#else
-    // the freestanding target builds -fno-rtti, where a resource cannot be identified across the pmr base. It
-    // also has no device backing, so the plain capabilities are the true answer rather than a degraded one.
-    (void)resource;
-    return MemoryResourceCapabilities{};
-#endif
 }
 
 [[nodiscard]] inline bool usesMMAP(const std::pmr::memory_resource* resource) noexcept { return memoryResourceCapabilities(resource).usesMMAP; }

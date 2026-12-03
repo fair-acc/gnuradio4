@@ -92,6 +92,8 @@ echo 1 | sudo tee /sys/block/zram0/reset
 - **`EMBEDDED`** (default: OFF): reduces code size and runtime features for constrained systems.
   Also implicitly enabled by `-DCMAKE_BUILD_TYPE=MinSizeRel`.
 - **`WARNINGS_AS_ERRORS`** (default: ON): treats all compiler warnings as errors (`-Werror`).
+- **`GR_ENABLE_RTTI`** (default: OFF, ON with AdaptiveCpp, whose SYCL headers use `typeid`): compiles with run-time type information.
+  Consumers inherit the setting, as a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a GR4 built without it does not provide: code using `dynamic_cast` or `typeid` together with GR4 types needs a GR4 built with `-DGR_ENABLE_RTTI=ON`.
 - **`TIMETRACE`** (default: OFF): activates Clang’s `-ftime-trace` for per-file compilation timing.
 - **`ADDRESS_SANITIZER`** (default: OFF): enables AddressSanitizer (can be combined with `UB_SANITIZER`; not with `THREAD_SANITIZER`).
 - **`UB_SANITIZER`** (default: OFF): enables undefined-behaviour checks (can be combined with `ADDRESS_SANITIZER`; not with `THREAD_SANITIZER`). On GCC, a few UBSan categories (`null`, `bounds`, `object-size`, `alignment`, `vptr`, nonnull attributes) are disabled so consteval code in the core still compiles; use the `ci-linux-asan` preset for the combined ASan+UBSan Debug workflow.

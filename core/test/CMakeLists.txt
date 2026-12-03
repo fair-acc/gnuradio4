@@ -216,8 +216,8 @@ if(NOT THREAD_SANITIZER)
   add_ut_test(qa_Embedded)
 
   if(NOT GR_USE_ADAPTIVE_CPP)
-    # AdaptiveCpp injects SYCL headers into every TU; these require RTTI and exceptions
-    target_compile_options(qa_Embedded PRIVATE -fno-rtti -fno-exceptions)
+    # AdaptiveCpp injects SYCL headers into every TU; these require exceptions
+    target_compile_options(qa_Embedded PRIVATE -fno-exceptions)
   endif()
 else()
   message(

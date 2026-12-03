@@ -2,7 +2,6 @@
 #define GNURADIO_PORT_HPP
 
 #include <algorithm>
-#include <any>
 #include <atomic>
 #include <complex>
 #include <cstdint>
@@ -294,9 +293,9 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
 };
 
 template<class T>
-concept PortLike = requires(T t, const std::size_t n_items, const std::any& newDefault, std::pmr::memory_resource* resource) { // dynamic definitions
+concept PortLike = requires(T t, const std::size_t n_items, const pmt::Value& newDefault, std::pmr::memory_resource* resource) { // dynamic definitions
     typename T::value_type;
-    { t.defaultValue() } -> std::same_as<std::any>;
+    { t.defaultValue() } -> std::same_as<pmt::Value>;
     { t.setDefaultValue(newDefault) } -> std::same_as<bool>;
     { t.priority } -> std::convertible_to<std::int32_t>;
     { t.min_samples } -> std::convertible_to<std::size_t>;
@@ -1033,12 +1032,22 @@ public:
 
     [[nodiscard]] constexpr std::size_t bufferSize() const noexcept { return _ioHandler.bufferCapacity(); }
 
-    [[nodiscard]] std::any defaultValue() const noexcept { return default_value; }
+    /// empty unless `T` is a scalar that `pmt::Value` holds: a number, a complex number or a bool
+    [[nodiscard]] pmt::Value defaultValue() const noexcept {
+        if constexpr (pmt::detail::ValueScalarType<T>) {
+            return pmt::Value(default_value);
+        } else {
+            return {};
+        }
+    }
 
-    [[nodiscard]] bool setDefaultValue(const std::any& newDefault) {
-        if (const T* typed = std::any_cast<T>(&newDefault); typed != nullptr) {
-            default_value = *typed;
-            return true;
+    /// false unless `newDefault` holds a `T`
+    [[nodiscard]] bool setDefaultValue(const pmt::Value& newDefault) {
+        if constexpr (pmt::detail::ValueScalarType<T>) {
+            if (const T* typed = newDefault.get_if<T>(); typed != nullptr) {
+                default_value = *typed;
+                return true;
+            }
         }
         return false;
     }
@@ -1439,12 +1448,12 @@ private:
 
         [[nodiscard]] virtual DynamicPort weakRef() const noexcept = 0;
 
-        [[nodiscard]] virtual std::intptr_t    internalId() const noexcept                   = 0;
-        [[nodiscard]] virtual std::any         defaultValue() const noexcept                 = 0;
-        [[nodiscard]] virtual bool             setDefaultValue(const std::any& val) noexcept = 0;
-        [[nodiscard]] virtual std::string_view domain() const noexcept                       = 0;
-        [[nodiscard]] virtual bool             isSynchronous() noexcept                      = 0;
-        [[nodiscard]] virtual bool             isOptional() noexcept                         = 0;
+        [[nodiscard]] virtual std::intptr_t    internalId() const noexcept                     = 0;
+        [[nodiscard]] virtual pmt::Value       defaultValue() const noexcept                   = 0;
+        [[nodiscard]] virtual bool             setDefaultValue(const pmt::Value& val) noexcept = 0;
+        [[nodiscard]] virtual std::string_view domain() const noexcept                         = 0;
+        [[nodiscard]] virtual bool             isSynchronous() noexcept                        = 0;
+        [[nodiscard]] virtual bool             isOptional() noexcept                           = 0;
 
         [[nodiscard]] virtual std::expected<void, Error> resizeBuffer(std::size_t min_size, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) = 0;
         [[nodiscard]] virtual bool                       isConnected() const noexcept                                                                                                            = 0;
@@ -1548,8 +1557,8 @@ private:
 
         [[nodiscard]] std::intptr_t internalId() const noexcept override { return reinterpret_cast<std::intptr_t>(std::addressof(_value)); }
 
-        [[nodiscard]] std::any defaultValue() const noexcept override { return _value.defaultValue(); }
-        [[nodiscard]] bool     setDefaultValue(const std::any& val) noexcept override { return _value.setDefaultValue(val); }
+        [[nodiscard]] pmt::Value defaultValue() const noexcept override { return _value.defaultValue(); }
+        [[nodiscard]] bool       setDefaultValue(const pmt::Value& val) noexcept override { return _value.setDefaultValue(val); }
 
         [[nodiscard]] constexpr std::string_view domain() const noexcept override { return _value.domain(); }
         [[nodiscard]] bool                       isSynchronous() noexcept override { return _value.isSynchronous(); }
@@ -1647,9 +1656,9 @@ public:
     explicit constexpr DynamicPort(T&& arg, owned_value_tag) noexcept : priority(arg.priority), min_samples(arg.min_samples), max_samples(arg.max_samples), metaInfo(arg.metaInfo), _accessor{std::make_unique<PortWrapper<T, true>>(std::forward<T>(arg))} {}
 
     [[nodiscard]] DynamicPort weakRef() const noexcept { return _accessor->weakRef(); }
-    [[nodiscard]] std::any    defaultValue() const noexcept { return _accessor->defaultValue(); }
+    [[nodiscard]] pmt::Value  defaultValue() const noexcept { return _accessor->defaultValue(); }
 
-    [[nodiscard]] bool             setDefaultValue(const std::any& val) noexcept { return _accessor->setDefaultValue(val); }
+    [[nodiscard]] bool             setDefaultValue(const pmt::Value& val) noexcept { return _accessor->setDefaultValue(val); }
     [[nodiscard]] std::string_view domain() const noexcept { return _accessor->domain(); }
     [[nodiscard]] std::string      typeName() const noexcept { return _accessor->typeName(); }
     [[nodiscard]] port::BitMask    portMaskInfo() const noexcept { return _accessor->portMaskInfo(); }

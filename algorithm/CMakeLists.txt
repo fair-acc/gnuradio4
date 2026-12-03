@@ -13,6 +13,8 @@ target_link_libraries(gnuradio-algorithm INTERFACE gnuradio4::gnuradio-options g
 add_library(gnuradio-expression STATIC src/Expression.cpp)
 add_library(gnuradio4::gnuradio-expression ALIAS gnuradio-expression)
 target_link_libraries(gnuradio-expression PUBLIC gnuradio-algorithm gnuradio-core PRIVATE exprtk)
+# ExprTk needs RTTI; a source's options follow the `-fno-rtti` it inherits
+set_source_files_properties(src/Expression.cpp PROPERTIES COMPILE_OPTIONS -frtti)
 install(TARGETS gnuradio-expression EXPORT gnuradio4Targets)
 
 # Native HTTP(S) support: cpr + system libcurl. Emscripten uses the browser Fetch API and does not need cpr. cpr is
