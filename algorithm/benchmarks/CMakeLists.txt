@@ -31,6 +31,8 @@ add_gr_benchmark(bm_pffft)
 add_gr_benchmark(bm_svd)
 add_gr_benchmark(bm_signal_generators)
 add_gr_benchmark(bm_SteeredPower)
+add_gr_benchmark(bm_Expression)
+target_link_libraries(bm_Expression PRIVATE gnuradio-expression exprtk)
 
 # FFT backend comparison benchmark (SimdFFT + all available DeviceContext backends). Under acpp: SHARED library required
 # — nd_range kernel HCF lookup fails when boost/ut.hpp is in the same binary. See AdaptiveCpp#2042.

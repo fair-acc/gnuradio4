@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-#include <exprtk.hpp>
+#include <gnuradio-4.0/algorithm/Expression.hpp>
 
 namespace gr::blocks::onnx {
 
@@ -64,9 +64,9 @@ void adoptDeclaredNormalisation(const auto& metadata, auto& mode, auto& expressi
 }
 
 template<typename T>
-requires std::floating_point<T>
+requires gr::algorithm::ExpressionValueType<T>
 struct OnnxPreprocess {
-    static constexpr std::size_t kMaxBaseSize = 1UZ << 16; // ExprTk vector_view constraint: maximum chunk size
+    static constexpr std::size_t kMaxBaseSize = 1UZ << 16; // the most samples an expression normalises: ExprTk fixes a vector's capacity when it is bound
 
     NormaliseMode _normaliseMode = NormaliseMode::None;
     T             _clipMin       = T(-5);
@@ -74,11 +74,8 @@ struct OnnxPreprocess {
     bool          _compiled      = false;
     std::string   _exprString;
 
-    std::array<T, 1UZ>     _viewPlaceholder{T(0)};
-    exprtk::vector_view<T> _vecIn  = exprtk::make_vector_view<T>(_viewPlaceholder.data(), kMaxBaseSize);
-    exprtk::vector_view<T> _vecOut = exprtk::make_vector_view<T>(_viewPlaceholder.data(), kMaxBaseSize);
-    std::vector<T>         _vecInData{};
-    std::vector<T>         _vecOutData{};
+    std::vector<T> _vecInData{};
+    std::vector<T> _vecOutData{};
 
     T _scalarN      = T(0);
     T _scalarMedian = T(0);
@@ -88,8 +85,7 @@ struct OnnxPreprocess {
     T _scalarMean   = T(0);
     T _scalarStd    = T(0);
 
-    exprtk::symbol_table<T>                      _symbolTable{};
-    exprtk::expression<T>                        _expression{};
+    gr::algorithm::Expression<T>                 _expression;
     [[nodiscard]] std::expected<void, gr::Error> configure(NormaliseMode normaliseMode, std::string_view expr = "", T clipMinVal = T(-5), T clipMaxVal = T(10)) {
         _normaliseMode = normaliseMode;
         _clipMin       = clipMinVal;
@@ -103,9 +99,8 @@ struct OnnxPreprocess {
 
     [[nodiscard]] std::expected<void, gr::Error> compileExpression(std::string_view expr) {
         _exprString = std::string(expr);
-        _expression = exprtk::expression<T>();
-        _symbolTable.clear();
-        _compiled = false;
+        _expression = gr::algorithm::Expression<T>{};
+        _compiled   = false;
 
         if (_vecInData.empty()) {
             _vecInData.resize(1UZ);
@@ -114,30 +109,18 @@ struct OnnxPreprocess {
             _vecOutData.resize(1UZ);
         }
 
-        _vecIn.rebase(_vecInData.data());
-        _vecIn.set_size(_vecInData.size());
-        _vecOut.rebase(_vecOutData.data());
-        _vecOut.set_size(_vecOutData.size());
+        _expression.bindVector("vecIn", _vecInData, kMaxBaseSize);
+        _expression.bindVector("vecOut", _vecOutData, kMaxBaseSize);
+        _expression.bindVariable("n", _scalarN);
+        _expression.bindVariable("median", _scalarMedian);
+        _expression.bindVariable("mad", _scalarMAD);
+        _expression.bindVariable("min_val", _scalarMin);
+        _expression.bindVariable("max_val", _scalarMax);
+        _expression.bindVariable("mean_val", _scalarMean);
+        _expression.bindVariable("std_val", _scalarStd);
 
-        _symbolTable.add_vector("vecIn", _vecIn);
-        _symbolTable.add_vector("vecOut", _vecOut);
-        _symbolTable.add_variable("n", _scalarN);
-        _symbolTable.add_variable("median", _scalarMedian);
-        _symbolTable.add_variable("mad", _scalarMAD);
-        _symbolTable.add_variable("min_val", _scalarMin);
-        _symbolTable.add_variable("max_val", _scalarMax);
-        _symbolTable.add_variable("mean_val", _scalarMean);
-        _symbolTable.add_variable("std_val", _scalarStd);
-        _symbolTable.add_constants();
-        _expression.register_symbol_table(_symbolTable);
-
-        if (exprtk::parser<T> parser; !parser.compile(_exprString, _expression)) {
-            std::string errMsg;
-            for (std::size_t i = 0; i < parser.error_count(); ++i) {
-                const auto error = parser.get_error(i);
-                errMsg += std::format("ExprTk Parser Error({:2}):  Position: {:2}\nType: [{:14}] Msg: {}; expression:\n{}\n", static_cast<unsigned int>(i), static_cast<unsigned int>(error.token.position), exprtk::parser_error::to_str(error.mode), error.diagnostic, _exprString);
-            }
-            return std::unexpected(gr::Error{errMsg});
+        if (const auto compiled = _expression.compile(_exprString); !compiled) {
+            return std::unexpected(compiled.error());
         }
         _compiled = true;
         return {};
@@ -268,15 +251,11 @@ private:
 
         const std::size_t effectiveN = std::min(n, kMaxBaseSize);
 
-        // ExprTk vector views must be rebased whenever the backing buffers move
         if (_vecInData.size() != effectiveN || _vecOutData.size() != effectiveN) {
             _vecInData.resize(effectiveN);
             _vecOutData.resize(effectiveN);
-
-            _vecIn.rebase(_vecInData.data());
-            _vecIn.set_size(effectiveN);
-            _vecOut.rebase(_vecOutData.data());
-            _vecOut.set_size(effectiveN);
+            _expression.rebaseVector("vecIn", _vecInData);
+            _expression.rebaseVector("vecOut", _vecOutData);
         }
 
         std::copy_n(raw.begin(), static_cast<std::ptrdiff_t>(effectiveN), _vecInData.begin());
@@ -314,7 +293,7 @@ private:
             _scalarMAD = (lower + _scalarMAD) * T(0.5);
         }
 
-        _expression.value();
+        std::ignore = _expression.evaluate();
 
         std::copy_n(_vecOutData.begin(), static_cast<std::ptrdiff_t>(effectiveN), out.begin());
     }
