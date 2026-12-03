@@ -109,7 +109,7 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
         using T = int;
         PortOut<T, RequiredSamples<1, 16>, StreamBufferType<CircularBuffer<T, 32UZ>>> out;
         expect(out.resizeBuffer(32UZ).has_value());
-#if defined(__linux__) || defined(__gnu_linux__)
+#ifdef HAS_POSIX_MAP_INTERFACE
         expect(eq(out.buffer().streamBuffer.size(), static_cast<std::size_t>(getpagesize()) / sizeof(T)));
 #else
         // 4096 (page-size) is the minimum buffer size

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/UncertainValue.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
@@ -41,9 +42,9 @@ std::string join(const R& range, std::string_view sep = ", ") {
     auto        it  = std::ranges::begin(range);
     const auto  end = std::ranges::end(range);
     if (it != end) {
-        out += std::format("{}", *it);
+        gr::formatTo(out, "{}", *it);
         while (++it != end) {
-            out += std::format("{}{}", sep, *it);
+            gr::formatTo(out, "{}{}", sep, *it);
         }
     }
     return out;
@@ -51,8 +52,10 @@ std::string join(const R& range, std::string_view sep = ", ") {
 #endif
 
 template<typename T>
-constexpr auto ptr(const T* p) {
-    return std::format("{:#x}", reinterpret_cast<std::uintptr_t>(p));
+std::string ptr(const T* p) {
+    std::string out;
+    appendText(out, static_cast<const void*>(p));
+    return out;
 }
 } // namespace gr
 

@@ -20,6 +20,7 @@
 #include <gnuradio-4.0/BlockTraits.hpp>
 #include <gnuradio-4.0/ComputeDomain.hpp>
 #include <gnuradio-4.0/Logger.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 
 // Unconditional: the device stack compiles without a backend (the null SyclQueue in BackendDetect.hpp is a working
@@ -370,7 +371,7 @@ public:
     neverinline std::expected<std::size_t, gr::Error> primePort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept {
         if constexpr (requires { _self.state(); }) {
             if (_self.state() == lifecycle::State::RUNNING) {
-                return std::unexpected(Error(std::format("primePort({}, {}) - block must not be in RUNNING state", portIdx, nSamples), loc));
+                return std::unexpected(Error(gr::format("primePort({}, {}) - block must not be in RUNNING state", portIdx, nSamples), loc));
             }
         }
         if (nSamples == 0UZ) {
@@ -381,10 +382,10 @@ public:
             updateConfig();
         }
         if (portIdx >= _types.size()) {
-            return std::unexpected(Error(std::format("primePort({}, {}) failed: portIdx out of range [0, {}]", portIdx, nSamples, _types.size()), loc));
+            return std::unexpected(Error(gr::format("primePort({}, {}) failed: portIdx out of range [0, {}]", portIdx, nSamples, _types.size()), loc));
         }
 
-        std::expected<std::size_t, gr::Error> result = std::unexpected(Error(std::format("primePort({}, {}) - unexpected failure", portIdx, nSamples), loc));
+        std::expected<std::size_t, gr::Error> result = std::unexpected(Error(gr::format("primePort({}, {}) - unexpected failure", portIdx, nSamples), loc));
 
         std::size_t idx        = 0UZ;
         auto        primerFunc = [&result, &loc, &idx, &portIdx, &nSamples](PortLike auto& port) {
@@ -393,7 +394,7 @@ public:
             }
 
             if (!port.isConnected()) {
-                result = std::unexpected(gr::Error(std::format("primePort({}, {}) - port {} ({}) is not connected", portIdx, nSamples, portIdx, port.metaInfo.name), loc));
+                result = std::unexpected(gr::Error(gr::format("primePort({}, {}) - port {} ({}) is not connected", portIdx, nSamples, portIdx, port.metaInfo.name), loc));
                 return;
             }
 
@@ -402,7 +403,7 @@ public:
             std::size_t availableBefore = getAvailable();
             auto        publishSamples  = [&result, &loc, &portIdx](WriterSpanLike auto& publishSpan, std::size_t nRequested) {
                 if (publishSpan.size() < nRequested) {
-                    result = std::unexpected(gr::Error(std::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nRequested, nRequested, publishSpan.size()), loc));
+                    result = std::unexpected(gr::Error(gr::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nRequested, nRequested, publishSpan.size()), loc));
                     return;
                 }
                 using T = typename std::remove_reference_t<decltype(port)>::value_type;
@@ -428,12 +429,12 @@ public:
 
             if constexpr (portDirection == PortDirection::INPUT) {
                 if (availableAfter - availableBefore != nSamples) {
-                    result = std::unexpected(gr::Error(std::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nSamples, nSamples, availableAfter - availableBefore), loc));
+                    result = std::unexpected(gr::Error(gr::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nSamples, nSamples, availableAfter - availableBefore), loc));
                     return;
                 }
             } else { // N.B. available decreases on output ports
                 if (availableBefore - availableAfter != nSamples) {
-                    result = std::unexpected(gr::Error(std::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nSamples, nSamples, availableBefore - availableAfter), loc));
+                    result = std::unexpected(gr::Error(gr::format("primePort({}, {}) - failed requested {} and got {} samples", portIdx, nSamples, nSamples, availableBefore - availableAfter), loc));
                     return;
                 }
             }
@@ -710,7 +711,7 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  *             break;
  *           case Unsubscribe: // handle unsubscription
  *             break;
- *           default: message.data = std::unexpected(Error(std::format("unsupported command {} for property {}", message.cmd, propertyName))); return message;
+ *           default: message.data = std::unexpected(Error(gr::format("unsupported command {} for property {}", message.cmd, propertyName))); return message;
  *         }
  *       return std::nullopt; // no reply needed for Set, Subscribe, Unsubscribe
  *     }
@@ -787,7 +788,7 @@ public:
     gr::meta::immutable<std::size_t>      unique_id   = gr::atomic_ref(_uniqueIdCounter).fetch_add(1UZ);
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(_resources.mechanicsResource()));
-        std::format_to(std::back_inserter(result), "{}#{}", gr::meta::type_name<Derived>(), unique_id);
+        gr::formatTo(result, "{}#{}", gr::meta::type_name<Derived>(), unique_id.value());
         return result;
     }();
 
@@ -1085,7 +1086,7 @@ public:
             static_assert(HasProcessBulkFunction<Derived>, "Blocks which allow input_chunk_size and output_chunk_size must implement processBulk(...) method. Remove 'Resampling<>' from the block definition.");
         } else {
             if (input_chunk_size != 1ULL || output_chunk_size != 1ULL) {
-                emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", std::format("Block is not defined as `Resampling<>`, but input_chunk_size = {}, output_chunk_size = {}, they both must equal to 1.", input_chunk_size, output_chunk_size));
+                emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", gr::format("Block is not defined as `Resampling<>`, but input_chunk_size = {}, output_chunk_size = {}, they both must equal to 1.", input_chunk_size, output_chunk_size));
                 requestStop();
                 return;
             }
@@ -1094,7 +1095,7 @@ public:
             static_assert(!kIsSourceBlock, "Stride is not available for source blocks. Remove 'Stride<>' from the block definition.");
         } else {
             if (stride != 0ULL) {
-                emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", std::format("Block is not defined as `Stride<>`, but stride = {}, it must equal to 0.", stride));
+                emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", gr::format("Block is not defined as `Stride<>`, but stride = {}, it must equal to 0.", stride));
                 requestStop();
                 return;
             }
@@ -1108,22 +1109,22 @@ public:
         inputStreamCache.invalidateConfig();
         outputStreamCache.invalidateConfig();
         if (minSyncIn > maxSyncIn) {
-            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", std::format("Min samples for input ports ({}) is larger then max samples for input ports ({})", minSyncIn, maxSyncIn));
+            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", gr::format("Min samples for input ports ({}) is larger then max samples for input ports ({})", minSyncIn, maxSyncIn));
             requestStop();
             return;
         }
         if (minSyncOut > maxSyncOut) {
-            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", std::format("Min samples for output ports ({}) is larger then max samples for output ports ({})", minSyncOut, maxSyncOut));
+            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", gr::format("Min samples for output ports ({}) is larger then max samples for output ports ({})", minSyncOut, maxSyncOut));
             requestStop();
             return;
         }
         if (input_chunk_size > maxSyncIn) {
-            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", std::format("resampling input_chunk_size ({}) is larger then max samples for input ports ({})", input_chunk_size, maxSyncIn));
+            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", gr::format("resampling input_chunk_size ({}) is larger then max samples for input ports ({})", input_chunk_size, maxSyncIn));
             requestStop();
             return;
         }
         if (output_chunk_size > maxSyncOut) {
-            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", std::format("resampling output_chunk_size ({}) is larger then max samples for output ports ({})", output_chunk_size, maxSyncOut));
+            emitErrorMessage("Block::checkParametersAndThrowIfNeeded:", gr::format("resampling output_chunk_size ({}) is larger then max samples for output ports ({})", output_chunk_size, maxSyncOut));
             requestStop();
             return;
         }
@@ -1466,7 +1467,7 @@ public:
             auto              applyResult       = settings().applyStagedParameters();
             reportRefusedSettings(applyResult.refusedParameters);
             if (compute_domain.value != domainBeforeApply && !lifecycle::isShuttingDown(this->state()) && this->state() != lifecycle::State::IDLE && this->state() != lifecycle::State::INITIALISED) {
-                emitErrorMessage("applyChangedSettings()", Error{std::format("block '{}': compute_domain cannot change while the block is running ('{}' -> '{}'); stop the graph to move a block between domains", name.value, domainBeforeApply, compute_domain.value)});
+                emitErrorMessage("applyChangedSettings()", Error{gr::format("block '{}': compute_domain cannot change while the block is running ('{}' -> '{}'); stop the graph to move a block between domains", name.value, domainBeforeApply, compute_domain.value)});
                 compute_domain = domainBeforeApply;
             }
             cacheComputeDomainKind();
@@ -2177,7 +2178,7 @@ public:
         auto        recordIfChunkExceedsRing = [&unfillable](std::string_view direction, const auto& port, std::size_t chunk) {
             if constexpr (std::remove_cvref_t<decltype(port)>::kIsSynch) {
                 if (port.isConnected() && chunk > port.bufferSize()) {
-                    unfillable += std::format("\n  {} port '{}' carries {} samples, the configured chunk needs {}", direction, port.metaInfo.name, port.bufferSize(), chunk);
+                    gr::formatTo(unfillable, "\n  {} port '{}' carries {} samples, the configured chunk needs {}", direction, port.metaInfo.name, port.bufferSize(), chunk);
                 }
             }
         };
@@ -2186,7 +2187,7 @@ public:
         if (unfillable.empty()) {
             return {};
         }
-        return std::unexpected(Error{std::format("block '{}': a chunk larger than the edge carrying it can never be filled, so the graph would stall instead of running:{}\nraise the edge's 'min_buffer_size', or let the graph size its edges from the blocks' own requirements", name.value, unfillable), location});
+        return std::unexpected(Error{gr::format("block '{}': a chunk larger than the edge carrying it can never be filled, so the graph would stall instead of running:{}\nraise the edge's 'min_buffer_size', or let the graph size its edges from the blocks' own requirements", name.value, unfillable), location});
     }
 
     /// a kernel is built from a channel count fixed while compiling, and a resized vector of ports has none to
@@ -2236,13 +2237,13 @@ public:
             if (domainIsRequired && !landsOnDevice) {
                 // whichever driver placed this block -- scheduler, group, adoption, or a direct work() -- nothing
                 // answered the domain, and '!' says that is a stop rather than a quiet run on the host
-                return std::unexpected(Error{std::format("block '{}': compute_domain '{}' is required and no backend serves it", name.value, compute_domain.value), location});
+                return std::unexpected(Error{gr::format("block '{}': compute_domain '{}' is required and no backend serves it", name.value, compute_domain.value), location});
             }
 
             // '!' turns every route back to the host into a stop; without it each one is a warning and the host runs the block
             const auto refuseOrFallBack = [&](std::string reason) -> std::expected<void, Error> {
                 if (domainIsRequired) {
-                    return std::unexpected(Error{std::format("block '{}': compute_domain '{}' is required and {}", name.value, compute_domain.value, reason), location});
+                    return std::unexpected(Error{gr::format("block '{}': compute_domain '{}' is required and {}", name.value, compute_domain.value, reason), location});
                 }
                 gr::log::warning("block '{}': compute_domain '{}' {} — functional fallback to 'host'; spell it '{}!' to make this a stop", name.value, compute_domain.value, reason, compute_domain.value);
                 emitMessage(block::property::kComputeDomainFallback, {{"compute_domain", compute_domain.value}, {"reason", reason}});
@@ -2273,7 +2274,7 @@ public:
      */
     [[nodiscard]] bool deviceFallbackIsAllowed(std::string_view reason) {
         if (ComputeDomain::parse(compute_domain.value).required) {
-            emitErrorMessage("Block::deviceFallbackIsAllowed", std::format("block '{}': compute_domain '{}' is required and {}", name.value, compute_domain.value, reason));
+            emitErrorMessage("Block::deviceFallbackIsAllowed", gr::format("block '{}': compute_domain '{}' is required and {}", name.value, compute_domain.value, reason));
             requestStop();
             return false;
         }
@@ -2293,7 +2294,7 @@ public:
             // poll, not wait: it drains the queue AND reports a fault the last deferred kernel raised, which a bare
             // wait would swallow -- there is no later dispatch left to notice it
             if (auto deviceErr = _deviceContext->pollDeviceError()) {
-                emitErrorMessage("drainDeviceWork()", Error{std::format("block '{}': device fault surfaced at stop: {}", name.value, *deviceErr)});
+                emitErrorMessage("drainDeviceWork()", Error{gr::format("block '{}': device fault surfaced at stop: {}", name.value, *deviceErr)});
             }
             _deviceShadow.workInFlight = false; // that poll waits on the queue, so the shadow need not wait again
         }
@@ -2441,7 +2442,7 @@ public:
         }
 
         if (processedIn != processedOut) {
-            emitErrorMessage("Block::work:", std::format("N input samples ({}) does not equal to N output samples ({}) for processOne() method.", processedIn, processedOut));
+            emitErrorMessage("Block::work:", gr::format("N input samples ({}) does not equal to N output samples ({}) for processOne() method.", processedIn, processedOut));
             requestStop();
             processedIn  = 0;
             processedOut = 0;
@@ -2810,43 +2811,43 @@ void checkBlockContracts() {
         const auto b1 = (TOutputTypes::size.value == 1UZ) ? "" : "{ "; // optional opening brackets
         const auto b2 = (TOutputTypes::size.value == 1UZ) ? "" : " }"; // optional closing brackets
                                                                        // clang-format off
-        std::string signatureProcessOne = std::format("* Option Ia (pure function):\n\n{}\n\n* Option Ib (allows modifications: settings, Tags, state, errors,...):\n\n{}\n\n* Option Ic (explicit return types):\n\n{}\n\n", //
-std::format(R"(auto processOne({}) const noexcept {{
+        std::string signatureProcessOne = gr::format("* Option Ia (pure function):\n\n{}\n\n* Option Ib (allows modifications: settings, Tags, state, errors,...):\n\n{}\n\n* Option Ic (explicit return types):\n\n{}\n\n", //
+gr::format(R"(auto processOne({}) const noexcept {{
     /* add code here */
     return {}{}{};
 }})",
-    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return std::format("{} in{}", detail::shortTypeName<T>(), index); }),
-    b1, detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return std::format("{}()", detail::shortTypeName<T>()); }), b2),
-std::format(R"(auto processOne({}) {{
+    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return gr::format("{} in{}", detail::shortTypeName<T>(), index); }),
+    b1, detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return gr::format("{}()", detail::shortTypeName<T>()); }), b2),
+gr::format(R"(auto processOne({}) {{
     /* add code here */
     return {}{}{};
 }})",
-    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return std::format("{} in{}", detail::shortTypeName<T>(), index); }),
-    b1, detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return std::format("{}()", detail::shortTypeName<T>()); }), b2),
-std::format(R"(std::tuple<{}> processOne({}) {{
+    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return gr::format("{} in{}", detail::shortTypeName<T>(), index); }),
+    b1, detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return gr::format("{}()", detail::shortTypeName<T>()); }), b2),
+gr::format(R"(std::tuple<{}> processOne({}) {{
     /* add code here */
     return {}{}{};
 }})",
-   detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return std::format("{}", detail::shortTypeName<T>()); }), //
-   detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return std::format("{} in{}", detail::shortTypeName<T>(), index); }), //
-   b1, detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return std::format("{}()", detail::shortTypeName<T>()); }), b2)
+   detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return gr::format("{}", detail::shortTypeName<T>()); }), //
+   detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return gr::format("{} in{}", detail::shortTypeName<T>(), index); }), //
+   b1, detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto, T) { return gr::format("{}()", detail::shortTypeName<T>()); }), b2)
 );
 
-std::string signaturesProcessBulk = std::format("* Option II:\n\n{}\n\nadvanced:* Option III:\n\n{}\n\n\n",
-std::format(R"(gr::work::Status processBulk({}{}{}) {{
+std::string signaturesProcessBulk = gr::format("* Option II:\n\n{}\n\nadvanced:* Option III:\n\n{}\n\n\n",
+gr::format(R"(gr::work::Status processBulk({}{}{}) {{
     /* add code here */
     return gr::work::Status::OK;
 }})", //
-    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return std::format("std::span<const {}> in{}", detail::shortTypeName<T>(), index); }), //
+    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return gr::format("std::span<const {}> in{}", detail::shortTypeName<T>(), index); }), //
     (TInputTypes::size == 0UZ || TOutputTypes::size == 0UZ ? "" : ", "),                                                                             //
-    detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto index, T) { return std::format("std::span<{}> out{}", detail::shortTypeName<T>(), index); })),
-std::format(R"(gr::work::Status processBulk({}{}{}) {{
+    detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto index, T) { return gr::format("std::span<{}> out{}", detail::shortTypeName<T>(), index); })),
+gr::format(R"(gr::work::Status processBulk({}{}{}) {{
     /* add code here */
     return gr::work::Status::OK;
 }})", //
-    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return std::format("std::span<const {}> in{}", detail::shortTypeName<T>(), index); }), //
+    detail::for_each_type_to_string<TInputTypes>([]<typename T>(auto index, T) { return gr::format("std::span<const {}> in{}", detail::shortTypeName<T>(), index); }), //
     (TInputTypes::size == 0UZ || TOutputTypes::size == 0UZ ? "" : ", "),                                                                             //
-    detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto index, T) { return std::format("OutputSpanLike auto out{}", detail::shortTypeName<T>(), index); })));
+    detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto index, T) { return gr::format("OutputSpanLike auto out{}", detail::shortTypeName<T>(), index); })));
         // clang-format on
 
         bool has_port_collection = false;
@@ -2878,32 +2879,32 @@ template<BlockLike TBlock>
     using SupportedTypes = typename ArgumentList::template find_or_default<is_supported_types, DefaultSupportedTypes>;
 
     // re-enable once all compilers support string and constexpr static
-    /*constexpr*/ std::string ret = std::format("# {}\n{}\n**supported data types:**", //
+    /*constexpr*/ std::string ret = gr::format("# {}\n{}\n**supported data types:**", //
         gr::meta::type_name<DerivedBlock>(), TBlock::description);
     gr::meta::typelist<SupportedTypes>::for_each([&ret](std::size_t index, auto&& t) {
         std::string type_name(gr::meta::type_name<decltype(t)>());
-        ret += std::format("{}:{} ", index, type_name);
+        gr::formatTo(ret, "{}:{} ", index, type_name);
     });
-    ret += std::format("\n**Parameters:**\n");
+    ret += "\n**Parameters:**\n";
     if constexpr (refl::reflectable<DerivedBlock>) {
         refl::for_each_data_member_index<DerivedBlock>([&ret](auto kIdx) {
             using RawType = std::remove_cvref_t<refl::data_member_type<DerivedBlock, kIdx>>;
             using Type    = unwrap_if_wrapped_t<RawType>;
             if constexpr ((std::integral<Type> || std::floating_point<Type> || std::is_same_v<Type, std::string> || std::is_same_v<Type, std::pmr::string>) && settings::kIsPublicSetting<DerivedBlock, kIdx>) {
                 if constexpr (is_annotated<RawType>()) {
-                    ret += std::format("{}{:10} {:<20} - annotated info: {} unit: [{}] documentation: {}{}\n",
+                    gr::formatTo(ret, "{}{:10} {:<20} - annotated info: {} unit: [{}] documentation: {}{}\n",
                         RawType::visible() ? "" : "_",                                                   //
                         refl::type_name<Type>.view(), refl::data_member_name<DerivedBlock, kIdx>.view(), //
                         RawType::description(), RawType::unit(),
                         RawType::documentation(), //
                         RawType::visible() ? "" : "_");
                 } else {
-                    ret += std::format("_{:10} {}_\n", refl::type_name<Type>.view(), refl::data_member_name<DerivedBlock, kIdx>.view());
+                    gr::formatTo(ret, "_{:10} {}_\n", refl::type_name<Type>.view(), refl::data_member_name<DerivedBlock, kIdx>.view());
                 }
             }
         });
     }
-    ret += std::format("\n~~Ports:~~\ntbd.");
+    gr::formatTo(ret, "\n~~Ports:~~\ntbd.");
     return ret;
 }
 

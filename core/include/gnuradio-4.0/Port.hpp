@@ -15,6 +15,7 @@
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -253,14 +254,14 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
                         if (str.data()) {
                             std::ignore = member.validate_and_set(str); // string_view overload — reuses buffer if cap sufficient
                         } else {
-                            maybeError = std::unexpected(Error{std::format("PortMetaInfo invalid-argument: incorrect type for key")});
+                            maybeError = std::unexpected(Error{gr::format("PortMetaInfo invalid-argument: incorrect type for key")});
                         }
                     } else {
                         const auto converted = pmt::convert_safely<Type, false>(value);
                         if (converted) {
                             std::ignore = member.validate_and_set(*converted);
                         } else {
-                            maybeError = std::unexpected(Error{std::format("PortMetaInfo invalid-argument: incorrect type for key {} (expected:{}, got:{} {}, value:{})", //
+                            maybeError = std::unexpected(Error{gr::format("PortMetaInfo invalid-argument: incorrect type for key {} (expected:{}, got:{} {}, value:{})", //
                                                                    std::string_view(key), gr::meta::type_name<Type>(), value.value_type(), value.container_type(), value),
                                 location});
                         }
@@ -814,7 +815,7 @@ struct Port {
             if (tagsPublished > 0) {
                 auto& lastTag = tags[tagsPublished - 1];
                 if (lastTag.index > index) { // check the order of published Tags.index
-                    std::println(stderr, "Tag indices are not in the correct order, tagsPublished:{}, lastTag.index:{}, index:{}", tagsPublished, lastTag.index, index);
+                    gr::println(stderr, "Tag indices are not in the correct order, tagsPublished:{}, lastTag.index:{}, index:{}", tagsPublished, lastTag.index, index);
                     std::abort();
                 }
             }
@@ -1093,9 +1094,9 @@ public:
             try {
                 materialise();
             } catch (const std::exception& e) {
-                return std::unexpected(Error(std::format("failed to resize buffer to {}: {}", min_size, e.what())));
+                return std::unexpected(Error(gr::format("failed to resize buffer to {}: {}", min_size, e.what())));
             } catch (...) {
-                return std::unexpected(Error(std::format("failed to resize buffer to {}", min_size)));
+                return std::unexpected(Error(gr::format("failed to resize buffer to {}", min_size)));
             }
 #else
             materialise(); // -fno-exceptions: arena allocation faults hard rather than recovering
@@ -1297,7 +1298,7 @@ enum class EmitError : std::uint8_t { notConnected, full, beyondReservation, too
 namespace detail {
 template<typename TBlock>
 neverinline void stopOnError(TBlock& block, std::size_t index, EmitError error) noexcept {
-    block.emitErrorMessage("processBulk()", std::format("output item {} refused: {}", index, gr::meta::enumName(error).value_or("refused")));
+    block.emitErrorMessage("processBulk()", gr::format("output item {} refused: {}", index, gr::meta::enumName(error).value_or("refused")));
     block.requestStop();
 }
 } // namespace detail
@@ -1568,13 +1569,13 @@ private:
             port::BitMask thisMask = portMaskInfo();
             port::BitMask other    = dst_port.portMaskInfo();
             if (port::decodePortType(thisMask) != port::decodePortType(other)) {
-                return std::unexpected(Error(std::format("port type mismatch: {}::{} != {}::{}", _value.metaInfo.name, port::decodePortType(thisMask), dst_port.metaInfo.name, port::decodePortType(other))));
+                return std::unexpected(Error(gr::format("port type mismatch: {}::{} != {}::{}", _value.metaInfo.name, port::decodePortType(thisMask), dst_port.metaInfo.name, port::decodePortType(other))));
             }
             if (_value.metaInfo.data_type != dst_port.metaInfo.data_type) {
-                return std::unexpected(Error(std::format("port data type mismatch: {}::{} != {}::{}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, dst_port.metaInfo.data_type)));
+                return std::unexpected(Error(gr::format("port data type mismatch: {}::{} != {}::{}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, dst_port.metaInfo.data_type)));
             }
             if constexpr (T::kIsOutput) {
-                const auto refuseConnect = [&](std::string_view why) { return std::unexpected(Error(std::format("cannot connect {}::{} to {}: {}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, why))); };
+                const auto refuseConnect = [&](std::string_view why) { return std::unexpected(Error(gr::format("cannot connect {}::{} to {}: {}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, why))); };
                 switch (decideConnect({_value.isConnected(), dst_port.isConnected(), _value.bufferIdentity() == dst_port.bufferIdentity(), T::kIsMultiProducer})) {
                 case ConnectAction::alreadyWired: return {};
                 case ConnectAction::conflictingRings: return refuseConnect("both ports already carry an edge, and two rings cannot be merged");

@@ -526,6 +526,12 @@ struct std::formatter<gr::Annotated<T, description, Arguments...>> {
 
 namespace gr {
 template<typename T, gr::meta::fixed_string description, typename... Arguments>
+void appendText(std::string& out, const Annotated<T, description, Arguments...>& annotated) {
+    using gr::appendText;
+    appendText(out, annotated.value);
+}
+
+template<typename T, gr::meta::fixed_string description, typename... Arguments>
 inline std::ostream& operator<<(std::ostream& os, const gr::Annotated<T, description, Arguments...>& v) {
     // TODO: add switch for printing only brief and/or meta-information
     return os << std::format("{}", v.value);

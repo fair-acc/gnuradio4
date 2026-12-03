@@ -9,5 +9,5 @@ Name: GNU Radio 4.0
 Description: GNU Radio 4.0 (GR4) signal-processing framework
 Version: @GR4_PKG_VERSION@
 
-Cflags: -I${includedir}
+Cflags: -I${includedir}@GR4_PKGCONFIG_EXTRA_CFLAGS@
 Libs: -L${libdir} -lgnuradio-core -lgnuradio-blocklib-core -lgnuradio-plugin @GR4_PKGCONFIG_EXTRA_LIBS@
