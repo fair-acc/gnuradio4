@@ -765,7 +765,7 @@ public:
             }
         }
         // precedence per data/tag axis: non-host domain USM > explicit block resource > EdgeParameters > Graph-ctor
-        // profile > global default. Device memory is authoritative, so nothing can point a device edge at host memory.
+        // profile > none, which leaves the ring its own default. Device memory is authoritative, so nothing can point a device edge at host memory.
         // Host edges skip the USM tier. The block tier is the SOURCE block's explicit override; a default block
         // inherits the graph profile but leaves `_explicitResources` unset, so it never shadows an edge setting.
         // edge._dataResource/_tagResource hold the EdgeParameters value; nullptr ⇒ caller set none.
@@ -797,7 +797,7 @@ public:
             if (graphProfile != nullptr) {
                 return graphProfile; // d) Graph ctor ResourceProfile
             }
-            return std::pmr::get_default_resource(); // e) global default (host)
+            return nullptr; // e) none: the ring's own default
         };
         edge._dataResource = resolveAxis(domainMrData, blockExplicit.data, edgeParamData, this->_resources.data);
         edge._tagResource  = resolveAxis(domainMrTag, blockExplicit.tag, edgeParamTag, this->_resources.tag);
