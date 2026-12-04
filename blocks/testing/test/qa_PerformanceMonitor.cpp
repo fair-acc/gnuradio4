@@ -64,6 +64,20 @@ const auto tests = [] {
         expect(eq(monitor.n_updates_rate, gr::Size_t{5U}));
     };
 
+    "input tags end at the monitor, since its outputs carry metrics, not the input signal"_test = [] {
+        Fixture fixture;
+        auto&   source  = fixture.emplace<gr::testing::TagSource<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t{1000U}}, {"repeat_tags", true}, {"verbose_console", false}});
+        auto&   monitor = fixture.emplace<PerformanceMonitor<float>>({{"publish_rate", 0.f}});
+        auto&   rates   = fixture.emplace<Rates>({{"log_samples", true}, {"verbose_console", false}});
+        source._tags    = {{0UZ, gr::property_map{{"trigger_name", "tick"}}}}; // repeated: a tag on every sample
+        expect(fixture.connect<"out", "in">(source, monitor).has_value());
+        expect(fixture.connect<"outRate", "in">(monitor, rates).has_value());
+        expect(fixture.run().has_value());
+
+        expect(ge(rates._samples.size(), 1UZ)) << "the rates still arrive";
+        expect(rates._tags.empty()) << "none of the 1000 input tags reaches a metric output";
+    };
+
     "a stream slower than evaluate_perf_rate still reports, every publish_rate seconds"_test = [] {
         Fixture fixture;
         auto&   source  = fixture.emplace<gr::testing::ConstantSource<float>>({{"n_samples_max", gr::Size_t{1000U}}});
