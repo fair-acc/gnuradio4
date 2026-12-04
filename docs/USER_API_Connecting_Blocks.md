@@ -306,7 +306,7 @@ is resolved independently, in this order (`device > block > edge > graph`):
    a per-edge or graph-wide setting. A block emplaced without an explicit profile does not participate.
 3. **EdgeParameters** — the per-connection `dataResource`/`tagResource` above, if set.
 4. **Graph `ResourceProfile`** — a graph-wide default passed to the `Graph` constructor, if set.
-5. **global default** — `std::pmr::get_default_resource()`.
+5. **the ring's own default** — none of the above sets a resource, so the edge keeps `nullptr`: the double-mapped allocator where the platform has POSIX mmap, the build is not `EMBEDDED` and the sample type is trivially copyable, else `std::pmr::get_default_resource()`.
 
 ---
 

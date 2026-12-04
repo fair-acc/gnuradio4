@@ -851,6 +851,7 @@ int main() {
             auto&     sink   = flow.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_ONE>>({{"n_samples_expected", kN}, {"log_samples", true}});
             expect(flow.connect<"out", "in">(source, dut, {.minBufferSize = 32UZ}).has_value());
             expect(flow.connect<"out", "in">(dut, sink, {.minBufferSize = 32UZ}).has_value());
+            dut.in.max_samples = 32UZ; // a ring rounded up to whole pages would let the host run finish before the resize
 
             gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
             expect(sched.exchange(std::move(flow)).has_value());

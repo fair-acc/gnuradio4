@@ -90,7 +90,7 @@ struct Edge {
     std::size_t                _minBufferSize;
     std::int32_t               _weight       = 0;
     std::string                _name         = "unnamed edge"; // custom edge name
-    std::pmr::memory_resource* _dataResource = nullptr;        // nullptr ⇒ unset until resolved in applyEdgeConnection
+    std::pmr::memory_resource* _dataResource = nullptr;        // nullptr ⇒ none chosen, also once applyEdgeConnection resolved it: the ring's own default
     std::pmr::memory_resource* _tagResource  = nullptr;
     ComputeDomain              _domain       = ComputeDomain::host();
     // the spelling `_domain`'s string_views point into, held by shared_ptr so that neither a copy nor a move
