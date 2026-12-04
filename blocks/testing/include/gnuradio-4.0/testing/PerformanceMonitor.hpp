@@ -73,13 +73,14 @@ struct DeviceCounts {
 GR_REGISTER_BLOCK(gr::testing::PerformanceMonitor, [T], [ float, double, std::complex<float>, gr::DataSet<float> ])
 
 template<typename T>
-struct PerformanceMonitor : Block<PerformanceMonitor<T>> {
+struct PerformanceMonitor : Block<PerformanceMonitor<T>, NoTagPropagation> {
     using Description = Doc<R""(The `PerformanceMonitor` block is used to track and report on performance metrics.
 Specifically, it monitors memory usage, including resident and virtual memory, as well as the sample rate.
 The results of this monitoring can be printed to the console or saved to a CSV file for further analysis.
 Its optional asynchronous ports stream the resident and virtual memory, the rate in items per second (a `DataSet` input counts data sets, never reading them),
 and, for a `device_domain`, that device context's synchronisations, kernel dispatches and device-to-host bytes per second.
 It evaluates every `evaluate_perf_rate` items or every `publish_rate` seconds, whichever comes first.
+Input tags end here: the outputs carry metrics, not the input signal.
 )"">;
 
     using ClockSourceType = std::chrono::steady_clock;

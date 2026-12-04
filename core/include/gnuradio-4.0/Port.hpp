@@ -573,11 +573,8 @@ template<typename T>
 concept TagPredicate = requires(const T& t, const Tag& tag, std::size_t readPosition) {
     { t(tag, readPosition) } -> std::convertible_to<bool>;
 };
-inline constexpr TagPredicate auto defaultTagMatcher    = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition; };
-inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept {
-    if (tag.index < readPosition) {
-        return false;
-    }
+inline constexpr TagPredicate auto defaultTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition; };
+inline constexpr auto              endsStream        = [](const auto& tag) noexcept {
     const auto     keys  = tag.map.keys();
     std::ptrdiff_t index = 0;
     for (auto it = keys.begin(); it != keys.end(); ++it, ++index) {
@@ -589,6 +586,7 @@ inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, st
     }
     return false;
 };
+inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition && endsStream(tag); };
 } // namespace detail
 
 /**
@@ -669,6 +667,12 @@ struct Port {
     PortMetaInfo metaInfo{std::string_view(gr::meta::type_name<T>())};
 
     GR_MAKE_REFLECTABLE(Port, kDirection, kPortType, kIsInput, kIsOutput, kIsSynch, kIsOptional, priority, min_samples, max_samples, metaInfo);
+
+    // the tags of ring `ring` before tag position `position` do not end the stream, so `samples_to_eos_tag` resumes there instead of rescanning a backlog
+    struct {
+        const void* ring     = nullptr;
+        std::size_t position = 0UZ;
+    } _endOfStreamScan;
 
     template<SpanReleasePolicy spanReleasePolicy>
     using ReaderSpanType = decltype(std::declval<ReaderType>().template get<spanReleasePolicy>());
@@ -1115,6 +1119,7 @@ public:
     }
 
     void setBuffer(gr::BufferLike auto streamBuffer, gr::BufferLike auto tagBuffer) noexcept {
+        _endOfStreamScan = {}; // a new ring may reuse a freed one's address
         if constexpr (kIsInput) {
             _ioHandler    = streamBuffer.new_reader();
             _tagIoHandler = tagBuffer.new_reader();
@@ -1183,8 +1188,9 @@ public:
         if (!isConnected()) {
             return std::unexpected(Error("port not connected"));
         }
-        _ioHandler    = newIoHandler();
-        _tagIoHandler = newTagIoHandler();
+        _ioHandler       = newIoHandler();
+        _tagIoHandler    = newTagIoHandler();
+        _endOfStreamScan = {};
         return {};
     }
 
@@ -1708,7 +1714,31 @@ inline constexpr std::optional<std::size_t> nSamplesToNextTagConditional(PortLik
 
 inline constexpr std::optional<std::size_t> nSamplesUntilNextTag(PortLike auto& port, std::size_t offset = 0) { return nSamplesToNextTagConditional(port, detail::defaultTagMatcher, offset); }
 
-inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) { return nSamplesToNextTagConditional(port, detail::defaultEOSTagMatcher, offset); }
+/** samples from the read position to the first pending tag at or after `offset` that ends the stream */
+inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) {
+    ReaderSpanLike auto tagData = port.tagReader().get();
+    if (!port.isConnected() || tagData.empty()) [[likely]] {
+        return std::nullopt;
+    }
+    const std::size_t firstTag = port.tagReader().position();
+    const void* const ring     = port.tagReader().bufferIdentity();
+    auto&             scan     = port._endOfStreamScan;
+    if (scan.ring != ring || scan.position < firstTag || scan.position > firstTag + tagData.size()) {
+        scan = {ring, firstTag};
+    }
+    const std::size_t readPosition = port.streamReader().position();
+    for (std::size_t i = scan.position - firstTag; i < tagData.size(); ++i) {
+        const auto& tag = tagData[i];
+        if (detail::endsStream(tag)) {
+            if (tag.index >= readPosition + offset) {
+                return tag.index - readPosition;
+            }
+        } else if (scan.position == firstTag + i) {
+            ++scan.position; // only an unbroken run of checked tags is skipped later, so an end-of-stream tag still in the past is checked again
+        }
+    }
+    return std::nullopt;
+}
 
 /** whether the end-of-stream tag sits at stream index `at`; reads without consuming, so a work call may ask while it holds the port's spans, which `samples_to_eos_tag` must not */
 [[nodiscard]] inline bool endsStreamAt(PortLike auto& port, std::size_t at) {
