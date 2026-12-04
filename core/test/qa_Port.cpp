@@ -63,6 +63,15 @@ void writeRawTag(TagSpan& span, std::size_t i, std::size_t index, const gr::prop
     }
 }
 
+void publishRawTags(auto& tagWriter, std::initializer_list<std::pair<std::size_t, gr::property_map>> tags) {
+    auto        span = tagWriter.tryReserve(tags.size());
+    std::size_t i    = 0UZ;
+    for (const auto& [index, map] : tags) {
+        writeRawTag(span, i++, index, map);
+    }
+    span.publish(tags.size());
+}
+
 bool equalAnyTags(auto tags, auto expected) {
     if (static_cast<std::size_t>(std::ranges::distance(tags)) != expected.size()) {
         return false;
@@ -344,6 +353,74 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
         auto dist2 = gr::samples_to_eos_tag(in, 0);
         expect(dist2.has_value());
         expect(eq(dist2.value(), 8UZ));
+    } | TagBufferVariants{};
+
+    "samples_to_eos_tag checks a backlog of tags once and still finds an end-of-stream tag behind it"_test = []<typename W>(W) {
+        using TagBuf = typename W::type;
+        PortIn<int, TagBufferType<TagBuf>> in;
+        in.materialiseDefaultBuffer();
+        auto w  = in.buffer().streamBuffer.new_writer();
+        auto tw = in.buffer().tagBuffer.new_writer();
+        {
+            auto ws = w.template tryReserve<SpanReleasePolicy::ProcessAll>(10UZ);
+            std::iota(ws.begin(), ws.end(), 0);
+            ws.publish(10UZ);
+        }
+        publishRawTags(tw, {{2UZ, propMap({{"id", "a"}})}, {2UZ, propMap({{"id", "b"}})}, {2UZ, propMap({{gr::tag::kEndOfStream.key(), false}})}});
+        expect(!gr::samples_to_eos_tag(in).has_value()) << "no tag ends the stream; one says so with false";
+        expect(eq(in._endOfStreamScan.position, 3UZ)) << "the three checked tags are not checked again";
+
+        publishRawTags(tw, {{7UZ, propMap({{"id", "eos"}, {gr::tag::kEndOfStream.key(), true}})}});
+        expect(eq(gr::samples_to_eos_tag(in).value_or(0UZ), 7UZ)) << "the end-of-stream tag behind the checked ones";
+        expect(!gr::samples_to_eos_tag(in, 8UZ).has_value()) << "none at or after sample 8";
+        expect(eq(in._endOfStreamScan.position, 3UZ)) << "an end-of-stream tag is never skipped, so each call still finds it";
+    } | TagBufferVariants{};
+
+    "samples_to_eos_tag resumes at the first unread tag once tags past its scan are consumed"_test = []<typename W>(W) {
+        using TagBuf = typename W::type;
+        PortIn<int, TagBufferType<TagBuf>> in;
+        in.materialiseDefaultBuffer();
+        auto w  = in.buffer().streamBuffer.new_writer();
+        auto tw = in.buffer().tagBuffer.new_writer();
+        {
+            auto ws = w.template tryReserve<SpanReleasePolicy::ProcessAll>(10UZ);
+            std::iota(ws.begin(), ws.end(), 0);
+            ws.publish(10UZ);
+        }
+        publishRawTags(tw, {{1UZ, propMap({{"id", "a"}})}, {2UZ, propMap({{"id", "b"}})}});
+        expect(!gr::samples_to_eos_tag(in).has_value());
+        expect(eq(in._endOfStreamScan.position, 2UZ));
+
+        publishRawTags(tw, {{3UZ, propMap({{"id", "c"}})}, {4UZ, propMap({{"id", "d"}})}});
+        {
+            auto read = in.tagReader().get(3UZ);
+            expect(read.consume(3UZ)) << "a, b and c, one past the scan";
+        }
+        publishRawTags(tw, {{6UZ, propMap({{"id", "eos"}, {gr::tag::kEndOfStream.key(), true}})}});
+        expect(eq(gr::samples_to_eos_tag(in).value_or(0UZ), 6UZ)) << "the end-of-stream tag behind the unread d";
+        expect(eq(in._endOfStreamScan.position, 4UZ)) << "restarted at d, the first unread tag, and passed it";
+    } | TagBufferVariants{};
+
+    "samples_to_eos_tag starts over on a new tag ring"_test = []<typename W>(W) {
+        using TagBuf = typename W::type;
+        using In     = PortIn<int, TagBufferType<TagBuf>>;
+        In in;
+        in.materialiseDefaultBuffer();
+        auto ownStream = in.buffer().streamBuffer.new_writer(); // an input counts as connected while its ring has a writer
+        auto ownWriter = in.buffer().tagBuffer.new_writer();
+        publishRawTags(ownWriter, {{0UZ, propMap({{"id", "a"}})}, {0UZ, propMap({{"id", "b"}})}, {0UZ, propMap({{"id", "c"}})}});
+        expect(!gr::samples_to_eos_tag(in).has_value());
+        expect(eq(in._endOfStreamScan.position, 3UZ));
+
+        In other;
+        other.materialiseDefaultBuffer();
+        auto rings       = other.buffer();
+        auto otherStream = rings.streamBuffer.new_writer();
+        auto otherWriter = rings.tagBuffer.new_writer();
+        in.setBuffer(rings.streamBuffer, rings.tagBuffer);
+        expect(eq(in._endOfStreamScan.position, 0UZ)) << "setBuffer forgets the old ring's scan, also when the new ring reuses its address";
+        publishRawTags(otherWriter, {{0UZ, propMap({{gr::tag::kEndOfStream.key(), true}})}, {0UZ, propMap({{"id", "d"}})}, {0UZ, propMap({{"id", "e"}})}, {0UZ, propMap({{"id", "f"}})}});
+        expect(eq(gr::samples_to_eos_tag(in).value_or(1UZ), 0UZ)) << "the first tag of the new ring ends the stream, though the old ring's scan had passed position 3";
     } | TagBufferVariants{};
 };
 
