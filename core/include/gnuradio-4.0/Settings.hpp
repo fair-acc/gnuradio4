@@ -138,8 +138,8 @@ void publishSetting(const PublishedSetting& setting, property_map& metaInformati
 
 template<typename E>
 inline constexpr auto kEnumNames = [] {
-    constexpr auto                       values = gr::meta::enumValues<E>();
-    constexpr std::size_t                nNamed = static_cast<std::size_t>(std::ranges::count_if(values, [](E value) { return gr::meta::enumName(value).has_value(); }));
+    constexpr auto                       values = gr::meta::enumValues<E>();                                                                                              // gr:ignore computed from template parameters (CLAUDE.md §3)
+    constexpr auto                       nNamed = static_cast<std::size_t>(std::ranges::count_if(values, [](E value) { return gr::meta::enumName(value).has_value(); })); // gr:ignore computed from template parameters (CLAUDE.md §3)
     std::array<std::string_view, nNamed> names{};
     std::size_t                          i = 0UZ;
     for (E value : values) {

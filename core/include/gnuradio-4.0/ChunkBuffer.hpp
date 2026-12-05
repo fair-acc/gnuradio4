@@ -284,11 +284,11 @@ public:
         [[nodiscard]] ChunkBuffer buffer() const noexcept { return ChunkBuffer(_state); }
     };
 
-    [[nodiscard]] Writer           new_writer() { return Writer(_state->descriptors.new_writer(), _state); }
-    [[nodiscard]] Reader           new_reader() { return Reader(_state->descriptors.new_reader(), _state); }
+    [[nodiscard]] Writer           new_writer() { return Writer(_state->descriptors.new_writer(), _state); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] Reader           new_reader() { return Reader(_state->descriptors.new_reader(), _state); } // gr:ignore the buffer API's spelling, as CircularBuffer's
     [[nodiscard]] std::size_t      size() const noexcept { return _state->descriptors.size(); }
-    [[nodiscard]] std::size_t      n_writers() const { return _state->descriptors.n_writers(); }
-    [[nodiscard]] std::size_t      n_readers() const { return _state->descriptors.n_readers(); }
+    [[nodiscard]] std::size_t      n_writers() const { return _state->descriptors.n_writers(); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] std::size_t      n_readers() const { return _state->descriptors.n_readers(); } // gr:ignore the buffer API's spelling, as CircularBuffer's
     [[nodiscard]] const ChunkPool& pool() const noexcept { return _state->pool; }
 
     // reclaim driven by the scheduler housekeeping pass, also while a block publishes from its own I/O thread

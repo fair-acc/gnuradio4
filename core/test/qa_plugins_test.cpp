@@ -89,12 +89,12 @@ const boost::ut::suite BasicPluginBlocksConnectionTests = [] {
     auto context = makeTestContext();
 
     "FixedSourceToSink"_test = [&] {
-        auto block_source = context->loader.instantiate("good::fixed_source<float64>");
-        assert(block_source != nullptr);
-        auto block_sink = context->loader.instantiate("good::cout_sink<float64>");
-        assert(block_sink != nullptr);
-        auto srcPort_1 = block_source->dynamicOutputPort(0);
-        auto dstPort_1 = block_sink->dynamicInputPort(0);
+        auto blockSource = context->loader.instantiate("good::fixed_source<float64>");
+        assert(blockSource != nullptr);
+        auto blockSink = context->loader.instantiate("good::cout_sink<float64>");
+        assert(blockSink != nullptr);
+        auto srcPort_1 = blockSource->dynamicOutputPort(0);
+        auto dstPort_1 = blockSink->dynamicInputPort(0);
         expect(srcPort_1.has_value()) << "source port lookup";
         expect(dstPort_1.has_value()) << "destination port lookup";
         auto connection_1 = srcPort_1.value()->connect(*dstPort_1.value());
@@ -102,7 +102,7 @@ const boost::ut::suite BasicPluginBlocksConnectionTests = [] {
     };
 
     "LongerPipeline"_test = [&] {
-        auto block_source = context->loader.instantiate("good::fixed_source<float64>");
+        auto blockSource = context->loader.instantiate("good::fixed_source<float64>");
 
         gr::property_map block_multiply_params;
         block_multiply_params["factor"] = 2.0;
@@ -111,12 +111,12 @@ const boost::ut::suite BasicPluginBlocksConnectionTests = [] {
         std::size_t      repeats = 10;
         gr::property_map block_sink_params;
         block_sink_params["total_count"] = gr::Size_t(100);
-        auto block_sink                  = context->loader.instantiate("good::cout_sink<float64>");
+        auto blockSink                   = context->loader.instantiate("good::cout_sink<float64>");
 
-        auto srcPort1 = block_source->dynamicOutputPort(0);
+        auto srcPort1 = blockSource->dynamicOutputPort(0);
         auto dstPort1 = block_multiply->dynamicInputPort(0);
         auto srcPort2 = block_multiply->dynamicOutputPort(0);
-        auto dstPort2 = block_sink->dynamicInputPort(0);
+        auto dstPort2 = blockSink->dynamicInputPort(0);
         expect(srcPort1.has_value() && dstPort1.has_value() && srcPort2.has_value() && dstPort2.has_value()) << "port lookups";
         auto connection_1 = srcPort1.value()->connect(*dstPort1.value());
         auto connection_2 = srcPort2.value()->connect(*dstPort2.value());
@@ -125,9 +125,9 @@ const boost::ut::suite BasicPluginBlocksConnectionTests = [] {
         expect(connection_2.has_value());
 
         for (std::size_t i = 0; i < repeats; ++i) {
-            std::ignore = block_source->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockSource->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
             std::ignore = block_multiply->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
-            std::ignore = block_sink->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockSink->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
         }
     };
 
@@ -135,46 +135,46 @@ const boost::ut::suite BasicPluginBlocksConnectionTests = [] {
         gr::Graph testGraph;
 
         // Instantiate the node that is defined in a plugin
-        auto block_source = testGraph.emplaceBlock(context->loader, "good::fixed_source<float64>", {}).value();
+        auto blockSource = testGraph.emplaceBlock(context->loader, "good::fixed_source<float64>", {}).value();
 
         // Instantiate a built-in node in a static way
         gr::property_map block_multiply_1_params;
         block_multiply_1_params["factor"]  = 2.0;
         auto& block_multiply_double_direct = testGraph.emplaceBlock<builtin_multiply<double>>(block_multiply_1_params);
-        auto  block_multiply_double        = gr::graph::findBlock(testGraph, block_multiply_double_direct);
+        auto  blockMultiplyDouble          = gr::graph::findBlock(testGraph, block_multiply_double_direct);
 
         // Instantiate a built-in node via the plugin loader
-        auto block_multiply_float = testGraph.emplaceBlock(context->loader, "builtin_multiply<float32>", {}).value();
+        auto blockMultiplyFloat = testGraph.emplaceBlock(context->loader, "builtin_multiply<float32>", {}).value();
 
-        auto block_convert_to_float  = testGraph.emplaceBlock(context->loader, "good::convert<float64, float32>", {}).value();
-        auto block_convert_to_double = testGraph.emplaceBlock(context->loader, "good::convert<float32, float64>", {}).value();
+        auto blockConvertToFloat  = testGraph.emplaceBlock(context->loader, "good::convert<float64, float32>", {}).value();
+        auto blockConvertToDouble = testGraph.emplaceBlock(context->loader, "good::convert<float32, float64>", {}).value();
 
         //
         std::size_t      repeats = 10;
         gr::property_map block_sink_params;
         block_sink_params["total_count"] = gr::Size_t(100);
         auto  block_sink_load            = context->loader.instantiate("good::cout_sink<float64>", block_sink_params);
-        auto& block_sink                 = testGraph.addBlock(std::move(block_sink_load));
+        auto& blockSink                  = testGraph.addBlock(std::move(block_sink_load));
 
-        auto connection_1 = testGraph.connect(block_source, 0, *block_multiply_double, 0);
-        auto connection_2 = testGraph.connect(*block_multiply_double, 0, block_convert_to_float, 0);
-        auto connection_3 = testGraph.connect(block_convert_to_float, 0, block_multiply_float, 0);
-        auto connection_4 = testGraph.connect(block_multiply_float, 0, block_convert_to_double, 0);
-        auto connection_5 = testGraph.connect(block_convert_to_double, 0, block_sink, 0);
+        auto connection1 = testGraph.connect(blockSource, 0, *blockMultiplyDouble, 0);
+        auto connection2 = testGraph.connect(*blockMultiplyDouble, 0, blockConvertToFloat, 0);
+        auto connection3 = testGraph.connect(blockConvertToFloat, 0, blockMultiplyFloat, 0);
+        auto connection4 = testGraph.connect(blockMultiplyFloat, 0, blockConvertToDouble, 0);
+        auto connection5 = testGraph.connect(blockConvertToDouble, 0, blockSink, 0);
 
-        expect(connection_1.has_value());
-        expect(connection_2.has_value());
-        expect(connection_3.has_value());
-        expect(connection_4.has_value());
-        expect(connection_5.has_value());
+        expect(connection1.has_value());
+        expect(connection2.has_value());
+        expect(connection3.has_value());
+        expect(connection4.has_value());
+        expect(connection5.has_value());
 
         for (std::size_t i = 0; i < repeats; ++i) {
-            std::ignore = block_source->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
-            std::ignore = block_multiply_double.value()->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
-            std::ignore = block_convert_to_float->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
-            std::ignore = block_multiply_float->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
-            std::ignore = block_convert_to_double->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
-            std::ignore = block_sink->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockSource->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockMultiplyDouble.value()->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockConvertToFloat->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockMultiplyFloat->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockConvertToDouble->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
+            std::ignore = blockSink->work(std::numeric_limits<std::size_t>::max(), gr::device::hostBackend());
         }
     };
 };
