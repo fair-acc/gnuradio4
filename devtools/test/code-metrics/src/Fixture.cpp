@@ -2,6 +2,9 @@
 // by hand at their call depth, so clang-tidy's score of the twin is the ground truth for the split-invariant figure;
 // the ambient-reach expectations are listed in check-fixture.sh
 
+#include "Leaf.hpp" // before Middle.hpp, so this unit never enters Middle.hpp's own #include of Leaf.hpp
+#include "Middle.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -226,6 +229,17 @@ bool fileExists(const std::string& path) { return std::filesystem::exists(path);
 std::string stemOf(const std::string& path) { return std::filesystem::path{path}.stem().string(); }
 
 void reportCount(int count) { std::println(stderr, "{}", count); }
+
+namespace gr::log {
+namespace detail {
+void publish(const std::string& message) { std::println(stderr, "{} {}", std::chrono::system_clock::now().time_since_epoch().count(), message); }
+} // namespace detail
+void warning(const std::string& message) { detail::publish(message); }
+} // namespace gr::log
+
+void warnOnce() { gr::log::warning("once"); }
+
+int middlePlusLeaf() { return kMiddle + kLeaf; }
 
 // unscoped pairs, weighted by hand: 1 per matched pair, +1 per exit leaving it, +1 when opener and closer sit in different branches
 struct ItemStack {
