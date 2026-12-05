@@ -2279,6 +2279,39 @@ const boost::ut::suite<"WrapAroundAndEdgeCases"> _wrapAroundTests = [] {
         expect(consumeAll(reader2, chunk / 2));
         expect(eq(writer.available(), cap)) << "capacity not restored after all readers caught up";
     };
+
+    "housekeeping after more than a lap without it leaves the unread samples intact"_test = [] {
+        constexpr std::size_t            kSize = 8UZ;
+        CircularBuffer<std::vector<int>> buffer(kSize);
+        auto                             writer = buffer.new_writer();
+        auto                             reader = buffer.new_reader();
+        for (int k = 0; k < 2 * static_cast<int>(kSize); ++k) { // each sample read at once: no writer pressure, so nothing is reclaimed yet
+            {
+                auto span = writer.reserve(1UZ);
+                span[0]   = std::vector{k};
+                span.publish(1UZ);
+            }
+            auto read = reader.get(1UZ);
+            expect(read.consume(1UZ));
+        }
+        constexpr std::size_t kUnread = 4UZ;
+        {
+            auto span = writer.reserve(kUnread);
+            for (std::size_t k = 0UZ; k < kUnread; ++k) {
+                span[k] = std::vector{100 + static_cast<int>(k)};
+            }
+            span.publish(kUnread);
+        }
+
+        buffer.houseKeeping(gr::HouseKeepDepth::Deep);
+
+        auto unread = reader.get(kUnread);
+        expect(eq(unread.size(), kUnread)) << fatal;
+        for (std::size_t k = 0UZ; k < kUnread; ++k) {
+            expect(unread[k] == std::vector{100 + static_cast<int>(k)}) << std::format("unread sample {} reclaimed: their slots were read a lap earlier", k);
+        }
+        expect(unread.consume(kUnread));
+    };
 };
 
 const boost::ut::suite<"CircularBuffer::Writer::resource"> writerResourceTests = [] {

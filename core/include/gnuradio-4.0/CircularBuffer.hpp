@@ -292,7 +292,9 @@ private:
                 if (freshMin == ReaderCursors::kFree || freshMin <= _cachedMinReader) {
                     return; // no reader, or nothing new to reclaim
                 }
-                for (std::size_t i = _cachedMinReader; i < freshMin; ++i) {
+                const std::size_t published  = _claimStrategy._publishCursor.value();
+                const std::size_t oldestHeld = published > _size ? published - _size : 0UZ; // an older sequence's slot holds a later lap's sample, possibly unread
+                for (std::size_t i = std::max(_cachedMinReader, oldestHeld); i < freshMin; ++i) {
                     auto& slot = _data[calculateIndex(i)];
                     slot.clear();
                     if (depth == HouseKeepDepth::Deep) {
