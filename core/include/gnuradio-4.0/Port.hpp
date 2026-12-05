@@ -287,7 +287,7 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
 };
 
 template<class T>
-concept PortLike = requires(T t, const std::size_t n_items, const pmt::Value& newDefault, std::pmr::memory_resource* resource) { // dynamic definitions
+concept PortLike = requires(T t, const std::size_t nItems, const pmt::Value& newDefault, std::pmr::memory_resource* resource) { // dynamic definitions
     typename T::value_type;
     { t.defaultValue() } -> std::same_as<pmt::Value>;
     { t.setDefaultValue(newDefault) } -> std::same_as<bool>;
@@ -296,7 +296,7 @@ concept PortLike = requires(T t, const std::size_t n_items, const pmt::Value& ne
     { t.max_samples } -> std::convertible_to<std::size_t>;
     { t.metaInfo } -> std::convertible_to<gr::PortMetaInfo>;
     { t.domain() } -> std::same_as<std::string_view>;
-    { t.resizeBuffer(n_items, resource, resource) } -> std::same_as<std::expected<void, Error>>;
+    { t.resizeBuffer(nItems, resource, resource) } -> std::same_as<std::expected<void, Error>>;
     { t.isConnected() } -> std::same_as<bool>;
     { t.disconnect() } -> std::same_as<std::expected<void, Error>>;
     { t.isSynchronous() } -> std::same_as<bool>;
@@ -1715,7 +1715,7 @@ inline constexpr std::optional<std::size_t> nSamplesToNextTagConditional(PortLik
 inline constexpr std::optional<std::size_t> nSamplesUntilNextTag(PortLike auto& port, std::size_t offset = 0) { return nSamplesToNextTagConditional(port, detail::defaultTagMatcher, offset); }
 
 /** samples from the read position to the first pending tag at or after `offset` that ends the stream */
-inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) {
+inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) { // gr:ignore public API
     ReaderSpanLike auto tagData = port.tagReader().get();
     if (!port.isConnected() || tagData.empty()) [[likely]] {
         return std::nullopt;

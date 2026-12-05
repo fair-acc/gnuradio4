@@ -874,7 +874,7 @@ template<typename T>
  * @return Reconstructed signal of length L + K - 1, or error if input is invalid
  */
 template<typename T>
-[[nodiscard]] std::expected<std::vector<T>, gr::Error> hankelAverage(const gr::Tensor<T>& H, log::CallSite loc = {}) {
+[[nodiscard]] std::expected<std::vector<T>, gr::Error> hankelAverage(const gr::Tensor<T>& H, log::CallSite loc = {}) { // gr:ignore public API
     if (H.rank() != 2) {
         return std::unexpected(gr::Error(std::format("hankelAverage: input must be 2D tensor, got rank {}", H.rank()), loc));
     }

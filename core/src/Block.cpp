@@ -51,8 +51,8 @@ void BlockBase::publishPendingNotifications() {
     // building (and discarding) it every cycle would otherwise be a steady-state allocation.
     if (propertySubscriptions.contains(block::property::kHeartbeat)) {
         using namespace std::chrono;
-        const std::uint64_t nanoseconds_count = static_cast<uint64_t>(duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count());
-        notifyListeners(block::property::kHeartbeat, property_map{{"heartbeat", nanoseconds_count}});
+        const std::uint64_t nanosecondsCount = static_cast<uint64_t>(duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count());
+        notifyListeners(block::property::kHeartbeat, property_map{{"heartbeat", nanosecondsCount}});
     }
 }
 
@@ -137,8 +137,8 @@ std::optional<Message> BlockBase::propertyCallbackHeartbeat(std::string_view pro
     assert(propertyName == block::property::kHeartbeat);
 
     if (message.cmd == Set || message.cmd == Get) {
-        std::uint64_t nanoseconds_count = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-        message.data                    = property_map{{"heartbeat", nanoseconds_count}};
+        std::uint64_t nanosecondsCount = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        message.data                   = property_map{{"heartbeat", nanosecondsCount}};
         return message;
     } else if (message.cmd == Subscribe) {
         if (!message.clientRequestID.empty()) {

@@ -91,12 +91,12 @@ using vec = stdx::simd<T, stdx::simd_abi::deduce_t<T, static_cast<std::size_t>(N
 
 namespace details {
 template<typename T>
-constexpr forceinline void store_unchecked(const T& v, typename T::value_type* ptr, auto) {
+constexpr forceinline void storeUnchecked(const T& v, typename T::value_type* ptr, auto) {
     v.copy_to(ptr, stdx::vector_aligned);
 }
 
 template<typename Vec>
-constexpr static forceinline auto blend_lo2_hi1(const Vec& a, const Vec& b) noexcept {
+constexpr static forceinline auto blendLo2Hi1(const Vec& a, const Vec& b) noexcept {
     // takes low from 2nd arg, high from 1st (compact, FFT convention)
     // equivalent for lane 'i': out[i] = (i < 2) ? b[i] : a[i];
     constexpr int size = Vec::size();
@@ -127,14 +127,14 @@ constexpr static forceinline auto transpose(Vec& x0, Vec& x1, Vec& x2, Vec& x3) 
 
 /* shortcuts for complex multiplications */
 template<typename Vec, typename T>
-constexpr static forceinline void complex_multiply(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
+constexpr static forceinline void complexMultiply(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
     const Vec tmp = ar * bi;
     ar            = ar * br - ai * bi;
     ai            = ai * br + tmp;
 }
 
 template<typename Vec, typename T>
-constexpr static forceinline void complex_multiply_conj(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
+constexpr static forceinline void complexMultiplyConj(Vec& ar, Vec& ai, const T& br, const T& bi) noexcept {
     const Vec tmp = ar * bi;
     ar            = ar * br + ai * bi;
     ai            = ai * br - tmp;
@@ -240,11 +240,11 @@ template<std::floating_point T>
 void unreversed_copy(std::size_t N, const vec<T>* in, vec<T>* out, int out_stride);
 
 template<std::floating_point T>
-constexpr forceinline void realFinalise_4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out);
+constexpr forceinline void realFinalise4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out);
 template<std::floating_point T>
 constexpr void realFinalise(std::size_t Ncvec, std::span<const T> inputSpan, std::span<T> outputSpan, std::span<const T> e);
 template<std::floating_point T>
-constexpr forceinline void realPreprocess_4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first);
+constexpr forceinline void realPreprocess4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first);
 template<std::floating_point T>
 constexpr void realPreprocess(std::size_t Ncvec, std::span<const T> inputSpan, std::span<T> outputSpan, std::span<const T> e);
 
@@ -578,16 +578,16 @@ struct SimdFFT {
                 const std::size_t kk = (k / 4) + (k % 4) * (Ncvec / 4);
                 V                 lo{}, hi{};
                 details::interleave(V(inP + (2 * k + 0) * L, stdx::vector_aligned), V(inP + (2 * k + 1) * L, stdx::vector_aligned), lo, hi);
-                details::store_unchecked(lo, outP + (2 * kk + 0) * L, stdx::vector_aligned);
-                details::store_unchecked(hi, outP + (2 * kk + 1) * L, stdx::vector_aligned);
+                details::storeUnchecked(lo, outP + (2 * kk + 0) * L, stdx::vector_aligned);
+                details::storeUnchecked(hi, outP + (2 * kk + 1) * L, stdx::vector_aligned);
             }
         } else {
             for (std::size_t k = 0; k < Ncvec; ++k) {
                 const std::size_t kk = (k / 4) + (k % 4) * (Ncvec / 4);
                 V                 re{}, im{};
                 details::uninterleave(V(inP + (2 * kk + 0) * L, stdx::vector_aligned), V(inP + (2 * kk + 1) * L, stdx::vector_aligned), re, im);
-                details::store_unchecked(re, outP + (2 * k + 0) * L, stdx::vector_aligned);
-                details::store_unchecked(im, outP + (2 * k + 1) * L, stdx::vector_aligned);
+                details::storeUnchecked(re, outP + (2 * k + 0) * L, stdx::vector_aligned);
+                details::storeUnchecked(im, outP + (2 * k + 1) * L, stdx::vector_aligned);
             }
         }
     }
@@ -621,8 +621,8 @@ private:
                 const std::size_t k2 = 2UZ * k * V::size();
                 V                 out0, out1;
                 operation(V(pSrc + k2, stdx::vector_aligned), V(pSrc + k2 + V::size(), stdx::vector_aligned), out0, out1);
-                details::store_unchecked(out0, pDst + k2, stdx::vector_aligned);
-                details::store_unchecked(out1, pDst + k2 + V::size(), stdx::vector_aligned);
+                details::storeUnchecked(out0, pDst + k2, stdx::vector_aligned);
+                details::storeUnchecked(out1, pDst + k2 + V::size(), stdx::vector_aligned);
             }
         };
 
@@ -739,7 +739,7 @@ template<Direction direction, std::floating_point T>
                 (re0 + re1).copy_to(pOutput + idxOut, stdx::vector_aligned);
                 (im0 + im1).copy_to(pOutput + idxOut + L, stdx::vector_aligned);
 
-                complex_multiply(diffRe, diffIm, wr, wi); // apply phase rotation: (tr2 + i*ti2) * (wr + i*wi)
+                complexMultiply(diffRe, diffIm, wr, wi); // apply phase rotation: (tr2 + i*ti2) * (wr + i*wi)
                 diffRe.copy_to(pOutput + idxOut + totalStride * L, stdx::vector_aligned);
                 diffIm.copy_to(pOutput + idxOut + totalStride * L + L, stdx::vector_aligned);
             }
@@ -802,11 +802,11 @@ template<Direction direction, std::floating_point T>
             const T wr1 = twiddles1[i], wi1 = sign * twiddles1[i + 1];
             const T wr2 = twiddles2[i], wi2 = sign * twiddles2[i + 1];
 
-            complex_multiply(out1Re, out1Im, V(wr1), V(wi1));
+            complexMultiply(out1Re, out1Im, V(wr1), V(wi1));
             out1Re.copy_to(pOutput + idxOut + (i + totalStride) * L, stdx::vector_aligned);
             out1Im.copy_to(pOutput + idxOut + (i + totalStride + 1) * L, stdx::vector_aligned);
 
-            complex_multiply(out2Re, out2Im, V(wr2), V(wi2));
+            complexMultiply(out2Re, out2Im, V(wr2), V(wi2));
             out2Re.copy_to(pOutput + idxOut + (i + 2 * totalStride) * L, stdx::vector_aligned);
             out2Im.copy_to(pOutput + idxOut + (i + 2 * totalStride + 1) * L, stdx::vector_aligned);
         }
@@ -857,14 +857,14 @@ template<Direction direction, std::floating_point T>
             const V diffIm_13 = (re1 - re3) * sign; // 90° rotation
 
             // store 4 outputs
-            store_unchecked(sumRe_02 + sumRe_13, pOutput + idxOut, stdx::vector_aligned);
-            store_unchecked(sumIm_02 + sumIm_13, pOutput + idxOut + L, stdx::vector_aligned);
-            store_unchecked(diffRe_02 + diffRe_13, pOutput + idxOut + totalStride * L, stdx::vector_aligned);
-            store_unchecked(diffIm_02 + diffIm_13, pOutput + idxOut + (totalStride + 1) * L, stdx::vector_aligned);
-            store_unchecked(sumRe_02 - sumRe_13, pOutput + idxOut + 2 * totalStride * L, stdx::vector_aligned);
-            store_unchecked(sumIm_02 - sumIm_13, pOutput + idxOut + (2 * totalStride + 1) * L, stdx::vector_aligned);
-            store_unchecked(diffRe_02 - diffRe_13, pOutput + idxOut + 3 * totalStride * L, stdx::vector_aligned);
-            store_unchecked(diffIm_02 - diffIm_13, pOutput + idxOut + (3 * totalStride + 1) * L, stdx::vector_aligned);
+            storeUnchecked(sumRe_02 + sumRe_13, pOutput + idxOut, stdx::vector_aligned);
+            storeUnchecked(sumIm_02 + sumIm_13, pOutput + idxOut + L, stdx::vector_aligned);
+            storeUnchecked(diffRe_02 + diffRe_13, pOutput + idxOut + totalStride * L, stdx::vector_aligned);
+            storeUnchecked(diffIm_02 + diffIm_13, pOutput + idxOut + (totalStride + 1) * L, stdx::vector_aligned);
+            storeUnchecked(sumRe_02 - sumRe_13, pOutput + idxOut + 2 * totalStride * L, stdx::vector_aligned);
+            storeUnchecked(sumIm_02 - sumIm_13, pOutput + idxOut + (2 * totalStride + 1) * L, stdx::vector_aligned);
+            storeUnchecked(diffRe_02 - diffRe_13, pOutput + idxOut + 3 * totalStride * L, stdx::vector_aligned);
+            storeUnchecked(diffIm_02 - diffIm_13, pOutput + idxOut + (3 * totalStride + 1) * L, stdx::vector_aligned);
         }
     } else { // general path: apply twiddle factors
         for (std::size_t k = 0UZ; k < totalStride; k += stride) {
@@ -895,8 +895,8 @@ template<Direction direction, std::floating_point T>
                 const V diffIm_13 = (re1 - re3) * sign; // 90° rotation
 
                 // output[0]: DC component (no twiddle needed)
-                store_unchecked(sumRe_02 + sumRe_13, pOutput + idxOut + i * L, stdx::vector_aligned);
-                store_unchecked(sumIm_02 + sumIm_13, pOutput + idxOut + (i + 1) * L, stdx::vector_aligned);
+                storeUnchecked(sumRe_02 + sumRe_13, pOutput + idxOut + i * L, stdx::vector_aligned);
+                storeUnchecked(sumIm_02 + sumIm_13, pOutput + idxOut + (i + 1) * L, stdx::vector_aligned);
 
                 // prepare outputs 1-3 for twiddle application
                 V out1Re = diffRe_02 + diffRe_13;
@@ -910,16 +910,16 @@ template<Direction direction, std::floating_point T>
                 const T wr2 = twiddles2[i], wi2 = sign * twiddles2[i + 1];
                 const T wr3 = twiddles3[i], wi3 = sign * twiddles3[i + 1];
 
-                complex_multiply(out1Re, out1Im, V(wr1), V(wi1));
-                complex_multiply(out2Re, out2Im, V(wr2), V(wi2));
-                complex_multiply(out3Re, out3Im, V(wr3), V(wi3));
+                complexMultiply(out1Re, out1Im, V(wr1), V(wi1));
+                complexMultiply(out2Re, out2Im, V(wr2), V(wi2));
+                complexMultiply(out3Re, out3Im, V(wr3), V(wi3));
 
-                store_unchecked(out1Re, pOutput + idxOut + (i + totalStride) * L, stdx::vector_aligned);
-                store_unchecked(out1Im, pOutput + idxOut + (i + totalStride + 1) * L, stdx::vector_aligned);
-                store_unchecked(out2Re, pOutput + idxOut + (i + 2 * totalStride) * L, stdx::vector_aligned);
-                store_unchecked(out2Im, pOutput + idxOut + (i + 2 * totalStride + 1) * L, stdx::vector_aligned);
-                store_unchecked(out3Re, pOutput + idxOut + (i + 3 * totalStride) * L, stdx::vector_aligned);
-                store_unchecked(out3Im, pOutput + idxOut + (i + 3 * totalStride + 1) * L, stdx::vector_aligned);
+                storeUnchecked(out1Re, pOutput + idxOut + (i + totalStride) * L, stdx::vector_aligned);
+                storeUnchecked(out1Im, pOutput + idxOut + (i + totalStride + 1) * L, stdx::vector_aligned);
+                storeUnchecked(out2Re, pOutput + idxOut + (i + 2 * totalStride) * L, stdx::vector_aligned);
+                storeUnchecked(out2Im, pOutput + idxOut + (i + 2 * totalStride + 1) * L, stdx::vector_aligned);
+                storeUnchecked(out3Re, pOutput + idxOut + (i + 3 * totalStride) * L, stdx::vector_aligned);
+                storeUnchecked(out3Im, pOutput + idxOut + (i + 3 * totalStride + 1) * L, stdx::vector_aligned);
             }
         }
     }
@@ -975,8 +975,8 @@ template<Direction direction, std::floating_point T>
             const V diffIm_23 = im2 - im3;
 
             // output[0]: DC component (sum of all inputs)
-            store_unchecked(re0 + (sumRe_14 + sumRe_23), pOutput + idxOut + i * L, stdx::vector_aligned);
-            store_unchecked(im0 + (sumIm_14 + sumIm_23), pOutput + idxOut + (i + 1) * L, stdx::vector_aligned);
+            storeUnchecked(re0 + (sumRe_14 + sumRe_23), pOutput + idxOut + i * L, stdx::vector_aligned);
+            storeUnchecked(im0 + (sumIm_14 + sumIm_23), pOutput + idxOut + (i + 1) * L, stdx::vector_aligned);
 
             // apply 72° and 144° rotations
             const V rot72Re  = re0 + (cos72 * sumRe_14 + cos144 * sumRe_23);
@@ -1004,21 +1004,21 @@ template<Direction direction, std::floating_point T>
             const T wr3 = twiddles3[i], wi3 = sign * twiddles3[i + 1];
             const T wr4 = twiddles4[i], wi4 = sign * twiddles4[i + 1];
 
-            complex_multiply(out1Re, out1Im, V(wr1), V(wi1));
-            store_unchecked(out1Re, pOutput + idxOut + (i + totalStride) * L, stdx::vector_aligned);
-            store_unchecked(out1Im, pOutput + idxOut + (i + totalStride + 1) * L, stdx::vector_aligned);
+            complexMultiply(out1Re, out1Im, V(wr1), V(wi1));
+            storeUnchecked(out1Re, pOutput + idxOut + (i + totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(out1Im, pOutput + idxOut + (i + totalStride + 1) * L, stdx::vector_aligned);
 
-            complex_multiply(out2Re, out2Im, V(wr2), V(wi2));
-            store_unchecked(out2Re, pOutput + idxOut + (i + 2 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(out2Im, pOutput + idxOut + (i + 2 * totalStride + 1) * L, stdx::vector_aligned);
+            complexMultiply(out2Re, out2Im, V(wr2), V(wi2));
+            storeUnchecked(out2Re, pOutput + idxOut + (i + 2 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(out2Im, pOutput + idxOut + (i + 2 * totalStride + 1) * L, stdx::vector_aligned);
 
-            complex_multiply(out3Re, out3Im, V(wr3), V(wi3));
-            store_unchecked(out3Re, pOutput + idxOut + (i + 3 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(out3Im, pOutput + idxOut + (i + 3 * totalStride + 1) * L, stdx::vector_aligned);
+            complexMultiply(out3Re, out3Im, V(wr3), V(wi3));
+            storeUnchecked(out3Re, pOutput + idxOut + (i + 3 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(out3Im, pOutput + idxOut + (i + 3 * totalStride + 1) * L, stdx::vector_aligned);
 
-            complex_multiply(out4Re, out4Im, V(wr4), V(wi4));
-            store_unchecked(out4Re, pOutput + idxOut + (i + 4 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(out4Im, pOutput + idxOut + (i + 4 * totalStride + 1) * L, stdx::vector_aligned);
+            complexMultiply(out4Re, out4Im, V(wr4), V(wi4));
+            storeUnchecked(out4Re, pOutput + idxOut + (i + 4 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(out4Im, pOutput + idxOut + (i + 4 * totalStride + 1) * L, stdx::vector_aligned);
         }
     }
 }
@@ -1066,9 +1066,9 @@ constexpr void complexFinalise(std::size_t Ncvec, std::span<T> input, std::span<
         V                 twiddleIm2(pTwiddle + twiddleBase + 5 * L, stdx::vector_aligned);
 
         // apply twiddle rotations to values 1-3 (value 0 unchanged)
-        complex_multiply(re1, im1, twiddleRe0, twiddleIm0);
-        complex_multiply(re2, im2, twiddleRe1, twiddleIm1);
-        complex_multiply(re3, im3, twiddleRe2, twiddleIm2);
+        complexMultiply(re1, im1, twiddleRe0, twiddleIm0);
+        complexMultiply(re2, im2, twiddleRe1, twiddleIm1);
+        complexMultiply(re3, im3, twiddleRe2, twiddleIm2);
 
         // Radix-4 butterfly (similar to complexRadix4)
         const V sumRe_02  = re0 + re2;
@@ -1091,14 +1091,14 @@ constexpr void complexFinalise(std::size_t Ncvec, std::span<T> input, std::span<
         im3 = diffIm_02 + diffRe_13;
 
         // store 4 complex outputs (8 SIMD vectors)
-        store_unchecked(re0, pOutput + baseIdx, stdx::vector_aligned);
-        store_unchecked(im0, pOutput + baseIdx + L, stdx::vector_aligned);
-        store_unchecked(re1, pOutput + baseIdx + 2 * L, stdx::vector_aligned);
-        store_unchecked(im1, pOutput + baseIdx + 3 * L, stdx::vector_aligned);
-        store_unchecked(re2, pOutput + baseIdx + 4 * L, stdx::vector_aligned);
-        store_unchecked(im2, pOutput + baseIdx + 5 * L, stdx::vector_aligned);
-        store_unchecked(re3, pOutput + baseIdx + 6 * L, stdx::vector_aligned);
-        store_unchecked(im3, pOutput + baseIdx + 7 * L, stdx::vector_aligned);
+        storeUnchecked(re0, pOutput + baseIdx, stdx::vector_aligned);
+        storeUnchecked(im0, pOutput + baseIdx + L, stdx::vector_aligned);
+        storeUnchecked(re1, pOutput + baseIdx + 2 * L, stdx::vector_aligned);
+        storeUnchecked(im1, pOutput + baseIdx + 3 * L, stdx::vector_aligned);
+        storeUnchecked(re2, pOutput + baseIdx + 4 * L, stdx::vector_aligned);
+        storeUnchecked(im2, pOutput + baseIdx + 5 * L, stdx::vector_aligned);
+        storeUnchecked(re3, pOutput + baseIdx + 6 * L, stdx::vector_aligned);
+        storeUnchecked(im3, pOutput + baseIdx + 7 * L, stdx::vector_aligned);
     }
 }
 
@@ -1161,23 +1161,23 @@ constexpr void complexPreprocess(std::size_t Ncvec, std::span<const T> input, st
         V                 twiddleIm2(pTwiddle + twiddleBase + 5 * L, stdx::vector_aligned);
 
         // apply conjugate twiddle rotations to values 1-3 (value 0 unchanged)
-        complex_multiply_conj(re1, im1, twiddleRe0, twiddleIm0);
-        complex_multiply_conj(re2, im2, twiddleRe1, twiddleIm1);
-        complex_multiply_conj(re3, im3, twiddleRe2, twiddleIm2);
+        complexMultiplyConj(re1, im1, twiddleRe0, twiddleIm0);
+        complexMultiplyConj(re2, im2, twiddleRe1, twiddleIm1);
+        complexMultiplyConj(re3, im3, twiddleRe2, twiddleIm2);
 
         // transpose 4×4 matrices (convert between SoA layouts)
         transpose(re0, re1, re2, re3);
         transpose(im0, im1, im2, im3);
 
         // store 4 complex outputs (8 SIMD vectors)
-        store_unchecked(re0, pOutput + baseIdx, stdx::vector_aligned);
-        store_unchecked(im0, pOutput + baseIdx + L, stdx::vector_aligned);
-        store_unchecked(re1, pOutput + baseIdx + 2 * L, stdx::vector_aligned);
-        store_unchecked(im1, pOutput + baseIdx + 3 * L, stdx::vector_aligned);
-        store_unchecked(re2, pOutput + baseIdx + 4 * L, stdx::vector_aligned);
-        store_unchecked(im2, pOutput + baseIdx + 5 * L, stdx::vector_aligned);
-        store_unchecked(re3, pOutput + baseIdx + 6 * L, stdx::vector_aligned);
-        store_unchecked(im3, pOutput + baseIdx + 7 * L, stdx::vector_aligned);
+        storeUnchecked(re0, pOutput + baseIdx, stdx::vector_aligned);
+        storeUnchecked(im0, pOutput + baseIdx + L, stdx::vector_aligned);
+        storeUnchecked(re1, pOutput + baseIdx + 2 * L, stdx::vector_aligned);
+        storeUnchecked(im1, pOutput + baseIdx + 3 * L, stdx::vector_aligned);
+        storeUnchecked(re2, pOutput + baseIdx + 4 * L, stdx::vector_aligned);
+        storeUnchecked(im2, pOutput + baseIdx + 5 * L, stdx::vector_aligned);
+        storeUnchecked(re3, pOutput + baseIdx + 6 * L, stdx::vector_aligned);
+        storeUnchecked(im3, pOutput + baseIdx + 7 * L, stdx::vector_aligned);
     }
 }
 
@@ -1203,9 +1203,9 @@ template<Direction dir, std::floating_point T>
     // direction-specific complex multiply (Forward: conjugate, Backward: normal)
     constexpr auto applyTwiddle = []<typename Vec, typename Scalar>(Vec& re, Vec& im, const Scalar& wr, const Scalar& wi) {
         if constexpr (dir == Direction::Forward) {
-            complex_multiply_conj(re, im, wr, wi);
+            complexMultiplyConj(re, im, wr, wi);
         } else {
-            complex_multiply(re, im, wr, wi);
+            complexMultiply(re, im, wr, wi);
         }
     };
 
@@ -1215,14 +1215,14 @@ template<Direction dir, std::floating_point T>
             V val0(pInput + k * L, stdx::vector_aligned);
             V val1(pInput + (k + totalStride) * L, stdx::vector_aligned);
 
-            store_unchecked(val0 + val1, pOutput + 2 * k * L, stdx::vector_aligned);
-            store_unchecked(val0 - val1, pOutput + (2 * (k + stride) - 1) * L, stdx::vector_aligned);
+            storeUnchecked(val0 + val1, pOutput + 2 * k * L, stdx::vector_aligned);
+            storeUnchecked(val0 - val1, pOutput + (2 * (k + stride) - 1) * L, stdx::vector_aligned);
         } else { // Hermitian → Real
             V val0(pInput + 2 * k * L, stdx::vector_aligned);
             V val1(pInput + (2 * (k + stride) - 1) * L, stdx::vector_aligned);
 
-            store_unchecked(val0 + val1, pOutput + k * L, stdx::vector_aligned);
-            store_unchecked(val0 - val1, pOutput + (k + totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(val0 + val1, pOutput + k * L, stdx::vector_aligned);
+            storeUnchecked(val0 - val1, pOutput + (k + totalStride) * L, stdx::vector_aligned);
         }
     }
 
@@ -1244,10 +1244,10 @@ template<Direction dir, std::floating_point T>
                     applyTwiddle(re1, im1, V(pTwiddle[i - 2]), V(pTwiddle[i - 1]));
 
                     // store Hermitian-symmetric pairs: X[i] and X[-i] = X*[i]
-                    store_unchecked(im0 + im1, pOutput + (i + 2 * k) * L, stdx::vector_aligned);
-                    store_unchecked(im1 - im0, pOutput + (2 * (k + stride) - i) * L, stdx::vector_aligned);
-                    store_unchecked(re0 + re1, pOutput + (i - 1 + 2 * k) * L, stdx::vector_aligned);
-                    store_unchecked(re0 - re1, pOutput + (2 * (k + stride) - i - 1) * L, stdx::vector_aligned);
+                    storeUnchecked(im0 + im1, pOutput + (i + 2 * k) * L, stdx::vector_aligned);
+                    storeUnchecked(im1 - im0, pOutput + (2 * (k + stride) - i) * L, stdx::vector_aligned);
+                    storeUnchecked(re0 + re1, pOutput + (i - 1 + 2 * k) * L, stdx::vector_aligned);
+                    storeUnchecked(re0 - re1, pOutput + (2 * (k + stride) - i - 1) * L, stdx::vector_aligned);
                 } else { // Hermitian → Real
                     V re_pos(pInput + (i - 1 + 2 * k) * L, stdx::vector_aligned);
                     V re_neg(pInput + (2 * (k + stride) - i - 1) * L, stdx::vector_aligned);
@@ -1260,14 +1260,14 @@ template<Direction dir, std::floating_point T>
                     V im0 = im_pos - im_neg;
                     V im1 = im_pos + im_neg;
 
-                    store_unchecked(re0, pOutput + (i - 1 + k) * L, stdx::vector_aligned);
-                    store_unchecked(im0, pOutput + (i + k) * L, stdx::vector_aligned);
+                    storeUnchecked(re0, pOutput + (i - 1 + k) * L, stdx::vector_aligned);
+                    storeUnchecked(im0, pOutput + (i + k) * L, stdx::vector_aligned);
 
                     // apply twiddle to the second output
                     applyTwiddle(re1, im1, V(pTwiddle[i - 2]), V(pTwiddle[i - 1]));
 
-                    store_unchecked(re1, pOutput + (i - 1 + k + totalStride) * L, stdx::vector_aligned);
-                    store_unchecked(im1, pOutput + (i + k + totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(re1, pOutput + (i - 1 + k + totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(im1, pOutput + (i + k + totalStride) * L, stdx::vector_aligned);
                 }
             }
         }
@@ -1283,14 +1283,14 @@ template<Direction dir, std::floating_point T>
             V nyquist0(pInput + (k + stride - 1) * L, stdx::vector_aligned);
             V nyquist1(pInput + (k + stride - 1 + totalStride) * L, stdx::vector_aligned);
 
-            store_unchecked(nyquist0, pOutput + (2 * k + stride - 1) * L, stdx::vector_aligned);
-            store_unchecked(T{-1} * nyquist1, pOutput + (2 * k + stride) * L, stdx::vector_aligned);
+            storeUnchecked(nyquist0, pOutput + (2 * k + stride - 1) * L, stdx::vector_aligned);
+            storeUnchecked(T{-1} * nyquist1, pOutput + (2 * k + stride) * L, stdx::vector_aligned);
         } else { // Hermitian → Real: scale by 2 (unpack)
             V nyquist0(pInput + (2 * k + stride - 1) * L, stdx::vector_aligned);
             V nyquist1(pInput + (2 * k + stride) * L, stdx::vector_aligned);
 
-            store_unchecked(nyquist0 + nyquist0, pOutput + (k + stride - 1) * L, stdx::vector_aligned);
-            store_unchecked(T{-2} * nyquist1, pOutput + (k + stride - 1 + totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(nyquist0 + nyquist0, pOutput + (k + stride - 1) * L, stdx::vector_aligned);
+            storeUnchecked(T{-2} * nyquist1, pOutput + (k + stride - 1 + totalStride) * L, stdx::vector_aligned);
         }
     }
 }
@@ -1315,9 +1315,9 @@ template<Direction dir, std::floating_point T>
     // direction-specific complex multiply
     constexpr auto applyTwiddle = []<typename Vec, typename Scalar>(Vec& re, Vec& im, const Scalar& wr, const Scalar& wi) {
         if constexpr (dir == Direction::Forward) {
-            complex_multiply_conj(re, im, wr, wi);
+            complexMultiplyConj(re, im, wr, wi);
         } else {
-            complex_multiply(re, im, wr, wi);
+            complexMultiply(re, im, wr, wi);
         }
     };
 
@@ -1330,9 +1330,9 @@ template<Direction dir, std::floating_point T>
 
             V sum12 = val1 + val2;
 
-            store_unchecked(val0 + sum12, pOutput + (3 * k * stride) * L, stdx::vector_aligned);
-            store_unchecked(val0 + cos120 * sum12, pOutput + (stride - 1 + (3 * k + 1) * stride) * L, stdx::vector_aligned);
-            store_unchecked(sin120 * (val2 - val1), pOutput + ((3 * k + 2) * stride) * L, stdx::vector_aligned);
+            storeUnchecked(val0 + sum12, pOutput + (3 * k * stride) * L, stdx::vector_aligned);
+            storeUnchecked(val0 + cos120 * sum12, pOutput + (stride - 1 + (3 * k + 1) * stride) * L, stdx::vector_aligned);
+            storeUnchecked(sin120 * (val2 - val1), pOutput + ((3 * k + 2) * stride) * L, stdx::vector_aligned);
         } else { // Hermitian → Real
             V val0(pInput + (3 * k * stride) * L, stdx::vector_aligned);
             V val1(pInput + (stride - 1 + (3 * k + 1) * stride) * L, stdx::vector_aligned);
@@ -1342,9 +1342,9 @@ template<Direction dir, std::floating_point T>
             val2     = val2 * (T{2} * sin120); // unpack: scale imaginary
             V rotSum = cos120 * val1 + val0;
 
-            store_unchecked(val0 + val1, pOutput + (k * stride) * L, stdx::vector_aligned);
-            store_unchecked(rotSum - val2, pOutput + ((k + nGroups) * stride) * L, stdx::vector_aligned);
-            store_unchecked(rotSum + val2, pOutput + ((k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
+            storeUnchecked(val0 + val1, pOutput + (k * stride) * L, stdx::vector_aligned);
+            storeUnchecked(rotSum - val2, pOutput + ((k + nGroups) * stride) * L, stdx::vector_aligned);
+            storeUnchecked(rotSum + val2, pOutput + ((k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
         }
     }
 
@@ -1373,8 +1373,8 @@ template<Direction dir, std::floating_point T>
                 V sumIm = im1 + im2;
 
                 // output[0]: DC-like (sum of all)
-                store_unchecked(re0 + sumRe, pOutput + ((i - 1) + (3 * k) * stride) * L, stdx::vector_aligned);
-                store_unchecked(im0 + sumIm, pOutput + (i + (3 * k) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(re0 + sumRe, pOutput + ((i - 1) + (3 * k) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(im0 + sumIm, pOutput + (i + (3 * k) * stride) * L, stdx::vector_aligned);
 
                 // apply 120° rotations
                 V rotSumRe = re0 + cos120 * sumRe;
@@ -1383,10 +1383,10 @@ template<Direction dir, std::floating_point T>
                 V crossIm  = sin120 * (re2 - re1);
 
                 // store Hermitian-symmetric pairs: X[i] and X[-i]
-                store_unchecked(rotSumRe + crossRe, pOutput + ((i - 1) + (3 * k + 2) * stride) * L, stdx::vector_aligned);
-                store_unchecked(rotSumRe - crossRe, pOutput + ((ic - 1) + (3 * k + 1) * stride) * L, stdx::vector_aligned);
-                store_unchecked(rotSumIm + crossIm, pOutput + (i + (3 * k + 2) * stride) * L, stdx::vector_aligned);
-                store_unchecked(crossIm - rotSumIm, pOutput + (ic + (3 * k + 1) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rotSumRe + crossRe, pOutput + ((i - 1) + (3 * k + 2) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rotSumRe - crossRe, pOutput + ((ic - 1) + (3 * k + 1) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rotSumIm + crossIm, pOutput + (i + (3 * k + 2) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(crossIm - rotSumIm, pOutput + (ic + (3 * k + 1) * stride) * L, stdx::vector_aligned);
             } else { // Hermitian → Real
                 V re_pos(pInput + ((i - 1) + 3 * k * stride) * L, stdx::vector_aligned);
                 V im_pos(pInput + (i + 3 * k * stride) * L, stdx::vector_aligned);
@@ -1405,8 +1405,8 @@ template<Direction dir, std::floating_point T>
                 V diffIm   = sin120 * (im_i2 + im_neg);
 
                 // output[0]
-                store_unchecked(re_pos + sumRe, pOutput + ((i - 1) + k * stride) * L, stdx::vector_aligned);
-                store_unchecked(im_pos + sumIm, pOutput + (i + k * stride) * L, stdx::vector_aligned);
+                storeUnchecked(re_pos + sumRe, pOutput + ((i - 1) + k * stride) * L, stdx::vector_aligned);
+                storeUnchecked(im_pos + sumIm, pOutput + (i + k * stride) * L, stdx::vector_aligned);
 
                 // output[1] and [2] with twiddles
                 V out1Re = rotSumRe - diffIm;
@@ -1415,12 +1415,12 @@ template<Direction dir, std::floating_point T>
                 V out2Im = rotSumIm - diffRe;
 
                 applyTwiddle(out1Re, out1Im, V(pTwiddle1[i - 2]), V(pTwiddle1[i - 1]));
-                store_unchecked(out1Re, pOutput + ((i - 1) + (k + nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(out1Im, pOutput + (i + (k + nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out1Re, pOutput + ((i - 1) + (k + nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out1Im, pOutput + (i + (k + nGroups) * stride) * L, stdx::vector_aligned);
 
                 applyTwiddle(out2Re, out2Im, V(pTwiddle2[i - 2]), V(pTwiddle2[i - 1]));
-                store_unchecked(out2Re, pOutput + ((i - 1) + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(out2Im, pOutput + (i + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out2Re, pOutput + ((i - 1) + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out2Im, pOutput + (i + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
             }
         }
     }
@@ -1443,9 +1443,9 @@ template<Direction direction, std::floating_point T>
 
     constexpr auto applyTwiddle = []<typename Vec, typename Scalar>(Vec& ar, Vec& ai, const Scalar& br, const Scalar& bi) {
         if constexpr (direction == Direction::Forward) {
-            complex_multiply_conj(ar, ai, br, bi);
+            complexMultiplyConj(ar, ai, br, bi);
         } else {
-            complex_multiply(ar, ai, br, bi);
+            complexMultiply(ar, ai, br, bi);
         }
     };
 
@@ -1472,10 +1472,10 @@ template<Direction direction, std::floating_point T>
             V sum13 = a1 + a3;
             V sum02 = a0 + a2;
 
-            store_unchecked(sum13 + sum02, pOutput + idxOut, stdx::vector_aligned);
-            store_unchecked(a0 - a2, pOutput + idxOut + (2 * stride - 1) * L, stdx::vector_aligned);
-            store_unchecked(a3 - a1, pOutput + idxOut + (2 * stride) * L, stdx::vector_aligned);
-            store_unchecked(sum02 - sum13, pOutput + idxOut + (4 * stride - 1) * L, stdx::vector_aligned);
+            storeUnchecked(sum13 + sum02, pOutput + idxOut, stdx::vector_aligned);
+            storeUnchecked(a0 - a2, pOutput + idxOut + (2 * stride - 1) * L, stdx::vector_aligned);
+            storeUnchecked(a3 - a1, pOutput + idxOut + (2 * stride) * L, stdx::vector_aligned);
+            storeUnchecked(sum02 - sum13, pOutput + idxOut + (4 * stride - 1) * L, stdx::vector_aligned);
         }
 
         if (stride < 2) {
@@ -1520,15 +1520,15 @@ template<Direction direction, std::floating_point T>
 
                     // store Hermitian-symmetric pairs
                     const std::size_t outBase = 4 * k * L;
-                    store_unchecked(sumRe02 + sumRe13, pOutput + outBase + (i - 1) * L, stdx::vector_aligned);
-                    store_unchecked(sumRe02 - sumRe13, pOutput + outBase + (ic - 1 + 3 * stride) * L, stdx::vector_aligned);
-                    store_unchecked(sumIm02 + sumIm13, pOutput + outBase + i * L, stdx::vector_aligned);
-                    store_unchecked(sumIm13 - sumIm02, pOutput + outBase + (ic + 3 * stride) * L, stdx::vector_aligned);
+                    storeUnchecked(sumRe02 + sumRe13, pOutput + outBase + (i - 1) * L, stdx::vector_aligned);
+                    storeUnchecked(sumRe02 - sumRe13, pOutput + outBase + (ic - 1 + 3 * stride) * L, stdx::vector_aligned);
+                    storeUnchecked(sumIm02 + sumIm13, pOutput + outBase + i * L, stdx::vector_aligned);
+                    storeUnchecked(sumIm13 - sumIm02, pOutput + outBase + (ic + 3 * stride) * L, stdx::vector_aligned);
 
-                    store_unchecked(diffRe02 + diffIm13, pOutput + outBase + (i - 1 + 2 * stride) * L, stdx::vector_aligned);
-                    store_unchecked(diffRe02 - diffIm13, pOutput + outBase + (ic - 1 + stride) * L, stdx::vector_aligned);
-                    store_unchecked(diffRe13 + diffIm02, pOutput + outBase + (i + 2 * stride) * L, stdx::vector_aligned);
-                    store_unchecked(diffRe13 - diffIm02, pOutput + outBase + (ic + stride) * L, stdx::vector_aligned);
+                    storeUnchecked(diffRe02 + diffIm13, pOutput + outBase + (i - 1 + 2 * stride) * L, stdx::vector_aligned);
+                    storeUnchecked(diffRe02 - diffIm13, pOutput + outBase + (ic - 1 + stride) * L, stdx::vector_aligned);
+                    storeUnchecked(diffRe13 + diffIm02, pOutput + outBase + (i + 2 * stride) * L, stdx::vector_aligned);
+                    storeUnchecked(diffRe13 - diffIm02, pOutput + outBase + (ic + stride) * L, stdx::vector_aligned);
                 }
             }
             if (stride % 2 == 1) {
@@ -1548,10 +1548,10 @@ template<Direction direction, std::floating_point T>
             V nyquistIm = minus_inv_sqrt2 * (val1 + val3);
 
             const std::size_t outBase = 4 * k * L;
-            store_unchecked(val0 + nyquistRe, pOutput + outBase + (stride - 1) * L, stdx::vector_aligned);
-            store_unchecked(val0 - nyquistRe, pOutput + outBase + (stride - 1 + 2 * stride) * L, stdx::vector_aligned);
-            store_unchecked(nyquistIm - val2, pOutput + outBase + stride * L, stdx::vector_aligned);
-            store_unchecked(nyquistIm + val2, pOutput + outBase + 3 * stride * L, stdx::vector_aligned);
+            storeUnchecked(val0 + nyquistRe, pOutput + outBase + (stride - 1) * L, stdx::vector_aligned);
+            storeUnchecked(val0 - nyquistRe, pOutput + outBase + (stride - 1 + 2 * stride) * L, stdx::vector_aligned);
+            storeUnchecked(nyquistIm - val2, pOutput + outBase + stride * L, stdx::vector_aligned);
+            storeUnchecked(nyquistIm + val2, pOutput + outBase + 3 * stride * L, stdx::vector_aligned);
         }
 
     } else { // Direction::Backward
@@ -1572,10 +1572,10 @@ template<Direction direction, std::floating_point T>
             V sum01  = val0 + val1;
             V diff01 = val0 - val1;
 
-            store_unchecked(sum01 + val3, pOutput + k * L, stdx::vector_aligned);
-            store_unchecked(diff01 - val2, pOutput + (k + totalStride) * L, stdx::vector_aligned);
-            store_unchecked(sum01 - val3, pOutput + (k + 2 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(diff01 + val2, pOutput + (k + 3 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(sum01 + val3, pOutput + k * L, stdx::vector_aligned);
+            storeUnchecked(diff01 - val2, pOutput + (k + totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(sum01 - val3, pOutput + (k + 2 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(diff01 + val2, pOutput + (k + 3 * totalStride) * L, stdx::vector_aligned);
         }
 
         if (stride < 2) {
@@ -1606,7 +1606,7 @@ template<Direction direction, std::floating_point T>
                     V ti4 = v_2i - v_2im;
                     V tr3 = v_2i + v_2im;
 
-                    store_unchecked(tr2 + tr3, pOutput + outBase + (i - 1) * L, stdx::vector_aligned);
+                    storeUnchecked(tr2 + tr3, pOutput + outBase + (i - 1) * L, stdx::vector_aligned);
                     V cr3 = tr2 - tr3;
 
                     V ti3 = v_2i1 - v_2im1;
@@ -1615,7 +1615,7 @@ template<Direction direction, std::floating_point T>
                     V ti1 = im_pos + im_neg;
                     V ti2 = im_pos - im_neg;
 
-                    store_unchecked(ti2 + ti3, pOutput + outBase + (i)*L, stdx::vector_aligned);
+                    storeUnchecked(ti2 + ti3, pOutput + outBase + (i)*L, stdx::vector_aligned);
 
                     // inverse butterfly with 90° rotations
                     V ci3 = ti2 - ti3;
@@ -1626,16 +1626,16 @@ template<Direction direction, std::floating_point T>
 
                     // apply inverse twiddle factors
                     applyTwiddle(cr2, ci2, V(pTwiddle1[i - 2]), V(pTwiddle1[i - 1]));
-                    store_unchecked(cr2, pOutput + outBase + (i - 1 + totalStride) * L, stdx::vector_aligned);
-                    store_unchecked(ci2, pOutput + outBase + (i + totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(cr2, pOutput + outBase + (i - 1 + totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(ci2, pOutput + outBase + (i + totalStride) * L, stdx::vector_aligned);
 
                     applyTwiddle(cr3, ci3, V(pTwiddle2[i - 2]), V(pTwiddle2[i - 1]));
-                    store_unchecked(cr3, pOutput + outBase + (i - 1 + 2 * totalStride) * L, stdx::vector_aligned);
-                    store_unchecked(ci3, pOutput + outBase + (i + 2 * totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(cr3, pOutput + outBase + (i - 1 + 2 * totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(ci3, pOutput + outBase + (i + 2 * totalStride) * L, stdx::vector_aligned);
 
                     applyTwiddle(cr4, ci4, V(pTwiddle3[i - 2]), V(pTwiddle3[i - 1]));
-                    store_unchecked(cr4, pOutput + outBase + (i - 1 + 3 * totalStride) * L, stdx::vector_aligned);
-                    store_unchecked(ci4, pOutput + outBase + (i + 3 * totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(cr4, pOutput + outBase + (i - 1 + 3 * totalStride) * L, stdx::vector_aligned);
+                    storeUnchecked(ci4, pOutput + outBase + (i + 3 * totalStride) * L, stdx::vector_aligned);
                 }
             }
             if (stride % 2 == 1) {
@@ -1658,10 +1658,10 @@ template<Direction direction, std::floating_point T>
             V ti2 = b - a;
 
             // unpack with -√2 scaling for 45° phase correction
-            store_unchecked(tr2 + tr2, pOutput + (stride - 1 + k + 0 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(minus_sqrt2 * (ti1 - tr1), pOutput + (stride - 1 + k + 1 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(ti2 + ti2, pOutput + (stride - 1 + k + 2 * totalStride) * L, stdx::vector_aligned);
-            store_unchecked(minus_sqrt2 * (ti1 + tr1), pOutput + (stride - 1 + k + 3 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(tr2 + tr2, pOutput + (stride - 1 + k + 0 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(minus_sqrt2 * (ti1 - tr1), pOutput + (stride - 1 + k + 1 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(ti2 + ti2, pOutput + (stride - 1 + k + 2 * totalStride) * L, stdx::vector_aligned);
+            storeUnchecked(minus_sqrt2 * (ti1 + tr1), pOutput + (stride - 1 + k + 3 * totalStride) * L, stdx::vector_aligned);
         }
     }
 }
@@ -1687,9 +1687,9 @@ template<Direction direction, std::floating_point T>
     // direction-specific complex multiply
     constexpr auto applyTwiddle = []<typename Vec, typename Scalar>(Vec& re, Vec& im, const Scalar& wr, const Scalar& wi) {
         if constexpr (direction == Direction::Forward) {
-            complex_multiply_conj(re, im, wr, wi);
+            complexMultiplyConj(re, im, wr, wi);
         } else {
-            complex_multiply(re, im, wr, wi);
+            complexMultiply(re, im, wr, wi);
         }
     };
 
@@ -1712,13 +1712,13 @@ template<Direction direction, std::floating_point T>
             V diffRe_23 = val3 - val2;
 
             // output[0] - DC component (sum of all)
-            store_unchecked(val0 + (sumRe_14 + sumRe_23), pOutput + (5 * k + 0) * stride * L, stdx::vector_aligned);
+            storeUnchecked(val0 + (sumRe_14 + sumRe_23), pOutput + (5 * k + 0) * stride * L, stdx::vector_aligned);
 
             // outputs with 72° and 144° rotations
-            store_unchecked(val0 + (cos72 * sumRe_14 + cos144 * sumRe_23), pOutput + (stride - 1 + (5 * k + 1) * stride) * L, stdx::vector_aligned);
-            store_unchecked(sin72 * diffRe_14 + sin144 * diffRe_23, pOutput + (5 * k + 2) * stride * L, stdx::vector_aligned);
-            store_unchecked(val0 + (cos144 * sumRe_14 + cos72 * sumRe_23), pOutput + (stride - 1 + (5 * k + 3) * stride) * L, stdx::vector_aligned);
-            store_unchecked(sin144 * diffRe_14 - sin72 * diffRe_23, pOutput + (5 * k + 4) * stride * L, stdx::vector_aligned);
+            storeUnchecked(val0 + (cos72 * sumRe_14 + cos144 * sumRe_23), pOutput + (stride - 1 + (5 * k + 1) * stride) * L, stdx::vector_aligned);
+            storeUnchecked(sin72 * diffRe_14 + sin144 * diffRe_23, pOutput + (5 * k + 2) * stride * L, stdx::vector_aligned);
+            storeUnchecked(val0 + (cos144 * sumRe_14 + cos72 * sumRe_23), pOutput + (stride - 1 + (5 * k + 3) * stride) * L, stdx::vector_aligned);
+            storeUnchecked(sin144 * diffRe_14 - sin72 * diffRe_23, pOutput + (5 * k + 4) * stride * L, stdx::vector_aligned);
         }
 
         if (stride == 1) {
@@ -1764,8 +1764,8 @@ template<Direction direction, std::floating_point T>
                 V sumIm_23   = im2 + im3;
 
                 // output[0] - DC-like (sum with conjugate symmetry)
-                store_unchecked(re0 + (sumRe_14 + sumRe_23), pOutput + (i - 1 + (5 * k + 0) * stride) * L, stdx::vector_aligned);
-                store_unchecked(im0 - (sumIm_14 + sumIm_23), pOutput + (i + (5 * k + 0) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(re0 + (sumRe_14 + sumRe_23), pOutput + (i - 1 + (5 * k + 0) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(im0 - (sumIm_14 + sumIm_23), pOutput + (i + (5 * k + 0) * stride) * L, stdx::vector_aligned);
 
                 // apply 72° and 144° rotations
                 V rot72Re  = re0 + (cos72 * sumRe_14 + cos144 * sumRe_23);
@@ -1779,15 +1779,15 @@ template<Direction direction, std::floating_point T>
                 V cross144Im = sin144 * diffRe_14 - sin72 * diffRe_23;
 
                 // store Hermitian-symmetric pairs: X[i] and X[-i]
-                store_unchecked(rot72Re - cross72Re, pOutput + (i - 1 + (5 * k + 2) * stride) * L, stdx::vector_aligned);
-                store_unchecked(rot72Re + cross72Re, pOutput + (ic + (5 * k + 1) * stride) * L, stdx::vector_aligned);
-                store_unchecked(rot72Im + cross72Im, pOutput + (i + (5 * k + 2) * stride) * L, stdx::vector_aligned);
-                store_unchecked(cross72Im - rot72Im, pOutput + (ic + 1 + (5 * k + 1) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rot72Re - cross72Re, pOutput + (i - 1 + (5 * k + 2) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rot72Re + cross72Re, pOutput + (ic + (5 * k + 1) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rot72Im + cross72Im, pOutput + (i + (5 * k + 2) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(cross72Im - rot72Im, pOutput + (ic + 1 + (5 * k + 1) * stride) * L, stdx::vector_aligned);
 
-                store_unchecked(rot144Re - cross144Re, pOutput + (i - 1 + (5 * k + 4) * stride) * L, stdx::vector_aligned);
-                store_unchecked(rot144Re + cross144Re, pOutput + (ic + (5 * k + 3) * stride) * L, stdx::vector_aligned);
-                store_unchecked(rot144Im + cross144Im, pOutput + (i + (5 * k + 4) * stride) * L, stdx::vector_aligned);
-                store_unchecked(cross144Im - rot144Im, pOutput + (ic + 1 + (5 * k + 3) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rot144Re - cross144Re, pOutput + (i - 1 + (5 * k + 4) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rot144Re + cross144Re, pOutput + (ic + (5 * k + 3) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(rot144Im + cross144Im, pOutput + (i + (5 * k + 4) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(cross144Im - rot144Im, pOutput + (ic + 1 + (5 * k + 3) * stride) * L, stdx::vector_aligned);
             }
         }
 
@@ -1815,11 +1815,11 @@ template<Direction direction, std::floating_point T>
             V cross72  = sin72 * val2 + sin144 * val4;
             V cross144 = sin144 * val2 + sin72 * val4;
 
-            store_unchecked(val0 + (val1 + val3), pOutput + (k + 0 * nGroups) * stride * L, stdx::vector_aligned);
-            store_unchecked(rot72 - cross72, pOutput + (k + 1 * nGroups) * stride * L, stdx::vector_aligned);
-            store_unchecked(rot144 - cross144, pOutput + (k + 2 * nGroups) * stride * L, stdx::vector_aligned);
-            store_unchecked(rot144 + cross144, pOutput + (k + 3 * nGroups) * stride * L, stdx::vector_aligned);
-            store_unchecked(rot72 + cross72, pOutput + (k + 4 * nGroups) * stride * L, stdx::vector_aligned);
+            storeUnchecked(val0 + (val1 + val3), pOutput + (k + 0 * nGroups) * stride * L, stdx::vector_aligned);
+            storeUnchecked(rot72 - cross72, pOutput + (k + 1 * nGroups) * stride * L, stdx::vector_aligned);
+            storeUnchecked(rot144 - cross144, pOutput + (k + 2 * nGroups) * stride * L, stdx::vector_aligned);
+            storeUnchecked(rot144 + cross144, pOutput + (k + 3 * nGroups) * stride * L, stdx::vector_aligned);
+            storeUnchecked(rot72 + cross72, pOutput + (k + 4 * nGroups) * stride * L, stdx::vector_aligned);
         }
 
         if (stride == 1) {
@@ -1858,8 +1858,8 @@ template<Direction direction, std::floating_point T>
                 V crossRe_23 = re_i4 - im_neg3;
 
                 // output[0]
-                store_unchecked(re_pos + (sumRe_14 + sumRe_23), pOutput + (i - 1 + (k + 0 * nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(im_pos + (diffRe_14 + diffRe_23), pOutput + (i + (k + 0 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(re_pos + (sumRe_14 + sumRe_23), pOutput + (i - 1 + (k + 0 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(im_pos + (diffRe_14 + diffRe_23), pOutput + (i + (k + 0 * nGroups) * stride) * L, stdx::vector_aligned);
 
                 // inverse butterfly with rotations
                 V rot72Re  = re_pos + (cos72 * sumRe_14 + cos144 * sumRe_23);
@@ -1883,20 +1883,20 @@ template<Direction direction, std::floating_point T>
                 V out4Im = rot72Im + cross72Re;
 
                 applyTwiddle(out1Re, out1Im, V(pTwiddle1[i - 2]), V(pTwiddle1[i - 1]));
-                store_unchecked(out1Re, pOutput + (i - 1 + (k + 1 * nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(out1Im, pOutput + (i + (k + 1 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out1Re, pOutput + (i - 1 + (k + 1 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out1Im, pOutput + (i + (k + 1 * nGroups) * stride) * L, stdx::vector_aligned);
 
                 applyTwiddle(out2Re, out2Im, V(pTwiddle2[i - 2]), V(pTwiddle2[i - 1]));
-                store_unchecked(out2Re, pOutput + (i - 1 + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(out2Im, pOutput + (i + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out2Re, pOutput + (i - 1 + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out2Im, pOutput + (i + (k + 2 * nGroups) * stride) * L, stdx::vector_aligned);
 
                 applyTwiddle(out3Re, out3Im, V(pTwiddle3[i - 2]), V(pTwiddle3[i - 1]));
-                store_unchecked(out3Re, pOutput + (i - 1 + (k + 3 * nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(out3Im, pOutput + (i + (k + 3 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out3Re, pOutput + (i - 1 + (k + 3 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out3Im, pOutput + (i + (k + 3 * nGroups) * stride) * L, stdx::vector_aligned);
 
                 applyTwiddle(out4Re, out4Im, V(pTwiddle4[i - 2]), V(pTwiddle4[i - 1]));
-                store_unchecked(out4Re, pOutput + (i - 1 + (k + 4 * nGroups) * stride) * L, stdx::vector_aligned);
-                store_unchecked(out4Im, pOutput + (i + (k + 4 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out4Re, pOutput + (i - 1 + (k + 4 * nGroups) * stride) * L, stdx::vector_aligned);
+                storeUnchecked(out4Im, pOutput + (i + (k + 4 * nGroups) * stride) * L, stdx::vector_aligned);
             }
         }
     }
@@ -2050,16 +2050,16 @@ static void reversed_copy(std::size_t N, const vec<T>* in, std::size_t in_stride
     interleave(in[0], in[1], g0, g1);
     in += in_stride;
 
-    *--out = blend_lo2_hi1(g0, g1); /* [g0l, g0h], [g1l g1h] -> [g1l, g0h] */
+    *--out = blendLo2Hi1(g0, g1); /* [g0l, g0h], [g1l g1h] -> [g1l, g0h] */
     for (std::size_t k = 1UZ; k < N; ++k) {
         vec<T> h0, h1;
         interleave(in[0], in[1], h0, h1);
         in += in_stride;
-        *--out = blend_lo2_hi1(g1, h0);
-        *--out = blend_lo2_hi1(h0, h1);
+        *--out = blendLo2Hi1(g1, h0);
+        *--out = blendLo2Hi1(h0, h1);
         g1     = h1;
     }
-    *--out = blend_lo2_hi1(g1, g0);
+    *--out = blendLo2Hi1(g1, g0);
 }
 
 template<std::floating_point T>
@@ -2071,21 +2071,21 @@ void unreversed_copy(std::size_t N, const vec<T>* in, vec<T>* out, int out_strid
     for (std::size_t k = 1; k < N; ++k) {
         h0 = *in++;
         h1 = *in++;
-        g1 = blend_lo2_hi1(g1, h0);
-        h0 = blend_lo2_hi1(h0, h1);
+        g1 = blendLo2Hi1(g1, h0);
+        h0 = blendLo2Hi1(h0, h1);
         uninterleave(h0, g1, out[0], out[1]);
         out += out_stride;
         g1 = h1;
     }
     h0 = *in++;
     h1 = g0;
-    g1 = blend_lo2_hi1(g1, h0);
-    h0 = blend_lo2_hi1(h0, h1);
+    g1 = blendLo2Hi1(g1, h0);
+    h0 = blendLo2Hi1(h0, h1);
     uninterleave(h0, g1, out[0], out[1]);
 }
 
 template<std::floating_point T>
-constexpr forceinline void realFinalise_4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out) {
+constexpr forceinline void realFinalise4x4(const T* RESTRICT in0, const T* RESTRICT in1, const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
     const T* RESTRICT     e = std::assume_aligned<64>(eSpan.data());
@@ -2114,9 +2114,9 @@ constexpr forceinline void realFinalise_4x4(const T* RESTRICT in0, const T* REST
     V e4(e + 4UZ * L, stdx::vector_aligned);
     V e5(e + 5UZ * L, stdx::vector_aligned);
 
-    complex_multiply(r1, i1, e0, e1);
-    complex_multiply(r2, i2, e2, e3);
-    complex_multiply(r3, i3, e4, e5);
+    complexMultiply(r1, i1, e0, e1);
+    complexMultiply(r2, i2, e2, e3);
+    complexMultiply(r3, i3, e4, e5);
 
     V sr0 = r0 + r2, dr0 = r0 - r2;
     V sr1 = r1 + r3, dr1 = r3 - r1;
@@ -2132,21 +2132,21 @@ constexpr forceinline void realFinalise_4x4(const T* RESTRICT in0, const T* REST
     i1 = dr1 - di0;
     i2 = dr1 + di0;
 
-    store_unchecked(r0, out, stdx::vector_aligned);
+    storeUnchecked(r0, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i0, out, stdx::vector_aligned);
+    storeUnchecked(i0, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(r1, out, stdx::vector_aligned);
+    storeUnchecked(r1, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i1, out, stdx::vector_aligned);
+    storeUnchecked(i1, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(r2, out, stdx::vector_aligned);
+    storeUnchecked(r2, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i2, out, stdx::vector_aligned);
+    storeUnchecked(i2, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(r3, out, stdx::vector_aligned);
+    storeUnchecked(r3, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i3, out, stdx::vector_aligned);
+    storeUnchecked(i3, out, stdx::vector_aligned);
 }
 
 template<std::floating_point T>
@@ -2164,7 +2164,7 @@ constexpr void realFinalise(std::size_t Ncvec, std::span<const T> inputSpan, std
     V ci(input + (Ncvec * 2 - 1) * L, stdx::vector_aligned);
 
     alignas(64UZ) T zero_storage[L] = {};
-    realFinalise_4x4(zero_storage, zero_storage, input + L, e.subspan(0, 6 * L), output);
+    realFinalise4x4(zero_storage, zero_storage, input + L, e.subspan(0, 6 * L), output);
 
     // special handling for DC and Nyquist
     constexpr T s     = std::numbers::sqrt2_v<T> / 2;      // Keep this for forward
@@ -2183,14 +2183,14 @@ constexpr void realFinalise(std::size_t Ncvec, std::span<const T> inputSpan, std
     for (std::size_t k = 1; k < dx; ++k) {
         V               save_next(input + (8 * k + 7) * L, stdx::vector_aligned);
         alignas(64UZ) T save_storage[L];
-        store_unchecked(save, save_storage, stdx::vector_aligned);
-        realFinalise_4x4(save_storage, input + 8 * k * L, input + (8 * k + 1) * L, e.subspan(k * 6 * L, 6 * L), output + k * 8 * L);
+        storeUnchecked(save, save_storage, stdx::vector_aligned);
+        realFinalise4x4(save_storage, input + 8 * k * L, input + (8 * k + 1) * L, e.subspan(k * 6 * L, 6 * L), output + k * 8 * L);
         save = save_next;
     }
 }
 
 template<std::floating_point T>
-constexpr forceinline void realPreprocess_4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first) {
+constexpr forceinline void realPreprocess4x4(const T* RESTRICT in, std::span<const T> eSpan, T* RESTRICT out, std::size_t first) {
     using V                 = vec<T, 4>;
     constexpr std::size_t L = V::size();
 
@@ -2226,30 +2226,30 @@ constexpr forceinline void realPreprocess_4x4(const T* RESTRICT in, std::span<co
     V e4(e + 4 * L, stdx::vector_aligned);
     V e5(e + 5 * L, stdx::vector_aligned);
 
-    complex_multiply_conj(r1, i1, e0, e1);
-    complex_multiply_conj(r2, i2, e2, e3);
-    complex_multiply_conj(r3, i3, e4, e5);
+    complexMultiplyConj(r1, i1, e0, e1);
+    complexMultiplyConj(r2, i2, e2, e3);
+    complexMultiplyConj(r3, i3, e4, e5);
 
     transpose(r0, r1, r2, r3);
     transpose(i0, i1, i2, i3);
 
     if (!first) {
-        store_unchecked(r0, out, stdx::vector_aligned);
+        storeUnchecked(r0, out, stdx::vector_aligned);
         out += L;
-        store_unchecked(i0, out, stdx::vector_aligned);
+        storeUnchecked(i0, out, stdx::vector_aligned);
         out += L;
     }
-    store_unchecked(r1, out, stdx::vector_aligned);
+    storeUnchecked(r1, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i1, out, stdx::vector_aligned);
+    storeUnchecked(i1, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(r2, out, stdx::vector_aligned);
+    storeUnchecked(r2, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i2, out, stdx::vector_aligned);
+    storeUnchecked(i2, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(r3, out, stdx::vector_aligned);
+    storeUnchecked(r3, out, stdx::vector_aligned);
     out += L;
-    store_unchecked(i3, out, stdx::vector_aligned);
+    storeUnchecked(i3, out, stdx::vector_aligned);
 }
 
 template<std::floating_point T>
@@ -2269,11 +2269,11 @@ constexpr void realPreprocess(std::size_t Ncvec, std::span<const T> inputSpan, s
         Xi[k] = input[8 * k + 4]; // positions 4, 12, 20, 28
     }
 
-    realPreprocess_4x4(inputSpan.data(), e.subspan(0, 6 * L), output + L, 1);
+    realPreprocess4x4(inputSpan.data(), e.subspan(0, 6 * L), output + L, 1);
 
     const std::size_t dk = Ncvec / L;
     for (std::size_t k = 1; k < dk; ++k) {
-        realPreprocess_4x4(inputSpan.data() + 8 * k * L, e.subspan(k * 6 * L, 6 * L), output + (k * 8 - 1) * L, 0);
+        realPreprocess4x4(inputSpan.data() + 8 * k * L, e.subspan(k * 6 * L, 6 * L), output + (k * 8 - 1) * L, 0);
     }
 
     // DC & Nyquist writeback

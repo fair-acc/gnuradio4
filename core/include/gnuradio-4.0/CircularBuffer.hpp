@@ -81,12 +81,12 @@ constexpr std::size_t round_up(std::size_t num_to_round, std::size_t multiple) n
 class double_mapped_memory_resource : public std::pmr::memory_resource {
     static constexpr int kMaxMappingAttempts = 4;
 
-    [[nodiscard]] void* do_allocate(const std::size_t required_size, std::size_t alignment) override {
+    [[nodiscard]] void* do_allocate(const std::size_t requiredSize, std::size_t alignment) override {
         // the second mmap may place the copy away from the first, which is rare and cannot be prevented, so a miss is retried
-        std::expected<void*, Error> mapping = do_allocate_internal(required_size, alignment);
+        std::expected<void*, Error> mapping = doAllocateInternal(requiredSize, alignment);
         for (int attempt = 1; !mapping.has_value() && attempt < kMaxMappingAttempts; ++attempt) {
             gr::log::warning("allocation failed (very rare) '{}' - will retry, attempt: {}", mapping.error().message, attempt);
-            mapping = do_allocate_internal(required_size, alignment);
+            mapping = doAllocateInternal(requiredSize, alignment);
         }
         if (!mapping.has_value()) [[unlikely]] {
             gr::pmr::fail_allocation(mapping.error().message, mapping.error().callSite);
@@ -94,67 +94,67 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
         return *mapping;
     }
 #ifdef HAS_POSIX_MAP_INTERFACE
-    [[nodiscard]] static std::expected<void*, Error> do_allocate_internal(const std::size_t required_size, std::size_t alignment) { // NOSONAR
+    [[nodiscard]] static std::expected<void*, Error> doAllocateInternal(const std::size_t requiredSize, std::size_t alignment) { // NOSONAR
 
-        const std::size_t size = 2 * required_size;
+        const std::size_t size = 2 * requiredSize;
         if (size % static_cast<std::size_t>(getpagesize()) != 0LU) {
-            return std::unexpected(Error(gr::format("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", required_size, size, alignment, getpagesize())));
+            return std::unexpected(Error(gr::format("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", requiredSize, size, alignment, getpagesize())));
         }
         if (alignment > static_cast<std::size_t>(getpagesize())) { // mmap aligns to a page and no further, so anything stricter would be silently unmet
             return std::unexpected(Error(gr::format("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize())));
         }
-        const std::size_t size_half = size / 2;
+        const std::size_t sizeHalf = size / 2;
 
         static std::size_t _counter{0};
-        const auto         buffer_name  = gr::format("/double_mapped_memory_resource-{}-{}-{}", getpid(), size, gr::AtomicRef<std::size_t>(_counter).fetch_add(1));
-        const auto         memfd_create = [name = buffer_name.c_str()](unsigned int flags) { return syscall(__NR_memfd_create, name, flags); };
-        auto               shm_fd       = static_cast<int>(memfd_create(0));
-        if (shm_fd < 0) {
-            return std::unexpected(Error(gr::format("{} - memfd_create error {}: {}", buffer_name, errno, strerror(errno))));
+        const auto         bufferName  = gr::format("/double_mapped_memory_resource-{}-{}-{}", getpid(), size, gr::AtomicRef<std::size_t>(_counter).fetch_add(1));
+        const auto         memfdCreate = [name = bufferName.c_str()](unsigned int flags) { return syscall(__NR_memfd_create, name, flags); };
+        auto               shmFd       = static_cast<int>(memfdCreate(0));
+        if (shmFd < 0) {
+            return std::unexpected(Error(gr::format("{} - memfd_create error {}: {}", bufferName, errno, strerror(errno))));
         }
 
-        if (ftruncate(shm_fd, static_cast<off_t>(size)) == -1) {
-            close(shm_fd);
-            return std::unexpected(Error(gr::format("{} - ftruncate {}: {}", buffer_name, errno, strerror(errno))));
+        if (ftruncate(shmFd, static_cast<off_t>(size)) == -1) {
+            close(shmFd);
+            return std::unexpected(Error(gr::format("{} - ftruncate {}: {}", bufferName, errno, strerror(errno))));
         }
 
-        void* first_copy = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, static_cast<off_t>(0));
-        if (first_copy == MAP_FAILED) {
-            close(shm_fd);
-            return std::unexpected(Error(gr::format("{} - failed mmap for first half {}: {}", buffer_name, errno, strerror(errno))));
+        void* firstCopy = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, static_cast<off_t>(0));
+        if (firstCopy == MAP_FAILED) {
+            close(shmFd);
+            return std::unexpected(Error(gr::format("{} - failed mmap for first half {}: {}", bufferName, errno, strerror(errno))));
         }
 
-        if (munmap(static_cast<char*>(first_copy) + size_half, size_half) == -1) {
+        if (munmap(static_cast<char*>(firstCopy) + sizeHalf, sizeHalf) == -1) {
             const int err = errno; // the cleanup below overwrites it
-            munmap(first_copy, size);
-            close(shm_fd);
-            return std::unexpected(Error(gr::format("{} - failed munmap for second half {}: {}", buffer_name, err, strerror(err))));
+            munmap(firstCopy, size);
+            close(shmFd);
+            return std::unexpected(Error(gr::format("{} - failed munmap for second half {}: {}", bufferName, err, strerror(err))));
         }
 
         // `addr` is only a hint, so the kernel may place the mapping elsewhere; the return has to be compared
-        void* second_copy_addr = static_cast<char*>(first_copy) + size_half;
-        if (void* result = mmap(second_copy_addr, size_half, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, static_cast<off_t>(0)); result != second_copy_addr) {
+        void* secondCopyAddr = static_cast<char*>(firstCopy) + sizeHalf;
+        if (void* result = mmap(secondCopyAddr, sizeHalf, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, static_cast<off_t>(0)); result != secondCopyAddr) {
             // do_allocate retries a placement miss, so this attempt has to leave nothing mapped behind it
             const int err = errno; // the cleanup below overwrites it
             if (result != MAP_FAILED) {
-                munmap(result, size_half);
+                munmap(result, sizeHalf);
             }
-            munmap(first_copy, size_half);
-            close(shm_fd);
+            munmap(firstCopy, sizeHalf);
+            close(shmFd);
             if (result == MAP_FAILED) {
-                return std::unexpected(Error(gr::format("{} - failed mmap for second copy {}: {}", buffer_name, err, strerror(err))));
+                return std::unexpected(Error(gr::format("{} - failed mmap for second copy {}: {}", bufferName, err, strerror(err))));
             } else {
-                const ptrdiff_t diff2 = static_cast<char*>(result) - static_cast<char*>(second_copy_addr);
-                const ptrdiff_t diff1 = static_cast<char*>(result) - static_cast<char*>(first_copy);
-                return std::unexpected(Error(gr::format("{} - failed mmap for second copy: mismatching address -- result {} first_copy {} second_copy_addr {} - diff result-2nd {} diff result-1st {} size {}", buffer_name, gr::ptr(result), gr::ptr(first_copy), gr::ptr(second_copy_addr), diff2, diff1, 2 * size_half)));
+                const ptrdiff_t diff2 = static_cast<char*>(result) - static_cast<char*>(secondCopyAddr);
+                const ptrdiff_t diff1 = static_cast<char*>(result) - static_cast<char*>(firstCopy);
+                return std::unexpected(Error(gr::format("{} - failed mmap for second copy: mismatching address -- result {} firstCopy {} secondCopyAddr {} - diff result-2nd {} diff result-1st {} size {}", bufferName, gr::ptr(result), gr::ptr(firstCopy), gr::ptr(secondCopyAddr), diff2, diff1, 2 * sizeHalf)));
             }
         }
 
-        close(shm_fd); // file-descriptor is no longer needed. The mapping is retained.
-        return first_copy;
+        close(shmFd); // file-descriptor is no longer needed. The mapping is retained.
+        return firstCopy;
     }
 #else
-    [[nodiscard]] static std::expected<void*, Error> do_allocate_internal(const std::size_t, std::size_t) { // NOSONAR
+    [[nodiscard]] static std::expected<void*, Error> doAllocateInternal(const std::size_t, std::size_t) { // NOSONAR
         return std::unexpected(Error("OS does not provide POSIX interface for mmap(...) and munmap(...)"));
     }
 #endif
