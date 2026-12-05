@@ -5,6 +5,8 @@
 #include <type_traits>
 #include <utility>
 
+#include <gnuradio-4.0/meta/Format.hpp>
+
 namespace gr::meta {
 
 template<typename T>
@@ -118,6 +120,12 @@ public:
 
 template<typename T>
 concept ImmutableType = is_immutable<T>::value;
+
+template<typename T>
+void appendText(std::string& out, const immutable<T>& value) { // gr:ignore the gr::appendText hook every printable type shares
+    using gr::appendText;
+    appendText(out, value.value());
+}
 
 } // namespace gr::meta
 

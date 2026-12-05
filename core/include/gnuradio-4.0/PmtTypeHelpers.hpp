@@ -21,6 +21,7 @@
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Value.hpp>
 #include <gnuradio-4.0/ValueHelper.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 
 #ifdef __GNUC__
 // ignore warning from external libraries we don't control
@@ -158,7 +159,7 @@ template<class T, bool strictCheck = false, typename From>
     }
 
     if constexpr (strictCheck) {
-        return std::unexpected(std::format("strict-check enabled: source {} and target {} type do not match", gr::meta::type_name<S>(), gr::meta::type_name<T>()));
+        return std::unexpected(gr::format("strict-check enabled: source {} and target {} type do not match", gr::meta::type_name<S>(), gr::meta::type_name<T>()));
     }
 
     // 2) source is bool (special case, needed to be treated first because of overlapping with integral)
@@ -178,7 +179,7 @@ template<class T, bool strictCheck = false, typename From>
         if constexpr (std::is_integral_v<T>) {
             if constexpr (std::is_unsigned_v<T> && std::is_signed_v<S>) {
                 if (srcValue < 0) {
-                    return std::unexpected(std::format("negative integer {} cannot be converted to unsigned type", srcValue));
+                    return std::unexpected(gr::format("negative integer {} cannot be converted to unsigned type", srcValue));
                 }
             }
             constexpr auto digitsS = std::numeric_limits<S>::digits;
@@ -189,7 +190,7 @@ template<class T, bool strictCheck = false, typename From>
                 if (static_cast<std::int64_t>(srcValue) >= std::numeric_limits<T>::lowest() && static_cast<std::int64_t>(srcValue) <= std::numeric_limits<T>::max()) {
                     return static_cast<T>(srcValue);
                 }
-                return std::unexpected(std::format("out-of-range integer conversion: {} not in [{}..{}]", srcValue, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()));
+                return std::unexpected(gr::format("out-of-range integer conversion: {} not in [{}..{}]", srcValue, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()));
             }
         }
         // 3b) target is floating‐point
@@ -203,14 +204,14 @@ template<class T, bool strictCheck = false, typename From>
                 using WideType     = std::conditional_t<(sizeof(S) < sizeof(long long)), long long, S>;
                 const auto wideVal = static_cast<WideType>(srcValue);
                 if (wideVal == std::numeric_limits<WideType>::min()) {
-                    return std::unexpected(std::format("cannot handle integer min()={} when checking bit width", wideVal));
+                    return std::unexpected(gr::format("cannot handle integer min()={} when checking bit width", wideVal));
                 }
                 const WideType magnitude = (wideVal < 0) ? -wideVal : wideVal;
                 const auto     bitWidth  = std::bit_width(static_cast<std::make_unsigned_t<WideType>>(magnitude));
                 if (bitWidth <= digitsT) {
                     return static_cast<T>(srcValue);
                 }
-                return std::unexpected(std::format("integer bit_width({})={} > floating-point mantissa={}", srcValue, bitWidth, digitsT));
+                return std::unexpected(gr::format("integer bit_width({})={} > floating-point mantissa={}", srcValue, bitWidth, digitsT));
             }
         }
         // 3c) target is std::complex<T>
@@ -219,11 +220,11 @@ template<class T, bool strictCheck = false, typename From>
             if (conv.has_value()) {
                 return T{conv.value()};
             }
-            return std::unexpected(std::format("unsupported complex conversion {}", conv.error()));
+            return std::unexpected(gr::format("unsupported complex conversion {}", conv.error()));
         }
         // 3d) no match
         else {
-            return std::unexpected(std::format("no valid safe conversion for <integral {}> -> <{}>", gr::meta::type_name<S>(), gr::meta::type_name<T>()));
+            return std::unexpected(gr::format("no valid safe conversion for <integral {}> -> <{}>", gr::meta::type_name<S>(), gr::meta::type_name<T>()));
         }
     }
 
@@ -232,13 +233,13 @@ template<class T, bool strictCheck = false, typename From>
         // 4a) target is integral
         if constexpr (std::is_integral_v<T>) {
             if (!std::isfinite(srcValue)) {
-                return std::unexpected(std::format("floating-point value {} is not finite (NaN/inf)", srcValue));
+                return std::unexpected(gr::format("floating-point value {} is not finite (NaN/inf)", srcValue));
             }
             if (srcValue < static_cast<S>(std::numeric_limits<T>::lowest()) || srcValue > static_cast<S>(std::numeric_limits<T>::max())) {
-                return std::unexpected(std::format("floating-point value {} is outside [{}, {}]", srcValue, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()));
+                return std::unexpected(gr::format("floating-point value {} is outside [{}, {}]", srcValue, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()));
             }
             if (srcValue != std::nearbyint(srcValue)) {
-                return std::unexpected(std::format("floating-point value {} is not an integer", srcValue));
+                return std::unexpected(gr::format("floating-point value {} is not an integer", srcValue));
             }
             return static_cast<T>(srcValue);
         }
@@ -247,7 +248,7 @@ template<class T, bool strictCheck = false, typename From>
             if (static_cast<long double>(srcValue) >= static_cast<long double>(std::numeric_limits<T>::lowest()) && static_cast<long double>(srcValue) <= static_cast<long double>(std::numeric_limits<T>::max())) {
                 return static_cast<T>(srcValue);
             }
-            return std::unexpected(std::format("floating-point conversion from {} is outside [{}, {}]", srcValue, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()));
+            return std::unexpected(gr::format("floating-point conversion from {} is outside [{}, {}]", srcValue, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max()));
         }
         // 4c) target is std::complex<T>
         else if constexpr (detail::is_complex_v<T>) { // value becomes real-part
@@ -255,11 +256,11 @@ template<class T, bool strictCheck = false, typename From>
             if (conv.has_value()) {
                 return T{conv.value()};
             }
-            return std::unexpected(std::format("unsupported complex conversion {}", conv.error()));
+            return std::unexpected(gr::format("unsupported complex conversion {}", conv.error()));
         }
         // 4d) no match
         else {
-            return std::unexpected(std::format("no valid safe conversion for <float {}> src = {} -> <{}>", gr::meta::type_name<S>(), srcValue, gr::meta::type_name<T>()));
+            return std::unexpected(gr::format("no valid safe conversion for <float {}> src = {} -> <{}>", gr::meta::type_name<S>(), srcValue, gr::meta::type_name<T>()));
         }
     }
 
@@ -286,18 +287,18 @@ template<class T, bool strictCheck = false, typename From>
         // 5b) complex->integral or float (only for real-valued complex)
         else if constexpr (std::is_arithmetic_v<T>) {
             if (std::imag(srcValue) != 0) {
-                return std::unexpected(std::format("cannot convert non-real-valued std:complex<{}> src= {} +{}i -> <{}>", //
+                return std::unexpected(gr::format("cannot convert non-real-valued std:complex<{}> src= {} +{}i -> <{}>", //
                     gr::meta::type_name<T>(), std::real(srcValue), std::imag(srcValue), gr::meta::type_name<T>()));
             }
             auto conv = convert_safely<T>(srcValue.real());
             if (conv.has_value()) {
                 return conv.value();
             }
-            return std::unexpected(std::format("cannot convert non-real-valued std:complex<{}> src= {} +{}i -> <{}> reason: {}", //
+            return std::unexpected(gr::format("cannot convert non-real-valued std:complex<{}> src= {} +{}i -> <{}> reason: {}", //
                 gr::meta::type_name<T>(), std::real(srcValue), std::imag(srcValue), gr::meta::type_name<T>(), conv.error()));
         }
 
-        return std::unexpected(std::format("no valid safe conversion for std:complex<{}> src= {} +{}i -> <{}>", //
+        return std::unexpected(gr::format("no valid safe conversion for std:complex<{}> src= {} +{}i -> <{}>", //
             gr::meta::type_name<T>(), std::real(srcValue), std::imag(srcValue), gr::meta::type_name<T>()));
     }
 
@@ -311,9 +312,9 @@ template<class T, bool strictCheck = false, typename From>
             auto possibleEnumValues = []<typename U>(const U&) -> std::string {
                 constexpr auto vals  = gr::meta::enumValues<U>();
                 auto           names = vals | std::views::transform([](U v) { return gr::meta::enumName(v).value_or(""); });
-                return std::format("{}", gr::join(names, ", "));
+                return gr::format("{}", gr::join(names, ", "));
             };
-            return std::unexpected(std::format("'{}' is not a valid enum '{}' value: [{}]", srcValue, gr::meta::type_name<T>(), possibleEnumValues(T{})));
+            return std::unexpected(gr::format("'{}' is not a valid enum '{}' value: [{}]", srcValue, gr::meta::type_name<T>(), possibleEnumValues(T{})));
         }
         // 6b) string->integral (excluding bool)
         else if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
@@ -321,10 +322,10 @@ template<class T, bool strictCheck = false, typename From>
             T          parsedVal{};
             auto [p, errorCode] = std::from_chars(trimmed.data(), trimmed.data() + trimmed.size(), parsedVal, 10);
             if (errorCode == std::errc::invalid_argument || p != trimmed.data() + trimmed.size()) {
-                return std::unexpected(std::format("cannot parse '{}' as an integer", srcValue));
+                return std::unexpected(gr::format("cannot parse '{}' as an integer", srcValue));
             }
             if (errorCode == std::errc::result_out_of_range) {
-                return std::unexpected(std::format("integer out-of-range: '{}'", srcValue));
+                return std::unexpected(gr::format("integer out-of-range: '{}'", srcValue));
             }
             return parsedVal;
         }
@@ -333,7 +334,7 @@ template<class T, bool strictCheck = false, typename From>
             const auto trimmed = detail::trimAndCutComment(srcValue);
             auto       result  = detail::parseStringToFloat<T>(trimmed);
             if (!result) {
-                return std::unexpected(std::format("cannot parse '{}' as floating-point: {}", srcValue, result.error()));
+                return std::unexpected(gr::format("cannot parse '{}' as floating-point: {}", srcValue, result.error()));
             }
             return *result;
         }
@@ -346,11 +347,11 @@ template<class T, bool strictCheck = false, typename From>
             } else if (s == "false" || s == "0") {
                 return false;
             }
-            return std::unexpected(std::format("cannot parse '{}' as bool", srcValue));
+            return std::unexpected(gr::format("cannot parse '{}' as bool", srcValue));
         }
         // fallback
         else {
-            return std::unexpected(std::format("no safe conversion for std::string src = {} -> <{}>", srcValue, gr::meta::type_name<T>()));
+            return std::unexpected(gr::format("no safe conversion for std::string src = {} -> <{}>", srcValue, gr::meta::type_name<T>()));
         }
     }
 
@@ -359,7 +360,7 @@ template<class T, bool strictCheck = false, typename From>
         if constexpr (std::is_same_v<T, std::string>) {
             return std::string(gr::meta::enumName(srcValue).value_or(""));
         }
-        return std::unexpected(std::format("no safe conversion for {} src = {} -> <{}>", gr::meta::type_name<S>(), gr::meta::enumName(srcValue).value_or(""), gr::meta::type_name<T>()));
+        return std::unexpected(gr::format("no safe conversion for {} src = {} -> <{}>", gr::meta::type_name<S>(), gr::meta::enumName(srcValue).value_or(""), gr::meta::type_name<T>()));
     }
 
     // 8) both sides are complex Tensors -- element-wise re-spelling (gr::complex and std::complex share one
@@ -373,7 +374,7 @@ template<class T, bool strictCheck = false, typename From>
         for (const auto& elem : srcValue) {
             auto conv = convert_safely<TElem>(elem);
             if (!conv) {
-                return std::unexpected(std::format("tensor element failed to convert: {}", conv.error()));
+                return std::unexpected(gr::format("tensor element failed to convert: {}", conv.error()));
             }
             converted.data()[i++] = *conv;
         }
@@ -381,7 +382,7 @@ template<class T, bool strictCheck = false, typename From>
     }
 
     // fallback
-    return std::unexpected(std::format("no safe conversion for <{}> -> <{}>", gr::meta::type_name<S>(), gr::meta::type_name<T>()));
+    return std::unexpected(gr::format("no safe conversion for <{}> -> <{}>", gr::meta::type_name<S>(), gr::meta::type_name<T>()));
 }
 
 template<class T, bool strictCheck = false>
@@ -401,7 +402,7 @@ template<typename TMinimalNumericVariant, typename R = std::expected<TMinimalNum
 [[nodiscard]] constexpr R parseToMinimalNumeric(std::string_view numericString) {
     const std::string_view str = detail::trimAndCutComment(numericString);
     if (str.empty()) {
-        return std::unexpected(std::format("empty or comment-only string: '{}'", numericString));
+        return std::unexpected(gr::format("empty or comment-only string: '{}'", numericString));
     }
 
     const bool mightBeFloat = (str.find('.') != std::string_view::npos) || (str.find('e') != std::string_view::npos) || (str.find('E') != std::string_view::npos);
@@ -414,9 +415,9 @@ template<typename TMinimalNumericVariant, typename R = std::expected<TMinimalNum
 
             const auto [p, errorCode] = std::from_chars(str.data(), str.data() + str.size(), val, 10);
             if (errorCode == std::errc::invalid_argument || p != str.data() + str.size()) {
-                return std::unexpected(std::format("invalid integer - cannot parse '{}'", str));
+                return std::unexpected(gr::format("invalid integer - cannot parse '{}'", str));
             } else if (errorCode == std::errc::result_out_of_range) {
-                return std::unexpected(std::format("out-of-range for signed 64-bit - cannot parse '{}'", str));
+                return std::unexpected(gr::format("out-of-range for signed 64-bit - cannot parse '{}'", str));
             }
 
             // check smallest signed-integer type that can hold `val`
@@ -439,14 +440,14 @@ template<typename TMinimalNumericVariant, typename R = std::expected<TMinimalNum
                 return TMinimalNumericVariant(val);
             }
 
-            return std::unexpected(std::format("no suitable integral type available (negative) for: {}", val));
+            return std::unexpected(gr::format("no suitable integral type available (negative) for: {}", val));
         } else { // needs to be 64-bit unsigned integer
             std::uint64_t valU{};
             auto [p, errorCode] = std::from_chars(str.data(), str.data() + str.size(), valU, 10);
             if (errorCode == std::errc::invalid_argument || p != str.data() + str.size()) {
-                return std::unexpected(std::format("invalid integer - cannot parse '{}'", str));
+                return std::unexpected(gr::format("invalid integer - cannot parse '{}'", str));
             } else if (errorCode == std::errc::result_out_of_range) {
-                return std::unexpected(std::format("out-of-range for unsigned 64-bit - cannot parse '{}'", str));
+                return std::unexpected(gr::format("out-of-range for unsigned 64-bit - cannot parse '{}'", str));
             }
 
             // check smallest integer type that can hold `val` with preference to signed-types
@@ -491,7 +492,7 @@ template<typename TMinimalNumericVariant, typename R = std::expected<TMinimalNum
                 }
             }
 
-            return std::unexpected(std::format("no suitable integral type available (non-negative) for: {}", valU));
+            return std::unexpected(gr::format("no suitable integral type available (non-negative) for: {}", valU));
         }
     } else { // mightBeFloat - prefer float if in the variant, fallback to double
         if constexpr (detail::variant_contains_v<TMinimalNumericVariant, float>) {
@@ -571,7 +572,7 @@ template<typename T>
     static_assert(!std::is_same_v<T, std::string_view> && !gr::TensorViewLike<T>, "getProperty<T>: T is a view type aliasing the source map's bytes; instantiate with an owning type (std::string, gr::property_map, gr::Tensor<X>) or materialise at the call site.");
     const auto it = map.find(name);
     if (it == map.cend()) {
-        return std::unexpected(gr::Error(std::format("Missing field {}", name)));
+        return std::unexpected(gr::Error(gr::format("Missing field {}", name)));
     }
 
     const pmt::Value entry = (*it).second; // bind to lvalue; ValueMap iter yields by value
@@ -608,10 +609,10 @@ template<typename T>
             if (converted) {
                 return *converted;
             }
-            return std::unexpected(gr::Error(std::format("Field {}: {}", name, converted.error())));
+            return std::unexpected(gr::Error(gr::format("Field {}: {}", name, converted.error())));
         }
     }
-    return std::unexpected(gr::Error(std::format("Field {} holds {} {} instead of {}", name, gr::meta::enumName(entry.container_type()).value_or("?"), gr::meta::enumName(entry.value_type()).value_or("?"), gr::meta::type_name<T>())));
+    return std::unexpected(gr::Error(gr::format("Field {} holds {} {} instead of {}", name, gr::meta::enumName(entry.container_type()).value_or("?"), gr::meta::enumName(entry.value_type()).value_or("?"), gr::meta::type_name<T>())));
 }
 
 template<typename T>
@@ -621,13 +622,13 @@ requires(sizeof...(nestedNames) > 0)
     static_assert((std::is_convertible_v<decltype(nestedNames), std::string_view> && ...));
     const auto it = map.find(name);
     if (it == map.cend()) {
-        return std::unexpected(gr::Error(std::format("Missing field {}", name)));
+        return std::unexpected(gr::Error(gr::format("Missing field {}", name)));
     }
 
     const pmt::Value entry  = (*it).second; // bind to lvalue: ValueMap iter yields by value, the map view below would alias a temporary
     const auto       nested = entry.get_if<pmt::ValueMap>();
     if (!nested) {
-        return std::unexpected(gr::Error(std::format("Field {} holds no map", name)));
+        return std::unexpected(gr::Error(gr::format("Field {} holds no map", name)));
     }
     return getProperty<T>(*nested, nestedNames...);
 }

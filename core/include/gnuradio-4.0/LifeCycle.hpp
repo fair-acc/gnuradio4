@@ -7,9 +7,10 @@
 #include <gnuradio-4.0/meta/utils.hpp>
 
 #include <gnuradio-4.0/AtomicRef.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
 #include <expected>
-#include <source_location>
 #include <string>
 
 // including windows.h sets a macro ERROR to 0.  This causes compile errors with
@@ -184,20 +185,20 @@ protected:
     }
 
     template<typename TMethod>
-    std::expected<void, Error> invokeLifecycleMethod(TMethod method, [[maybe_unused]] const std::source_location& location) {
+    std::expected<void, Error> invokeLifecycleMethod(TMethod method, [[maybe_unused]] log::CallSite location) {
 #if __cpp_exceptions
         try {
             (static_cast<TDerived*>(this)->*method)();
             return {};
         } catch (const gr::exception& e) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), e.sourceLocation, e.errorTime});
+            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), e.callSite, e.errorTime});
         } catch (const std::exception& e) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
+            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
         } catch (...) {
             setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{std::format("Block '{}' throws: {}", getBlockName(), "unknown unnamed error"), location});
+            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), "unknown unnamed error"), location});
         }
 #else
         (static_cast<TDerived*>(this)->*method)(); // -fno-exceptions: lifecycle methods of AOT-emitted blocks are noexcept
@@ -231,15 +232,15 @@ public:
         return *this;
     }
 
-    [[nodiscard]] std::expected<void, Error> changeStateTo(State newState, const std::source_location location = std::source_location::current()) {
+    [[nodiscard]] neverinline std::expected<void, Error> changeStateTo(State newState, log::CallSite location = {}) {
         State oldState = state();
         do {
             if (oldState == newState || (oldState == STOPPED && newState == REQUESTED_STOP) || (oldState == PAUSED && newState == REQUESTED_PAUSE)) {
                 return {};
             }
             if (!isValidTransition(oldState, newState)) {
-                return std::unexpected(Error{std::format("Block '{}' invalid state transition in {} from {} -> to {}", //
-                                                 getBlockName(), gr::meta::type_name<TDerived>(),                      //
+                return std::unexpected(Error{gr::format("Block '{}' invalid state transition in {} from {} -> to {}", //
+                                                 getBlockName(), gr::meta::type_name<TDerived>(),                     //
                                                  gr::meta::enumName(oldState).value_or(""), gr::meta::enumName(newState).value_or("")),
                     location});
             }
@@ -249,7 +250,6 @@ public:
         if constexpr (std::is_same_v<TDerived, void>) {
             return {};
         } else {
-            // Call specific methods in TDerived based on the state
             if constexpr (requires(TDerived& d) { d.init(); }) {
                 if (oldState == State::IDLE && newState == State::INITIALISED) {
                     return invokeLifecycleMethod(&TDerived::init, location);

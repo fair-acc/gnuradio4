@@ -5,55 +5,14 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
-#include <exprtk.hpp>
-
-#include <gnuradio-4.0/algorithm/ExpressionSymbols.hpp>
+#include <gnuradio-4.0/algorithm/Expression.hpp>
 
 namespace gr::blocks::math {
-
-namespace detail {
-
-struct VectorInfo {
-    std::size_t size;
-    ssize_t     index;
-};
-
-inline VectorInfo computeVectorInfo(void* base_ptr, void* end_ptr, std::size_t elementSize, void* access_ptr) {
-    if (!base_ptr || !end_ptr || !access_ptr) {
-        throw std::invalid_argument("null pointer(s) provided.");
-    }
-
-    auto base   = static_cast<std::byte*>(base_ptr);
-    auto end    = static_cast<std::byte*>(end_ptr);
-    auto access = static_cast<std::byte*>(access_ptr);
-
-    if (end < base) {
-        throw std::out_of_range(std::format("invalid vector boundaries [{}, {}]", base_ptr, end_ptr));
-    }
-
-    return {static_cast<std::size_t>(end - base) / elementSize, (access - base) / static_cast<ssize_t>(elementSize)};
-}
-
-struct vector_access_rtc : public exprtk::vector_access_runtime_check {
-    std::unordered_map<void*, std::string> vector_map;
-
-    bool handle_runtime_violation(violation_context& context) override {
-        auto               itr         = vector_map.find(static_cast<void*>(context.base_ptr));
-        const std::string& vector_name = (itr != vector_map.end()) ? itr->second : "Unknown";
-
-        const auto typeSize      = static_cast<std::size_t>(context.type_size);
-        auto [vecSize, vecIndex] = computeVectorInfo(context.base_ptr, context.end_ptr, typeSize, context.access_ptr);
-        throw gr::exception(std::format("vector access '{}[{}]' outside of [0, {}[ (typesize: {})", vector_name, vecIndex, vecSize, typeSize));
-        return false; // should never reach here
-    }
-};
-
-} // namespace detail
 
 GR_REGISTER_BLOCK(gr::blocks::math::ExpressionSISO, [T], [ float, double ]);
 
 template<typename T>
-requires std::floating_point<T>
+requires gr::algorithm::ExpressionValueType<T>
 struct ExpressionSISO : Block<ExpressionSISO<T>> {
     using Description = Doc<R""(@brief Single-Input-Single-Output (SISO) expression evaluator.
 
@@ -84,21 +43,20 @@ For full syntax, conditionals, loops, and advanced features:
 
     GR_MAKE_REFLECTABLE(ExpressionSISO, in, out, expr_string, param_a, param_b, param_c);
 
-    gr::algorithm::ExpressionSymbols<T> _symbols;
-    exprtk::expression<T>               _expression{};
-    T                                   _in;
-    T                                   _out;
+    gr::algorithm::Expression<T> _expression;
+    T                            _in;
+    T                            _out;
 
-    void initExpression(std::source_location location = std::source_location::current()) {
+    void initExpression(log::CallSite location = {}) {
         reset();
-        _symbols.table.clear();
-        _symbols.table.add_variable("x", _in);
-        _symbols.table.add_variable("y", _out);
+        _expression = gr::algorithm::Expression<T>{};
+        _expression.bindVariable("x", _in);
+        _expression.bindVariable("y", _out);
 
-        gr::algorithm::bindSettings(_symbols.table, *this);
+        gr::algorithm::bindSettings(_expression, *this);
 
-        if (const auto compiled = _symbols.compile(expr_string, _expression); !compiled) {
-            throw gr::exception(compiled.error(), location);
+        if (const auto compiled = _expression.compile(expr_string.value); !compiled) {
+            throw gr::exception(compiled.error().message, location);
         }
     }
 
@@ -117,7 +75,7 @@ For full syntax, conditionals, loops, and advanced features:
 
     [[nodiscard]] constexpr T processOne(T input) {
         _in  = input;
-        _out = _expression.value(); // evaluate expression, _out == 'y' defined to allow for recursion
+        _out = _expression.evaluate(); // evaluate expression, _out == 'y' defined to allow for recursion
         return _out;
     }
 };
@@ -125,7 +83,7 @@ For full syntax, conditionals, loops, and advanced features:
 GR_REGISTER_BLOCK(gr::blocks::math::ExpressionDISO, [T], [ float, double ]);
 
 template<typename T>
-requires std::floating_point<T>
+requires gr::algorithm::ExpressionValueType<T>
 struct ExpressionDISO : Block<ExpressionDISO<T>> {
     using Description = Doc<R""(@brief Dual-Input-Single-Output (DISO) expression evaluator.
 
@@ -157,23 +115,22 @@ For full syntax, conditionals, loops, and advanced features:
 
     GR_MAKE_REFLECTABLE(ExpressionDISO, in0, in1, out, expr_string, param_a, param_b, param_c);
 
-    gr::algorithm::ExpressionSymbols<T> _symbols;
-    exprtk::expression<T>               _expression{};
-    T                                   _in0;
-    T                                   _in1;
-    T                                   _out;
+    gr::algorithm::Expression<T> _expression;
+    T                            _in0;
+    T                            _in1;
+    T                            _out;
 
-    void initExpression(std::source_location location = std::source_location::current()) {
+    void initExpression(log::CallSite location = {}) {
         reset();
-        _symbols.table.clear();
-        _symbols.table.add_variable("x", _in0);
-        _symbols.table.add_variable("y", _in1);
-        _symbols.table.add_variable("z", _out);
+        _expression = gr::algorithm::Expression<T>{};
+        _expression.bindVariable("x", _in0);
+        _expression.bindVariable("y", _in1);
+        _expression.bindVariable("z", _out);
 
-        gr::algorithm::bindSettings(_symbols.table, *this);
+        gr::algorithm::bindSettings(_expression, *this);
 
-        if (const auto compiled = _symbols.compile(expr_string, _expression); !compiled) {
-            throw gr::exception(compiled.error(), location);
+        if (const auto compiled = _expression.compile(expr_string.value); !compiled) {
+            throw gr::exception(compiled.error().message, location);
         }
     }
 
@@ -194,7 +151,7 @@ For full syntax, conditionals, loops, and advanced features:
     [[nodiscard]] constexpr T processOne(T input0, T input1) {
         _in0 = input0;
         _in1 = input1;
-        _out = _expression.value(); // evaluate expression, _out == 'y' defined to allow for recursion
+        _out = _expression.evaluate(); // evaluate expression, _out == 'y' defined to allow for recursion
         return _out;
     }
 };
@@ -202,7 +159,7 @@ For full syntax, conditionals, loops, and advanced features:
 GR_REGISTER_BLOCK(gr::blocks::math::ExpressionBulk, [T], [ float, double ]);
 
 template<typename T>
-requires std::floating_point<T>
+requires gr::algorithm::ExpressionValueType<T>
 struct ExpressionBulk : Block<ExpressionBulk<T>> {
     using Description = Doc<R""(@@brief Bulk array expression evaluator.
 
@@ -233,50 +190,29 @@ For full syntax, conditionals, loops, and advanced features:
 
     GR_MAKE_REFLECTABLE(ExpressionBulk, in, out, expr_string, param_a, param_b, param_c, runtime_checks);
 
-    // vector_views that reference _vecInData and _vecOutData
-    // will be registered once and then just rebased as needed.
-    // N.B. _maxBaseSize limits the maximum chunk size and needs
-    // to be defined in-advance due to ExprTk constraints
-    std::array<T, 1UZ>           _arrOutDummy{T(0)}; // only needed for initialising
-    static constexpr std::size_t _maxBaseSize = 1UZ << 16;
-    exprtk::vector_view<T>       _vecIn       = exprtk::make_vector_view<T>(_arrOutDummy.data(), _maxBaseSize);
-    exprtk::vector_view<T>       _vecOut      = exprtk::make_vector_view<T>(_arrOutDummy.data(), _maxBaseSize);
+    static constexpr std::size_t kMaxBaseSize = 1UZ << 16; // the most samples per call: ExprTk fixes a vector's capacity when it is bound
 
-    std::vector<T>                      _vecInData{};
-    std::vector<T>                      _vecOutData{};
-    detail::vector_access_rtc           _vec_rtc{};
-    gr::algorithm::ExpressionSymbols<T> _symbols;
-    exprtk::expression<T>               _expression{};
+    std::vector<T>               _vecInData{};
+    std::vector<T>               _vecOutData{};
+    gr::algorithm::Expression<T> _expression;
 
-    void initExpression(std::source_location location = std::source_location::current()) {
-        _expression = exprtk::expression<T>();
-        _symbols.table.clear();
-
-        if (_vecInData.empty() || _vecIn.data() == _arrOutDummy.data()) {
+    void initExpression(log::CallSite location = {}) {
+        _expression = gr::algorithm::Expression<T>{};
+        if (_vecInData.empty()) {
             _vecInData.resize(1UZ);
         }
-        if (_vecOutData.empty() || _vecOut.data() == _arrOutDummy.data()) {
+        if (_vecOutData.empty()) {
             _vecOutData.resize(1UZ);
         }
+        _expression.bindVector("vecIn", _vecInData, kMaxBaseSize);
+        _expression.bindVector("vecOut", _vecOutData, kMaxBaseSize);
 
-        // rebase vector views to current data
-        _vecIn.rebase(_vecInData.data());
-        _vecIn.set_size(_vecInData.size());
-        _vecOut.rebase(_vecOutData.data());
-        _vecOut.set_size(_vecOutData.size());
+        gr::algorithm::bindSettings(_expression, *this);
 
-        _symbols.table.add_vector("vecIn", _vecIn);
-        _symbols.table.add_vector("vecOut", _vecOut);
-
-        gr::algorithm::bindSettings(_symbols.table, *this);
-
-        if (runtime_checks) {
-            _vec_rtc.vector_map[_vecIn.data()]  = "vecIn";
-            _vec_rtc.vector_map[_vecOut.data()] = "vecOut";
-        }
-        const auto compiled = _symbols.compile(expr_string, _expression, gr::algorithm::UnknownIdentifiers::refuse, runtime_checks ? &_vec_rtc : nullptr);
+        const auto access   = runtime_checks ? gr::algorithm::VectorAccess::checked : gr::algorithm::VectorAccess::unchecked;
+        const auto compiled = _expression.compile(expr_string.value, gr::algorithm::UnknownIdentifiers::refuse, access);
         if (!compiled) {
-            throw gr::exception(compiled.error(), location);
+            throw gr::exception(compiled.error().message, location);
         }
     }
 
@@ -289,26 +225,23 @@ For full syntax, conditionals, loops, and advanced features:
     void start() { initExpression(); }
 
     work::Status processBulk(InputSpanLike auto& inputSpan, OutputSpanLike auto& outputSpan) {
+        if (inputSpan.empty() || outputSpan.empty()) { // an ExprTk vector view cannot be empty
+            return inputSpan.empty() ? work::Status::INSUFFICIENT_INPUT_ITEMS : work::Status::INSUFFICIENT_OUTPUT_ITEMS;
+        }
         if (inputSpan.size() != _vecInData.size() || outputSpan.size() != _vecOutData.size()) {
-            _vecInData.resize(std::min(inputSpan.size(), _maxBaseSize));
-            _vecOutData.resize(std::min(outputSpan.size(), _maxBaseSize));
-
-            // rebase vector views to new internal memory storage of backing buffer vectors
-            _vecIn.rebase(_vecInData.data());
-            _vecIn.set_size(_vecInData.size());
-            _vecOut.rebase(_vecOutData.data());
-            _vecOut.set_size(_vecOutData.size());
-
-            if (runtime_checks) {
-                _vec_rtc.vector_map.clear();
-                _vec_rtc.vector_map[_vecIn.data()]  = "vecIn";
-                _vec_rtc.vector_map[_vecOut.data()] = "vecOut";
-            }
+            _vecInData.resize(std::min(inputSpan.size(), kMaxBaseSize));
+            _vecOutData.resize(std::min(outputSpan.size(), kMaxBaseSize));
+            _expression.rebaseVector("vecIn", _vecInData);
+            _expression.rebaseVector("vecOut", _vecOutData);
         }
 
         using PtrDiff_t = std::iter_difference_t<decltype(inputSpan.begin())>;
         std::ranges::copy_n(inputSpan.begin(), static_cast<PtrDiff_t>(_vecInData.size()), _vecInData.begin());
-        _expression.value(); // evaluate expression, exception handled by caller
+        std::ignore = _expression.evaluate();
+        if (const std::string violation = _expression.takeVectorAccessError(); !violation.empty()) {
+            this->emitErrorMessage("processBulk()", gr::Error(violation));
+            return work::Status::ERROR;
+        }
         std::ranges::copy_n(_vecOutData.begin(), static_cast<PtrDiff_t>(_vecOutData.size()), outputSpan.begin());
 
         std::ignore = inputSpan.consume(_vecInData.size());

@@ -701,7 +701,7 @@ void flipAllPortSides(std::shared_ptr<gr::BlockModel>& block, std::source_locati
     auto infos = std::array{std::views::all(getPortInfos<gr::PortDirection::INPUT>(block)), std::views::all(getPortInfos<gr::PortDirection::OUTPUT>(block))};
     for (auto& info : infos | std::views::join) {
         if (!info.preferredSide()) {
-            throw gr::exception(std::format("node: {}-{} undefined port side", block->name(), info.name()), loc);
+            gr::log::fatal(gr::format("node: {}-{} undefined port side", block->name(), info.name()), loc);
         }
         info.preferredSide(oppositeSide(*info.preferredSide()));
     }

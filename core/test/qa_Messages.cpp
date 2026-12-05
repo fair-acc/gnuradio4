@@ -52,7 +52,11 @@ struct TestBlock : public gr::Block<TestBlock<T>> {
             return std::nullopt;
         }
 
+#if __cpp_exceptions
         throw gr::exception(std::format("Blocks {} unsupported property in unmatchedPropertyHandler({}, {})", this->name, propertyName, msg));
+#else
+        return std::nullopt;
+#endif
     }
 
     [[nodiscard]] constexpr auto processOne(T a) const noexcept { return a * factor; }
@@ -186,7 +190,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "w/o explicit serviceName"_test = [&] {
                 emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kHeartbeat, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive heartbeat reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -200,7 +204,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "w/ explicit serviceName = unique_name"_test = [&] {
                 emit<Get>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kHeartbeat, .serviceName = unitTestBlock.unique_name, .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive heartbeat reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -214,12 +218,12 @@ const boost::ut::suite MessagesTests = [] {
 
             "subscription"_test = [&] {
                 emit<Subscribe>(toBlock, {}, {.endpoint = block::property::kHeartbeat, .serviceName = unitTestBlock.unique_name, .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive reply";
 
                 // trigger any message action
                 emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should receive heartbeat";
                 const Message heartbeat1 = consumeFirstReply(fromBlock);
@@ -230,7 +234,7 @@ const boost::ut::suite MessagesTests = [] {
 
                 // unsubscribe
                 emit<Unsubscribe>(toBlock, {}, {.endpoint = block::property::kHeartbeat, .serviceName = "", .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should receive heartbeat";
                 const Message heartbeat2 = consumeFirstReply(fromBlock);
                 expect(heartbeat2.cmd == Notify) << std::format("mismatch between heartbeat2.cmd = {} and expected {} command", heartbeat2.cmd, Notify);
@@ -239,7 +243,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(heartbeat2.data.value().contains("heartbeat"));
 
                 emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive heartbeat";
             };
         };
@@ -254,7 +258,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "w/o explicit serviceName"_test = [&] {
                 emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -268,7 +272,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "w/ explicit serviceName = unique_name"_test = [&] {
                 emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = unitTestBlock.unique_name, .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -282,7 +286,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "w/ explicit serviceName = name"_test = [&] {
                 emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = unitTestBlock.name, .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -296,21 +300,21 @@ const boost::ut::suite MessagesTests = [] {
 
             "w/ explicit serviceName = <unknown>"_test = [&] {
                 emit<Set>(toBlock, {}, {.endpoint = block::property::kEcho, .serviceName = "<unknown>"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive reply message for unknown/mismatching service";
             };
 
             "w/ unknown endpoint"_test = [&] {
                 emit<Set>(toBlock, {}, {.endpoint = "Unknown", .serviceName = unitTestBlock.name});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive reply message for unknown property";
             };
 
             "w/ unknown command"_test = [&] {
                 emit<Get>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = "", .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -357,7 +361,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get - state"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "client#42"});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -370,7 +374,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "set - state"_test = [&] {
                 emit<Set>(toBlock, {{"state", "INITIALISED"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
@@ -378,25 +382,25 @@ const boost::ut::suite MessagesTests = [] {
 
             "set - state - error cases"_test = [&] {
                 emit<Set>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error (missing set data)";
                 expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
 
                 emit<Set>(toBlock, {{"MisSpelledStateKey", "INITIALISED"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error (unknown key)";
                 expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
 
                 emit<Set>(toBlock, {{"state", "UNKNOWN_STATE"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error";
                 expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
 
                 emit<Set>(toBlock, {{"state", 6}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error";
                 expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
@@ -414,7 +418,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get - Settings"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -429,7 +433,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get - StagedSettings"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive staged setting reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -442,7 +446,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "set - StagedSettings"_test = [&] {
                 emit<Set>(toBlock, {{"factor", 42}}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 property_map stagedSettings = unitTestBlock.settings().stagedParameters();
@@ -451,7 +455,7 @@ const boost::ut::suite MessagesTests = [] {
 
                 // setting staged setting via staged setting (N.B. non-real-time <-> real-time setting decoupling
                 emit<Set>(toBlock, {{"factor", 43}}, {.endpoint = block::property::kSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 stagedSettings = unitTestBlock.settings().stagedParameters();
@@ -461,7 +465,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "set - a broadcast ignores a key the block does not have"_test = [&] {
                 emit<Set>(toBlock, {{"factor", 44}, {"not_a_setting_here", 1.0}}, {.endpoint = block::property::kSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); }));
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "no error reply for a key meant for other blocks";
                 expect(eq(44, gr::test::get_value_or_fail<int>(unitTestBlock.settings().stagedParameters().find_value("factor").value())));
@@ -469,7 +473,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "set - a directed message with an unknown key is answered with an error"_test = [&] {
                 emit<Set>(toBlock, {{"not_a_setting_here", 1.0}}, {.endpoint = block::property::kSetting, .serviceName = unitTestBlock.unique_name});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); }));
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << fatal;
                 expect(!consumeFirstReply(fromBlock).data.has_value());
@@ -477,7 +481,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "set - a value that cannot be converted is refused and reported, the rest applies"_test = [&] {
                 emit<Set>(toBlock, {{"factor", std::string("not a number")}, {"name", std::string("renamed")}}, {.endpoint = block::property::kSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "refused, never fatal";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << fatal << "the block has the key, so the refusal is reported";
                 expect(!consumeFirstReply(fromBlock).data.has_value());
@@ -487,7 +491,7 @@ const boost::ut::suite MessagesTests = [] {
             "set - StagedSettings, property_map field"_test = [&] {
                 auto makeUiConstraints = [](float x, float y) { return gr::property_map{{"x", x}, {"y", y}}; };
                 emit<Set>(toBlock, {{"ui_constraints", makeUiConstraints(42, 6)}}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 property_map stagedSettings = unitTestBlock.settings().stagedParameters();
@@ -496,7 +500,7 @@ const boost::ut::suite MessagesTests = [] {
 
                 // setting staged setting via staged setting (N.B. non-real-time <-> real-time setting decoupling
                 emit<Set>(toBlock, {{"ui_constraints", makeUiConstraints(43, 7)}}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 stagedSettings = unitTestBlock.settings().stagedParameters();
@@ -519,7 +523,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get all contexts default - w/o explicit serviceName"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -540,7 +544,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get active context - w/o explicit serviceName"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -555,7 +559,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "create active test_context - w/o explicit serviceName"_test = [&] {
                 emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "test_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(1UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -574,7 +578,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "create active new_context - w/o explicit serviceName"_test = [&] {
                 emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -593,7 +597,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "activate new_context - w/o explicit serviceName"_test = [&] {
                 emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 std::string activeContext = gr::test::get_value_or_fail<std::string>(unitTestBlock.settings().activeContext().context);
@@ -612,7 +616,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get active new_context - w/o explicit serviceName"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -628,7 +632,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get all contexts - w/o explicit serviceName"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -662,7 +666,7 @@ const boost::ut::suite MessagesTests = [] {
                 const std::uint64_t internalTimeForWasm = allStored.at("new_context")[0].context.time;
 
                 emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), internalTimeForWasm}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply         = consumeFirstReply(fromBlock);
@@ -672,7 +676,7 @@ const boost::ut::suite MessagesTests = [] {
 
             "get active back to default context '' - w/o explicit serviceName"_test = [&] {
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
@@ -698,7 +702,7 @@ const boost::ut::suite MessagesTests = [] {
         expect(toBlock.connect(unitTestBlock.msgIn).has_value());
         expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
-        const auto process = [&] { expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages"; };
+        const auto process = [&] { unitTestBlock.processScheduledMessages(); };
 
         const auto expectSingleErrorReply = [&](std::string_view scenario) {
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << scenario;
@@ -831,7 +835,7 @@ const boost::ut::suite MessagesTests = [] {
         expect(toBlock.connect(unitTestBlock.msgIn).has_value());
         expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
-        const auto process = [&] { expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages"; };
+        const auto process = [&] { unitTestBlock.processScheduledMessages(); };
 
         const auto expectSingleErrorReply = [&](std::string_view scenario) {
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << scenario;
@@ -924,8 +928,8 @@ const boost::ut::suite MessagesTests = [] {
         gr::MsgPortIn  fromBlock;
 
         const auto processMessage = [&]() {
-            expect(nothrow([&] { unitTestBlock1.processScheduledMessages(); })) << "manually execute processing of messages";
-            expect(nothrow([&] { unitTestBlock2.processScheduledMessages(); })) << "manually execute processing of messages";
+            unitTestBlock1.processScheduledMessages();
+            unitTestBlock2.processScheduledMessages();
         };
 
         expect(toBlock.connect(unitTestBlock1.msgIn).has_value());
@@ -978,7 +982,7 @@ const boost::ut::suite MessagesTests = [] {
         gr::MsgPortIn                                 fromScheduler;
         gr::scheduler::Simple<SchedulerPolicy::value> scheduler(SchedulerPolicy::settings());
         if (auto ret = scheduler.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         expect(toScheduler.connect(scheduler.msgIn).has_value());
@@ -994,7 +998,11 @@ const boost::ut::suite MessagesTests = [] {
             switch (cmd) {
             case Set: emit<Set>(toScheduler, std::move(data), {.endpoint = endPoint, .serviceName = serviceName, .clientRequestID = "uniqueUserID#42"}); return;
             case Get: emit<Get>(toScheduler, std::move(data), {.endpoint = endPoint, .serviceName = serviceName, .clientRequestID = "uniqueUserID#42"}); return;
+#if __cpp_exceptions
             default: throw gr::exception(std::format("unknown/unhandled cmd {}", cmd));
+#else
+            default: std::unreachable();
+#endif
             };
         };
 
@@ -1159,7 +1167,7 @@ const boost::ut::suite MessagesTests = [] {
         gr::MsgPortOut                                toScheduler;
         gr::scheduler::Simple<SchedulerPolicy::value> scheduler(SchedulerPolicy::settings());
         if (auto ret = scheduler.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(scheduler.msgOut.connect(fromScheduler).has_value());
         expect(toScheduler.connect(scheduler.msgIn).has_value());
@@ -1275,7 +1283,7 @@ const boost::ut::suite MessagesTests = [] {
 
         gr::scheduler::Simple<SchedulerPolicy::value> scheduler(SchedulerPolicy::settings());
         if (auto ret = scheduler.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
 
         gr::MsgPortIn  fromScheduler;
@@ -1511,6 +1519,19 @@ const boost::ut::suite<"emit on a message port"> emitMessageTests = [] {
     };
 };
 
+namespace {
+const std::chrono::system_clock::time_point kFixedTime = std::chrono::sys_days{std::chrono::year{2026} / std::chrono::December / 3} + std::chrono::hours{12};
+
+void expectFixedTimeText(const gr::Error& error) {
+    using namespace boost::ut;
+#if !defined(EMBEDDED)
+    expect(eq(error.timeText(), "2026-12-03 12:00:00.000000000"s));
+#else
+    expect(eq(error.timeText(), "1796299200000000000"s));
+#endif
+}
+} // namespace
+
 const boost::ut::suite messageFormatter = [] {
     using namespace boost::ut;
     using namespace std::string_literals;
@@ -1548,6 +1569,39 @@ const boost::ut::suite messageFormatter = [] {
         std::println("Error formatter test: {}", loc4);
         expect(ge(loc4.size(), 0UZ));
     };
+
+    "the Error formatter's s and f forms print file, line and message"_test = [] {
+        const std::source_location location = std::source_location::current();
+        const Error                error("ErrorMsg", location, kFixedTime);
+        const std::string          expected = std::format("{}:{}: ErrorMsg", location.file_name(), location.line());
+        expect(eq(std::format("{}", error), expected));
+        expect(eq(std::format("{:s}", error), expected));
+        expect(eq(std::format("{:f}", error), expected));
+#if !defined(EMBEDDED)
+        expect(eq(std::format("{:t}", error), "2026-12-03 12:00:00.000000000: " + expected));
+#else
+        expect(eq(std::format("{:t}", error), "1796299200000000000: " + expected));
+#endif
+    };
+
+    "messages, errors and values print through the embedded text hooks as through std::format"_test = [] {
+        using enum gr::message::Command;
+        const auto renderedEmbedded = [](const auto& value) { // the erased dispatch of one `{}` in an `EMBEDDED` build
+            const std::array erased{gr::detail::FormatArg{&value, &gr::detail::appendErased<std::remove_cvref_t<decltype(value)>>}};
+            std::string      out;
+            gr::detail::renderFields(out, "{}", erased);
+            return out;
+        };
+        const property_map data{{"key", "value"}, {"gain", 2.5}, {"phase", std::complex<double>{1.0, -2.0}}};
+        const Error        error("refused");
+        const Message      accepted{.cmd = Set, .serviceName = "MyCustomBlock", .endpoint = "<propertyName>", .data = data, .rbac = "<rbac token>"};
+        const Message      refused{.cmd = Get, .serviceName = "", .endpoint = "<propertyName>", .data = std::unexpected(error)};
+        expect(eq(renderedEmbedded(accepted), std::format("{}", accepted)));
+        expect(eq(renderedEmbedded(refused), std::format("{}", refused)));
+        expect(eq(renderedEmbedded(error), std::format("{}", error)));
+        expect(eq(renderedEmbedded(data), std::format("{}", data)));
+        expect(eq(renderedEmbedded(pmt::Value{std::int32_t{-7}}), std::format("{}", pmt::Value{std::int32_t{-7}})));
+    };
 };
 
 const boost::ut::suite testExceptions = [] {
@@ -1560,36 +1614,37 @@ const boost::ut::suite testExceptions = [] {
     };
 
     "test Error class basic functionality"_test = [] {
-        const std::source_location location = std::source_location::current();
-        Error                      error("test error");
+        const auto [error, constructionLine] = std::pair{Error("test error", {}, kFixedTime), std::source_location::current().line()};
         expect(eq(error.message, "test error"sv));
-        expect(eq(error.methodName(), location.function_name()));
-        expect(ge(error.isoTime().size(), 10UZ));
-        expect(ge(error.srcLoc().size(), 10UZ));
+        expect(eq(error.callSite.line, constructionLine));
+        expect(std::string_view{error.callSite.file}.contains("qa_Messages.cpp"sv));
+        expect(eq(error.location(), std::format("{}:{}", error.callSite.file, constructionLine)));
+        expectFixedTimeText(error);
     };
 
     "test Error class with std::exception"_test = [] {
-        const std::source_location location = std::source_location::current();
-        std::exception             stdEx;
-        Error                      error(stdEx);
+        std::exception stdEx;
+        Error          error(stdEx);
         expect(eq(error.message, "std::exception"sv)) << "Error message should fall back to 'std::exception'";
 
-        gr::exception grEx("custom exception message");
-        Error         errorFromGrEx(grEx);
+        const std::source_location grExLocation = std::source_location::current();
+        gr::exception              grEx("custom exception message", grExLocation);
+        Error                      errorFromGrEx(grEx);
+        errorFromGrEx.errorTime = kFixedTime;
         expect(eq(errorFromGrEx.message, "custom exception message"sv));
-        expect(eq(errorFromGrEx.methodName(), location.function_name()));
-        expect(ge(errorFromGrEx.isoTime().size(), 10UZ));
-        expect(ge(errorFromGrEx.srcLoc().size(), 10UZ));
+        expect(eq(errorFromGrEx.callSite.line, grExLocation.line())) << "keeps the exception's call site";
+        expect(eq(errorFromGrEx.location(), std::format("{}:{}", grExLocation.file_name(), grExLocation.line())));
+        expectFixedTimeText(errorFromGrEx);
     };
 
     "test Error class with gr::exception"_test = [] {
-        const std::source_location location = std::source_location::current();
-        gr::exception              grEx("test gr::exception");
-        Error                      error(grEx);
+        const auto [grEx, constructionLine] = std::pair{gr::exception("test gr::exception"), std::source_location::current().line()};
+        Error error(grEx);
+        error.errorTime = kFixedTime;
         expect(eq(error.message, "test gr::exception"sv));
-        expect(eq(error.methodName(), location.function_name()));
-        expect(ge(error.isoTime().size(), 10UZ));
-        expect(ge(error.srcLoc().size(), 10UZ));
+        expect(eq(error.callSite.line, constructionLine)) << "keeps the exception's call site";
+        expect(eq(error.location(), std::format("{}:{}", std::source_location::current().file_name(), constructionLine)));
+        expectFixedTimeText(error);
     };
 };
 

@@ -465,12 +465,43 @@ const boost::ut::suite<"MCU superloop on real gr::Graph + Simple<externalStep>">
     };
 };
 
+const boost::ut::suite<"message-driven settings (no exceptions)"> _messageSettings = [] {
+    using namespace gr;
+    using enum gr::lifecycle::State;
+
+    "a Settings message changes a block's setting between two steps of a running externalStep scheduler"_test = [] {
+        gr::Graph graph;
+        auto&     source = graph.emplaceBlock<CountSource<int>>();
+        auto&     sink   = graph.emplaceBlock<ExpectSink<int>>();
+        expect(graph.connect<"random", "sink">(source, sink).has_value());
+        const std::string sourceName(source.unique_name.value());
+
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.changeStateTo(INITIALISED).has_value());
+        expect(sched.changeStateTo(RUNNING).has_value());
+
+        gr::MsgPortOut toScheduler;
+        expect(toScheduler.connect(sched.msgIn).has_value());
+        gr::emit<message::Command::Set>(toScheduler, property_map{{"name", "renamed"}}, {.endpoint = block::property::kSetting, .serviceName = sourceName});
+
+        std::ignore = sched.step(); // the scheduler forwards the message to the block, which stages it
+        std::ignore = sched.step(); // the block applies it before its next work
+        expect(source.name.value == "renamed") << "the staged setting is applied within two steps";
+
+        std::ignore = sched.changeStateTo(REQUESTED_STOP);
+        std::ignore = sched.changeStateTo(STOPPED);
+    };
+};
+
 // block registry is needed to resolve typenames
 #ifdef GR_ENABLE_BLOCK_REGISTRY
 namespace {
 gr::PluginLoader makeEmbeddedLoader(gr::BlockRegistry& registry, gr::SchedulerRegistry& schedulerRegistry) {
     expect(registry.insert<CountSource<int>>("=count_source")) << "failed to register count_source";
     expect(registry.insert<ExpectSink<int>>("=expect_sink")) << "failed to register expect_sink";
+    expect(registry.insert<scale<int, 2>>("=scale_by_2")) << "failed to register scale_by_2";
+    expect(registry.insert<scale<int, 3>>("=scale_by_3")) << "failed to register scale_by_3";
     static const std::vector<std::string> noPlugins;
     return gr::PluginLoader(registry, schedulerRegistry, noPlugins);
 }
@@ -514,7 +545,8 @@ connections:
         PluginLoader      loader = makeEmbeddedLoader(registry, schedulerRegistry);
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
-        expect(sched.exchange(gr::Graph(loader)).has_value());
+        sched.attachBlockLoader(loader);
+        expect(sched.exchange(gr::Graph()).has_value());
         expect(sched.changeStateTo(INITIALISED).has_value());
         expect(sched.changeStateTo(RUNNING).has_value()) << "externalStep start() primes to RUNNING without a worker";
         expect(eq(sched.graph().blocks().size(), 0UZ)) << "graph starts empty";
@@ -530,6 +562,9 @@ connections:
         sched.processScheduledMessages();
 
         expect(eq(sched.graph().blocks().size(), 1UZ)) << "emplaceBlock message added one block";
+        expect(sched.graph().blocks()[0]->state() == RUNNING) << "the scheduler adopts and starts the emplaced block";
+        std::ignore = sched.step();
+        expect(sched.graph().blocks()[0]->state() == STOPPED) << "step() works the block once: with nothing downstream it stops itself (disconnect_on_done)";
 
         const auto available = fromScheduler.streamReader().available();
         expect(gt(available, 0UZ)) << "scheduler must reply to the emplace request";
@@ -537,6 +572,71 @@ connections:
         const bool          emplaced = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kBlockEmplaced; });
         expect(replies.consume(replies.size()));
         expect(emplaced) << "reply endpoint is BlockEmplaced";
+
+        std::ignore = sched.changeStateTo(REQUESTED_STOP);
+        std::ignore = sched.changeStateTo(STOPPED);
+    };
+
+#if defined(EMBEDDED)
+    "without a block loader, an emplaceBlock message is answered with an error"_test = [] {
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
+        expect(sched.exchange(gr::Graph()).has_value());
+        expect(sched.changeStateTo(INITIALISED).has_value());
+        expect(sched.changeStateTo(RUNNING).has_value());
+
+        gr::MsgPortOut toScheduler;
+        gr::MsgPortIn  fromScheduler;
+        expect(toScheduler.connect(sched.msgIn).has_value());
+        expect(sched.msgOut.connect(fromScheduler).has_value());
+        gr::emit<message::Command::Set>(toScheduler, property_map{{"type", "count_source"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = sched.unique_name});
+        sched.processScheduledMessages();
+
+        expect(eq(sched.graph().blocks().size(), 0UZ));
+        const auto          available = fromScheduler.streamReader().available();
+        ReaderSpanLike auto replies   = fromScheduler.streamReader().get(available);
+        const bool          refused   = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kEmplaceBlock && !reply.data.has_value() && reply.data.error().message.contains("attachBlockLoader"); });
+        expect(replies.consume(replies.size()));
+        expect(refused) << "the requester gets an error reply instead of waiting for one";
+
+        std::ignore = sched.changeStateTo(REQUESTED_STOP);
+        std::ignore = sched.changeStateTo(STOPPED);
+    };
+#endif
+
+    "a ReplaceBlock message swaps a block in the graph of a running externalStep scheduler"_test = [] {
+        BlockRegistry     registry;
+        SchedulerRegistry schedulerRegistry;
+        PluginLoader      loader = makeEmbeddedLoader(registry, schedulerRegistry);
+
+        gr::Graph graph;
+        auto&     source  = graph.emplaceBlock<CountSource<int>>();
+        auto&     doubler = graph.emplaceBlock<scale<int, 2>>();
+        auto&     sink    = graph.emplaceBlock<ExpectSink<int>>();
+        expect(graph.connect<"random", "original">(source, doubler).has_value());
+        expect(graph.connect<"scaled", "sink">(doubler, sink).has_value());
+        const std::string replacedName(doubler.unique_name.value());
+
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
+        sched.attachBlockLoader(loader);
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.changeStateTo(INITIALISED).has_value());
+        expect(sched.changeStateTo(RUNNING).has_value());
+
+        gr::MsgPortOut toScheduler;
+        gr::MsgPortIn  fromScheduler;
+        expect(toScheduler.connect(sched.msgIn).has_value());
+        expect(sched.msgOut.connect(fromScheduler).has_value());
+        gr::emit<message::Command::Set>(toScheduler, property_map{{"uniqueName", replacedName}, {"type", "scale_by_3"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kReplaceBlock, .serviceName = sched.unique_name});
+        sched.processScheduledMessages();
+
+        ReaderSpanLike auto replies  = fromScheduler.streamReader().get(fromScheduler.streamReader().available());
+        const bool          replaced = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kBlockReplaced; });
+        expect(replies.consume(replies.size()));
+        expect(replaced) << "reply endpoint is BlockReplaced";
+        expect(std::ranges::none_of(sched.graph().blocks(), [&replacedName](const auto& block) { return block->uniqueName() == replacedName; })) << "the old block left the graph";
+
+        expect(std::ranges::any_of(sched.graph().blocks(), [](const auto& block) { return block->typeName().contains("scale<int32, 3>"); })) << "the replacement is in the graph";
+        expect(eq(sched.graph().edges().size(), 2UZ)) << "the graph's edges name the replacement";
 
         std::ignore = sched.changeStateTo(REQUESTED_STOP);
         std::ignore = sched.changeStateTo(STOPPED);

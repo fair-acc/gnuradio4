@@ -1,5 +1,6 @@
 #include <atomic>
 #include <boost/ut.hpp>
+#include <format>
 #include <numeric>
 #include <thread>
 #include <vector>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <gnuradio-4.0/ComputeDomain.hpp>
 #include <optional>
+#include <ranges>
 
 using namespace boost::ut;
 
@@ -134,19 +136,74 @@ const suite<"ComputeDomain"> _0 = [] {
         dom.kind    = "gpu";
         dom.backend = "toy-thread";
 
+        std::atomic<std::size_t> wrongSize{0UZ};
         std::vector<std::thread> th;
         for (std::size_t i = 0UZ; i < 8UZ; ++i) {
             th.emplace_back([&] {
                 auto                  bd = gr::bind(dom, &mr);
                 auto                  a  = bd.allocator<int>();
                 std::pmr::vector<int> v(512, a);
-                expect(eq(v.size(), 512UZ));
+                wrongSize.fetch_add(v.size() == 512UZ ? 0UZ : 1UZ, std::memory_order_relaxed);
             });
         }
         for (auto& t : th) {
             t.join();
         }
+        expect(eq(wrongSize.load(), 0UZ));
         expect(mr.allocs.load() >= 8UZ);
+    };
+};
+
+const suite<"AppendOnlyTable"> appendOnlyTableTests = [] {
+    "the newest entry of a name wins, and an entry beyond the capacity is refused"_test = [] {
+        gr::AppendOnlyTable<int, 3UZ> table;
+        expect(table.append("a", 1));
+        expect(table.append("b", 2));
+        expect(table.append("a", 3));
+        expect(!table.append("c", 4)) << "a fourth entry in a table of three";
+        expect(table.find("a") != nullptr && table.find("a")->value == 3) << "the newer entry of 'a'";
+        expect(table.find("b") != nullptr && table.find("b")->value == 2);
+        expect(table.find("c") == nullptr) << "a refused entry is not served";
+    };
+
+    "lookups running while other threads append see each entry whole, and every entry once its append returned"_test = [] {
+        constexpr std::size_t                      kWriters   = 4UZ;
+        constexpr std::size_t                      kPerWriter = 16UZ;
+        constexpr std::size_t                      kReaders   = 4UZ;
+        constexpr std::size_t                      kEntries   = kWriters * kPerWriter;
+        gr::AppendOnlyTable<std::size_t, kEntries> table;
+        const auto                                 nameOf = [](std::size_t id) { return std::format("entry-{}", id); };
+        std::atomic<bool>                          writing{true};
+        std::atomic<std::size_t>                   wrong{0UZ};
+        std::vector<std::thread>                   writers;
+        std::vector<std::thread>                   readers;
+        for (std::size_t writer = 0UZ; writer < kWriters; ++writer) {
+            writers.emplace_back([&table, &wrong, nameOf, writer] {
+                for (std::size_t i = 0UZ; i < kPerWriter; ++i) {
+                    const std::size_t id       = writer * kPerWriter + i;
+                    const bool        appended = table.append(nameOf(id), id);
+                    const auto*       entry    = table.find(nameOf(id));
+                    wrong.fetch_add(appended && entry != nullptr && entry->value == id ? 0UZ : 1UZ, std::memory_order_relaxed);
+                }
+            });
+        }
+        for (std::size_t reader = 0UZ; reader < kReaders; ++reader) {
+            readers.emplace_back([&table, &wrong, &writing, nameOf] {
+                while (writing.load(std::memory_order_acquire)) {
+                    for (std::size_t id = 0UZ; id < kEntries; ++id) {
+                        const auto* entry = table.find(nameOf(id));
+                        wrong.fetch_add(entry == nullptr || entry->value == id ? 0UZ : 1UZ, std::memory_order_relaxed);
+                    }
+                }
+            });
+        }
+        std::ranges::for_each(writers, &std::thread::join);
+        writing.store(false, std::memory_order_release);
+        std::ranges::for_each(readers, &std::thread::join);
+
+        expect(eq(wrong.load(), 0UZ)) << "a lookup returned another entry's value, or an append's own entry was not served after it returned";
+        expect(std::ranges::all_of(std::views::iota(0UZ, kEntries), [&](std::size_t id) { return table.find(nameOf(id)) != nullptr && table.find(nameOf(id))->value == id; }));
+        expect(!table.append("one more", 0UZ)) << "the table is full";
     };
 };
 

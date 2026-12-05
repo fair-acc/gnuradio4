@@ -12,7 +12,6 @@
 #include <memory>
 #include <ranges>
 #include <set>
-#include <source_location>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -23,7 +22,7 @@
 
 namespace gr {
 
-[[nodiscard]] inline std::expected<void, Error> refuseTwoDeviceDomains(const gr::Graph& members, std::source_location location = std::source_location::current());
+[[nodiscard]] inline std::expected<void, Error> refuseTwoDeviceDomains(const gr::Graph& members, log::CallSite location = {});
 
 /**
  * A group of blocks sharing one compute domain, run synchronously by one in-built scheduler from work().
@@ -287,7 +286,7 @@ struct Boundaries {
 };
 
 /// what makeDeviceGroup would export, for callers that must act on the boundary before the group exists
-[[nodiscard]] inline std::expected<Boundaries, Error> boundaryPorts(const gr::Graph& members, const std::set<std::string>& doNotExport = {}, std::source_location location = std::source_location::current()) {
+[[nodiscard]] inline std::expected<Boundaries, Error> boundaryPorts(const gr::Graph& members, const std::set<std::string>& doNotExport = {}, log::CallSite location = {}) {
     using PortKey = std::pair<std::string, std::string>; // block unique name, port name
     auto keyOf    = [](const BoundaryPort& b) { return PortKey{b.unique, b.port}; };
 
@@ -335,7 +334,7 @@ struct Boundaries {
 }
 
 /// two DEVICE domains cannot share a group: only one can own its residency, the other falls back silently
-[[nodiscard]] inline std::expected<void, Error> refuseTwoDeviceDomains(const gr::Graph& members, std::source_location location) {
+[[nodiscard]] inline std::expected<void, Error> refuseTwoDeviceDomains(const gr::Graph& members, log::CallSite location) {
     const auto deviceDomainOf = [](const std::shared_ptr<BlockModel>& member) -> std::string {
         const auto setting = member->settings().get("compute_domain");
         if (!setting) {
@@ -362,7 +361,7 @@ struct Boundaries {
  * The returned handle carries the block to add to the parent graph and its boundary port names. Two members that
  * would export the same name are refused with an error naming them.
  */
-[[nodiscard]] inline std::expected<DeviceGroupHandle, Error> makeDeviceGroup(gr::Graph&& members, const std::set<std::string>& doNotExport = {}, std::source_location location = std::source_location::current()) {
+[[nodiscard]] inline std::expected<DeviceGroupHandle, Error> makeDeviceGroup(gr::Graph&& members, const std::set<std::string>& doNotExport = {}, log::CallSite location = {}) {
     if (auto refusal = refuseTwoDeviceDomains(members, location); !refusal) {
         return std::unexpected(refusal.error());
     }

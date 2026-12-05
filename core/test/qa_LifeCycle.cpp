@@ -35,16 +35,20 @@ struct MockStateMachine : public lifecycle::StateMachine<MockStateMachine<storag
 
     void start() {
         startCalled++;
+#if __cpp_exceptions
         if constexpr (throwException) { // throw voluntary exception
             throw std::domain_error("start() throws specific exception");
         }
+#endif
     }
 
     void stop() {
         stopCalled++;
+#if __cpp_exceptions
         if constexpr (throwException) { // throw voluntary unknown exception
             throw "unknown/unnamed exception";
         }
+#endif
     }
 
     void pause() { pauseCalled++; }
@@ -237,6 +241,7 @@ const boost::ut::suite StateMachineTest = [] {
         expect(eq(machine.startCalled, 0)) << "start() should not be called";
     };
 
+#if __cpp_exceptions
     "StateMachine exception handling"_test = [] {
         gr::test::MockStateMachine<StorageType::ATOMIC, true> machine;
         expect(machine.state() == State::IDLE);
@@ -247,7 +252,7 @@ const boost::ut::suite StateMachineTest = [] {
         auto ret1 = machine.changeStateTo(State::RUNNING);
         expect(!ret1.has_value());
         std::println("error1.message: {}", ret1.error().message);
-        std::println("error1.location: {}", ret1.error().sourceLocation);
+        std::println("error1.location: {}", ret1.error().location());
         expect(machine.state() == State::ERROR);
         expect(eq(machine.startCalled, 1)) << "start() called once";
         expect(machine.changeStateTo(State::INITIALISED).has_value()) << "reset()";
@@ -257,12 +262,13 @@ const boost::ut::suite StateMachineTest = [] {
         auto ret2 = machine.changeStateTo(State::REQUESTED_STOP);
         expect(!ret2.has_value());
         std::println("error2.message: {}", ret2.error().message);
-        std::println("error2.message: {}", ret2.error().sourceLocation);
+        std::println("error2.location: {}", ret2.error().location());
         expect(machine.state() == State::ERROR);
         expect(eq(machine.stopCalled, 1)) << "stop() called once";
         expect(machine.changeStateTo(State::INITIALISED).has_value()) << "reset()";
         expect(eq(machine.resetCalled, 2)) << "reset() called once";
     };
+#endif
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

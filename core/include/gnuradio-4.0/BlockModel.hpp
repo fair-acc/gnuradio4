@@ -6,6 +6,7 @@
 #include <gnuradio-4.0/LifeCycle.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Settings.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
 
 #include <charconv>
@@ -89,7 +90,7 @@ struct Edge {
     std::size_t                _minBufferSize;
     std::int32_t               _weight       = 0;
     std::string                _name         = "unnamed edge"; // custom edge name
-    std::pmr::memory_resource* _dataResource = nullptr;        // nullptr ⇒ unset until resolved in applyEdgeConnection
+    std::pmr::memory_resource* _dataResource = nullptr;        // nullptr ⇒ none chosen, also once applyEdgeConnection resolved it: the ring's own default
     std::pmr::memory_resource* _tagResource  = nullptr;
     ComputeDomain              _domain       = ComputeDomain::host();
     // the spelling `_domain`'s string_views point into, held by shared_ptr so that neither a copy nor a move
@@ -259,7 +260,7 @@ protected:
 
     BlockModel() = default;
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicPortFromName(DynamicPorts& what, std::string_view name, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicPortFromName(DynamicPorts& what, std::string_view name, log::CallSite location = {}) {
         initDynamicPorts();
 
         if (auto separatorIt = std::ranges::find(name, '#'); separatorIt == name.end()) {
@@ -269,7 +270,7 @@ protected:
             });
 
             if (it == what.end()) {
-                return std::unexpected(Error(std::format("dynamicPortFromName([{}]) - Port {} not found in {}", what.size(), name, uniqueName()), location));
+                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Port {} not found in {}", what.size(), name, uniqueName()), location));
             }
 
             return &std::get<gr::DynamicPort>(*it);
@@ -279,7 +280,7 @@ protected:
             std::size_t            index = -1UZ;
             auto [_, ec]                 = std::from_chars(indexString.data(), indexString.data() + indexString.size(), index);
             if (ec != std::errc()) {
-                return std::unexpected(Error(std::format("dynamicPortFromName([{}]) - Invalid index {} specified, needs to be an integer", what.size(), indexString), location));
+                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Invalid index {} specified, needs to be an integer", what.size(), indexString), location));
             }
 
             auto collectionIt = std::ranges::find_if(what, [&base](const DynamicPortOrCollection& portOrCollection) {
@@ -288,13 +289,13 @@ protected:
             });
 
             if (collectionIt == what.cend()) {
-                return std::unexpected(Error(std::format("dynamicPortFromName([{}]) - Invalid name specified name={}, base={}", what.size(), name, base), location));
+                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Invalid name specified name={}, base={}", what.size(), name, base), location));
             }
 
             auto& collection = std::get<NamedPortCollection>(*collectionIt);
 
             if (index >= collection.ports.size()) {
-                return std::unexpected(Error(std::format("dynamicPortFromName([{}]) - Invalid index {} specified, out of range. Number of ports is {}", what.size(), index, collection.ports.size()), location));
+                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Invalid index {} specified, out of range. Number of ports is {}", what.size(), index, collection.ports.size()), location));
             }
 
             return &collection.ports[index];
@@ -302,22 +303,22 @@ protected:
     }
 
     template<PortDirection direction, typename PortsVec>
-    std::expected<DynamicPort*, Error> dynamicPortByIndexImpl(PortsVec& portsVec, std::size_t topIndex, std::size_t subIndex, std::source_location loc) {
+    std::expected<DynamicPort*, Error> dynamicPortByIndexImpl(PortsVec& portsVec, std::size_t topIndex, std::size_t subIndex, log::CallSite loc) {
         using namespace std::string_view_literals;
         constexpr std::string_view which = (direction == PortDirection::INPUT ? "Input"sv : "Output"sv);
         initDynamicPorts();
 
         if (topIndex >= portsVec.size()) {
-            return std::unexpected(Error(std::format("dynamic{}Port(index: {}, subIndex: {}) - specified topIndex {} is out of range [0, {}]", which, topIndex, subIndex, topIndex, portsVec.size()), loc));
+            return std::unexpected(Error(gr::format("dynamic{}Port(index: {}, subIndex: {}) - specified topIndex {} is out of range [0, {}]", which, topIndex, subIndex, topIndex, portsVec.size()), loc));
         }
         auto& entry = portsVec.at(topIndex);
 
         if (auto* collection = std::get_if<NamedPortCollection>(&entry)) {
             if (subIndex == meta::invalid_index) {
-                return std::unexpected(Error(std::format("invalid_argument: dynamic{}Port(index: {}, subIndex: {}) - Need to specify the index in the port collection for {} in {}", which, topIndex, subIndex, collection->name, uniqueName()), loc));
+                return std::unexpected(Error(gr::format("invalid_argument: dynamic{}Port(index: {}, subIndex: {}) - Need to specify the index in the port collection for {} in {}", which, topIndex, subIndex, collection->name, uniqueName()), loc));
             }
             if (subIndex >= collection->ports.size()) {
-                return std::unexpected(Error(std::format("out_of_range: dynamic{}Port(index: {}, subIndex: {}) - sub-index out of range for {} (size={})", which, topIndex, subIndex, collection->name, collection->ports.size()), loc));
+                return std::unexpected(Error(gr::format("out_of_range: dynamic{}Port(index: {}, subIndex: {}) - sub-index out of range for {} (size={})", which, topIndex, subIndex, collection->name, collection->ports.size()), loc));
             }
             return &collection->ports[subIndex];
         }
@@ -328,7 +329,7 @@ protected:
         }
 
         if (subIndex != meta::invalid_index) {
-            return std::unexpected(Error(std::format("invalid_argument: dynamic{}Port(index: {}, subIndex: {}) - specified sub-index for a normal port {}", which, topIndex, subIndex, single->metaInfo.name), loc));
+            return std::unexpected(Error(gr::format("invalid_argument: dynamic{}Port(index: {}, subIndex: {}) - specified sub-index for a normal port {}", which, topIndex, subIndex, single->metaInfo.name), loc));
         }
         return single;
     }
@@ -366,10 +367,10 @@ public:
         return _dynamicOutputPorts;
     }
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, std::source_location loc = std::source_location::current()) { return dynamicPortByIndexImpl<PortDirection::INPUT>(_dynamicInputPorts, index, subIndex, std::move(loc)); }
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, std::source_location loc = std::source_location::current()) { return dynamicPortByIndexImpl<PortDirection::OUTPUT>(_dynamicOutputPorts, index, subIndex, std::move(loc)); }
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, log::CallSite loc = {}) { return dynamicPortByIndexImpl<PortDirection::INPUT>(_dynamicInputPorts, index, subIndex, std::move(loc)); }
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(std::size_t index, std::size_t subIndex = meta::invalid_index, log::CallSite loc = {}) { return dynamicPortByIndexImpl<PortDirection::OUTPUT>(_dynamicOutputPorts, index, subIndex, std::move(loc)); }
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(PortDefinition definition, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicInputPort(PortDefinition definition, log::CallSite location = {}) {
         if (auto* idx = std::get_if<PortDefinition::IndexBased>(&definition.definition)) {
             return dynamicInputPort(idx->topLevel, idx->subIndex, location);
         } else {
@@ -378,7 +379,7 @@ public:
         }
     }
 
-    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(PortDefinition definition, std::source_location location = std::source_location::current()) {
+    [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicOutputPort(PortDefinition definition, log::CallSite location = {}) {
         if (auto* idx = std::get_if<PortDefinition::IndexBased>(&definition.definition)) {
             return dynamicOutputPort(idx->topLevel, idx->subIndex, location);
         } else {
@@ -413,7 +414,7 @@ public:
         }
     }
 
-    std::expected<std::size_t, Error> dynamicInputPortIndex(const std::string& name, std::source_location location = std::source_location::current()) const {
+    std::expected<std::size_t, Error> dynamicInputPortIndex(const std::string& name, log::CallSite location = {}) const {
         initDynamicPorts();
         for (std::size_t i = 0UZ; i < _dynamicInputPorts.size(); ++i) {
             if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicInputPorts.at(i))) {
@@ -427,10 +428,10 @@ public:
             }
         }
 
-        return std::unexpected(Error(std::format("Port {} does not exist", name), location));
+        return std::unexpected(Error(gr::format("Port {} does not exist", name), location));
     }
 
-    std::expected<std::size_t, Error> dynamicOutputPortIndex(const std::string& name, std::source_location location = std::source_location::current()) const {
+    std::expected<std::size_t, Error> dynamicOutputPortIndex(const std::string& name, log::CallSite location = {}) const {
         initDynamicPorts();
         for (std::size_t i = 0UZ; i < _dynamicOutputPorts.size(); ++i) {
             if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicOutputPorts.at(i))) {
@@ -444,7 +445,7 @@ public:
             }
         }
 
-        return std::unexpected(Error(std::format("Port {} does not exist", name), location));
+        return std::unexpected(Error(gr::format("Port {} does not exist", name), location));
     }
 
     virtual ~BlockModel() = default;
@@ -586,7 +587,7 @@ public:
      * @param nSamples number of samples to be primed/injected
      * @return number of samples actually primed (may be < count) or an Error.
      */
-    [[nodiscard]] virtual std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept = 0;
+    [[nodiscard]] virtual std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept = 0;
 
     [[nodiscard]] virtual void* raw() = 0;
 
@@ -595,7 +596,7 @@ public:
     [[nodiscard]] virtual gr::property_map exportedInputPorts()  = 0;
     [[nodiscard]] virtual gr::property_map exportedOutputPorts() = 0;
 
-    [[nodiscard]] virtual std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, std::source_location location = std::source_location::current()) = 0;
+    [[nodiscard]] virtual std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) = 0;
 
     // New virtuals are appended at the end of the virtual list on purpose: mid-list insertion shifts every
     // downstream index and crashes shared-library callers (libgnuradio-blocklib-core) compiled against the
@@ -851,7 +852,7 @@ public:
     [[nodiscard]] std::vector<gr::PortMetaInfo>  inputMetaInfos(bool reset = true) noexcept override { return blockRef().inputStreamCache.metaInfos(reset); }
     [[nodiscard]] std::vector<gr::PortMetaInfo>  outputMetaInfos(bool reset = true) noexcept override { return blockRef().outputStreamCache.metaInfos(reset); }
 
-    [[nodiscard]] std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, std::source_location loc = std::source_location::current()) noexcept override { return blockRef().inputStreamCache.primePort(portIdx, nSamples, loc); }
+    [[nodiscard]] std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept override { return blockRef().inputStreamCache.primePort(portIdx, nSamples, loc); }
 
     void processScheduledMessages() override { return blockRef().processScheduledMessages(); }
 
@@ -912,14 +913,14 @@ public:
     [[nodiscard]] gr::Graph*                 graph() override { return nullptr; }
     [[nodiscard]] gr::property_map           exportedInputPorts() override { return gr::property_map{}; }
     [[nodiscard]] gr::property_map           exportedOutputPorts() override { return gr::property_map{}; }
-    [[nodiscard]] std::expected<void, Error> exportPort(bool, std::string_view, PortDirection, std::string_view, std::string_view, std::source_location = std::source_location::current()) override { return {}; }
+    [[nodiscard]] std::expected<void, Error> exportPort(bool, std::string_view, PortDirection, std::string_view, std::string_view, log::CallSite = {}) override { return {}; }
 
     [[nodiscard]] ResourceProfile resources() const noexcept override { return blockRef().resources(); }
     [[nodiscard]] ResourceProfile explicitResources() const noexcept override { return blockRef().explicitResources(); }
     [[nodiscard]] bool            offersDevicePath() const noexcept override { return std::remove_cvref_t<decltype(blockRef())>::offersDevicePath(); }
 
     void isolateAfterError() override {
-        blockRef().emitErrorMessage("isolateAfterError()", gr::Error(std::format("{} stopped after its work() failed; its downstream branch ends", blockRef().name.value)));
+        blockRef().emitErrorMessage("isolateAfterError()", gr::Error(gr::format("{} stopped after its work() failed; its downstream branch ends", blockRef().name.value)));
         std::ignore = blockRef().changeStateTo(lifecycle::State::REQUESTED_STOP);
         blockRef().publishEoS();
     }
@@ -975,7 +976,7 @@ namespace detail {
 } // namespace detail
 
 template<gr::PortDirection direction>
-[[nodiscard]] std::expected<std::size_t, gr::Error> absolutePortIndex(const std::shared_ptr<gr::BlockModel>& block, const gr::PortDefinition& portDefinition, std::source_location loc = std::source_location::current()) {
+[[nodiscard]] std::expected<std::size_t, gr::Error> absolutePortIndex(const std::shared_ptr<gr::BlockModel>& block, const gr::PortDefinition& portDefinition, log::CallSite loc = {}) {
     constexpr bool        isInput            = direction == gr::PortDirection::INPUT;
     constexpr static auto portCollectionSize = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx = gr::meta::invalid_index) -> std::size_t {
         if constexpr (isInput) {
@@ -987,7 +988,7 @@ template<gr::PortDirection direction>
     constexpr static auto countPortsPrior = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx) -> std::expected<std::size_t, gr::Error> {
         const std::size_t nTopLevel = portCollectionSize(b);
         if (idx >= nTopLevel) {
-            return std::unexpected(gr::Error(std::format("Block '{}'({}) has no input port at index {} [0, {}]", b->name(), b->uniqueName(), idx, nTopLevel)));
+            return std::unexpected(gr::Error(gr::format("Block '{}'({}) has no input port at index {} [0, {}]", b->name(), b->uniqueName(), idx, nTopLevel)));
         }
         std::size_t nPortsPrior = 0UZ;
         for (std::size_t i = 0UZ; i < idx; ++i) {
@@ -1006,7 +1007,7 @@ template<gr::PortDirection direction>
     if (const auto* idx = std::get_if<gr::PortDefinition::IndexBased>(&portDefinition.definition)) {
         if (idx->subIndex != gr::meta::invalid_index) {
             if (idx->subIndex >= portCollectionSize(block, idx->topLevel)) {
-                return std::unexpected(gr::Error(std::format("Block '{}'({}) has no input port at index {} [0, {}]", block->name(), block->uniqueName(), idx->subIndex, portCollectionSize(block, idx->topLevel)), loc));
+                return std::unexpected(gr::Error(gr::format("Block '{}'({}) has no input port at index {} [0, {}]", block->name(), block->uniqueName(), idx->subIndex, portCollectionSize(block, idx->topLevel)), loc));
             }
             auto priorResult = countPortsPrior(block, idx->topLevel);
             if (!priorResult) {
@@ -1035,7 +1036,7 @@ template<gr::PortDirection direction>
             return gr::meta::invalid_index;
         }
         if (portOffset >= portCollectionSize(block, baseIdx)) {
-            return std::unexpected(gr::Error(std::format("Block {} port offset {} out of bounds [0, {}]", block->uniqueName(), portOffset, portCollectionSize(block)), loc));
+            return std::unexpected(gr::Error(gr::format("Block {} port offset {} out of bounds [0, {}]", block->uniqueName(), portOffset, portCollectionSize(block)), loc));
         }
         auto priorResult = countPortsPrior(block, baseIdx);
         if (!priorResult) {
@@ -1047,6 +1048,29 @@ template<gr::PortDirection direction>
     return gr::meta::invalid_index;
 }
 
+inline void appendText(std::string& out, const PortDefinition& port) {
+    if (const auto* index = std::get_if<PortDefinition::IndexBased>(&port.definition)) {
+        appendText(out, index->topLevel);
+        if (index->subIndex != meta::invalid_index) {
+            out.push_back('#');
+            appendText(out, index->subIndex);
+        }
+    } else {
+        out.append(std::get<PortDefinition::StringBased>(port.definition).name);
+    }
+}
+
+namespace detail {
+inline void appendEdgeText(std::string& out, const Edge& edge, std::string_view source, std::string_view destination) {
+    out.append(source).append("/");
+    appendText(out, edge._sourcePortDefinition);
+    gr::formatTo(out, " ⟶ (name: '{}', size: {:2}, weight: {:2}, state: {}) ⟶ {}/", edge._name, edge._minBufferSize, edge._weight, meta::enumName(edge._state).value_or(""), destination);
+    appendText(out, edge._destinationPortDefinition);
+}
+} // namespace detail
+
+inline void appendText(std::string& out, const Edge& edge) { detail::appendEdgeText(out, edge, edge._sourceBlock->name(), edge._destinationBlock->name()); }
+
 } // namespace gr
 
 template<>
@@ -1057,15 +1081,9 @@ struct std::formatter<gr::PortDefinition> {
 
     template<typename FormatContext>
     auto format(const gr::PortDefinition& port, FormatContext& ctx) const {
-        if (auto* idx = std::get_if<gr::PortDefinition::IndexBased>(&port.definition)) {
-            if (idx->subIndex == gr::meta::invalid_index) {
-                return std::format_to(ctx.out(), "{}", idx->topLevel);
-            } else {
-                return std::format_to(ctx.out(), "{}#{}", idx->topLevel, idx->subIndex);
-            }
-        } else {
-            return std::format_to(ctx.out(), "{}", std::get<gr::PortDefinition::StringBased>(port.definition).name);
-        }
+        std::string text;
+        gr::appendText(text, port);
+        return std::ranges::copy(text, ctx.out()).out;
     }
 };
 
@@ -1078,19 +1096,22 @@ struct std::formatter<gr::Edge> {
         if (it != ctx.end() && (*it == 's' || *it == 'l')) {
             formatSpecifier = *it++;
         } else if (it != ctx.end() && *it != '}') {
-            gr::log::fatal("invalid format specifier for gr::Edge");
+#if __cpp_exceptions
+            throw std::format_error("invalid format specifier for gr::Edge");
+#endif
         }
         return it;
     }
 
     template<typename FormatContext>
     auto format(const gr::Edge& e, FormatContext& ctx) const {
-        auto getName = [this](const std::shared_ptr<gr::BlockModel>& block) { return (formatSpecifier == 'l') ? block->uniqueName() : block->name(); };
-
-        return std::format_to(ctx.out(), "{}/{} ⟶ (name: '{}', size: {:2}, weight: {:2}, state: {}) ⟶ {}/{}", //
-            getName(e._sourceBlock), e._sourcePortDefinition,                                                 // src
-            e._name, e._minBufferSize, e._weight, gr::meta::enumName(e._state).value_or(""),                  // edge
-            getName(e._destinationBlock), e._destinationPortDefinition);                                      // dst
+        std::string text;
+        if (formatSpecifier == 'l') {
+            gr::detail::appendEdgeText(text, e, e._sourceBlock->uniqueName(), e._destinationBlock->uniqueName());
+        } else {
+            gr::appendText(text, e);
+        }
+        return std::ranges::copy(text, ctx.out()).out;
     }
 };
 

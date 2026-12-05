@@ -99,7 +99,7 @@ const boost::ut::suite HttpBlocktests = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         sink.stopFunc = [&]() { expect(sched.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()); };
         expect(sched.runAndWait().has_value());
@@ -131,7 +131,7 @@ const boost::ut::suite HttpBlocktests = [] {
         gr::MsgPortIn           fromScheduler;
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.msgOut.connect(fromScheduler).has_value());
         expect(sched.runAndWait().has_value());
@@ -172,7 +172,7 @@ const boost::ut::suite HttpBlocktests = [] {
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreaded> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.changeStateTo(lifecycle::State::INITIALISED).has_value());
         expect(sched.changeStateTo(lifecycle::State::RUNNING).has_value());
@@ -185,7 +185,7 @@ const boost::ut::suite HttpBlocktests = [] {
 
         if (sched.state() != lifecycle::State::STOPPED) {
             const auto lifeStateChangeResult = sched.changeStateTo(lifecycle::State::REQUESTED_STOP);
-            expect(lifeStateChangeResult.has_value()) << [&lifeStateChangeResult]() { return std::format("failed to set REQUESTED_STOP: {} at {}", lifeStateChangeResult.error().message, lifeStateChangeResult.error().sourceLocation); };
+            expect(lifeStateChangeResult.has_value()) << [&lifeStateChangeResult]() { return std::format("failed to set REQUESTED_STOP: {} at {}", lifeStateChangeResult.error().message, lifeStateChangeResult.error().location()); };
             expect(awaitCondition(2s, [&sched] { return sched.state() == lifecycle::State::STOPPED; })) << std::format("scheduler should be stopped - actual: {}", magic_enum::enum_name(sched.state()));
         }
 #ifndef __EMSCRIPTEN__
@@ -221,7 +221,7 @@ const boost::ut::suite HttpBlocktests = [] {
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         sink.stopFunc = [&]() { expect(sched.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()); };
         expect(sched.runAndWait().has_value());

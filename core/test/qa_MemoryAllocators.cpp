@@ -1,6 +1,8 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnull-dereference"
 #include <boost/ut.hpp>
+
+#include <cstdio>
 #pragma GCC diagnostic pop
 
 #include <vector>
@@ -8,6 +10,7 @@
 #include "gnuradio-4.0/MemoryAllocators.hpp"
 #include "gnuradio-4.0/Tag.hpp"
 #include "gnuradio-4.0/Tensor.hpp"
+#include "gnuradio-4.0/test/AbortsWith.hpp"
 
 namespace {
 template<typename T>
@@ -171,6 +174,7 @@ struct NonTrivial {
     static void reset_counters() { live = moves = copies = 0; }
 };
 
+#if __cpp_exceptions
 struct ThrowingCopy {
     inline static int copies_before_throw;
     inline static int copies_done;
@@ -190,6 +194,7 @@ struct ThrowingCopy {
         copies_before_throw = throw_after;
     }
 };
+#endif
 
 struct alignas(64) OverAligned {
     int value{42};
@@ -324,6 +329,7 @@ const boost::ut::suite<"gr::allocator::pmr:: ..."> _migrate = [] {
         expect(target_mr.is_balanced());
     };
 
+#if __cpp_exceptions
     "migrate with throwing copy constructor - exception safety"_test = [] {
         CountingResource source_mr, target_mr;
 
@@ -372,6 +378,7 @@ const boost::ut::suite<"gr::allocator::pmr:: ..."> _migrate = [] {
         expect(source_mr.is_balanced());
         expect(target_mr.is_balanced());
     };
+#endif
 
     "migrate large array performance"_test = [] {
         CountingResource      source_mr, target_mr;
@@ -545,6 +552,17 @@ const boost::ut::suite<"PMR conversion helpers"> _pmrConversion = [] {
     };
 };
 
+namespace {
+struct LastLogRecord : gr::log::Backend { // keeps the newest record, to read what a refused allocation reported
+    gr::log::LogRecord last{};
+    gr::log::Backend*  previous = gr::log::setBackend(this);
+
+    ~LastLogRecord() override { std::ignore = gr::log::setBackend(previous); }
+    bool                           publish(const gr::log::LogRecord& record) noexcept override { return (last = record, true); }
+    [[nodiscard]] std::string_view text() const noexcept { return {last.text, last.textLength}; }
+};
+} // namespace
+
 const boost::ut::suite<"gr::pmr::StaticArenaResource"> _staticArena = [] {
     using namespace boost::ut;
     using gr::pmr::OwnedStaticArenaResource;
@@ -611,17 +629,16 @@ const boost::ut::suite<"gr::pmr::StaticArenaResource"> _staticArena = [] {
         expect(eq(arena.available(), 1024UZ));
     };
 
-    "exhaustion panics with gr::exception carrying 'exhausted'; arena state unchanged"_test = [] {
+#if __cpp_exceptions
+    "exhaustion throws std::bad_alloc, logs 'exhausted' and leaves the arena unchanged"_test = [] {
         OwnedStaticArenaResource<128UZ> arena;
         const std::size_t               before = arena.used();
-        try {
-            std::ignore = arena.allocate(512UZ, 1UZ);
-            expect(false) << "allocate should have panicked";
-        } catch (const gr::exception& e) {
-            expect(std::string_view{e.message}.contains("exhausted"));
-        }
-        expect(eq(arena.used(), before)) << "panic must not mutate arena state";
+        LastLogRecord                   log;
+        expect(throws<std::bad_alloc>([&] { std::ignore = arena.allocate(512UZ, 1UZ); }));
+        expect(log.text().contains("exhausted")) << log.text();
+        expect(eq(arena.used(), before)) << "a refused allocation must not mutate arena state";
     };
+#endif
 
     "do_is_equal: same instance true, distinct instances false"_test = [] {
         OwnedStaticArenaResource<256UZ> a;
@@ -676,40 +693,40 @@ const boost::ut::suite<"gr::pmr::StaticArenaResource"> _staticArena = [] {
         expect(std::bit_cast<std::uintptr_t>(p) % 64UZ == 0UZ);
     };
 
-    "over-alignment that overflows: panics"_test = [] {
+#if __cpp_exceptions
+    "over-alignment that overflows is refused"_test = [] {
         // 64-byte-aligned raw[], span starts at +1 so base is provably never 64-aligned;
-        // 64-byte alignment then forces ≥ 63 padding + 16 bytes > 32-byte capacity → panic.
+        // 64-byte alignment then forces ≥ 63 padding + 16 bytes > 32-byte capacity → refused.
         alignas(64UZ) std::byte raw[80UZ]{};
         StaticArenaResource     arena{std::span<std::byte>{raw + 1UZ, 32UZ}};
-        try {
-            std::ignore = arena.allocate(16UZ, 64UZ);
-            expect(false) << "expected exhaustion panic";
-        } catch (const gr::exception& e) {
-            expect(std::string_view{e.message}.contains("exhausted"));
-        }
+        LastLogRecord           log;
+        expect(throws<std::bad_alloc>([&] { std::ignore = arena.allocate(16UZ, 64UZ); }));
+        expect(log.text().contains("exhausted")) << log.text();
     };
+#endif
 
-    "external storage: allocate past span end panics"_test = [] {
+#if __cpp_exceptions
+    "external storage: an allocation past the span end is refused"_test = [] {
         std::byte           buf[16UZ]{};
         StaticArenaResource arena{std::span<std::byte>{buf}};
-        try {
-            std::ignore = arena.allocate(32UZ, 1UZ); // request > span capacity
-            expect(false) << "expected exhaustion panic";
-        } catch (const gr::exception& e) {
-            expect(std::string_view{e.message}.contains("exhausted"));
-        }
+        LastLogRecord       log;
+        expect(throws<std::bad_alloc>([&] { std::ignore = arena.allocate(32UZ, 1UZ); })); // request > span capacity
+        expect(log.text().contains("exhausted")) << log.text();
         expect(eq(arena.used(), 0UZ));
     };
+#endif
 };
 
 const boost::ut::suite<"gr::allocator::pmr::NoHeapResource"> _noHeap = [] {
     using namespace boost::ut;
 
-    "do_allocate refuses on hosted builds via gr::exception"_test = [] {
+#if not defined(__EMSCRIPTEN__) && not defined(_WIN32)
+    "do_allocate aborts"_test = [] {
         gr::allocator::pmr::NoHeapResource noHeap;
         std::pmr::vector<int>              v{&noHeap};
-        expect(throws<gr::exception>([&] { v.push_back(1); }));
+        expect(gr::test::abortsWith("NoHeapResource: refused", [&] { v.push_back(1); }));
     };
+#endif
 };
 
 namespace {
@@ -726,7 +743,6 @@ struct DeclaringResource final : gr::MemoryResource {
 
     void* do_allocate(std::size_t bytes, std::size_t alignment) override { return ::operator new(bytes, std::align_val_t{alignment}); }
     void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { ::operator delete(p, bytes, std::align_val_t{alignment}); }
-    bool  do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
 };
 } // namespace
 
@@ -768,6 +784,41 @@ const boost::ut::suite<"gr::MemoryResourceCapabilities"> _memoryResourceCapabili
         expect(gr::isDeviceOnly(&first));
         UndeclaredResource second;
         expect(!gr::isDeviceOnly(&second)) << "a plain resource must never inherit another's declaration";
+    };
+
+    "a wrapper that forwards is_equal reads back as the resource it forwards to"_test = [] {
+        struct ForwardingResource final : std::pmr::memory_resource {
+            std::pmr::memory_resource* upstream = nullptr;
+
+            void* do_allocate(std::size_t bytes, std::size_t alignment) override { return upstream->allocate(bytes, alignment); }
+            void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { upstream->deallocate(p, bytes, alignment); }
+            bool  do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return upstream->is_equal(other); }
+        };
+        DeclaringResource deviceOnly;
+        deviceOnly.declared = {.deviceOnly = true};
+        ForwardingResource wrapper;
+        wrapper.upstream = &deviceOnly;
+        expect(gr::isDeviceOnly(&wrapper));
+        expect(gr::asMemoryResource(&wrapper) == &deviceOnly);
+    };
+
+    "a resource equal to everything reads back as ordinary host memory"_test = [] {
+        struct AlwaysEqualResource final : std::pmr::memory_resource {
+            void* do_allocate(std::size_t bytes, std::size_t alignment) override { return ::operator new(bytes, std::align_val_t{alignment}); }
+            void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { ::operator delete(p, bytes, std::align_val_t{alignment}); }
+            bool  do_is_equal(const std::pmr::memory_resource&) const noexcept override { return true; }
+        };
+        AlwaysEqualResource resource;
+        expect(gr::asMemoryResource(&resource) == nullptr);
+        expect(!gr::isDeviceOnly(&resource));
+    };
+
+    "a declaring resource is equal to itself only"_test = [] {
+        DeclaringResource first;
+        DeclaringResource second;
+        expect(first.is_equal(first));
+        expect(!first.is_equal(second));
+        expect(!first.is_equal(*std::pmr::new_delete_resource()));
     };
 };
 

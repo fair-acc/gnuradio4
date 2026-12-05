@@ -16,6 +16,7 @@ using polymorphic_allocator = std::experimental::pmr::polymorphic_allocator<T>;
 #include <atomic>
 #include <bit>
 #include <cassert> // to assert if compiled for debugging
+#include <expected>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -30,7 +31,7 @@ using polymorphic_allocator = std::experimental::pmr::polymorphic_allocator<T>;
 // header for creating/opening or POSIX shared memory objects
 #include <cerrno>
 #include <fcntl.h>
-#if defined __has_include && not __EMSCRIPTEN__
+#if defined __has_include && not __EMSCRIPTEN__ && not defined(EMBEDDED) // EMBEDDED keeps heap rings: an MCU has neither mmap nor memfd
 #if __has_include(<sys/mman.h>) && __has_include(<sys/stat.h>) && __has_include(<unistd.h>) && __has_include(<sys/syscall.h>)
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -60,6 +61,7 @@ static constexpr bool has_posix_mmap_interface = false;
 #include "MemoryAllocators.hpp"
 #include "Sequence.hpp"
 #include "WaitStrategy.hpp"
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
 
@@ -77,83 +79,83 @@ constexpr std::size_t round_up(std::size_t num_to_round, std::size_t multiple) n
 } // namespace util
 
 class double_mapped_memory_resource : public std::pmr::memory_resource {
-    [[nodiscard]] void* do_allocate(const std::size_t required_size, std::size_t alignment) override {
-#if __cpp_exceptions
-        // the 2nd double mapped memory call mmap may fail and/or return an unsuitable return address which is unavoidable
-        // this workaround retries to get a more favourable allocation up to three times before it throws the regular exception
-        for (int retry_attempt = 0; retry_attempt < 3; retry_attempt++) {
-            try {
-                return do_allocate_internal(required_size, alignment);
-            } catch (const gr::exception& e) { // do_allocate_internal panics via gr::log::fatal (gr::exception); retry the rare mmap-placement miss
-                std::print("allocation failed (VERY RARE) '{}' - will retry, attempt: {}\n", e.what(), retry_attempt);
-            }
+    static constexpr int kMaxMappingAttempts = 4;
+
+    [[nodiscard]] void* do_allocate(const std::size_t requiredSize, std::size_t alignment) override {
+        // the second mmap may place the copy away from the first, which is rare and cannot be prevented, so a miss is retried
+        std::expected<void*, Error> mapping = doAllocateInternal(requiredSize, alignment);
+        for (int attempt = 1; !mapping.has_value() && attempt < kMaxMappingAttempts; ++attempt) {
+            gr::log::warning("allocation failed (very rare) '{}' - will retry, attempt: {}", mapping.error().message, attempt);
+            mapping = doAllocateInternal(requiredSize, alignment);
         }
-#endif
-        return do_allocate_internal(required_size, alignment);
+        if (!mapping.has_value()) [[unlikely]] {
+            gr::pmr::fail_allocation(mapping.error().message, mapping.error().callSite);
+        }
+        return *mapping;
     }
 #ifdef HAS_POSIX_MAP_INTERFACE
-    [[nodiscard]] static void* do_allocate_internal(const std::size_t required_size, std::size_t alignment) { // NOSONAR
+    [[nodiscard]] static std::expected<void*, Error> doAllocateInternal(const std::size_t requiredSize, std::size_t alignment) { // NOSONAR
 
-        const std::size_t size = 2 * required_size;
+        const std::size_t size = 2 * requiredSize;
         if (size % static_cast<std::size_t>(getpagesize()) != 0LU) {
-            gr::log::fatal("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", required_size, size, alignment, getpagesize());
+            return std::unexpected(Error(gr::format("incompatible buffer-byte-size: {} -> {} alignment: {} vs. page size: {}", requiredSize, size, alignment, getpagesize())));
         }
         if (alignment > static_cast<std::size_t>(getpagesize())) { // mmap aligns to a page and no further, so anything stricter would be silently unmet
-            gr::log::fatal("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize());
+            return std::unexpected(Error(gr::format("requested alignment {} exceeds the page alignment mmap provides ({})", alignment, getpagesize())));
         }
-        const std::size_t size_half = size / 2;
+        const std::size_t sizeHalf = size / 2;
 
         static std::size_t _counter{0};
-        const auto         buffer_name  = std::format("/double_mapped_memory_resource-{}-{}-{}", getpid(), size, gr::AtomicRef<std::size_t>(_counter).fetch_add(1));
-        const auto         memfd_create = [name = buffer_name.c_str()](unsigned int flags) { return syscall(__NR_memfd_create, name, flags); };
-        auto               shm_fd       = static_cast<int>(memfd_create(0));
-        if (shm_fd < 0) {
-            gr::log::fatal("{} - memfd_create error {}: {}", buffer_name, errno, strerror(errno));
+        const auto         bufferName  = gr::format("/double_mapped_memory_resource-{}-{}-{}", getpid(), size, gr::AtomicRef<std::size_t>(_counter).fetch_add(1));
+        const auto         memfdCreate = [name = bufferName.c_str()](unsigned int flags) { return syscall(__NR_memfd_create, name, flags); };
+        auto               shmFd       = static_cast<int>(memfdCreate(0));
+        if (shmFd < 0) {
+            return std::unexpected(Error(gr::format("{} - memfd_create error {}: {}", bufferName, errno, strerror(errno))));
         }
 
-        if (ftruncate(shm_fd, static_cast<off_t>(size)) == -1) {
-            close(shm_fd);
-            gr::log::fatal("{} - ftruncate {}: {}", buffer_name, errno, strerror(errno));
+        if (ftruncate(shmFd, static_cast<off_t>(size)) == -1) {
+            close(shmFd);
+            return std::unexpected(Error(gr::format("{} - ftruncate {}: {}", bufferName, errno, strerror(errno))));
         }
 
-        void* first_copy = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, static_cast<off_t>(0));
-        if (first_copy == MAP_FAILED) {
-            close(shm_fd);
-            gr::log::fatal("{} - failed mmap for first half {}: {}", buffer_name, errno, strerror(errno));
+        void* firstCopy = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, static_cast<off_t>(0));
+        if (firstCopy == MAP_FAILED) {
+            close(shmFd);
+            return std::unexpected(Error(gr::format("{} - failed mmap for first half {}: {}", bufferName, errno, strerror(errno))));
         }
 
-        if (munmap(static_cast<char*>(first_copy) + size_half, size_half) == -1) {
+        if (munmap(static_cast<char*>(firstCopy) + sizeHalf, sizeHalf) == -1) {
             const int err = errno; // the cleanup below overwrites it
-            munmap(first_copy, size);
-            close(shm_fd);
-            gr::log::fatal("{} - failed munmap for second half {}: {}", buffer_name, err, strerror(err));
+            munmap(firstCopy, size);
+            close(shmFd);
+            return std::unexpected(Error(gr::format("{} - failed munmap for second half {}: {}", bufferName, err, strerror(err))));
         }
 
         // `addr` is only a hint, so the kernel may place the mapping elsewhere; the return has to be compared
-        void* second_copy_addr = static_cast<char*>(first_copy) + size_half;
-        if (void* result = mmap(second_copy_addr, size_half, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, static_cast<off_t>(0)); result != second_copy_addr) {
+        void* secondCopyAddr = static_cast<char*>(firstCopy) + sizeHalf;
+        if (void* result = mmap(secondCopyAddr, sizeHalf, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, static_cast<off_t>(0)); result != secondCopyAddr) {
             // do_allocate retries a placement miss, so this attempt has to leave nothing mapped behind it
             const int err = errno; // the cleanup below overwrites it
             if (result != MAP_FAILED) {
-                munmap(result, size_half);
+                munmap(result, sizeHalf);
             }
-            munmap(first_copy, size_half);
-            close(shm_fd);
+            munmap(firstCopy, sizeHalf);
+            close(shmFd);
             if (result == MAP_FAILED) {
-                gr::log::fatal("{} - failed mmap for second copy {}: {}", buffer_name, err, strerror(err));
+                return std::unexpected(Error(gr::format("{} - failed mmap for second copy {}: {}", bufferName, err, strerror(err))));
             } else {
-                const ptrdiff_t diff2 = static_cast<char*>(result) - static_cast<char*>(second_copy_addr);
-                const ptrdiff_t diff1 = static_cast<char*>(result) - static_cast<char*>(first_copy);
-                gr::log::fatal("{} - failed mmap for second copy: mismatching address -- result {} first_copy {} second_copy_addr {} - diff result-2nd {} diff result-1st {} size {}", buffer_name, gr::ptr(result), gr::ptr(first_copy), gr::ptr(second_copy_addr), diff2, diff1, 2 * size_half);
+                const ptrdiff_t diff2 = static_cast<char*>(result) - static_cast<char*>(secondCopyAddr);
+                const ptrdiff_t diff1 = static_cast<char*>(result) - static_cast<char*>(firstCopy);
+                return std::unexpected(Error(gr::format("{} - failed mmap for second copy: mismatching address -- result {} firstCopy {} secondCopyAddr {} - diff result-2nd {} diff result-1st {} size {}", bufferName, gr::ptr(result), gr::ptr(firstCopy), gr::ptr(secondCopyAddr), diff2, diff1, 2 * sizeHalf)));
             }
         }
 
-        close(shm_fd); // file-descriptor is no longer needed. The mapping is retained.
-        return first_copy;
+        close(shmFd); // file-descriptor is no longer needed. The mapping is retained.
+        return firstCopy;
     }
 #else
-    [[nodiscard]] static void* do_allocate_internal(const std::size_t, std::size_t) { // NOSONAR
-        gr::log::fatal("OS does not provide POSIX interface for mmap(...) and munmap(...)");
+    [[nodiscard]] static std::expected<void*, Error> doAllocateInternal(const std::size_t, std::size_t) { // NOSONAR
+        return std::unexpected(Error("OS does not provide POSIX interface for mmap(...) and munmap(...)"));
     }
 #endif
 
@@ -286,15 +288,13 @@ private:
         // Single-producer only: mutating slots + non-atomic _cachedMinReader races concurrent writers on a Multi buffer.
         constexpr void reclaimBehindReader(HouseKeepDepth depth) noexcept {
             if constexpr (Clearable<T> && producerType == ProducerType::Single) {
-                const auto seqs = _claimStrategy.loadReadSequences();
-                if (seqs->empty()) {
-                    return;
+                const std::size_t freshMin = _claimStrategy._readers.min();
+                if (freshMin == ReaderCursors::kFree || freshMin <= _cachedMinReader) {
+                    return; // no reader, or nothing new to reclaim
                 }
-                const std::size_t freshMin = gr::detail::getMinimumSequence(*seqs);
-                if (freshMin <= _cachedMinReader) {
-                    return; // nothing new to reclaim
-                }
-                for (std::size_t i = _cachedMinReader; i < freshMin; ++i) {
+                const std::size_t published  = _claimStrategy._publishCursor.value();
+                const std::size_t oldestHeld = published > _size ? published - _size : 0UZ; // an older sequence's slot holds a later lap's sample, possibly unread
+                for (std::size_t i = std::max(_cachedMinReader, oldestHeld); i < freshMin; ++i) {
                     auto& slot = _data[calculateIndex(i)];
                     slot.clear();
                     if (depth == HouseKeepDepth::Deep) {
@@ -478,7 +478,7 @@ private:
 #ifndef NDEBUG
                 if constexpr (!isMultiProducerStrategy()) {
                     if (!_parent->_internalSpan.empty() && !isPublishRequested()) {
-                        std::print(stderr, "CircularBuffer::SingleWriter::WriterSpan() - omitted publish call for {} reserved samples\n", _parent->_internalSpan.size());
+                        gr::print(stderr, "CircularBuffer::SingleWriter::WriterSpan() - omitted publish call for {} reserved samples\n", _parent->_internalSpan.size());
                         std::abort();
                     }
                 }
@@ -669,7 +669,7 @@ private:
             // diagnostic-only: writer-local state checked in single-threaded context
             if constexpr (std::is_base_of_v<MultiProducerStrategy<SIZE, TWaitStrategy>, ClaimType>) {
                 if (_internalSpan.size() - nRequestedSamplesToPublish() != 0) {
-                    std::print(stderr,
+                    gr::print(stderr,
                         "An error occurred: The method CircularBuffer::MultiWriter::reserve() was invoked for the second time in succession, "
                         "a previous WriterSpan was not fully published, {} samples remain unpublished.",
                         _internalSpan.size() - nRequestedSamplesToPublish());
@@ -678,7 +678,7 @@ private:
 
             } else {
                 if (!_internalSpan.empty() && !isPublishRequested()) {
-                    std::print(stderr,
+                    gr::print(stderr,
                         "An error occurred: The method CircularBuffer::SingleWriter::reserve() was invoked for the second time in succession "
                         "without calling publish() for a previous WriterSpan, {} samples was reserved.",
                         _internalSpan.size());
@@ -807,7 +807,7 @@ private:
                 }
             }
             _parent->_readIndexCached += nSamples;
-            _parent->_readIndex->setValue(_parent->_readIndexCached); // store(release) — each Reader is the sole writer of its _readIndex
+            _parent->_readIndex->position.store(_parent->_readIndexCached, std::memory_order_release); // each Reader is the sole writer of its position
             if constexpr (producerType == ProducerType::Single) {
                 if (gr::atomic_ref(_parent->_buffer->_reader_count).load_acquire() > 2) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -832,13 +832,13 @@ private:
 
         using BufferTypeLocal = std::shared_ptr<CircularBufferView>;
 
-        std::shared_ptr<Sequence> _readIndex; // allocated in ctor only for non-null buffers (zero-capacity readers stay allocation-free)
-        std::size_t               _readIndexCached{0UZ};
-        BufferTypeLocal           _buffer; // controls buffer life-cycle, the rest are cache optimisations
-        std::size_t               _nSamplesFirstGet{std::numeric_limits<std::size_t>::max()};
-        mutable std::size_t       _instanceCount{0UZ}; // tracks live ReaderSpan copies (needed by invokeProcessBulk)
-        std::size_t               _nRequestedSamplesToConsume{std::numeric_limits<std::size_t>::max()};
-        std::size_t               _nSamplesConsumed{0UZ};
+        ReaderCursors::Cursor* _readIndex{nullptr}; // owned by the buffer's reader list, so `_buffer` keeps it alive; null for a zero-capacity reader
+        std::size_t            _readIndexCached{0UZ};
+        BufferTypeLocal        _buffer; // controls buffer life-cycle, the rest are cache optimisations
+        std::size_t            _nSamplesFirstGet{std::numeric_limits<std::size_t>::max()};
+        mutable std::size_t    _instanceCount{0UZ}; // tracks live ReaderSpan copies (needed by invokeProcessBulk)
+        std::size_t            _nRequestedSamplesToConsume{std::numeric_limits<std::size_t>::max()};
+        std::size_t            _nSamplesConsumed{0UZ};
 
         constexpr void                      incInstanceCount() const noexcept { _instanceCount++; }
         constexpr void                      decInstanceCount() const noexcept { _instanceCount--; }
@@ -851,21 +851,19 @@ private:
         Reader() = delete;
         explicit Reader(std::shared_ptr<CircularBufferView> buffer) noexcept : _buffer(std::move(buffer)) {
             if (_buffer) {
-                _readIndex = std::allocate_shared<Sequence>(std::pmr::polymorphic_allocator<Sequence>(std::pmr::get_default_resource()));
-                gr::detail::addSequences(_buffer->_claimStrategy._readSequences, _buffer->_claimStrategy._publishCursor, {_readIndex});
-                _buffer->_claimStrategy.invalidateReaderCache();
+                _readIndex = _buffer->_claimStrategy._readers.add(_buffer->_claimStrategy._publishCursor);
                 gr::atomic_ref(_buffer->_reader_count).fetch_add(1UZ);
-                _readIndexCached = _readIndex->value();
+                _readIndexCached = _readIndex->position.load(std::memory_order_acquire);
             }
         }
 
         Reader(Reader&& other) noexcept
-            : _readIndex(std::move(other._readIndex)),                                                         //
-              _readIndexCached(std::exchange(other._readIndexCached, _readIndex ? _readIndex->value() : 0UZ)), //
-              _buffer(std::move(other._buffer)),                                                               //
-              _nSamplesFirstGet(other._nSamplesFirstGet),                                                      //
-              _instanceCount(other._instanceCount),                                                            //
-              _nRequestedSamplesToConsume(other._nRequestedSamplesToConsume),                                  //
+            : _readIndex(std::exchange(other._readIndex, nullptr)),                                                                             //
+              _readIndexCached(std::exchange(other._readIndexCached, _readIndex ? _readIndex->position.load(std::memory_order_acquire) : 0UZ)), //
+              _buffer(std::move(other._buffer)),                                                                                                //
+              _nSamplesFirstGet(other._nSamplesFirstGet),                                                                                       //
+              _instanceCount(other._instanceCount),                                                                                             //
+              _nRequestedSamplesToConsume(other._nRequestedSamplesToConsume),                                                                   //
               _nSamplesConsumed(other._nSamplesConsumed) {}
 
         Reader(const Reader&)            = delete;
@@ -883,8 +881,7 @@ private:
         };
         ~Reader() {
             if (_buffer) {
-                gr::detail::removeSequence(_buffer->_claimStrategy._readSequences, _readIndex);
-                _buffer->_claimStrategy.invalidateReaderCache();
+                ReaderCursors::release(_readIndex);
                 gr::atomic_ref(_buffer->_reader_count).fetch_sub(1UZ);
             }
         }
@@ -961,35 +958,29 @@ public:
         isMmap                                        = isMmap || capabilities.usesMMAP;
         const bool deviceOnly                         = capabilities.deviceOnly;
         if (deviceOnly && !isMmap && capabilities.copyWithin == nullptr) {
-            gr::log::fatal("CircularBuffer: a device-only resource must either double-map or offer copyWithin, else the wrap mirror would fault on the host");
+            gr::pmr::fail_allocation("CircularBuffer: a device-only resource must either double-map or offer copyWithin, else the wrap mirror would fault on the host");
         }
         if (deviceOnly && !std::is_trivially_copyable_v<T>) {
-            gr::log::fatal("CircularBuffer: device-only memory cannot hold a non-trivially-copyable element type — its elements can never be constructed or destroyed on the host");
+            gr::pmr::fail_allocation("CircularBuffer: device-only memory cannot hold a non-trivially-copyable element type — its elements can never be constructed or destroyed on the host");
         }
         const std::size_t size     = CircularBufferView::align_with_page_size(minSize, isMmap, capabilities.granularity);
         const std::size_t dataSize = CircularBufferView::buffer_size(size, isMmap);
 
-        T* data = allocator.allocate(dataSize);
-        // device-only memory faults on host access
-        if (!deviceOnly) {
-            std::size_t constructed = 0;
-#if __cpp_exceptions
-            try {
-                for (; constructed < dataSize; ++constructed) {
-                    AllocatorTraits::construct(allocator, data + constructed);
-                }
-            } catch (...) {
-                for (std::size_t j = 0; j < constructed; ++j) {
-                    AllocatorTraits::destroy(allocator, data + j);
+        T*                      data        = allocator.allocate(dataSize);
+        std::size_t             constructed = 0UZ;
+        bool                    owned       = false;
+        const gr::on_scope_exit rollback{[&] {
+            if (!owned) [[unlikely]] { // a throwing element constructor or view allocation
+                for (std::size_t i = 0UZ; i < constructed; ++i) {
+                    AllocatorTraits::destroy(allocator, data + i);
                 }
                 allocator.deallocate(data, dataSize);
-                throw;
             }
-#else
+        }};
+        if (!deviceOnly) { // device-only memory faults on host access
             for (; constructed < dataSize; ++constructed) {
                 AllocatorTraits::construct(allocator, data + constructed);
             }
-#endif
         }
 
         auto deleter = [alloc = allocator, dataSize, deviceOnly](CircularBufferView* v) mutable noexcept {
@@ -1002,22 +993,8 @@ public:
             alloc.deallocate(v->_data, dataSize);
             delete v;
         };
-        std::unique_ptr<CircularBufferView, decltype(deleter)> viewOwner(nullptr, deleter);
-#if __cpp_exceptions
-        try {
-            viewOwner.reset(new CircularBufferView(size, isMmap, data, allocator.resource(), capabilities));
-        } catch (...) {
-            if (!deviceOnly) {
-                for (std::size_t i = 0; i < dataSize; ++i) {
-                    AllocatorTraits::destroy(allocator, data + i);
-                }
-            }
-            allocator.deallocate(data, dataSize);
-            throw;
-        }
-#else
-        viewOwner.reset(new CircularBufferView(size, isMmap, data, allocator.resource(), capabilities));
-#endif
+        std::unique_ptr<CircularBufferView, decltype(deleter)> viewOwner(new CircularBufferView(size, isMmap, data, allocator.resource(), capabilities), deleter);
+        owned       = true;
         _sharedView = std::shared_ptr<CircularBufferView>(std::move(viewOwner));
     }
     ~CircularBuffer() = default;
@@ -1030,7 +1007,18 @@ public:
     CircularBuffer& operator=(CircularBuffer&&) noexcept = default;
 
     [[nodiscard]] std::size_t size() const noexcept { return _sharedView ? _sharedView->_size : 0UZ; }
-    void                      setPublishNotifier(std::shared_ptr<gr::Sequence> sequence) noexcept {
+
+    /// true when a new ring for `minSize` samples from `resource` (nullptr: the default) would have this ring's size and memory
+    [[nodiscard]] bool sameAsNew(std::size_t minSize, std::pmr::memory_resource* resource) const noexcept {
+        std::pmr::memory_resource* const requested = resource != nullptr ? resource : DefaultAllocator().resource();
+        if (!_sharedView || _sharedView->_resource != requested) {
+            return false;
+        }
+        const std::size_t newSize = CircularBufferView::align_with_page_size(minSize, _sharedView->_isMmapAllocated, allocationGranularity(requested));
+        return _sharedView->_size == newSize;
+    }
+
+    void setPublishNotifier(std::shared_ptr<gr::Sequence> sequence) noexcept {
         if (_sharedView) {
             _sharedView->setPublishNotifier(std::move(sequence));
         }
@@ -1042,15 +1030,14 @@ public:
     [[nodiscard]] std::size_t n_writers() const { return _sharedView ? gr::atomic_ref(_sharedView->_writer_count).load_acquire() : 0UZ; }
     [[nodiscard]] std::size_t n_readers() const { return _sharedView ? gr::atomic_ref(_sharedView->_reader_count).load_acquire() : 0UZ; }
     [[nodiscard]] const auto& claim_strategy() { return _sharedView->_claimStrategy; }
-    [[nodiscard]] const auto& wait_strategy() { return _sharedView->_claimStrategy._wait_strategy; }
     [[nodiscard]] const auto& cursor_sequence() { return _sharedView->_claimStrategy._publishCursor; }
 
     [[nodiscard]] std::size_t min_reader_position() const noexcept {
         if (!_sharedView) {
             return 0UZ;
         }
-        const auto seqs = _sharedView->_claimStrategy.loadReadSequences();
-        return seqs->empty() ? _sharedView->_claimStrategy._publishCursor.value() : gr::detail::getMinimumSequence(*seqs); // no readers: everything published counts as read, because nobody will ever read it
+        const std::size_t slowest = _sharedView->_claimStrategy._readers.min();
+        return slowest == ReaderCursors::kFree ? _sharedView->_claimStrategy._publishCursor.value() : slowest; // no readers: everything published counts as read, because nobody will ever read it
     }
 
     constexpr void houseKeeping(HouseKeepDepth depth) noexcept {

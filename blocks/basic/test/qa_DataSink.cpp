@@ -1070,6 +1070,7 @@ const boost::ut::suite DataSinkTests = [] {
         expect(capturePoller->finished.load());
     };
 
+#if __cpp_exceptions // the scenario observes a throwing callback
     "callbacks - errors"_test = [](lifecycle::State failureState) {
         DataSink<float> sink;
         PortOut<float>  source;
@@ -1110,6 +1111,7 @@ const boost::ut::suite DataSinkTests = [] {
         expect(eq(messages.size(), 1UZ)) << fatal;
         expect(!messages[0UZ].data.has_value());
     } | std::vector{lifecycle::State::RUNNING, lifecycle::State::REQUESTED_STOP, lifecycle::State::INITIALISED};
+#endif
 
     "DataSet - released poller"_test = [] {
         using namespace gr::tag;

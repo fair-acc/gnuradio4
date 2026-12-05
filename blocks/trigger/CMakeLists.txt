@@ -2,7 +2,10 @@ add_library(gr-trigger INTERFACE)
 add_library(gnuradio4::gr-trigger ALIAS gr-trigger)
 target_include_directories(gr-trigger INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>
                                                 $<INSTALL_INTERFACE:include/>)
-target_link_libraries(gr-trigger INTERFACE gnuradio-core gnuradio-algorithm gr-common gnuradio4::exprtk)
+target_link_libraries(gr-trigger INTERFACE gnuradio-core gnuradio-algorithm gr-common)
+if(TARGET gnuradio-expression) # the expression predicates; ExprTk is left out of builds without exceptions
+  target_link_libraries(gr-trigger INTERFACE gnuradio4::gnuradio-expression)
+endif()
 
 install(TARGETS gr-trigger EXPORT gnuradio4Targets)
 install(
@@ -71,7 +74,7 @@ gr_add_block_library(
           include/gnuradio-4.0/trigger/While.hpp
   LINK_LIBRARIES gnuradio4::gr-trigger gnuradio4::gnuradio-algorithm)
 
-if(ENABLE_TESTING)
+if(ENABLE_TESTING AND NOT GR_EXCEPTIONS_DISABLED)
   add_subdirectory(test)
 endif()
 

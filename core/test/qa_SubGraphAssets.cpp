@@ -508,9 +508,10 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         }
         auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
 
-        gr::Graph graph(loader);
+        gr::Graph graph;
         expect(emplaceIdleSourceAndSink(graph)) << fatal;
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreadedBlocking> scheduler;
+        scheduler.attachBlockLoader(loader);
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(fatal(false)) << std::format("failed to init scheduler: {}", ret.error());
             return;
@@ -552,9 +553,10 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         }
         auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
 
-        gr::Graph graph(loader);
+        gr::Graph graph;
         expect(emplaceIdleSourceAndSink(graph)) << fatal;
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded> scheduler;
+        scheduler.attachBlockLoader(loader);
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(fatal(false)) << std::format("failed to init scheduler: {}", ret.error());
             return;
@@ -597,6 +599,20 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
     };
 };
 #endif
+
+const boost::ut::suite<"plugin cache timestamps"> cacheTimestampTests = [] {
+    using namespace boost::ut;
+
+    "a cached file's timestamp is read as UTC seconds, and text off its layout is refused"_test = [] {
+        const auto parsed = gr::detail::parseTimestamp("2024-02-29-13:45:30");
+        expect(parsed.has_value() && parsed->time_since_epoch().count() == 1'709'214'330) << "date -u -d '2024-02-29 13:45:30' +%s";
+        expect(!gr::detail::parseTimestamp("2024-02-29 13:45:30").has_value());
+        expect(!gr::detail::parseTimestamp("2024-2-29-13:45:30").has_value()) << "two digits per field";
+        expect(!gr::detail::parseTimestamp("2023-02-29-13:45:30").has_value()) << "2023 is no leap year";
+        expect(!gr::detail::parseTimestamp("2024-02-29-24:00:00").has_value());
+        expect(!gr::detail::parseTimestamp("").has_value());
+    };
+};
 
 int main() {
 #ifndef __EMSCRIPTEN__

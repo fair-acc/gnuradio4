@@ -1,6 +1,7 @@
 #ifndef GNURADIO_LOCALISATION_PHASE_SLOPE_DELAY_HPP
 #define GNURADIO_LOCALISATION_PHASE_SLOPE_DELAY_HPP
 
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/localisation/PairCrossSpectra.hpp>
 
 namespace gr::localisation {

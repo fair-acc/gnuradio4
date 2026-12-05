@@ -32,6 +32,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Message.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
 namespace gr::blocks::sdr::soapy {
@@ -923,5 +924,7 @@ struct std::formatter<SoapySDRRange> {
         return std::format_to(ctx.out(), "Range{{min: {}, max: {}, step: {}}}", range.minimum, range.maximum, range.step);
     }
 };
+
+inline void appendText(std::string& out, const SoapySDRRange& range) { gr::formatTo(out, "Range{{min: {}, max: {}, step: {}}}", range.minimum, range.maximum, range.step); }
 
 #endif // SOAPYRAIIWRAPPER_HPP

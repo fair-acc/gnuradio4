@@ -1,47 +1,39 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
 
-Graph::Graph(gr::PluginLoader& pluginLoader, property_map settings) : gr::Block<Graph>(std::move(settings)), _pluginLoader(std::addressof(pluginLoader)) {
+Graph::Graph(property_map settings) : gr::Block<Graph>(std::move(settings)) {
     _blocks.reserve(100); // TODO: remove
 
-    propertyCallbacks[graph::property::kInspectBlock]           = static_cast<BlockBase::PropertyCallback>(&Graph::propertyCallbackInspectBlock);
-    propertyCallbacks[graph::property::kGraphInspect]           = static_cast<BlockBase::PropertyCallback>(&Graph::propertyCallbackGraphInspect);
-    propertyCallbacks[graph::property::kRegistryBlockTypes]     = static_cast<BlockBase::PropertyCallback>(&Graph::propertyCallbackRegistryBlockTypes);
-    propertyCallbacks[graph::property::kRegistrySchedulerTypes] = static_cast<BlockBase::PropertyCallback>(&Graph::propertyCallbackRegistrySchedulerTypes);
-
     // nothing calls init() on a top-level graph, so the parameters it was constructed with would never reach its members
-    this->settings().init();
+    reportRefusedSettings(this->settings().init());
     std::ignore = this->settings().applyStagedParameters();
 }
 
-Graph::Graph(property_map settings) : Graph(gr::globalPluginLoader(), std::move(settings)) {}
-
-gr::PluginLoader& Graph::pluginLoader() noexcept { return _pluginLoader != nullptr ? *_pluginLoader : gr::globalPluginLoader(); }
-
-std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(std::string_view type, property_map initialSettings) {
+std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(PluginLoader& loader, std::string_view type, property_map initialSettings) {
     if (type.starts_with("gr::Graph")) {
         auto subGraphModel = std::unique_ptr<BlockModel>(std::make_unique<GraphWrapper<Graph>>().release());
         return addBlock(std::move(subGraphModel));
-    } else if (std::shared_ptr<BlockModel> block_load = _pluginLoader->instantiate(type, std::move(initialSettings)); block_load) {
-        return addBlock(block_load);
-    } else if (std::shared_ptr<SchedulerModel> scheduler_load = _pluginLoader->instantiateScheduler(type, std::move(initialSettings)); scheduler_load) {
-        return addBlock(SchedulerModel::asBlockModelPtr(scheduler_load));
+    } else if (std::shared_ptr<BlockModel> blockLoad = loader.instantiate(type, std::move(initialSettings)); blockLoad) {
+        return addBlock(blockLoad);
+    } else if (std::shared_ptr<SchedulerModel> schedulerLoad = loader.instantiateScheduler(type, std::move(initialSettings)); schedulerLoad) {
+        return addBlock(SchedulerModel::asBlockModelPtr(schedulerLoad));
     }
-    return std::unexpected(Error(std::format("Cannot create block '{}'", type)));
+    return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
 }
 
-std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> Graph::replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties) {
+std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> Graph::replaceBlock(PluginLoader& loader, std::string_view uniqueName, std::string_view type, const property_map& properties) {
     auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
     if (it == _blocks.end()) {
-        return std::unexpected(Error(std::format("Block {} was not found in {}", uniqueName, this->unique_name)));
+        return std::unexpected(Error(gr::format("Block {} was not found in {}", uniqueName, this->unique_name)));
     }
 
-    auto newBlock = _pluginLoader->instantiate(type, properties);
+    auto newBlock = loader.instantiate(type, properties);
     if (!newBlock) {
-        return std::unexpected(Error(std::format("Cannot create block '{}'", type)));
+        return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
     }
 
     addBlock(newBlock);
@@ -63,21 +55,21 @@ std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>
 }
 
 namespace {
-std::expected<std::string, Error> definedPortName(const std::shared_ptr<BlockModel>& block, PortDirection direction, const PortDefinition& definition, const std::source_location& location) {
+std::expected<std::string, Error> definedPortName(const std::shared_ptr<BlockModel>& block, PortDirection direction, const PortDefinition& definition, log::CallSite location) {
     constexpr static auto stringBased = [](const PortDefinition::StringBased& portdef) -> std::expected<std::string, Error> { return portdef.name; };
     const auto            indexBased  = [direction, &block, &location](const PortDefinition::IndexBased& portdef) -> std::expected<std::string, Error> {
         const auto& ports = direction == PortDirection::INPUT ? block->dynamicInputPorts() : block->dynamicOutputPorts();
         if (portdef.topLevel >= ports.size()) {
-            return std::unexpected(Error(std::format("port index {} out of range for block {}", portdef.topLevel, block->uniqueName()), location));
+            return std::unexpected(Error(gr::format("port index {} out of range for block {}", portdef.topLevel, block->uniqueName()), location));
         }
         auto baseName = BlockModel::portName(ports[portdef.topLevel]);
-        return portdef.subIndex == meta::invalid_index ? baseName : std::format("{}#{}", baseName, portdef.subIndex);
+        return portdef.subIndex == meta::invalid_index ? baseName : gr::format("{}#{}", baseName, portdef.subIndex);
     };
     return std::visit(meta::overloaded{stringBased, indexBased}, definition.definition);
 }
 } // namespace
 
-std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, std::source_location location) {
+std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(PluginLoader& loader, std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, log::CallSite location) {
     if (targetBlocks.empty()) {
         return std::unexpected(Error("cannot group an empty set of blocks", location));
     }
@@ -90,7 +82,7 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
         std::string                 internalName;
         std::string                 exportedName;
 
-        auto doExport(gr::BlockModel& subgraph, std::source_location srcloc) const { return subgraph.exportPort(true, block->uniqueName(), direction, internalName, exportedName, srcloc); }
+        auto doExport(gr::BlockModel& subgraph, log::CallSite srcloc) const { return subgraph.exportPort(true, block->uniqueName(), direction, internalName, exportedName, srcloc); }
     };
     std::vector<PortExport> exportOperations;
 
@@ -101,9 +93,9 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
         }
 
         const auto  isTaken      = [&](std::string_view candidate) { return std::ranges::any_of(exportOperations, [&](const PortExport& exportOperation) { return exportOperation.direction == direction && exportOperation.exportedName == candidate; }); };
-        std::string exportedName = std::format("{}.{}", block->name(), internalName);
+        std::string exportedName = gr::format("{}.{}", block->name(), internalName);
         for (std::size_t suffix = 1; isTaken(exportedName); ++suffix) {
-            exportedName = std::format("{}.{}_{}", block->name(), internalName, suffix);
+            exportedName = gr::format("{}.{}_{}", block->name(), internalName, suffix);
         }
         exportOperations.emplace_back(block, direction, std::move(internalName), exportedName);
         return exportedName;
@@ -136,10 +128,10 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
     std::shared_ptr<BlockModel> subGraphModel;
     if (schedulerTypename.starts_with("gr::Graph")) {
         subGraphModel = std::make_shared<GraphWrapper<Graph>>();
-    } else if (std::shared_ptr<SchedulerModel> scheduler = pluginLoader().instantiateScheduler(schedulerTypename, {}); scheduler) {
+    } else if (std::shared_ptr<SchedulerModel> scheduler = loader.instantiateScheduler(schedulerTypename, {}); scheduler) {
         subGraphModel = SchedulerModel::asBlockModelPtr(std::move(scheduler));
     } else {
-        return std::unexpected(Error(std::format("cannot spawn sub-graph/scheduler of type '{}'", schedulerTypename), location));
+        return std::unexpected(Error(gr::format("cannot spawn sub-graph/scheduler of type '{}'", schedulerTypename), location));
     }
     gr::Graph* subGraph = subGraphModel->graph();
 
@@ -175,11 +167,11 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
     return added;
 }
 
-std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subgraphBlock, std::source_location location) {
+std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subgraphBlock, log::CallSite location) {
     assert(subgraphBlock->blockCategory() == block::Category::ScheduledBlockGroup || subgraphBlock->blockCategory() == block::Category::TransparentBlockGroup);
     gr::Graph* subGraph = subgraphBlock->graph();
     if (subGraph == nullptr) {
-        return std::unexpected(Error(std::format("sub-graph '{}' does not expose its graph", subgraphBlock->uniqueName()), location));
+        return std::unexpected(Error(gr::format("sub-graph '{}' does not expose its graph", subgraphBlock->uniqueName()), location));
     }
 
     struct InternalPort {
@@ -250,7 +242,7 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
             const ExportedPortMap& exportedPorts = connectedToOutputs ? exportedOutputs.value() : exportedInputs.value();
             const auto             exportedIt    = exportedPorts.find(exportedName.value());
             if (exportedIt == exportedPorts.end()) {
-                return std::unexpected(Error(std::format("edge references non-exported port '{}' of sub-graph '{}'", exportedName.value(), subgraphBlock->uniqueName()), location));
+                return std::unexpected(Error(gr::format("edge references non-exported port '{}' of sub-graph '{}'", exportedName.value(), subgraphBlock->uniqueName()), location));
             }
 
             connectedEdges.emplace_back(edgeIndex, exportedIt->second, connectedToOutputs);
@@ -285,34 +277,32 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
     return {};
 }
 
-std::optional<Message> Graph::propertyCallbackRegistryBlockTypes([[maybe_unused]] std::string_view propertyName, Message message) {
-    assert(propertyName == graph::property::kRegistryBlockTypes);
-    const auto&   availableBlocks = _pluginLoader->availableBlocks();
+namespace graph {
+std::optional<Message> listBlockTypes(PluginLoader& loader, Message request) {
+    const auto&   availableBlocks = loader.availableBlocks();
     Tensor<Value> types(availableBlocks | std::views::transform([](const std::string& type) { return Value(type); }));
-    message.data = property_map{{"types", types}};
-    return message;
+    request.data = property_map{{"types", types}};
+    return request;
 }
 
-std::optional<Message> Graph::propertyCallbackRegistrySchedulerTypes([[maybe_unused]] std::string_view propertyName, Message message) {
-    assert(propertyName == graph::property::kRegistryBlockTypes);
-    const auto&   availableSchedulers = _pluginLoader->availableSchedulers();
+std::optional<Message> listSchedulerTypes(PluginLoader& loader, Message request) {
+    const auto&   availableSchedulers = loader.availableSchedulers();
     Tensor<Value> types(availableSchedulers | std::views::transform([](const std::string& type) { return Value(type); }));
-    message.data = property_map{{"types", types}};
-    return message;
+    request.data = property_map{{"types", types}};
+    return request;
 }
 
-std::optional<Message> Graph::propertyCallbackInspectBlock([[maybe_unused]] std::string_view propertyName, Message message) {
-    assert(propertyName == graph::property::kInspectBlock);
+std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, const Message& request) {
     using namespace std::string_literals;
 
     gr::Message reply;
     reply.endpoint = graph::property::kBlockInspected;
 
-    if (!message.data) {
+    if (!request.data) {
         reply.data = std::unexpected(Error{"Invalid block specification"s});
         return reply;
     }
-    const auto& data = *message.data;
+    const auto& data = *request.data;
     // copy bytes into owning std::string — value_or<string_view>() aliases temp Value's storage.
     const auto uniqueName = std::string(data.value_or<std::string_view>("uniqueName", std::string_view{}));
     if (uniqueName.empty()) {
@@ -320,9 +310,10 @@ std::optional<Message> Graph::propertyCallbackInspectBlock([[maybe_unused]] std:
         return reply;
     }
 
-    auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
-    if (it == _blocks.end()) {
-        reply.data = std::unexpected(Error{std::format("Block {} was not found in {}", uniqueName, this->unique_name)});
+    const auto blocks = graph.blocks();
+    auto       it     = std::ranges::find_if(blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
+    if (it == blocks.end()) {
+        reply.data = std::unexpected(Error{gr::format("Block {} was not found in {}", uniqueName, graph.unique_name)});
         return reply;
     }
 
@@ -335,44 +326,42 @@ std::optional<Message> Graph::propertyCallbackInspectBlock([[maybe_unused]] std:
     }();
 
     if (yamlSerialize) {
-        reply.data = property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(*_pluginLoader, *it, BlockSerializationFlags::All))}};
+        reply.data = property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(loader, *it, BlockSerializationFlags::All))}};
     } else {
-        reply.data = serializeBlock(*_pluginLoader, *it, BlockSerializationFlags::All);
+        reply.data = serializeBlock(loader, *it, BlockSerializationFlags::All);
     }
     return {reply};
 }
 
-std::optional<Message> Graph::propertyCallbackGraphInspect([[maybe_unused]] std::string_view propertyName, Message message) {
-    assert(propertyName == graph::property::kGraphInspect);
-
+std::optional<Message> inspectGraph(PluginLoader& loader, const Graph& graph, Message request) {
     if (const bool yamlSerialize =
             [&] {
-                if (!message.data) {
+                if (!request.data) {
                     return false;
                 }
-                if (const auto it = message.data->find("serialization_format"); it != message.data->cend()) {
+                if (const auto it = request.data->find("serialization_format"); it != request.data->cend()) {
                     return (*it).second.value_or(std::string_view{}) == "yaml";
                 }
                 return false;
             }();
         !yamlSerialize) {
-        message.data = [&] {
+        request.data = [&] {
             property_map _result;
             auto&        result = _result;
 
-            result[std::pmr::string(serialization_fields::BLOCK_NAME)]        = std::string(name);
-            result[std::pmr::string(serialization_fields::BLOCK_UNIQUE_NAME)] = std::string(unique_name);
-            result[std::pmr::string(serialization_fields::BLOCK_CATEGORY)]    = std::string(gr::meta::enumName(blockCategory).value_or(""));
+            result[std::pmr::string(serialization_fields::BLOCK_NAME)]        = std::string(graph.name);
+            result[std::pmr::string(serialization_fields::BLOCK_UNIQUE_NAME)] = std::string(graph.unique_name);
+            result[std::pmr::string(serialization_fields::BLOCK_CATEGORY)]    = std::string(gr::meta::enumName(Graph::blockCategory).value_or(""));
 
             property_map serializedChildren;
-            for (const auto& child : blocks()) {
-                serializedChildren[std::pmr::string(child->uniqueName())] = serializeBlock(*_pluginLoader, child, BlockSerializationFlags::All);
+            for (const auto& child : graph.blocks()) {
+                serializedChildren[std::pmr::string(child->uniqueName())] = serializeBlock(loader, child, BlockSerializationFlags::All);
             }
             result[std::pmr::string(serialization_fields::BLOCK_CHILDREN)] = std::move(serializedChildren);
 
             property_map serializedEdges;
             std::size_t  index = 0UZ;
-            for (const auto& edge : edges()) {
+            for (const auto& edge : graph.edges()) {
                 serializedEdges[convert_string_domain(std::to_string(index))] = serializeEdge(edge);
                 index++;
             }
@@ -380,10 +369,11 @@ std::optional<Message> Graph::propertyCallbackGraphInspect([[maybe_unused]] std:
             return result;
         }();
     } else {
-        message.data = {{"yamlData", saveGrc(*_pluginLoader, *this)}};
+        request.data = {{"yamlData", saveGrc(loader, graph)}};
     }
 
-    message.endpoint = graph::property::kGraphInspected;
-    return message;
+    request.endpoint = graph::property::kGraphInspected;
+    return request;
 }
+} // namespace graph
 } // namespace gr

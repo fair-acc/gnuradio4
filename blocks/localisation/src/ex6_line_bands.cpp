@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/Graph.hpp>
@@ -180,6 +181,9 @@ struct LineBands : gr::Block<LineBands> {
         std::println("FFT {} samples, {:.3f} Hz/bin, {:.3f} s/window | input 0 left, input 1 right\033[K", fftSamples, binHz, static_cast<double>(fftSamples) / static_cast<double>(sample_rate));
 
         const std::vector<double> broadbandPower(broadband.begin(), broadband.end());
+        if (broadbandPower.empty()) {
+            std::unreachable(); // one value per bearing, and the bearing axis has at least one
+        }
         const auto [lowest, peak]                                  = std::ranges::minmax_element(broadbandPower);
         const auto                                     peakBearing = _bearingsDegrees[static_cast<std::size_t>(peak - broadbandPower.begin())];
         const double                                   bottom      = std::min(0.0, *lowest);

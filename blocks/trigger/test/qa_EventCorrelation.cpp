@@ -859,7 +859,7 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
         };
         auto& ch0     = channel("ch0");
         auto& ch1     = channel("ch1");
-        auto& builder = fixture.emplace<EventBuilder<float>>({{"n_inputs", 2U}, {"tolerance", 1.}});
+        auto& builder = fixture.emplace<EventBuilder<float>>({{"n_inputs", 2U}, {"tolerance", 1.}, {"timeout", 1.}});
         auto& sink    = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         expect(fixture.graph.connect(ch0, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#0")}).has_value());
         expect(fixture.graph.connect(ch1, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#1")}).has_value());

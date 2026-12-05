@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -10,7 +11,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -20,7 +20,6 @@
 #include <print>
 
 #if defined(_LIBCPP_VERSION)
-#include <regex>
 #endif
 
 #include "BlockRegistry.hpp"
@@ -67,32 +66,23 @@ inline std::string joinUri(const std::string& base, const std::string& file) {
 [[nodiscard]] std::expected<std::string, ParseError> readUriToString(std::string_view uri);
 
 inline std::expected<std::chrono::sys_seconds, ParseError> parseTimestamp(const std::string& ts) {
-    // clang/libc++ does not implement std::chrono::parse
-#if not defined(_LIBCPP_VERSION)
-    std::istringstream ss{ts};
-    if (std::chrono::sys_seconds tp{}; ss >> std::chrono::parse("%Y-%m-%d-%H:%M:%S", tp)) {
-        return tp;
+    // "YYYY-MM-DD-HH:MM:SS", field by field: libc++ has no `std::chrono::parse`
+    constexpr std::string_view kLayout       = "0000-00-00-00:00:00";
+    const auto                 matchesLayout = [](char c, char layout) { return layout == '0' ? c >= '0' && c <= '9' : c == layout; };
+    const auto                 field         = [&ts](std::size_t at, std::size_t width) {
+        unsigned value = 0U;
+        std::from_chars(ts.data() + at, ts.data() + at + width, value);
+        return value;
+    };
+    if (std::ranges::equal(ts, kLayout, matchesLayout)) {
+        const std::chrono::year_month_day ymd{std::chrono::year{static_cast<int>(field(0UZ, 4UZ))}, std::chrono::month{field(5UZ, 2UZ)}, std::chrono::day{field(8UZ, 2UZ)}};
+        const std::chrono::hours          hours{field(11UZ, 2UZ)};
+        const std::chrono::minutes        minutes{field(14UZ, 2UZ)};
+        const std::chrono::seconds        seconds{field(17UZ, 2UZ)};
+        if (ymd.ok() && hours < std::chrono::days{1} && minutes < std::chrono::hours{1} && seconds <= std::chrono::minutes{1}) { // 60 s: a leap second
+            return std::chrono::sys_days{ymd} + hours + minutes + seconds;
+        }
     }
-#else
-    static const std::regex pattern(R"(^(\d{4})-(\d{2})-(\d{2})-(\d{2}):(\d{2}):(\d{2})$)");
-
-    std::smatch match;
-    if (std::regex_match(ts, match, pattern)) {
-        int y  = std::stoi(match[1]);
-        int m  = std::stoi(match[2]);
-        int d  = std::stoi(match[3]);
-        int hh = std::stoi(match[4]);
-        int mm = std::stoi(match[5]);
-        int ss = std::stoi(match[6]);
-
-        std::chrono::year_month_day ymd{std::chrono::year{y}, std::chrono::month{static_cast<unsigned>(m)}, std::chrono::day{static_cast<unsigned>(d)}};
-
-        auto days = std::chrono::sys_days{ymd};
-        auto time = std::chrono::hours{hh} + std::chrono::minutes{mm} + std::chrono::seconds{ss};
-
-        return days + time;
-    }
-#endif
     return std::unexpected(ParseError{.message = std::format("Invalid timestamp {}", ts)});
 }
 
@@ -614,7 +604,7 @@ public:
         if (const auto def = _yamlRegistry.definitionForBlockName(name)) {
             auto result = detail::instantiateBlockFromYamlDefinition(*this, *def);
             if (!result) {
-                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().srcLoc());
+                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().location());
                 return {};
             }
             return *result;
@@ -717,7 +707,7 @@ public:
         if (const auto def = _yamlRegistry.definitionForBlockName(name)) {
             auto result = detail::instantiateBlockFromYamlDefinition(*this, *def);
             if (!result) {
-                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().srcLoc());
+                std::print("Error: YAML block instantiation failed for '{}': {} ({})\n", name, result.error().message, result.error().location());
                 return nullptr;
             }
             return *result;

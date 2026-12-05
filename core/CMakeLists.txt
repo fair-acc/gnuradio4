@@ -6,6 +6,7 @@ set(gnuradio_core_sources
     src/Logger.cpp
     src/Settings.cpp
     src/Graph.cpp
+    src/Graph_yaml_importer.cpp
     src/PluginLoader.cpp
     src/PmtTypeHelpers.cpp
     src/SharedLibrary.cpp)
@@ -166,6 +167,7 @@ message(INFO "PATH include " $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/>)
 target_include_directories(gnuradio-blocklib-core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/>
                                                          $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(gnuradio-blocklib-core PUBLIC gnuradio-core)
+
 if(WIN32)
   target_compile_definitions(gnuradio-core PUBLIC BUILDING_MYPLUGIN)
   target_link_libraries(gnuradio-blocklib-core INTERFACE dl)

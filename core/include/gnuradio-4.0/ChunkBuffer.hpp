@@ -27,7 +27,7 @@ namespace gr {
 inline constexpr std::size_t kDeviceEventSlotBytes = 1024UZ;
 
 /**
- * Chunked descriptor+blob buffer (BufferLike): a fixed-stride `T` descriptor ring plus variable-size blobs in a `ChunkPool`, by default owned and drawn from the descriptor allocator's resource (an arena on MCU), or an explicit shared `ChunkPool&`.
+ * Chunked descriptor+blob buffer (BufferLike): a fixed-stride `T` descriptor ring plus variable-size blobs in a `ChunkPool`, owned and drawn from the descriptor allocator's resource (an arena on MCU).
  * Reclaim rides `houseKeeping(depth)`: `Shallow` returns drained chunks to the pool free-list (steady-state publish allocates nothing), `Deep` also hands the free-list upstream.
  * Over device-only memory (`isDeviceOnly`) only the blobs live there; the state and descriptor ring take the resource's host-addressable sibling.
  * Several producers may share one buffer: a blob is filed against the position its writer claimed, never the publish cursor, which lags out-of-order claims.
@@ -59,8 +59,7 @@ private:
 
     struct State {
         DescriptorRing                descriptors;
-        std::optional<ChunkPool>      ownedPool;
-        ChunkPool*                    externalPool = nullptr;
+        ChunkPool                     pool;
         bool                          blobsHostAddressable;
         std::size_t                   keepResident; /**< free-list floor retained on a Deep reclaim */
         std::size_t                   chunkBytes;
@@ -73,9 +72,8 @@ private:
         std::pmr::memory_resource*    slotResource{nullptr};
         std::span<std::byte>          slots{}; /**< device-only ring: descriptor position p keeps its payload at slot p % capacity, written by a kernel only */
 
-        State(std::size_t cap, std::pmr::memory_resource* blobs, std::pmr::memory_resource* host, std::size_t keep, std::size_t chunk) //
-            : descriptors(cap, DescAllocator(host)), blobsHostAddressable(host == blobs), keepResident(keep), chunkBytes(chunk), sealed(host) {
-            ownedPool.emplace(blobs, chunk, kChunkAlignment, std::numeric_limits<std::size_t>::max(), host);
+        State(std::size_t cap, std::pmr::memory_resource* blobs, std::pmr::memory_resource* host, std::size_t keep, std::size_t chunk, std::size_t maxChunks) //
+            : descriptors(cap, DescAllocator(host)), pool(blobs, chunk, kChunkAlignment, maxChunks, host), blobsHostAddressable(host == blobs), keepResident(keep), chunkBytes(chunk), sealed(host) {
             if constexpr (kIsEventRing) {
                 if (!blobsHostAddressable) {
                     slotResource = blobs;
@@ -83,8 +81,6 @@ private:
                 }
             }
         }
-        State(std::size_t cap, std::pmr::memory_resource* blobs, std::pmr::memory_resource* host, ChunkPool& ext, std::size_t keep) //
-            : descriptors(cap, DescAllocator(host)), externalPool(&ext), blobsHostAddressable(host == blobs), keepResident(keep), chunkBytes(ext.chunkBytes()), sealed(host) {}
 
         ~State() {
             for (std::size_t i = sealedFront; i < sealed.size(); ++i) {
@@ -98,15 +94,13 @@ private:
             }
         }
 
-        [[nodiscard]] ChunkPool& pool() noexcept { return ownedPool ? *ownedPool : *externalPool; }
-
         // route a chunk back to its origin: oversized one-offs (larger than a standard chunk) go straight to upstream,
         // standard chunks return to the recyclable free-list.
         void releaseChunk(std::span<std::byte> chunk) noexcept {
             if (chunk.size() > chunkBytes) {
-                pool().releaseOversized(chunk);
+                pool.releaseOversized(chunk);
             } else {
-                pool().release(chunk);
+                pool.release(chunk);
             }
         }
     };
@@ -126,7 +120,7 @@ private:
 
     /** reserves `bytes` of uninitialised storage in the head chunk, its address a multiple of `alignment` (<= the pool's chunk alignment); `descAbsPos` is the absolute position of the descriptor that will own it, for the seal threshold */
     [[nodiscard]] static std::span<std::byte> reserveBytes(State& s, std::size_t bytes, std::size_t alignment, std::size_t descAbsPos) noexcept {
-        while (s._guard.test_and_set(std::memory_order_acquire)) { /* brief: wait out a best-effort houseKeeping pass */
+        while (s._guard.test_and_set(std::memory_order_acquire)) { /* brief: wait out another producer or a best-effort houseKeeping pass */
         }
         StateGuard guard(s._guard);
         assert(alignment <= kChunkAlignment && std::has_single_bit(alignment) && "a power of two, no larger than a fresh chunk's alignment");
@@ -138,7 +132,7 @@ private:
             if (!s.head.empty()) {
                 s.sealed.push_back(SealedChunk{s.head, s.headLastWritten + 1UZ});
             }
-            s.head       = bytes > s.chunkBytes ? s.pool().acquireOversized(bytes) : s.pool().acquire();
+            s.head       = bytes > s.chunkBytes ? s.pool.acquireOversized(bytes) : s.pool.acquire();
             s.headOffset = 0UZ;
             if (s.head.empty()) {
                 return {}; // genuine pool-cap exhaustion (capped pools only) — caller backpressures; NOT a size-class drop
@@ -158,20 +152,13 @@ private:
     }
 
 public:
-    explicit ChunkBuffer(std::size_t descriptorCapacity, std::size_t keepResidentChunks = 0UZ, std::size_t chunkBytes = kDefaultChunkBytes) //
-        : _state(makeState(DescAllocator{}.resource(), descriptorCapacity, keepResidentChunks, chunkBytes)) {}
+    explicit ChunkBuffer(std::size_t descriptorCapacity, std::size_t keepResidentChunks = 0UZ, std::size_t chunkBytes = kDefaultChunkBytes, std::size_t maxChunks = std::numeric_limits<std::size_t>::max()) //
+        : _state(makeState(DescAllocator{}.resource(), descriptorCapacity, keepResidentChunks, chunkBytes, maxChunks)) {}
 
     // drop-in parity with the (minSize, polymorphic_allocator) construction site in Port; the allocator backs the
     // descriptor ring slots AND the owned blob pool's upstream — so blobs draw from the injected resource.
-    ChunkBuffer(std::size_t descriptorCapacity, DescAllocator alloc, std::size_t keepResidentChunks = 0UZ, std::size_t chunkBytes = kDefaultChunkBytes) //
-        : _state(makeState(alloc.resource(), descriptorCapacity, keepResidentChunks, chunkBytes)) {}
-
-    // explicit shared pool — one ChunkPool multiplexed across many edges (graph-global / per-domain).
-    ChunkBuffer(std::size_t descriptorCapacity, ChunkPool& sharedPool, std::size_t keepResidentChunks = 0UZ) //
-        : _state(makeState(DescAllocator{}.resource(), descriptorCapacity, sharedPool, keepResidentChunks)) {}
-
-    ChunkBuffer(std::size_t descriptorCapacity, DescAllocator alloc, ChunkPool& sharedPool, std::size_t keepResidentChunks = 0UZ) //
-        : _state(makeState(alloc.resource(), descriptorCapacity, sharedPool, keepResidentChunks)) {}
+    ChunkBuffer(std::size_t descriptorCapacity, DescAllocator alloc, std::size_t keepResidentChunks = 0UZ, std::size_t chunkBytes = kDefaultChunkBytes, std::size_t maxChunks = std::numeric_limits<std::size_t>::max()) //
+        : _state(makeState(alloc.resource(), descriptorCapacity, keepResidentChunks, chunkBytes, maxChunks)) {}
 
     ChunkBuffer(const ChunkBuffer&)                = default; // shares state (the connect round-trip relies on this)
     ChunkBuffer(ChunkBuffer&&) noexcept            = default;
@@ -297,14 +284,14 @@ public:
         [[nodiscard]] ChunkBuffer buffer() const noexcept { return ChunkBuffer(_state); }
     };
 
-    [[nodiscard]] Writer      new_writer() { return Writer(_state->descriptors.new_writer(), _state); }
-    [[nodiscard]] Reader      new_reader() { return Reader(_state->descriptors.new_reader(), _state); }
-    [[nodiscard]] std::size_t size() const noexcept { return _state->descriptors.size(); }
-    [[nodiscard]] std::size_t n_writers() const { return _state->descriptors.n_writers(); }
-    [[nodiscard]] std::size_t n_readers() const { return _state->descriptors.n_readers(); }
-    [[nodiscard]] ChunkPool&  pool() const noexcept { return _state->pool(); }
+    [[nodiscard]] Writer           new_writer() { return Writer(_state->descriptors.new_writer(), _state); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] Reader           new_reader() { return Reader(_state->descriptors.new_reader(), _state); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] std::size_t      size() const noexcept { return _state->descriptors.size(); }
+    [[nodiscard]] std::size_t      n_writers() const { return _state->descriptors.n_writers(); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] std::size_t      n_readers() const { return _state->descriptors.n_readers(); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] const ChunkPool& pool() const noexcept { return _state->pool; }
 
-    // reclaim driven by the scheduler housekeeping pass.
+    // reclaim driven by the scheduler housekeeping pass, also while a block publishes from its own I/O thread
     void houseKeeping(HouseKeepDepth depth) noexcept {
         State& s = *_state;
         if (s._guard.test_and_set(std::memory_order_acquire)) {
@@ -329,7 +316,7 @@ public:
             s.headOffset = 0UZ;
         }
         if (depth == HouseKeepDepth::Deep) {
-            s.pool().reclaimToUpstream(s.keepResident);
+            s.pool.reclaimToUpstream(s.keepResident);
         }
     }
 };

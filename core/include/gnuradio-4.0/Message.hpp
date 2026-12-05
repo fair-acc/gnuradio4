@@ -5,6 +5,7 @@
 #include <gnuradio-4.0/CircularBuffer.hpp>
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Tag.hpp>
+#include <gnuradio-4.0/formatter/ValueFormatter.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
@@ -153,21 +154,19 @@ struct std::formatter<gr::Error> {
             presentation = *it++;
         }
         if (it != end && *it != '}') {
-            gr::log::fatal("invalid format specifier for gr::Error");
+#if __cpp_exceptions
+            throw std::format_error("invalid format specifier for gr::Error");
+#endif
         }
         return it;
     }
 
-    // Formats the source_location, using 'f' for file and 'l' for line
+    // 's' (default) and 'f': "{file}:{line}: {message}"; 't': the ISO time first
     template<typename FormatContext>
     auto format(const gr::Error& err, FormatContext& ctx) const {
-        const auto& loc = err.sourceLocation;
-        switch (presentation) {
-        case 'f': return std::format_to(ctx.out(), "{}:{} in {}: {}", loc.file_name(), loc.line(), loc.function_name(), err.message);
-        case 't': return std::format_to(ctx.out(), "{}: {}:{}: {} in {}", err.isoTime(), loc.file_name(), loc.line(), err.message, loc.function_name());
-        case 's':
-        default: return std::format_to(ctx.out(), "{}:{}: {}", loc.file_name(), loc.line(), err.message);
-        }
+        std::string text = presentation == 't' ? err.timeText() + ": " : std::string{};
+        gr::appendText(text, err);
+        return std::ranges::copy(text, ctx.out()).out;
     }
 };
 
@@ -184,6 +183,18 @@ struct std::formatter<gr::message::Command> {
 
 inline std::ostream& operator<<(std::ostream& os, const gr::message::Command& command) { return os << gr::meta::enumName(command).value_or(""); }
 
+namespace gr {
+inline void appendText(std::string& out, const Message& msg) { // after the `Error` and `Command` formatters, which its format strings need
+    gr::formatTo(out, "{{ protocol: '{}', cmd: {}, serviceName: '{}', clientRequestID: '{}', endpoint: '{}', ", msg.protocol, msg.cmd, msg.serviceName, msg.clientRequestID, msg.endpoint);
+    if (msg.data.has_value()) {
+        gr::formatTo(out, "data: {}", msg.data.value());
+    } else {
+        gr::formatTo(out, "error: {}", msg.data.error());
+    }
+    gr::formatTo(out, ", RBAC: '{}' }}", msg.rbac);
+}
+} // namespace gr
+
 template<>
 struct std::formatter<gr::Message> {
     constexpr auto parse(format_parse_context& ctx) -> decltype(ctx.begin()) { return ctx.begin(); }
@@ -191,9 +202,9 @@ struct std::formatter<gr::Message> {
     // Formats the source_location, using 'f' for file and 'l' for line
     template<typename FormatContext>
     auto format(const gr::Message& msg, FormatContext& ctx) const -> decltype(ctx.out()) {
-        return std::format_to(ctx.out(), "{{ protocol: '{}', cmd: {}, serviceName: '{}', clientRequestID: '{}', endpoint: '{}', {}, RBAC: '{}' }}", //
-            msg.protocol, msg.cmd, msg.serviceName, msg.clientRequestID, msg.endpoint,                                                              //
-            msg.data.has_value() ? std::format("data: {}", msg.data.value()) : std::format("error: {}", msg.data.error()), msg.rbac);
+        std::string text;
+        gr::appendText(text, msg);
+        return std::ranges::copy(text, ctx.out()).out;
     }
 };
 

@@ -16,11 +16,6 @@
 
 namespace gr {
 
-#ifndef forceinline
-// use this for hot-spots only <-> may bloat code size, not fit into cache and
-// consequently slow down execution
-#define forceinline inline __attribute__((always_inline))
-#endif
 static constexpr const std::size_t kInitialCursorValue = 0L;
 
 /**
@@ -75,86 +70,6 @@ inline std::size_t getMinimumSequence(const std::vector<std::shared_ptr<Sequence
     return minimum;
 }
 
-// TODO: Revisit this code once libc++ adds support for `std::atomic<std::shared_ptr<std::vector<std::shared_ptr<Sequence>>>>`.
-// Currently, suppressing deprecation warnings for `std::atomic_load_explicit` and `std::atomic_compare_exchange_weak` methods.
-// Note: While `std::atomic<std::shared_ptr<std::vector<std::shared_ptr<Sequence>>>>` is compatible with GCC, it is not yet supported by libc++.
-// This workaround is necessary to maintain compatibility and avoid deprecation warnings in GCC. For more details, see the following example implementation:
-// https://godbolt.org/z/xxWbs659o
-#ifdef __GNUC__
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-
-inline void addSequences(std::shared_ptr<std::vector<std::shared_ptr<Sequence>>>& sequences, const Sequence& cursor, const std::vector<std::shared_ptr<Sequence>>& sequencesToAdd) {
-    std::size_t                                             cursorSequence;
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> updatedSequences;
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> currentSequences;
-
-    do {
-        currentSequences = std::atomic_load_explicit(&sequences, std::memory_order_acquire);
-        updatedSequences = std::make_shared<std::vector<std::shared_ptr<Sequence>>>(currentSequences->size() + sequencesToAdd.size());
-
-#if not defined(_LIBCPP_VERSION)
-        std::ranges::copy(currentSequences->begin(), currentSequences->end(), updatedSequences->begin());
-#else
-        std::copy(currentSequences->begin(), currentSequences->end(), updatedSequences->begin());
-#endif
-
-        cursorSequence = cursor.value();
-
-        auto index = currentSequences->size();
-        for (auto&& sequence : sequencesToAdd) {
-            sequence->setValue(cursorSequence);
-            (*updatedSequences)[index] = sequence;
-            index++;
-        }
-    } while (!std::atomic_compare_exchange_weak(&sequences, &currentSequences, updatedSequences)); // xTODO: explicit memory order
-
-    cursorSequence = cursor.value();
-
-    for (auto&& sequence : sequencesToAdd) {
-        sequence->setValue(cursorSequence);
-    }
-}
-
-inline bool removeSequence(std::shared_ptr<std::vector<std::shared_ptr<Sequence>>>& sequences, const std::shared_ptr<Sequence>& sequence) {
-    std::uint32_t                                           numToRemove;
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> oldSequences;
-    std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> newSequences;
-
-    do {
-        oldSequences = std::atomic_load_explicit(&sequences, std::memory_order_acquire);
-#if not defined(_LIBCPP_VERSION)
-        numToRemove = static_cast<std::uint32_t>(std::ranges::count(*oldSequences, sequence)); // specifically uses identity
-#else
-        numToRemove = static_cast<std::uint32_t>(std::count((*oldSequences).begin(), (*oldSequences).end(), sequence)); // specifically uses identity
-#endif
-        if (numToRemove == 0) {
-            break;
-        }
-
-        auto oldSize = static_cast<std::uint32_t>(oldSequences->size());
-        newSequences = std::make_shared<std::vector<std::shared_ptr<Sequence>>>(oldSize - numToRemove);
-
-        for (auto i = 0U, pos = 0U; i < oldSize; ++i) {
-            const auto& testSequence = (*oldSequences)[i];
-            if (sequence != testSequence) {
-                (*newSequences)[pos] = testSequence;
-                pos++;
-            }
-        }
-    } while (!std::atomic_compare_exchange_weak(&sequences, &oldSequences, newSequences));
-
-    return numToRemove != 0;
-}
-
-[[nodiscard]] inline std::shared_ptr<std::vector<std::shared_ptr<Sequence>>> loadSequences(const std::shared_ptr<std::vector<std::shared_ptr<Sequence>>>& sequences) { //
-    return std::atomic_load_explicit(&sequences, std::memory_order_acquire);
-}
-#ifdef __GNUC__
-#pragma GCC diagnostic pop
-#endif
-
 } // namespace detail
 
 } // namespace gr
@@ -177,9 +92,5 @@ struct std::formatter<gr::Sequence> {
 namespace gr {
 inline std::ostream& operator<<(std::ostream& os, const Sequence& v) { return os << std::format("{}", v.value()); }
 } // namespace gr
-
-#ifdef forceinline
-#undef forceinline
-#endif
 
 #endif // GNURADIO_SEQUENCE_HPP

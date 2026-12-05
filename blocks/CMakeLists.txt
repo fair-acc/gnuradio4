@@ -1,22 +1,42 @@
-add_subdirectory(analog)
-add_subdirectory(audio)
-add_subdirectory(localisation)
-add_subdirectory(beamforming)
-add_subdirectory(common)
-add_subdirectory(basic)
-add_subdirectory(digital)
-add_subdirectory(electrical)
-add_subdirectory(fileio)
-add_subdirectory(filter)
-add_subdirectory(fourier)
-add_subdirectory(http)
-add_subdirectory(math)
-add_subdirectory(measurement)
-add_subdirectory(onnx)
-add_subdirectory(sdr)
-add_subdirectory(testing)
-add_subdirectory(timing)
-add_subdirectory(trigger)
+set(GR_BLOCK_MODULES
+    analog
+    audio
+    localisation
+    beamforming
+    common
+    basic
+    digital
+    electrical
+    fileio
+    filter
+    fourier
+    http
+    math
+    measurement
+    onnx
+    sdr
+    testing
+    timing
+    trigger)
+if(GR_EXCEPTIONS_DISABLED)
+  # modules whose blocks report errors by throwing are left out of a build without exceptions
+  list(
+    REMOVE_ITEM
+    GR_BLOCK_MODULES
+    audio
+    localisation
+    beamforming
+    fileio
+    filter
+    fourier
+    http
+    math
+    onnx
+    sdr)
+endif()
+foreach(module IN LISTS GR_BLOCK_MODULES)
+  add_subdirectory(${module})
+endforeach()
 
 # shared library that contains all registered blocks
 add_subdirectory(libs)

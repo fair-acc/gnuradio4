@@ -35,12 +35,14 @@ if(NOT MSVC)
   set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g0 -DNDEBUG -ffunction-sections -fdata-sections")
   set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-O2 -g1 -gz -DNDEBUG -ffunction-sections -fdata-sections")
   set(CMAKE_CXX_FLAGS_RELWITHASSERT "-O2 -DASSERT_ENABLED -ffunction-sections -fdata-sections")
-  # '-s': strip debug symbols, 'EMBEDDED is used to disable/minimise code features for embedded systems (e.g. code-size,
-  # console printouts, etc.)
-  set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -g0 -DNDEBUG -DEMBEDDED -ffunction-sections -fdata-sections")
+  # '-s': strip debug symbols; MinSizeRel also defines `EMBEDDED` for the tree and its consumers (`gnuradio-options`)
+  set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -g0 -DNDEBUG -ffunction-sections -fdata-sections")
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")
   endif()
+  # file names in log records, errors and assertions relative to the source tree, independent of where it is checked out;
+  # debug information keeps absolute paths
+  add_compile_options(-fmacro-prefix-map=${PROJECT_SOURCE_DIR}/=)
 
   if(GR4_USE_THIN_ARCHIVES)
     set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> crT <TARGET> <LINK_FLAGS> <OBJECTS>")
@@ -58,6 +60,19 @@ if(NOT MSVC)
     # one instance. -stack_size 8 MiB matches the Linux default — macOS ARM64 non-main threads default to 512 KiB.
     string(APPEND _LD_GC_SECTIONS " -Wl,-flat_namespace")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-stack_size,0x800000")
+  endif()
+
+  # GCC's LTO objects need a linker that loads its plugin (mold or ld.bfd, not lld); each link runs at most
+  # GR_BUILD_PARALLEL_LEVEL jobs, as `-flto=auto` starts one per thread
+  set(_GCC_LTO_LINK FALSE)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+      set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    endif()
+    if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+      set(_GCC_LTO_LINK TRUE)
+      string(APPEND _LD_GC_SECTIONS " -flto=${GR_BUILD_PARALLEL_LEVEL}")
+    endif()
   endif()
 
   # prefer mold > lld > system linker (Linux/non-Emscripten only) --icf=safe (Identical Code Folding) is disabled under
@@ -101,15 +116,29 @@ if(NOT MSVC)
       endif()
       message(STATUS "Using mold @ ${MOLD_BIN} as the linker.")
     else()
-      find_program(LLD_BIN ld.lld)
-      if(LLD_BIN)
+      find_program(
+        LLD_BIN
+        NAMES ld.lld
+              ld.lld-23
+              ld.lld-22
+              ld.lld-21
+              ld.lld-20)
+      if(LLD_BIN AND NOT _GCC_LTO_LINK)
+        get_filename_component(_lld_name "${LLD_BIN}" NAME)
+        if(NOT _lld_name STREQUAL "ld.lld")
+          # -fuse-ld=lld runs `ld.lld` from the -B prefixes and PATH, so a versioned lld is reached through a link in the
+          # build tree
+          file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/lld")
+          file(CREATE_LINK "${LLD_BIN}" "${CMAKE_BINARY_DIR}/lld/ld.lld" SYMBOLIC)
+          set(_LD_GC_SECTIONS "${_LD_GC_SECTIONS} -B${CMAKE_BINARY_DIR}/lld/")
+        endif()
         set(_LD_GC_SECTIONS "${_LD_GC_SECTIONS} -fuse-ld=lld")
         if(_USE_ICF)
           string(APPEND _LD_GC_SECTIONS " -Wl,--icf=safe")
         endif()
         message(STATUS "Using lld @ ${LLD_BIN} as the linker.")
       else()
-        message(STATUS "Using default system linker (mold and lld unavailable).")
+        message(STATUS "Using default system linker: no mold, and lld is missing or cannot link GCC's LTO objects.")
       endif()
     endif()
   endif()
@@ -231,6 +260,8 @@ option(ADDRESS_SANITIZER "Enable address sanitizer" OFF)
 option(UB_SANITIZER "Enable undefined behavior sanitizer" OFF)
 option(THREAD_SANITIZER "Enable thread sanitizer" OFF)
 option(ENABLE_TBB "Enable the TBB dependency for std::execution::par in gcc" OFF)
+# AdaptiveCpp's SYCL headers name kernels and properties by `typeid`
+option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ${GR_USE_ADAPTIVE_CPP})
 option(ENABLE_EXAMPLES "Enable Example Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_TESTING "Enable Test Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_BENCHMARKS "Enable Benchmark Builds" ${GR_TOPLEVEL_PROJECT})
@@ -253,6 +284,7 @@ set(GR_ENABLE_HTTP
       "HTTP client support (libcurl wrapper): ON=enable and require libcurl (error if not found), OFF=disable, OPTIONAL=enable only if libcurl is found, otherwise disable"
 )
 set(GR4_PKGCONFIG_EXTRA_LIBS "")
+set(GR4_PKGCONFIG_EXTRA_CFLAGS "")
 set_property(CACHE GR_ENABLE_HTTP PROPERTY STRINGS ON OFF OPTIONAL)
 
 if(ENABLE_TESTING AND (UNIX OR APPLE OR WIN32))
@@ -348,6 +380,24 @@ add_subdirectory(blocklib_generator)
 add_library(gnuradio-options INTERFACE)
 add_library(gnuradio4::gnuradio-options ALIAS gnuradio-options)
 install(TARGETS gnuradio-options EXPORT gnuradio4Targets)
+# one setting for the tree and its consumers: a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a
+# core compiled without it does not provide
+if(NOT GR_ENABLE_RTTI)
+  target_compile_options(gnuradio-options INTERFACE -fno-rtti)
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-rtti")
+endif()
+# `EMBEDDED` (code size and features for microcontrollers) changes the core's ABI, e.g. what logging takes as format
+# arguments, so an install built with it passes it on to its consumers
+if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  target_compile_definitions(gnuradio-options INTERFACE EMBEDDED)
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -DEMBEDDED")
+  # one flavour: the tree and its consumers compile without exceptions, and what needs them is left out of the build
+  # (AdaptiveCpp's SYCL headers report errors by throwing)
+  if(NOT GR_USE_ADAPTIVE_CPP)
+    target_compile_options(gnuradio-options INTERFACE -fno-exceptions)
+    string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-exceptions")
+  endif()
+endif()
 
 message(
   STATUS
@@ -375,6 +425,13 @@ find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM AND USE_CCACHE)
   message(STATUS "ccache found and will be used")
   set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "${CCACHE_PROGRAM}")
+  # ccache caches no link: GCC's incremental LTO state goes beside ccache's files, so a CI cache of them keeps it too
+  if(_GCC_LTO_LINK)
+    execute_process(COMMAND "${CCACHE_PROGRAM}" --get-config cache_dir OUTPUT_VARIABLE _ccacheDir
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+    file(MAKE_DIRECTORY "${_ccacheDir}/lto-gcc")
+    add_link_options("-flto-incremental=${_ccacheDir}/lto-gcc")
+  endif()
 else()
   message(STATUS "ccache will not be used")
 endif()
@@ -433,6 +490,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
     message(STATUS "Enable TIMETRACE: ${TIMETRACE}")
   endif()
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # GCC's collector lets its heap grow to twice the live data between collections; 50 % lowers template-heavy units' peak
+  add_compile_options(--param=ggc-min-expand=50)
   if(ENABLE_TBB)
     message(
       STATUS
@@ -861,6 +920,13 @@ if(Python3_FOUND AND NOT EMSCRIPTEN)
   else()
     message(STATUS "Python and Numpy Include headers not found!!")
   endif()
+endif()
+
+# MinSizeRel compiles the tree without exceptions (`gnuradio-options`); what reports errors by throwing is left out
+set(GR_EXCEPTIONS_DISABLED OFF)
+if(NOT MSVC AND NOT GR_USE_ADAPTIVE_CPP AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  set(GR_EXCEPTIONS_DISABLED ON)
+  set(ENABLE_BENCHMARKS OFF) # the benchmark harness reports through exceptions
 endif()
 
 add_subdirectory(bench) # custom ut addon for microbenchmarking

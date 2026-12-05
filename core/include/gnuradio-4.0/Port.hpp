@@ -2,7 +2,6 @@
 #define GNURADIO_PORT_HPP
 
 #include <algorithm>
-#include <any>
 #include <atomic>
 #include <complex>
 #include <cstdint>
@@ -11,12 +10,13 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <source_location>
 #include <span>
 #include <variant>
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
 #include "ByteRingBuffer.hpp"
@@ -55,7 +55,7 @@ struct ToPairRelIndexMapRef {
 
 // rate-limited diagnostic for best-effort tag drops (descriptor ring / chunk-pool cap); a silently
 // dropped gr:end_of_stream would otherwise leave the receiver running forever with no signal in Release
-inline void warnDroppedTag(std::string_view reason, std::source_location loc = std::source_location::current()) noexcept {
+inline void warnDroppedTag(std::string_view reason, log::CallSite loc = {}) noexcept {
     static std::atomic<std::uint64_t> nDropped{0};
     if (const std::uint64_t n = nDropped.fetch_add(1, std::memory_order_relaxed) + 1; (n & (n - 1)) == 0) { // first, then powers of two
         gr::log::warning(gr::log::runtime("output tag dropped ({}); total dropped so far: {}", loc), reason, n);
@@ -220,15 +220,8 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
 
     constexpr PortMetaInfo() noexcept = default;
     explicit PortMetaInfo(std::string_view dataTypeName) noexcept : data_type(dataTypeName) {};
-    explicit PortMetaInfo(std::initializer_list<std::pair<const std::string, Value>> initMetaInfo) noexcept(false) //
-        : PortMetaInfo(property_map{initMetaInfo.begin(), initMetaInfo.end()}) {}
-    explicit PortMetaInfo(const property_map& metaInfo) noexcept(false) {
-        if (auto res = update(metaInfo); !res.has_value()) {
-            gr::log::fatal(res.error().message, res.error().sourceLocation);
-        }
-    }
 
-    [[nodiscard]] std::expected<void, Error> update(const property_map_view& metaInfo, const std::source_location location = std::source_location::current()) noexcept {
+    [[nodiscard]] std::expected<void, Error> update(const property_map_view& metaInfo, log::CallSite location = {}) noexcept {
         static const auto metaKeyIds = pmt::keys::idFlagsWhere([](std::string_view fieldKey) {
             bool namesMember = false;
             refl::for_each_data_member_index<PortMetaInfo>([&](auto kIdx) { namesMember = namesMember || refl::data_member_name<PortMetaInfo, kIdx>.view() == fieldKey; });
@@ -261,14 +254,14 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
                         if (str.data()) {
                             std::ignore = member.validate_and_set(str); // string_view overload — reuses buffer if cap sufficient
                         } else {
-                            maybeError = std::unexpected(Error{std::format("PortMetaInfo invalid-argument: incorrect type for key")});
+                            maybeError = std::unexpected(Error{gr::format("PortMetaInfo invalid-argument: incorrect type for key")});
                         }
                     } else {
                         const auto converted = pmt::convert_safely<Type, false>(value);
                         if (converted) {
                             std::ignore = member.validate_and_set(*converted);
                         } else {
-                            maybeError = std::unexpected(Error{std::format("PortMetaInfo invalid-argument: incorrect type for key {} (expected:{}, got:{} {}, value:{})", //
+                            maybeError = std::unexpected(Error{gr::format("PortMetaInfo invalid-argument: incorrect type for key {} (expected:{}, got:{} {}, value:{})", //
                                                                    std::string_view(key), gr::meta::type_name<Type>(), value.value_type(), value.container_type(), value),
                                 location});
                         }
@@ -294,16 +287,16 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
 };
 
 template<class T>
-concept PortLike = requires(T t, const std::size_t n_items, const std::any& newDefault, std::pmr::memory_resource* resource) { // dynamic definitions
+concept PortLike = requires(T t, const std::size_t nItems, const pmt::Value& newDefault, std::pmr::memory_resource* resource) { // dynamic definitions
     typename T::value_type;
-    { t.defaultValue() } -> std::same_as<std::any>;
+    { t.defaultValue() } -> std::same_as<pmt::Value>;
     { t.setDefaultValue(newDefault) } -> std::same_as<bool>;
     { t.priority } -> std::convertible_to<std::int32_t>;
     { t.min_samples } -> std::convertible_to<std::size_t>;
     { t.max_samples } -> std::convertible_to<std::size_t>;
     { t.metaInfo } -> std::convertible_to<gr::PortMetaInfo>;
     { t.domain() } -> std::same_as<std::string_view>;
-    { t.resizeBuffer(n_items, resource, resource) } -> std::same_as<std::expected<void, Error>>;
+    { t.resizeBuffer(nItems, resource, resource) } -> std::same_as<std::expected<void, Error>>;
     { t.isConnected() } -> std::same_as<bool>;
     { t.disconnect() } -> std::same_as<std::expected<void, Error>>;
     { t.isSynchronous() } -> std::same_as<bool>;
@@ -580,11 +573,8 @@ template<typename T>
 concept TagPredicate = requires(const T& t, const Tag& tag, std::size_t readPosition) {
     { t(tag, readPosition) } -> std::convertible_to<bool>;
 };
-inline constexpr TagPredicate auto defaultTagMatcher    = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition; };
-inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept {
-    if (tag.index < readPosition) {
-        return false;
-    }
+inline constexpr TagPredicate auto defaultTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition; };
+inline constexpr auto              endsStream        = [](const auto& tag) noexcept {
     const auto     keys  = tag.map.keys();
     std::ptrdiff_t index = 0;
     for (auto it = keys.begin(); it != keys.end(); ++it, ++index) {
@@ -596,6 +586,7 @@ inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, st
     }
     return false;
 };
+inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition && endsStream(tag); };
 } // namespace detail
 
 /**
@@ -676,6 +667,12 @@ struct Port {
     PortMetaInfo metaInfo{std::string_view(gr::meta::type_name<T>())};
 
     GR_MAKE_REFLECTABLE(Port, kDirection, kPortType, kIsInput, kIsOutput, kIsSynch, kIsOptional, priority, min_samples, max_samples, metaInfo);
+
+    // the tags of ring `ring` before tag position `position` do not end the stream, so `samples_to_eos_tag` resumes there instead of rescanning a backlog
+    struct {
+        const void* ring     = nullptr;
+        std::size_t position = 0UZ;
+    } _endOfStreamScan;
 
     template<SpanReleasePolicy spanReleasePolicy>
     using ReaderSpanType = decltype(std::declval<ReaderType>().template get<spanReleasePolicy>());
@@ -822,7 +819,7 @@ struct Port {
             if (tagsPublished > 0) {
                 auto& lastTag = tags[tagsPublished - 1];
                 if (lastTag.index > index) { // check the order of published Tags.index
-                    std::println(stderr, "Tag indices are not in the correct order, tagsPublished:{}, lastTag.index:{}, index:{}", tagsPublished, lastTag.index, index);
+                    gr::println(stderr, "Tag indices are not in the correct order, tagsPublished:{}, lastTag.index:{}, index:{}", tagsPublished, lastTag.index, index);
                     std::abort();
                 }
             }
@@ -1033,12 +1030,22 @@ public:
 
     [[nodiscard]] constexpr std::size_t bufferSize() const noexcept { return _ioHandler.bufferCapacity(); }
 
-    [[nodiscard]] std::any defaultValue() const noexcept { return default_value; }
+    /// empty unless `T` is a scalar that `pmt::Value` holds: a number, a complex number or a bool
+    [[nodiscard]] pmt::Value defaultValue() const noexcept {
+        if constexpr (pmt::detail::ValueScalarType<T>) {
+            return pmt::Value(default_value);
+        } else {
+            return {};
+        }
+    }
 
-    [[nodiscard]] bool setDefaultValue(const std::any& newDefault) {
-        if (const T* typed = std::any_cast<T>(&newDefault); typed != nullptr) {
-            default_value = *typed;
-            return true;
+    /// false unless `newDefault` holds a `T`
+    [[nodiscard]] bool setDefaultValue(const pmt::Value& newDefault) {
+        if constexpr (pmt::detail::ValueScalarType<T>) {
+            if (const T* typed = newDefault.get_if<T>(); typed != nullptr) {
+                default_value = *typed;
+                return true;
+            }
         }
         return false;
     }
@@ -1072,10 +1079,19 @@ public:
             return {};
         } else {
             auto materialise = [&] {
-                if (dataResource) {
-                    _ioHandler = BufferType(min_size, std::pmr::polymorphic_allocator<typename BufferType::value_type>(dataResource)).new_writer();
-                } else {
-                    _ioHandler = BufferType(min_size).new_writer();
+                // a scheduler (re)start reconnects every edge: an unchanged ring is kept, so its double-mapped pages are not mapped and faulted again
+                const bool keepsRing = [&] {
+                    if constexpr (requires(const BufferType& ring) { ring.sameAsNew(min_size, dataResource); }) {
+                        return _ioHandler.buffer().sameAsNew(min_size, dataResource);
+                    }
+                    return false;
+                }();
+                if (!keepsRing) {
+                    if (dataResource) {
+                        _ioHandler = BufferType(min_size, std::pmr::polymorphic_allocator<typename BufferType::value_type>(dataResource)).new_writer();
+                    } else {
+                        _ioHandler = BufferType(min_size).new_writer();
+                    }
                 }
                 // tag ring decoupled from the (large) stream buffer: it holds only in-flight (unconsumed) tags,
                 // not a slot per sample. Capping it keeps the alloc-free (Shallow-housekeeping) steady state's
@@ -1091,9 +1107,9 @@ public:
             try {
                 materialise();
             } catch (const std::exception& e) {
-                return std::unexpected(Error(std::format("failed to resize buffer to {}: {}", min_size, e.what())));
+                return std::unexpected(Error(gr::format("failed to resize buffer to {}: {}", min_size, e.what())));
             } catch (...) {
-                return std::unexpected(Error(std::format("failed to resize buffer to {}", min_size)));
+                return std::unexpected(Error(gr::format("failed to resize buffer to {}", min_size)));
             }
 #else
             materialise(); // -fno-exceptions: arena allocation faults hard rather than recovering
@@ -1112,6 +1128,7 @@ public:
     }
 
     void setBuffer(gr::BufferLike auto streamBuffer, gr::BufferLike auto tagBuffer) noexcept {
+        _endOfStreamScan = {}; // a new ring may reuse a freed one's address
         if constexpr (kIsInput) {
             _ioHandler    = streamBuffer.new_reader();
             _tagIoHandler = tagBuffer.new_reader();
@@ -1180,8 +1197,9 @@ public:
         if (!isConnected()) {
             return std::unexpected(Error("port not connected"));
         }
-        _ioHandler    = newIoHandler();
-        _tagIoHandler = newTagIoHandler();
+        _ioHandler       = newIoHandler();
+        _tagIoHandler    = newTagIoHandler();
+        _endOfStreamScan = {};
         return {};
     }
 
@@ -1294,8 +1312,8 @@ enum class EmitError : std::uint8_t { notConnected, full, beyondReservation, too
 
 namespace detail {
 template<typename TBlock>
-[[gnu::cold, gnu::noinline]] void stopOnError(TBlock& block, std::size_t index, EmitError error) noexcept {
-    block.emitErrorMessage("processBulk()", std::format("output item {} refused: {}", index, gr::meta::enumName(error).value_or("refused")));
+neverinline void stopOnError(TBlock& block, std::size_t index, EmitError error) noexcept {
+    block.emitErrorMessage("processBulk()", gr::format("output item {} refused: {}", index, gr::meta::enumName(error).value_or("refused")));
     block.requestStop();
 }
 } // namespace detail
@@ -1439,12 +1457,12 @@ private:
 
         [[nodiscard]] virtual DynamicPort weakRef() const noexcept = 0;
 
-        [[nodiscard]] virtual std::intptr_t    internalId() const noexcept                   = 0;
-        [[nodiscard]] virtual std::any         defaultValue() const noexcept                 = 0;
-        [[nodiscard]] virtual bool             setDefaultValue(const std::any& val) noexcept = 0;
-        [[nodiscard]] virtual std::string_view domain() const noexcept                       = 0;
-        [[nodiscard]] virtual bool             isSynchronous() noexcept                      = 0;
-        [[nodiscard]] virtual bool             isOptional() noexcept                         = 0;
+        [[nodiscard]] virtual std::intptr_t    internalId() const noexcept                     = 0;
+        [[nodiscard]] virtual pmt::Value       defaultValue() const noexcept                   = 0;
+        [[nodiscard]] virtual bool             setDefaultValue(const pmt::Value& val) noexcept = 0;
+        [[nodiscard]] virtual std::string_view domain() const noexcept                         = 0;
+        [[nodiscard]] virtual bool             isSynchronous() noexcept                        = 0;
+        [[nodiscard]] virtual bool             isOptional() noexcept                           = 0;
 
         [[nodiscard]] virtual std::expected<void, Error> resizeBuffer(std::size_t min_size, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) = 0;
         [[nodiscard]] virtual bool                       isConnected() const noexcept                                                                                                            = 0;
@@ -1548,8 +1566,8 @@ private:
 
         [[nodiscard]] std::intptr_t internalId() const noexcept override { return reinterpret_cast<std::intptr_t>(std::addressof(_value)); }
 
-        [[nodiscard]] std::any defaultValue() const noexcept override { return _value.defaultValue(); }
-        [[nodiscard]] bool     setDefaultValue(const std::any& val) noexcept override { return _value.setDefaultValue(val); }
+        [[nodiscard]] pmt::Value defaultValue() const noexcept override { return _value.defaultValue(); }
+        [[nodiscard]] bool       setDefaultValue(const pmt::Value& val) noexcept override { return _value.setDefaultValue(val); }
 
         [[nodiscard]] constexpr std::string_view domain() const noexcept override { return _value.domain(); }
         [[nodiscard]] bool                       isSynchronous() noexcept override { return _value.isSynchronous(); }
@@ -1566,13 +1584,13 @@ private:
             port::BitMask thisMask = portMaskInfo();
             port::BitMask other    = dst_port.portMaskInfo();
             if (port::decodePortType(thisMask) != port::decodePortType(other)) {
-                return std::unexpected(Error(std::format("port type mismatch: {}::{} != {}::{}", _value.metaInfo.name, port::decodePortType(thisMask), dst_port.metaInfo.name, port::decodePortType(other))));
+                return std::unexpected(Error(gr::format("port type mismatch: {}::{} != {}::{}", _value.metaInfo.name, port::decodePortType(thisMask), dst_port.metaInfo.name, port::decodePortType(other))));
             }
             if (_value.metaInfo.data_type != dst_port.metaInfo.data_type) {
-                return std::unexpected(Error(std::format("port data type mismatch: {}::{} != {}::{}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, dst_port.metaInfo.data_type)));
+                return std::unexpected(Error(gr::format("port data type mismatch: {}::{} != {}::{}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, dst_port.metaInfo.data_type)));
             }
             if constexpr (T::kIsOutput) {
-                const auto refuseConnect = [&](std::string_view why) { return std::unexpected(Error(std::format("cannot connect {}::{} to {}: {}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, why))); };
+                const auto refuseConnect = [&](std::string_view why) { return std::unexpected(Error(gr::format("cannot connect {}::{} to {}: {}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, why))); };
                 switch (decideConnect({_value.isConnected(), dst_port.isConnected(), _value.bufferIdentity() == dst_port.bufferIdentity(), T::kIsMultiProducer})) {
                 case ConnectAction::alreadyWired: return {};
                 case ConnectAction::conflictingRings: return refuseConnect("both ports already carry an edge, and two rings cannot be merged");
@@ -1647,9 +1665,9 @@ public:
     explicit constexpr DynamicPort(T&& arg, owned_value_tag) noexcept : priority(arg.priority), min_samples(arg.min_samples), max_samples(arg.max_samples), metaInfo(arg.metaInfo), _accessor{std::make_unique<PortWrapper<T, true>>(std::forward<T>(arg))} {}
 
     [[nodiscard]] DynamicPort weakRef() const noexcept { return _accessor->weakRef(); }
-    [[nodiscard]] std::any    defaultValue() const noexcept { return _accessor->defaultValue(); }
+    [[nodiscard]] pmt::Value  defaultValue() const noexcept { return _accessor->defaultValue(); }
 
-    [[nodiscard]] bool             setDefaultValue(const std::any& val) noexcept { return _accessor->setDefaultValue(val); }
+    [[nodiscard]] bool             setDefaultValue(const pmt::Value& val) noexcept { return _accessor->setDefaultValue(val); }
     [[nodiscard]] std::string_view domain() const noexcept { return _accessor->domain(); }
     [[nodiscard]] std::string      typeName() const noexcept { return _accessor->typeName(); }
     [[nodiscard]] port::BitMask    portMaskInfo() const noexcept { return _accessor->portMaskInfo(); }
@@ -1705,7 +1723,31 @@ inline constexpr std::optional<std::size_t> nSamplesToNextTagConditional(PortLik
 
 inline constexpr std::optional<std::size_t> nSamplesUntilNextTag(PortLike auto& port, std::size_t offset = 0) { return nSamplesToNextTagConditional(port, detail::defaultTagMatcher, offset); }
 
-inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) { return nSamplesToNextTagConditional(port, detail::defaultEOSTagMatcher, offset); }
+/** samples from the read position to the first pending tag at or after `offset` that ends the stream */
+inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) { // gr:ignore public API
+    ReaderSpanLike auto tagData = port.tagReader().get();
+    if (!port.isConnected() || tagData.empty()) [[likely]] {
+        return std::nullopt;
+    }
+    const std::size_t firstTag = port.tagReader().position();
+    const void* const ring     = port.tagReader().bufferIdentity();
+    auto&             scan     = port._endOfStreamScan;
+    if (scan.ring != ring || scan.position < firstTag || scan.position > firstTag + tagData.size()) {
+        scan = {ring, firstTag};
+    }
+    const std::size_t readPosition = port.streamReader().position();
+    for (std::size_t i = scan.position - firstTag; i < tagData.size(); ++i) {
+        const auto& tag = tagData[i];
+        if (detail::endsStream(tag)) {
+            if (tag.index >= readPosition + offset) {
+                return tag.index - readPosition;
+            }
+        } else if (scan.position == firstTag + i) {
+            ++scan.position; // only an unbroken run of checked tags is skipped later, so an end-of-stream tag still in the past is checked again
+        }
+    }
+    return std::nullopt;
+}
 
 /** whether the end-of-stream tag sits at stream index `at`; reads without consuming, so a work call may ask while it holds the port's spans, which `samples_to_eos_tag` must not */
 [[nodiscard]] inline bool endsStreamAt(PortLike auto& port, std::size_t at) {

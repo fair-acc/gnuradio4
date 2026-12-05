@@ -141,6 +141,7 @@ const boost::ut::suite<"gr::on_scope_exit"> _on_scope_exit = [] { // NOSONAR
         expect(called);
     };
 
+#if __cpp_exceptions
     "fires during exception unwind"_test = [] {
         bool called = false;
         try {
@@ -150,6 +151,7 @@ const boost::ut::suite<"gr::on_scope_exit"> _on_scope_exit = [] { // NOSONAR
         }
         expect(called);
     };
+#endif
 
     "called exactly once"_test = [] {
         std::atomic_int cnt{0};

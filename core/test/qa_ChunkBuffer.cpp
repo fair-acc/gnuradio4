@@ -9,9 +9,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <ranges>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -70,7 +73,6 @@ struct DeviceOnlyResource final : gr::MemoryResource {
 
     void* do_allocate(std::size_t bytes, std::size_t alignment) override { return ::operator new(bytes, std::align_val_t{alignment}); }
     void  do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { ::operator delete(p, bytes, std::align_val_t{alignment}); }
-    bool  do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
 };
 
 template<typename T, gr::ProducerType producerType>
@@ -127,8 +129,7 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
 
     "blobs of odd sizes stored one after another each start on the ValueMap blob alignment"_test = [] {
         gr::allocator::pmr::CountingResource                  upstream;
-        gr::ChunkPool                                         pool(&upstream, 4096UZ);
-        gr::ChunkBuffer<TestRecord, gr::ProducerType::Single> buf(8UZ, pool);
+        gr::ChunkBuffer<TestRecord, gr::ProducerType::Single> buf(8UZ, gr::ChunkBuffer<TestRecord, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 4096UZ);
         constexpr std::array<std::size_t, 4>                  kOddSizes{911UZ, 1UZ, 1290UZ, 7UZ};
         const std::vector<std::byte>                          bytes(1290UZ, std::byte{0x5A});
 
@@ -146,8 +147,7 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
 
     "generic blob-backed descriptors round-trip without Tag or ValueMap"_test = [] {
         gr::allocator::pmr::CountingResource                  upstream;
-        gr::ChunkPool                                         pool(&upstream, 256UZ);
-        gr::ChunkBuffer<TestRecord, gr::ProducerType::Single> buf(8UZ, pool);
+        gr::ChunkBuffer<TestRecord, gr::ProducerType::Single> buf(8UZ, gr::ChunkBuffer<TestRecord, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 256UZ);
         constexpr std::array<std::byte, 5>                    payload{std::byte{0x01}, std::byte{0x02}, std::byte{0x03}, std::byte{0x04}, std::byte{0x05}};
 
         auto w = buf.new_writer();
@@ -172,13 +172,12 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
             expect(read.consume(2UZ));
         }
         buf.houseKeeping(gr::HouseKeepDepth::Deep);
-        expect(eq(pool.residentChunks(), 0UZ));
+        expect(eq(buf.pool().residentChunks(), 0UZ));
     };
 
     "content round-trips and lower_bound-by-index works on the descriptor span (R7 reader side)"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(64UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(64UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto       w         = buf.new_writer();
         auto       r         = buf.new_reader();
@@ -200,14 +199,13 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
 
     "blobs span multiple chunks intact (bip-packed, cross-boundary)"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ); // small ⇒ a couple dozen tags need several chunks
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ); // small ⇒ a couple dozen tags need several chunks
 
         auto       w         = buf.new_writer();
         auto       r         = buf.new_reader();
         const auto originals = publishTags(w, 24);
 
-        expect(pool.residentChunks() >= 2UZ) << "24 tags must straddle more than one chunk";
+        expect(buf.pool().residentChunks() >= 2UZ) << "24 tags must straddle more than one chunk";
 
         auto span = r.get();
         expect(eq(span.size(), 24UZ));
@@ -221,8 +219,7 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
 
     "UAF guard: a got-but-not-consumed chunk is NOT reclaimed; consume then release"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(64UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(64UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto       w         = buf.new_writer();
         auto       r         = buf.new_reader();
@@ -233,59 +230,56 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
             expect(eq(span.size(), 3UZ));
 
             buf.houseKeeping(gr::HouseKeepDepth::Deep); // gating cursor unmoved ⇒ chunk pinned
-            expect(eq(pool.freeChunks(), 0UZ)) << "chunk must NOT be released while a reader holds views";
-            expect(ge(pool.residentChunks(), 1UZ));
+            expect(eq(buf.pool().freeChunks(), 0UZ)) << "chunk must NOT be released while a reader holds views";
+            expect(ge(buf.pool().residentChunks(), 1UZ));
             expect(sameMap(span[0].map, originals[0])) << "view still valid after housekeeping";
 
             expect(span.consume(3UZ)); // now consumed
         }
         buf.houseKeeping(gr::HouseKeepDepth::Deep); // drained ⇒ released + returned upstream
-        expect(eq(pool.residentChunks(), 0UZ)) << "drained chunk returns to upstream under Deep";
+        expect(eq(buf.pool().residentChunks(), 0UZ)) << "drained chunk returns to upstream under Deep";
     };
 
     "SIMO: chunks reclaim only behind the slowest reader"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto w      = buf.new_writer();
         auto r1     = buf.new_reader();
         auto r2     = buf.new_reader(); // both registered before publishing
         std::ignore = publishTags(w, 24);
-        expect(ge(pool.residentChunks(), 2UZ));
+        expect(ge(buf.pool().residentChunks(), 2UZ));
 
         {
             auto s1 = r1.get();
             expect(s1.consume(s1.size())); // r1 fully consumed
         }
         buf.houseKeeping(gr::HouseKeepDepth::Deep);
-        expect(ge(pool.residentChunks(), 2UZ)) << "r2 still lagging ⇒ nothing released";
+        expect(ge(buf.pool().residentChunks(), 2UZ)) << "r2 still lagging ⇒ nothing released";
 
         {
             auto s2 = r2.get();
             expect(s2.consume(s2.size())); // r2 catches up
         }
         buf.houseKeeping(gr::HouseKeepDepth::Deep);
-        expect(eq(pool.residentChunks(), 0UZ)) << "both consumed ⇒ all chunks reclaimed";
+        expect(eq(buf.pool().residentChunks(), 0UZ)) << "both consumed ⇒ all chunks reclaimed";
     };
 
     "chunks reclaim without readers"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto w      = buf.new_writer();
         std::ignore = publishTags(w, 24);
-        expect(ge(pool.residentChunks(), 2UZ));
+        expect(ge(buf.pool().residentChunks(), 2UZ));
 
         buf.houseKeeping(gr::HouseKeepDepth::Deep);
-        expect(eq(pool.residentChunks(), 0UZ));
+        expect(eq(buf.pool().residentChunks(), 0UZ));
     };
 
     "return-policy knob rides HouseKeepDepth: Shallow keeps resident, Deep returns upstream"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto w      = buf.new_writer();
         auto r      = buf.new_reader();
@@ -295,20 +289,20 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
             expect(s.consume(s.size()));
         }
 
-        buf.houseKeeping(gr::HouseKeepDepth::Shallow); // dead chunks → pool free-list, NOT upstream
-        expect(gt(pool.freeChunks(), 0UZ));
-        expect(gt(pool.residentChunks(), 0UZ));
-        expect(eq(upstream.deallocCount, 0UZ)) << "Shallow keeps RAM resident for fast re-acquire";
+        const std::size_t deallocsBeforeShallow = upstream.deallocCount; // the descriptors share the resource
+        buf.houseKeeping(gr::HouseKeepDepth::Shallow);                   // dead chunks → pool free-list, NOT upstream
+        expect(gt(buf.pool().freeChunks(), 0UZ));
+        expect(gt(buf.pool().residentChunks(), 0UZ));
+        expect(eq(upstream.deallocCount, deallocsBeforeShallow)) << "Shallow keeps RAM resident for fast re-acquire";
 
         buf.houseKeeping(gr::HouseKeepDepth::Deep); // now hand it back
-        expect(eq(pool.residentChunks(), 0UZ));
-        expect(gt(upstream.deallocCount, 0UZ)) << "Deep returns idle RAM to the shared upstream";
+        expect(eq(buf.pool().residentChunks(), 0UZ));
+        expect(gt(upstream.deallocCount, deallocsBeforeShallow)) << "Deep returns idle RAM upstream";
     };
 
     "steady state is allocation-free: warm-up grows, then chunks recycle from the free-list"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto w = buf.new_writer();
         auto r = buf.new_reader();
@@ -332,32 +326,28 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
         expect(eq(upstream.allocCount, allocsAfterWarmup)) << "steady state touches no upstream — chunks reused from the free-list";
     };
 
-    "multiplexing (Shallow): two edges share one pool — B reuses A's returned chunks (peak-concurrent, not Σ)"_test = [] {
+    "recycling (Shallow): a second burst reuses the first burst's returned chunks (peak-concurrent, not Σ)"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ); // one pool, shared graph-wide
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> edgeA(128UZ, pool);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> edgeB(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> edgeA(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto wA                 = edgeA.new_writer();
         auto rA                 = edgeA.new_reader();
-        std::ignore             = publishTags(wA, 24); // edge A bursts
-        const std::size_t peakA = pool.residentChunks();
+        std::ignore             = publishTags(wA, 24); // first burst
+        const std::size_t peakA = edgeA.pool().residentChunks();
         expect(ge(peakA, 2UZ));
         {
             auto s = rA.get();
             expect(s.consume(s.size()));
         }
         edgeA.houseKeeping(gr::HouseKeepDepth::Shallow); // A drains → its chunks go to the shared free-list
-        expect(eq(pool.freeChunks(), peakA));
+        expect(eq(edgeA.pool().freeChunks(), peakA));
         const std::size_t allocsAfterA = upstream.allocCount;
 
-        auto wB     = edgeB.new_writer();
-        auto rB     = edgeB.new_reader();
-        std::ignore = publishTags(wB, 24); // edge B bursts the same size, temporally disjoint
+        std::ignore = publishTags(wA, 24); // second burst of the same size, temporally disjoint
         expect(eq(upstream.allocCount, allocsAfterA)) << "B reused A's freed chunks — no new upstream allocation";
-        expect(eq(pool.residentChunks(), peakA)) << "resident ≈ one edge's worth (peak-concurrent), not 2N";
+        expect(eq(edgeA.pool().residentChunks(), peakA)) << "resident ≈ one edge's worth (peak-concurrent), not 2N";
         {
-            auto s = rB.get();
+            auto s = rA.get();
             expect(s.consume(s.size()));
         }
     };
@@ -416,8 +406,7 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
 
     "jumbo tag (blob > chunk size) round-trips via the oversized size-class — no silent drop"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 256UZ); // small chunk so an ordinary map is jumbo
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(64UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buf(64UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 256UZ); // small chunk so an ordinary map is jumbo
 
         ValueMap big;
         big.insert_or_assign("payload", std::string(400, 'x')); // single large value ⇒ blob exceeds a standard chunk
@@ -435,15 +424,13 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
             expect(span.consume(1UZ));
         }
         buf.houseKeeping(gr::HouseKeepDepth::Deep);
-        expect(eq(pool.residentChunks(), 0UZ)) << "a Deep pass returns the released oversized chunk upstream";
-        expect(eq(pool.freeChunks(), 0UZ)) << "oversized chunks never land on the recyclable free-list";
+        expect(eq(buf.pool().residentChunks(), 0UZ)) << "a Deep pass returns the released oversized chunk upstream";
+        expect(eq(buf.pool().freeChunks(), 0UZ)) << "oversized chunks never land on the recyclable free-list";
     };
 
-    "multiplexing (Deep): A's idle RAM returns upstream (available elsewhere); B re-acquires it"_test = [] {
+    "recycling (Deep): idle RAM returns upstream (available elsewhere); a second burst re-acquires it"_test = [] {
         gr::allocator::pmr::CountingResource               upstream;
-        gr::ChunkPool                                      pool(&upstream, 1024UZ);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> edgeA(128UZ, pool);
-        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> edgeB(128UZ, pool);
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> edgeA(128UZ, gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single>::DescAllocator{&upstream}, 0UZ, 1024UZ);
 
         auto wA     = edgeA.new_writer();
         auto rA     = edgeA.new_reader();
@@ -453,16 +440,14 @@ const boost::ut::suite<"ChunkBuffer"> _chunkBuffer = [] {
             expect(s.consume(s.size()));
         }
         edgeA.houseKeeping(gr::HouseKeepDepth::Deep); // eager return: A's RAM goes back to the shared upstream
-        expect(eq(pool.residentChunks(), 0UZ)) << "A's chunks fully returned — RAM available elsewhere";
+        expect(eq(edgeA.pool().residentChunks(), 0UZ)) << "A's chunks fully returned — RAM available elsewhere";
         expect(gt(upstream.deallocCount, 0UZ));
         const std::size_t allocsAfterADeep = upstream.allocCount;
 
-        auto wB     = edgeB.new_writer();
-        auto rB     = edgeB.new_reader();
-        std::ignore = publishTags(wB, 24); // B must re-acquire from upstream — the cost of eager return
+        std::ignore = publishTags(wA, 24); // B must re-acquire from upstream — the cost of eager return
         expect(gt(upstream.allocCount, allocsAfterADeep)) << "B re-allocates — the re-acquire cost of returning RAM elsewhere";
         {
-            auto s = rB.get();
+            auto s = rA.get();
             expect(s.consume(s.size()));
         }
     };
@@ -515,6 +500,109 @@ const boost::ut::suite<"ChunkBuffer fan-in"> _chunkBufferFanIn = [] {
         if (stillThere != nullptr) {
             expect(eq(*stillThere, std::int64_t{200})) << std::format("unread event read back as {}, so its chunk was recycled", *stillThere);
         }
+    };
+};
+
+const boost::ut::suite<"ChunkBuffer threads"> _chunkBufferThreads = [] {
+    using namespace std::chrono_literals;
+    static constexpr std::size_t kChunkBytes = 1024UZ; // a few tags per chunk, so chunks seal and recycle throughout
+
+    "a reader on another thread decodes every tag intact while the single producer housekeeps its own ring"_test = [] {
+        static constexpr int                               kTags = 20'000;
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buffer(16UZ, 0UZ, kChunkBytes);
+        auto                                               writer = buffer.new_writer();
+        auto                                               reader = buffer.new_reader();
+        std::atomic<bool>                                  giveUp{false};
+
+        std::thread producer([&buffer, &writer, &giveUp] {
+            for (int k = 0; k < kTags && !giveUp.load(std::memory_order_relaxed);) {
+                if (publishTag(writer, static_cast<std::size_t>(k), makeMap(k))) {
+                    ++k;
+                }
+                if (k % 8 == 0) {
+                    buffer.houseKeeping(k % 64 == 0 ? gr::HouseKeepDepth::Deep : gr::HouseKeepDepth::Shallow);
+                }
+            }
+        });
+
+        const auto  deadline        = std::chrono::steady_clock::now() + 60s;
+        int         received        = 0;
+        std::size_t mismatches      = 0UZ;
+        std::size_t refusedConsumes = 0UZ;
+        while (received < kTags && std::chrono::steady_clock::now() < deadline) {
+            auto in = reader.get();
+            for (const gr::Tag& arrived : in) {
+                mismatches += arrived.index != static_cast<std::size_t>(received) || !sameMap(arrived.map, makeMap(received)) ? 1UZ : 0UZ;
+                ++received;
+            }
+            refusedConsumes += in.consume(in.size()) ? 0UZ : 1UZ;
+        }
+        giveUp.store(true, std::memory_order_relaxed);
+        producer.join();
+        expect(eq(received, kTags)) << "every published tag arrives before the deadline";
+        expect(eq(refusedConsumes, 0UZ));
+        expect(eq(mismatches, 0UZ)) << "a tag decoded with another tag's index or content, so a chunk was recycled while unread";
+    };
+
+    "events from two producer threads arrive intact and in each producer's order while both housekeep the shared ring"_test = [] {
+        static constexpr std::int64_t                          kEventsPerProducer = 10'000;
+        static constexpr std::int64_t                          kSecondProducer    = 1'000'000; // producer B's sequence numbers start here
+        gr::ChunkBuffer<ValueMapView, gr::ProducerType::Multi> buffer(16UZ, 0UZ, kChunkBytes);
+        auto                                                   reader  = buffer.new_reader();
+        auto                                                   writerA = buffer.new_writer();
+        auto                                                   writerB = buffer.new_writer();
+        std::atomic<bool>                                      giveUp{false};
+        std::atomic<std::size_t>                               storeFailures{0UZ};
+
+        const auto produce = [&buffer, &giveUp, &storeFailures](auto& writer, std::int64_t first) {
+            for (std::int64_t seq = first; seq < first + kEventsPerProducer && !giveUp.load(std::memory_order_relaxed);) {
+                auto span = writer.tryReserve(1UZ);
+                if (span.empty()) {
+                    buffer.houseKeeping(gr::HouseKeepDepth::Shallow);
+                    continue;
+                }
+                gr::pmt::StackValueMap<1UZ, 32UZ> event;
+                std::ignore                             = event.view().try_emplace(std::string_view{"seq"}, seq);
+                const std::span<const std::byte> image  = event.view().blob();
+                const std::span<std::byte>       stored = span.storeBlob(0UZ, image, gr::pmt::kBlobAlignment);
+                storeFailures.fetch_add(stored.size() == image.size() ? 0UZ : 1UZ, std::memory_order_relaxed);
+                span[0] = ValueMap::makeView(stored);
+                span.publish(1UZ);
+                if (++seq % 8 == 0) {
+                    buffer.houseKeeping(gr::HouseKeepDepth::Shallow);
+                }
+            }
+        };
+        std::thread producerA([&] { produce(writerA, 0); });
+        std::thread producerB([&] { produce(writerB, kSecondProducer); });
+
+        const auto   deadline        = std::chrono::steady_clock::now() + 60s;
+        std::int64_t nextA           = 0;
+        std::int64_t nextB           = kSecondProducer;
+        std::size_t  mismatches      = 0UZ;
+        std::size_t  refusedConsumes = 0UZ;
+        while ((nextA < kEventsPerProducer || nextB < kSecondProducer + kEventsPerProducer) && std::chrono::steady_clock::now() < deadline) {
+            auto in = reader.get();
+            for (const ValueMapView& event : in) {
+                const std::int64_t* seq = event.get_if<std::int64_t>(std::string_view{"seq"});
+                if (seq == nullptr) {
+                    ++mismatches;
+                } else if (*seq < kSecondProducer) {
+                    mismatches += *seq != nextA++ ? 1UZ : 0UZ;
+                } else {
+                    mismatches += *seq != nextB++ ? 1UZ : 0UZ;
+                }
+            }
+            refusedConsumes += in.consume(in.size()) ? 0UZ : 1UZ;
+        }
+        giveUp.store(true, std::memory_order_relaxed);
+        producerA.join();
+        producerB.join();
+        expect(eq(storeFailures.load(), 0UZ)) << "an uncapped pool always stores the blob";
+        expect(eq(nextA, kEventsPerProducer)) << "every event of producer A arrives before the deadline";
+        expect(eq(nextB, kSecondProducer + kEventsPerProducer)) << "every event of producer B arrives before the deadline";
+        expect(eq(refusedConsumes, 0UZ));
+        expect(eq(mismatches, 0UZ)) << "an event decoded out of its producer's order or not at all, so a chunk was recycled while unread";
     };
 };
 

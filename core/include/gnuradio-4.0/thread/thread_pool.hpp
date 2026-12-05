@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -373,7 +374,7 @@ public:
     static constexpr bool kRetiresIdleThreads = true;
 #endif
 
-    BasicThreadPool(const std::string_view& name = generateName(), const TaskType taskType = CPU_BOUND, uint32_t min = std::thread::hardware_concurrency(), uint32_t max = std::thread::hardware_concurrency(), std::source_location location = std::source_location::current()) //
+    BasicThreadPool(const std::string_view& name = generateName(), const TaskType taskType = CPU_BOUND, uint32_t min = static_cast<uint32_t>(thread::available_cpu_count()), uint32_t max = static_cast<uint32_t>(thread::available_cpu_count()), std::source_location location = std::source_location::current()) //
         : _poolName(name), _taskType(taskType), _minThreads(std::min(min, max)), _maxThreads(max) {
         for (uint32_t i = 0; i < minThreads(); ++i) {
             if (!createWorkerThread(location)) {
@@ -434,7 +435,6 @@ public:
     void setAffinityMask(const std::vector<bool>& threadAffinityMask) {
         _affinityMask.clear();
         std::copy(threadAffinityMask.begin(), threadAffinityMask.end(), std::back_inserter(_affinityMask));
-        cleanupFinishedThreads();
         updateThreadConstraints();
     }
 
@@ -445,7 +445,6 @@ public:
     void setThreadSchedulingPolicy(const thread::Policy schedulingPolicy = thread::Policy::OTHER, const int schedulingPriority = 0) {
         _schedulingPolicy   = schedulingPolicy;
         _schedulingPriority = schedulingPriority;
-        cleanupFinishedThreads();
         updateThreadConstraints();
     }
 
@@ -508,30 +507,26 @@ public:
     }
 
 private:
-    void cleanupFinishedThreads() {
-        std::scoped_lock lock(_threadListMutex);
-        // TODO:
-        // (C++Ref) A thread that has finished executing code, but has not yet been
-        // joined is still considered an active thread of execution and is
-        // therefore joinable.
-        // std::erase_if(_threads, [](auto &thread) { return !thread.joinable(); });
-    }
-
     void updateThreadConstraints() {
         std::scoped_lock lock(_threadListMutex);
         std::for_each(_threads.begin(), _threads.end(), [this, threadID = std::size_t{0}](auto& thread) mutable { this->updateThreadConstraints(threadID++, thread); });
     }
 
     void updateThreadConstraints(const std::size_t threadID, std::thread& thread) const {
+        const auto warnIfRefused = [this](const std::expected<void, Error>& applied) {
+            if (!applied.has_value()) {
+                gr::log::warning("pool({}): thread constraint not applied: {}", _poolName, applied.error().message);
+            }
+        };
         thread::setThreadName(std::format("{}#{}", _poolName, threadID), thread);
-        thread::setThreadSchedulingParameter(_schedulingPolicy, _schedulingPriority, thread);
+        warnIfRefused(thread::setThreadSchedulingParameter(_schedulingPolicy, _schedulingPriority, thread));
         if (!_affinityMask.empty()) {
             if (_taskType == TaskType::IO_BOUND) {
-                thread::setThreadAffinity(_affinityMask);
+                warnIfRefused(thread::setThreadAffinity(_affinityMask, thread));
                 return;
             }
             const std::vector<bool> affinityMask = distributeThreadAffinityAcrossCores(_affinityMask, threadID);
-            thread::setThreadAffinity(affinityMask);
+            warnIfRefused(thread::setThreadAffinity(affinityMask, thread));
         }
     }
 
@@ -666,10 +661,7 @@ private:
                 lastUsed     = std::chrono::steady_clock::now();
                 noop_counter = 0;
             } else if (++noop_counter > N_SPIN) [[unlikely]] {
-                // perform some thread maintenance tasks before going to sleep
                 noop_counter = noop_counter / 2;
-                cleanupFinishedThreads();
-
                 std::unique_lock lock(_conditionMutex);
                 _condition.wait_for(lock, keepAliveDuration, [this] { return numTasksQueued() > 0 || isShutdown(); });
             }
@@ -734,8 +726,10 @@ inline std::size_t getTotalThreadCount() {
     std::string   line;
     while (std::getline(status, line)) {
         if (line.starts_with("Threads:")) {
-            if (int val = std::stoi(line.substr(8)); val >= 0) {
-                return static_cast<std::size_t>(val);
+            std::string_view count = std::string_view(line).substr(8UZ);
+            count.remove_prefix(std::min(count.find_first_not_of(" \t"), count.size()));
+            if (std::size_t val = 0UZ; std::from_chars(count.data(), count.data() + count.size(), val).ec == std::errc{}) {
+                return val;
             }
             gr::log::fatal("could not get total thread count");
             return 0UZ;
@@ -814,21 +808,20 @@ struct ThreadSplit {
     std::size_t threadReserve;
 };
 
-inline ThreadSplit computeDefaultThreadSplit(std::size_t threadLimit = gr::thread_pool::thread::getThreadLimit(), std::size_t reserve = 4UZ) {
+inline ThreadSplit computeDefaultThreadSplit(std::size_t threadLimit = gr::thread_pool::thread::getThreadLimit(), std::size_t reserve = 4UZ, std::size_t cpuCount = gr::thread_pool::thread::available_cpu_count()) { // gr:ignore public API
     const std::size_t usable = (threadLimit > reserve) ? threadLimit - std::clamp(reserve, 0UZ, threadLimit) : 1UZ;
 
 #ifdef __EMSCRIPTEN__
     // conservative choice: minimise CPU-bound usage for WASM to guarantee IO availability
     const std::size_t cpuMin = 0UZ;
-    const std::size_t cpuMax = std::clamp(usable / 4UZ, 1UZ, static_cast<std::size_t>(std::thread::hardware_concurrency()));
+    const std::size_t cpuMax = std::clamp(usable / 4UZ, 1UZ, std::max(cpuCount, 1UZ));
     const std::size_t ioMin  = 0UZ;
     const std::size_t ioMax  = std::max<std::size_t>(1UZ, usable - cpuMax);
 #else
-    const std::size_t hardware = std::max(1u, std::thread::hardware_concurrency());
-    const std::size_t cpuMax   = std::clamp(static_cast<std::size_t>(hardware), 1UZ, std::max(usable / 2UZ, 1UZ));
-    const std::size_t cpuMin   = cpuMax;
-    const std::size_t ioMin    = 1UZ;
-    const std::size_t ioMax    = usable > cpuMax ? std::max<std::size_t>(usable - cpuMax, 1UZ) : 1UZ;
+    const std::size_t cpuMax = std::clamp(std::max(cpuCount, 2UZ), 1UZ, std::max(usable / 2UZ, 1UZ)); // two where usable allows, so a nested scheduler is not queued behind its parent
+    const std::size_t cpuMin = cpuMax;
+    const std::size_t ioMin  = 1UZ;
+    const std::size_t ioMax  = usable > cpuMax ? std::max<std::size_t>(usable - cpuMax, 1UZ) : 1UZ;
 #endif
 
     return ThreadSplit{.cpuThreadsMin = cpuMin, .cpuThreadsMax = cpuMax, .ioThreadsMin = ioMin, .ioThreadsMax = ioMax, .threadReserve = reserve};

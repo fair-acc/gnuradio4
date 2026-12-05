@@ -8,6 +8,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/config.hpp> // contains the project and compiler flags definitions
+#include <gnuradio-4.0/meta/Format.hpp>
 
 #include "EmbeddedDemoBlocks.hpp"
 
@@ -41,9 +42,9 @@ struct delay : public gr::Block<delay<T, Depth>> {
 
 template<typename TDescr, typename TPort>
 void reflectPort(auto idx, const TPort& obj) {
-    std::print("  {}.       name: {} / {}\n"
-               "           type: {} / {}\n"
-               "     descriptor: {}\n",
+    gr::print("  {}.       name: {} / {}\n"
+              "           type: {} / {}\n"
+              "     descriptor: {}\n",
         idx.value, TDescr::Name.view(), obj.metaInfo.name, gr::refl::type_name<typename TDescr::value_type>.view(), gr::refl::type_name<typename TPort::value_type>.view(), gr::refl::type_name<TDescr>.view());
 }
 
@@ -51,14 +52,14 @@ template<gr::refl::reflectable TBlock>
 void reflectBlock(const TBlock& obj) {
     using inputs  = gr::traits::block::stream_input_ports<TBlock>;
     using outputs = gr::traits::block::stream_output_ports<TBlock>;
-    std::print("reflecting on '{}'\n"
-               "# reflectable data members: {}\n"
-               "# input streams: {}\n"
-               "# output streams: {}\n",
+    gr::print("reflecting on '{}'\n"
+              "# reflectable data members: {}\n"
+              "# input streams: {}\n"
+              "# output streams: {}\n",
         gr::refl::type_name<TBlock>.view(), gr::refl::data_member_count<TBlock>, inputs::size(), outputs::size());
-    std::print("-- input streams:\n");
+    gr::print("-- input streams:\n");
     inputs::for_each([&obj]<typename P>(auto idx, P*) { reflectPort<P>(idx, P::getPortObject(obj)); });
-    std::print("-- output streams:\n");
+    gr::print("-- output streams:\n");
     outputs::for_each([&obj]<typename P>(auto idx, P*) { reflectPort<P>(idx, P::getPortObject(obj)); });
 }
 
@@ -66,9 +67,9 @@ int main() {
     using gr::Merge;
     using gr::MergeByIndex;
 
-    std::print("Project compiler: '{}' - version '{}'\n", CXX_COMPILER_ID, CXX_COMPILER_VERSION);
-    std::print("Project compiler path: '{}' - arg1 '{}'\n", CXX_COMPILER_PATH, CXX_COMPILER_ARG1);
-    std::print("Project compiler flags: '{}'\n", CXX_COMPILER_FLAGS);
+    gr::print("Project compiler: '{}' - version '{}'\n", CXX_COMPILER_ID, CXX_COMPILER_VERSION);
+    gr::print("Project compiler path: '{}' - arg1 '{}'\n", CXX_COMPILER_PATH, CXX_COMPILER_ARG1);
+    gr::print("Project compiler flags: '{}'\n", CXX_COMPILER_FLAGS);
 
     {
         // declare flow-graph: 2 x in -> adder -> scale-by-2 -> scale-by-minus1 -> output
@@ -92,7 +93,7 @@ int main() {
 
         constexpr int expect = 20;
 
-        std::print("Result of graph execution: {}, expected: {}\n", r, expect);
+        gr::print("Result of graph execution: {}, expected: {}\n", r, expect);
 
         assert(r == expect);
     }
@@ -110,7 +111,7 @@ int main() {
             auto [r1, r2] = tuple;
             static_assert(std::same_as<std::remove_cvref_t<decltype(r1)>, int>);
             static_assert(std::same_as<std::remove_cvref_t<decltype(r2)>, int>);
-            std::print("{} {}, expected: {} {} \n", r1, r2, a[i] * 2, a[i]);
+            gr::print("{} {}, expected: {} {} \n", r1, r2, a[i] * 2, a[i]);
         }
     }
 
@@ -127,7 +128,7 @@ int main() {
             r += merged.processOne(a[i], b[i]);
         }
 
-        std::print("Result of graph execution: {}\n", r);
+        gr::print("Result of graph execution: {}\n", r);
 
         assert(r == 60);
     }
@@ -144,7 +145,7 @@ int main() {
         for (std::size_t i = 0; i < 4; ++i) {
             auto tuple    = merged.processOne(a[i]);
             auto [r1, r2] = tuple;
-            std::print("{} {} \n", r1, r2);
+            gr::print("{} {} \n", r1, r2);
         }
     }
 
@@ -157,6 +158,6 @@ int main() {
 
     {
         auto merged = Merge<CountSource<int>, "random", scale<int, 2>, "original">();
-        std::print("{}\n", merged.processOne());
+        gr::print("{}\n", merged.processOne());
     }
 }

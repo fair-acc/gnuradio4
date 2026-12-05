@@ -26,11 +26,11 @@ function(setup_test_no_asan TEST_NAME)
             gnuradio-core
             gnuradio-blocklib-core
             gr-basic
-            gr-fileio
-            gr-math
+            $<TARGET_NAME_IF_EXISTS:gr-fileio> # the modules a build without exceptions leaves out
+            $<TARGET_NAME_IF_EXISTS:gr-math>
             gr-testing
             gr-basic
-            gr-filter
+            $<TARGET_NAME_IF_EXISTS:gr-filter>
             ut)
   add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_CURRENT_BINARY_DIR}/${TEST_NAME})
   add_browser_test(${TEST_NAME}_browser "wasm_test.html?test=${TEST_NAME}")
@@ -103,7 +103,9 @@ endif()
 add_ut_test(qa_Complex)
 add_ut_test(qa_ComputeDomain)
 add_ut_test(qa_DataSet)
-add_ut_test(qa_DynamicBlock)
+if(NOT GR_EXCEPTIONS_DISABLED) # uses the filter blocks, which report through exceptions
+  add_ut_test(qa_DynamicBlock)
+endif()
 add_ut_test(qa_DynamicPort)
 add_ut_test(qa_Block)
 add_ut_test(qa_WindowGeometry)
@@ -129,9 +131,11 @@ target_link_libraries(qa_DeviceContext PRIVATE device_test_helpers)
 add_ut_test(qa_DeviceRelocatable)
 add_ut_test(qa_DeviceContextWebGpu)
 add_ut_test(qa_Wasm2Wgsl)
-add_ut_test(qa_WgslKernel)
-# the translator's own sources, built with its own flags: a system include keeps the project's stricter warnings off them
-target_include_directories(qa_WgslKernel SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/core/tools/wasm2wgsl)
+if(NOT GR_EXCEPTIONS_DISABLED) # the translator reports through exceptions
+  add_ut_test(qa_WgslKernel)
+  # the translator's own sources, built with its own flags: a system include keeps the project's stricter warnings off them
+  target_include_directories(qa_WgslKernel SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/core/tools/wasm2wgsl)
+endif()
 add_ut_test(qa_DeviceBlockStyles)
 
 add_ut_test(qa_DeviceDspChain)
@@ -162,7 +166,9 @@ add_ut_test(qa_Graph)
 add_ut_test(qa_DeviceTestHelper)
 add_ut_test(qa_EventMarbles)
 add_ut_test(qa_GraphFixture)
-add_ut_test(qa_Merge)
+if(NOT GR_EXCEPTIONS_DISABLED) # uses the filter blocks
+  add_ut_test(qa_Merge)
+endif()
 add_ut_test(qa_ManagedSubGraph)
 add_ut_test(qa_UnmanagedSubGraph)
 add_ut_test(qa_DispatchGroup)
@@ -216,8 +222,8 @@ if(NOT THREAD_SANITIZER)
   add_ut_test(qa_Embedded)
 
   if(NOT GR_USE_ADAPTIVE_CPP)
-    # AdaptiveCpp injects SYCL headers into every TU; these require RTTI and exceptions
-    target_compile_options(qa_Embedded PRIVATE -fno-rtti -fno-exceptions)
+    # AdaptiveCpp injects SYCL headers into every TU; these require exceptions
+    target_compile_options(qa_Embedded PRIVATE -fno-exceptions)
   endif()
 else()
   message(
@@ -225,20 +231,23 @@ else()
   )
 endif()
 
-add_ut_test(qa_SubGraphAssets)
-set(_QA_SUBGRAPH_HTTP_PORT 18765)
-target_compile_definitions(qa_SubGraphAssets PRIVATE HTTP_SERVER_PORT=${_QA_SUBGRAPH_HTTP_PORT})
-if(EMSCRIPTEN)
-  set(ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-  set(HTTP_SERVER_PORT ${_QA_SUBGRAPH_HTTP_PORT})
-  configure_file(subgraph_assets_pre.js.in subgraph_assets_pre.js @ONLY)
-  target_link_options(qa_SubGraphAssets PRIVATE --pre-js=${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js
-                      "SHELL:-s PROXY_TO_PTHREAD=1")
-  set_property(TARGET qa_SubGraphAssets APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js)
-  # the pre-js serves the assets through node's http module, which a browser does not have
-  set_tests_properties(qa_SubGraphAssets_browser PROPERTIES DISABLED TRUE)
-else()
-  target_link_libraries(qa_SubGraphAssets PRIVATE httplib::httplib)
+if(NOT GR_EXCEPTIONS_DISABLED) # serves its assets through httplib, which throws
+  add_ut_test(qa_SubGraphAssets)
+  set(_QA_SUBGRAPH_HTTP_PORT 18765)
+  target_compile_definitions(qa_SubGraphAssets PRIVATE HTTP_SERVER_PORT=${_QA_SUBGRAPH_HTTP_PORT})
+  if(EMSCRIPTEN)
+    set(ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    set(HTTP_SERVER_PORT ${_QA_SUBGRAPH_HTTP_PORT})
+    configure_file(subgraph_assets_pre.js.in subgraph_assets_pre.js @ONLY)
+    target_link_options(qa_SubGraphAssets PRIVATE --pre-js=${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js
+                        "SHELL:-s PROXY_TO_PTHREAD=1")
+    set_property(TARGET qa_SubGraphAssets APPEND PROPERTY LINK_DEPENDS
+                                                          ${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js)
+    # the pre-js serves the assets through node's http module, which a browser does not have
+    set_tests_properties(qa_SubGraphAssets_browser PROPERTIES DISABLED TRUE)
+  else()
+    target_link_libraries(qa_SubGraphAssets PRIVATE httplib::httplib)
+  endif()
 endif()
 if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
   add_dependencies(

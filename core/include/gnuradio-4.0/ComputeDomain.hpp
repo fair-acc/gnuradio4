@@ -3,18 +3,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory_resource>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 
 #include <gnuradio-4.0/Export.hpp>
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/device/BackendDetect.hpp>
 
 namespace gr {
@@ -190,25 +190,54 @@ using DomainResolverFn = std::string (*)(std::string_view declaredDomain);
 // Returned resource must outlive all allocators bound to it (static/thread_local typically).
 using ProviderFn = std::pmr::memory_resource* (*)(const ComputeDomain& dom, void* ctx);
 
-// transparent hashing for heterogenous lookup
-struct KeyHash {
-    using is_transparent = void;
-    size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
-};
-struct KeyEq {
-    using is_transparent = void;
-    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+// A name -> value table of fixed capacity that registration only appends to, so lookups take no lock and may run on
+// any thread, also while another thread registers (a backend in a plugin loaded at run time).
+// An append claims a slot with one atomic increment, fills it, then publishes it with the slot's own release flag;
+// a lookup sees only published entries, the newest entry of a name wins, and no entry is ever removed or replaced.
+template<typename TValue, std::size_t capacity>
+struct AppendOnlyTable {
+    struct Entry {
+        std::string       name;
+        TValue            value{};
+        std::atomic<bool> published{false};
+    };
+
+    std::array<Entry, capacity> entries{};
+    std::atomic<std::size_t>    claimed{0UZ}; // counts failed appends past `capacity` too
+
+    /// false, with a warning, when the table is full
+    bool append(std::string_view name, TValue value) {
+        const std::size_t slot = claimed.fetch_add(1UZ, std::memory_order_relaxed);
+        if (slot >= capacity) [[unlikely]] {
+            gr::log::warning("registry of {} entries is full: '{}' is not registered", capacity, name);
+            return false;
+        }
+        entries[slot].name  = std::string(name);
+        entries[slot].value = std::move(value);
+        entries[slot].published.store(true, std::memory_order_release);
+        return true;
+    }
+
+    /// the newest published entry named `name`, or nullptr
+    [[nodiscard]] const Entry* find(std::string_view name) const noexcept {
+        for (std::size_t slot = std::min(claimed.load(std::memory_order_relaxed), capacity); slot-- > 0UZ;) {
+            const Entry& entry = entries[slot];
+            if (entry.published.load(std::memory_order_acquire) && entry.name == name) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
 };
 
-// Static-init hazard for the heap-discipline / MCU target: the registry's lazy unordered_map fires
-// before `main()`, so no ResourceProfile installed via Graph() can intercept it. Policy for the
-// embedded target: do NOT instantiate any GR object (Graph, scheduler, ComputeRegistry-dependent
-// blocks) at namespace scope. Construct them inside `main()` so the user-installed PMR default is
-// already live. The map's own heap use is one-shot at first lookup.
+// names are allocated on first use: construct GR objects inside main(), after the PMR default is installed
 class ComputeRegistry {
-    mutable std::mutex                                          _mtx;
-    std::unordered_map<std::string, ProviderFn, KeyHash, KeyEq> _providers;
-    DomainResolverFn                                            _domainResolver = nullptr;
+public:
+    static constexpr std::size_t kMaxProviders = 16UZ; // registrations, a backend registered again included
+
+private:
+    AppendOnlyTable<ProviderFn, kMaxProviders> _providers;
+    std::atomic<DomainResolverFn>              _domainResolver{nullptr};
 
 public:
     GNURADIO_EXPORT static ComputeRegistry& instance() {
@@ -216,22 +245,13 @@ public:
         return r;
     }
 
-    void registerProvider(std::string_view backend, ProviderFn fn) {
-        std::scoped_lock lk(_mtx);
-        _providers[std::string(backend)] = fn; // replace-or-insert
-    }
+    /// false when the table is full; a backend registered again is served by its newest provider
+    bool registerProvider(std::string_view backend, ProviderFn fn) { return _providers.append(backend, fn); }
 
-    void registerDomainResolver(DomainResolverFn fn) {
-        std::scoped_lock lk(_mtx);
-        _domainResolver = fn;
-    }
+    void registerDomainResolver(DomainResolverFn fn) { _domainResolver.store(fn, std::memory_order_release); }
 
     [[nodiscard]] std::string resolvedDomainName(std::string_view declaredDomain) const {
-        DomainResolverFn resolver = nullptr;
-        {
-            std::scoped_lock lk(_mtx);
-            resolver = _domainResolver; // called outside the lock: it takes the device registry's own
-        }
+        const DomainResolverFn resolver = _domainResolver.load(std::memory_order_acquire);
         return resolver != nullptr ? resolver(declaredDomain) : std::string(declaredDomain);
     }
 
@@ -242,12 +262,11 @@ public:
             }
             return std::pmr::new_delete_resource(); // `host:sycl` still needs device-accessible (USM host/shared) storage
         }
-        std::scoped_lock lk(_mtx);
-        auto             it = _providers.find(dom.backend); // heterogenous lookup
-        if (it == _providers.end()) {
+        const auto* provider = _providers.find(dom.backend);
+        if (provider == nullptr) {
             return std::unexpected("no provider for backend '" + std::string(dom.backend) + "'");
         }
-        if (auto* mr = it->second(dom, ctx)) {
+        if (auto* mr = provider->value(dom, ctx)) {
             return mr;
         }
         return std::unexpected("provider returned null resource for backend '" + std::string(dom.backend) + "'");
@@ -258,19 +277,18 @@ public:
         if (dom.backend == "none") {
             return dom.isDevice() ? nullptr : std::pmr::new_delete_resource(); // a device kind with no backend has nothing to serve it
         }
-        std::scoped_lock lk(_mtx);
-        auto             it = _providers.find(dom.backend);
-        if (it == _providers.end()) {
+        const auto* provider = _providers.find(dom.backend);
+        if (provider == nullptr) {
             return nullptr;
         }
 #if __cpp_exceptions
         try {
-            return it->second(dom, ctx);
+            return provider->value(dom, ctx);
         } catch (...) {
             return nullptr;
         }
 #else
-        return it->second(dom, ctx);
+        return provider->value(dom, ctx);
 #endif
     }
 };

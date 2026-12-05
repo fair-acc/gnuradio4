@@ -20,6 +20,8 @@
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/meta/CacheLineSize.hpp>
+#include <gnuradio-4.0/meta/Format.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
 namespace gr::allocator {
@@ -77,7 +79,7 @@ enum class Event { allocate, deallocate, allocate_at_least };
 
 struct DefaultLogger {
     void operator()(Event ev, std::size_t count, std::size_t bytes, std::source_location loc, std::string_view type_name) const noexcept { //
-        std::println("[{:10}] type={} count={:3} bytes={:3} @ {}:{}:{}", ev, type_name, count, bytes, loc.file_name(), loc.line(), loc.column());
+        gr::println("[{:10}] type={} count={:3} bytes={:3} @ {}:{}:{}", ev, type_name, count, bytes, loc.file_name(), loc.line(), loc.column());
     }
 };
 
@@ -212,33 +214,29 @@ template<class T>
         return source_ptr;
     }
 
-    T*                           target_ptr  = static_cast<T*>(target_resource.allocate(count * sizeof(T), alignof(T)));
-    [[maybe_unused]] std::size_t constructed = 0;
-
-#if __cpp_exceptions
-    try {
-#endif
-        // move or copy elements
+    T* target_ptr = static_cast<T*>(target_resource.allocate(count * sizeof(T), alignof(T)));
+    {
+        std::size_t             constructed = 0UZ;
+        const gr::on_scope_exit rollback{[&] {
+            if (constructed < count) [[unlikely]] { // a throwing element copy: the source stays intact (strong guarantee)
+                if constexpr (!std::is_trivially_destructible_v<T>) {
+                    std::destroy_n(target_ptr, constructed);
+                }
+                target_resource.deallocate(target_ptr, count * sizeof(T), alignof(T));
+            }
+        }};
         if constexpr (std::is_trivially_copyable_v<T>) {
             std::memcpy(target_ptr, source_ptr, count * sizeof(T));
             constructed = count;
         } else if constexpr (std::is_nothrow_move_constructible_v<T>) {
             std::uninitialized_move_n(source_ptr, count, target_ptr);
             constructed = count;
-        } else { // copy with exception safety for throwing move constructors
+        } else { // copy, so a throwing copy leaves the source intact
             for (; constructed < count; ++constructed) {
                 std::construct_at(target_ptr + constructed, source_ptr[constructed]);
             }
         }
-#if __cpp_exceptions
-    } catch (...) { // clean up partially constructed target
-        if constexpr (!std::is_trivially_destructible_v<T>) {
-            std::destroy_n(target_ptr, constructed);
-        }
-        target_resource.deallocate(target_ptr, count * sizeof(T), alignof(T));
-        throw; // Source remains intact (strong guarantee)
     }
-#endif
 
     // Destroy source objects
     if constexpr (!std::is_trivially_destructible_v<T>) {
@@ -395,13 +393,23 @@ struct CountingResource : std::pmr::memory_resource {
 
 namespace gr::pmr {
 
+/// a resource that cannot serve a request: logs the reason, then throws `std::bad_alloc` as the `std::pmr::memory_resource` contract asks, or aborts without exceptions
+[[noreturn]] neverinline inline void fail_allocation(std::string_view reason, gr::log::CallSite location = {}) {
+#if __cpp_exceptions
+    gr::log::error(reason, location);
+    throw std::bad_alloc();
+#else
+    gr::log::fatal(reason, location);
+#endif
+}
+
 /**
  * @brief non-owning bump-arena over externally supplied storage
  *
  * Bump-pointer `std::pmr::memory_resource` over a caller-supplied byte span. Deallocate
  * is a no-op (monotonic semantics); the only way to reclaim is `reset()`, which
- * invalidates every live pointer. On exhaustion `do_allocate` calls `gr::log::fatal`
- * (`throws gr::exception` on hosted, `std::abort` on AOT).
+ * invalidates every live pointer. On exhaustion `do_allocate` fails through `fail_allocation`
+ * (`std::bad_alloc` on hosted, `std::abort` without exceptions).
  *
  * Non-owning by design: real embedded use places the storage via the linker
  * (DTCM/ITCM, DMA-coherent SRAM, USM, backup-SRAM) and hands the resource a span over
@@ -423,7 +431,7 @@ class StaticArenaResource : public std::pmr::memory_resource {
         void*       aligned = _data + _used;
         std::size_t space   = _capacity - _used;
         if (std::align(alignment, bytes, aligned, space) == nullptr) { // also guards overflow: returns nullptr when the request cannot fit
-            gr::log::fatal("gr::pmr::StaticArenaResource: exhausted (request {} bytes, alignment {}; {} used / {} capacity)", bytes, alignment, _used, _capacity);
+            fail_allocation(gr::format("gr::pmr::StaticArenaResource: exhausted (request {} bytes, alignment {}; {} used / {} capacity)", bytes, alignment, _used, _capacity));
         }
         const std::size_t padding = static_cast<std::size_t>(static_cast<std::byte*>(aligned) - (_data + _used));
         _used += padding + bytes;
@@ -499,20 +507,58 @@ struct MemoryResourceCapabilities {
 
 /// a memory resource that answers for its own capabilities, so a caller needs one identity check rather than a
 /// lookup keyed on the resource's address
-struct MemoryResource : std::pmr::memory_resource {
-    [[nodiscard]] virtual MemoryResourceCapabilities capabilities() const noexcept = 0;
+struct MemoryResource;
+
+namespace detail {
+/// the sentinel `asMemoryResource` passes to `is_equal`: equal to nothing, it only makes a `MemoryResource` name itself
+struct MemoryResourceProbe final : std::pmr::memory_resource {
+    void* do_allocate(std::size_t, std::size_t) override { return nullptr; }
+    void  do_deallocate(void*, std::size_t, std::size_t) override {}
+    bool  do_is_equal(const std::pmr::memory_resource&) const noexcept override { return false; }
 };
 
+// default visibility: one probe and one slot for the whole process, so a resource defined in a plugin is identified by the application too
+[[nodiscard, gnu::visibility("default")]] inline const std::pmr::memory_resource& memoryResourceProbe() noexcept {
+    static const MemoryResourceProbe probe;
+    return probe;
+}
+
+[[nodiscard, gnu::visibility("default")]] inline const MemoryResource*& identifiedMemoryResource() noexcept {
+    thread_local const MemoryResource* identified = nullptr;
+    return identified;
+}
+} // namespace detail
+
+struct MemoryResource : std::pmr::memory_resource {
+    [[nodiscard]] virtual MemoryResourceCapabilities capabilities() const noexcept = 0;
+
+    /// whether `other` can free what this resource allocates; by default only the resource itself
+    [[nodiscard]] virtual bool isInterchangeableWith(const std::pmr::memory_resource& other) const noexcept { return this == &other; }
+
+private:
+    // identification without RTTI: asked by the probe, the resource leaves its address for `asMemoryResource` and compares unequal
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept final {
+        if (&other == &detail::memoryResourceProbe()) {
+            detail::identifiedMemoryResource() = this;
+            return false;
+        }
+        return isInterchangeableWith(other);
+    }
+};
+
+/// the `MemoryResource` behind a plain pmr resource, or nullptr; a wrapper that forwards `is_equal` reads back as its upstream
+[[nodiscard]] inline const MemoryResource* asMemoryResource(const std::pmr::memory_resource* resource) noexcept {
+    if (resource == nullptr) {
+        return nullptr;
+    }
+    detail::identifiedMemoryResource() = nullptr;
+    std::ignore                        = resource->is_equal(detail::memoryResourceProbe());
+    return std::exchange(detail::identifiedMemoryResource(), nullptr);
+}
+
 [[nodiscard]] inline MemoryResourceCapabilities memoryResourceCapabilities(const std::pmr::memory_resource* resource) noexcept {
-#if defined(__cpp_rtti) && __cpp_rtti
-    const auto* self = dynamic_cast<const MemoryResource*>(resource);
+    const MemoryResource* self = asMemoryResource(resource);
     return self != nullptr ? self->capabilities() : MemoryResourceCapabilities{};
-#else
-    // the freestanding target builds -fno-rtti, where a resource cannot be identified across the pmr base. It
-    // also has no device backing, so the plain capabilities are the true answer rather than a degraded one.
-    (void)resource;
-    return MemoryResourceCapabilities{};
-#endif
 }
 
 [[nodiscard]] inline bool usesMMAP(const std::pmr::memory_resource* resource) noexcept { return memoryResourceCapabilities(resource).usesMMAP; }

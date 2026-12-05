@@ -224,7 +224,7 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
 
         scheduler::Simple<scheduler::ExecutionPolicy::multiThreaded> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
-            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.runAndWait().has_value());
 
@@ -765,7 +765,7 @@ const boost::ut::suite<"Edge domain resolution"> _edgeDomainResolution = [] {
         expect(edges[0]._tagResource == &mr) << "tag buffer must use resolved resource";
     };
 
-    "edge with host domain uses default resource"_test = [] {
+    "a host edge leaves its memory to the ring's own default"_test = [] {
         Graph testGraph;
         auto& src  = testGraph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(10)}, {"verbose_console", false}});
         auto& sink = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"verbose_console", false}});
@@ -778,7 +778,7 @@ const boost::ut::suite<"Edge domain resolution"> _edgeDomainResolution = [] {
 
         auto edges = sched.graph().edges();
         expect(eq(edges.size(), 1UZ));
-        expect(edges[0]._dataResource == std::pmr::get_default_resource()) << "host domain must use default resource";
+        expect(edges[0]._dataResource == nullptr) << "a host edge with nothing set must leave the choice to the ring";
     };
 
     "non-host domain USM outranks explicit EdgeParameters resource"_test = [] {
@@ -935,7 +935,7 @@ const boost::ut::suite<"Edge domain resolution"> _edgeDomainResolution = [] {
         auto edges = sched.graph().edges();
         expect(eq(edges.size(), 1UZ));
         expect(eq(edges[0]._domain.kind, "host"sv)) << "default CPU blocks must produce host domain edge";
-        expect(edges[0]._dataResource == std::pmr::get_default_resource()) << "default resource";
+        expect(edges[0]._dataResource == nullptr) << "the ring's own default";
     };
 };
 
@@ -996,7 +996,7 @@ const boost::ut::suite<"edge PMR resource precedence"> _edgePmrPrecedence = [] {
         expect(edges[0]._tagResource == &usmPool) << "non-host domain USM outranks Graph profile (tag axis)";
     };
 
-    "host edge with nothing set falls back to global default"_test = [] {
+    "a host edge with nothing set gets a double-mapped ring where the platform has one"_test = [] {
         Graph graph;
         auto& src  = graph.emplaceBlock<NullSource<float>>();
         auto& sink = graph.emplaceBlock<NullSink<float>>();
@@ -1006,7 +1006,10 @@ const boost::ut::suite<"edge PMR resource precedence"> _edgePmrPrecedence = [] {
 
         auto edges = graph.edges();
         expect(eq(edges.size(), 1UZ));
-        expect(edges[0]._dataResource == std::pmr::get_default_resource()) << "global default when Edge/Graph/USM all unset";
+        expect(edges[0]._dataResource == nullptr) << "no tier sets a resource when Edge/Graph/USM are all unset";
+        if constexpr (gr::has_posix_mmap_interface) {
+            expect(src.out.dataResource() == gr::double_mapped_memory_resource::defaultAllocator()) << "a ring of trivially copyable samples must be double-mapped, else every publish copies its wrap";
+        }
     };
 
     "explicit block resource outranks Edge and Graph"_test = [] {
@@ -1129,7 +1132,7 @@ void testGroupSingleMiddleBlock(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy.unique_name.value()};
     auto                                groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
 
@@ -1188,7 +1191,7 @@ void testGroupNonAdjacentBlocks(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy2.unique_name.value(), copy4.unique_name.value()};
     const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
 
@@ -1242,7 +1245,7 @@ void testGroupAdjacentBlocks(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy2.unique_name.value(), copy3.unique_name.value()};
     const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
 
@@ -1305,7 +1308,7 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
 
         const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {src.unique_name.value()};
         const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-        expect(!graph.groupBlocks(groupedBlocks, "does::not::Exist").has_value());
+        expect(!graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, "does::not::Exist").has_value());
         expect(eq(graph.blocks().size(), 1UZ)) << "failed grouping leaves the graph unchanged";
     };
 };
@@ -1331,7 +1334,7 @@ void testUngroupIsInverseOfGroup(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy2.unique_name.value(), copy3.unique_name.value(), copy4.unique_name.value()};
     const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
 
     std::shared_ptr<BlockModel> subGraph  = grouped.value();

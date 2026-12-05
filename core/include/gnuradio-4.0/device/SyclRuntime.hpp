@@ -52,10 +52,7 @@ GNURADIO_EXPORT inline sycl::queue& defaultSyclQueue() {
     return queue;
 }
 
-GNURADIO_EXPORT inline UsmMemoryResource& defaultSyclUsmResource() {
-    static auto& resource = *new UsmMemoryResource{defaultSyclQueue()}; // never destroyed, as the queue
-    return resource;
-}
+GNURADIO_EXPORT inline UsmMemoryResource& defaultSyclUsmResource() { return usmResourceFor(defaultSyclQueue()); }
 
 // (kind, deviceIndex) -> the resource of the queue that serves that domain; deviceIndex -1 = the kind's canonical device
 GNURADIO_EXPORT inline std::map<std::pair<std::string, int>, UsmMemoryResource*>& syclUsmResourcesByDomain() {

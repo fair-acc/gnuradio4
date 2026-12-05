@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <format>
+#include <memory_resource>
 #include <numeric>
 #include <ranges>
 #include <stdexcept>
@@ -63,6 +64,15 @@ void writeRawTag(TagSpan& span, std::size_t i, std::size_t index, const gr::prop
     }
 }
 
+void publishRawTags(auto& tagWriter, std::initializer_list<std::pair<std::size_t, gr::property_map>> tags) {
+    auto        span = tagWriter.tryReserve(tags.size());
+    std::size_t i    = 0UZ;
+    for (const auto& [index, map] : tags) {
+        writeRawTag(span, i++, index, map);
+    }
+    span.publish(tags.size());
+}
+
 bool equalAnyTags(auto tags, auto expected) {
     if (static_cast<std::size_t>(std::ranges::distance(tags)) != expected.size()) {
         return false;
@@ -109,13 +119,23 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
         using T = int;
         PortOut<T, RequiredSamples<1, 16>, StreamBufferType<CircularBuffer<T, 32UZ>>> out;
         expect(out.resizeBuffer(32UZ).has_value());
-#if defined(__linux__) || defined(__gnu_linux__)
+#ifdef HAS_POSIX_MAP_INTERFACE
         expect(eq(out.buffer().streamBuffer.size(), static_cast<std::size_t>(getpagesize()) / sizeof(T)));
 #else
         // 4096 (page-size) is the minimum buffer size
         // may be difficult to test across other architectures
 #endif
     };
+
+#if __cpp_exceptions // without exceptions a resource that cannot serve aborts (`gr::pmr::fail_allocation`)
+    "an output buffer its memory resource cannot serve is refused with an error"_test = [] {
+        PortOut<float>                           out;
+        gr::pmr::OwnedStaticArenaResource<256UZ> arena;
+        const std::expected<void, Error>         resized = out.resizeBuffer(4096UZ, &arena, &arena);
+        expect(!resized.has_value());
+        expect(resized.error().message.contains("4096")) << resized.error().message;
+    };
+#endif
 
     "ResizeBuffer is no-op for input"_test = [] {
         PortIn<int> in;
@@ -124,12 +144,25 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
         expect(eq(in.buffer().streamBuffer.size(), before));
     };
 
-    "defaultValue/setDefaultValue"_test = [] {
+    "a port's default value is read and set as a pmt::Value of its sample type"_test = [] {
         PortOut<int> port;
-        expect(eq(std::any_cast<int>(port.defaultValue()), 0));
-        expect(port.setDefaultValue(std::any(42)));
-        expect(eq(std::any_cast<int>(port.defaultValue()), 42));
-        expect(!port.setDefaultValue(std::any(std::string{"oops"})));
+        expect(eq(port.defaultValue().value_or<std::int32_t>(-1), 0));
+        expect(port.setDefaultValue(gr::pmt::Value(42)));
+        expect(eq(port.defaultValue().value_or<std::int32_t>(-1), 42));
+        expect(eq(port.default_value, 42)) << "the default the port pads with";
+        expect(!port.setDefaultValue(gr::pmt::Value(std::string{"oops"})));
+        expect(!port.setDefaultValue(gr::pmt::Value(43.0))) << "a double is no int";
+        expect(eq(port.default_value, 42));
+
+        DynamicPort dynamicPort(port, DynamicPort::non_owned_reference_tag{});
+        expect(dynamicPort.setDefaultValue(gr::pmt::Value(7))) << "the same through the type-erased port";
+        expect(eq(port.default_value, 7));
+    };
+
+    "a port of a sample type pmt::Value does not hold as a scalar has no default value"_test = [] {
+        PortOut<gr::DataSet<float>> port;
+        expect(!port.defaultValue().has_value());
+        expect(!port.setDefaultValue(gr::pmt::Value(1.f)));
     };
 
     "InputPort"_test = []<typename W>(W) { // NOSONAR (N.B. lambda size)
@@ -322,6 +355,74 @@ const boost::ut::suite<"Port"> _portTests = [] { // NOSONAR (N.B. lambda size)
         expect(dist2.has_value());
         expect(eq(dist2.value(), 8UZ));
     } | TagBufferVariants{};
+
+    "samples_to_eos_tag checks a backlog of tags once and still finds an end-of-stream tag behind it"_test = []<typename W>(W) {
+        using TagBuf = typename W::type;
+        PortIn<int, TagBufferType<TagBuf>> in;
+        in.materialiseDefaultBuffer();
+        auto w  = in.buffer().streamBuffer.new_writer();
+        auto tw = in.buffer().tagBuffer.new_writer();
+        {
+            auto ws = w.template tryReserve<SpanReleasePolicy::ProcessAll>(10UZ);
+            std::iota(ws.begin(), ws.end(), 0);
+            ws.publish(10UZ);
+        }
+        publishRawTags(tw, {{2UZ, propMap({{"id", "a"}})}, {2UZ, propMap({{"id", "b"}})}, {2UZ, propMap({{gr::tag::kEndOfStream.key(), false}})}});
+        expect(!gr::samples_to_eos_tag(in).has_value()) << "no tag ends the stream; one says so with false";
+        expect(eq(in._endOfStreamScan.position, 3UZ)) << "the three checked tags are not checked again";
+
+        publishRawTags(tw, {{7UZ, propMap({{"id", "eos"}, {gr::tag::kEndOfStream.key(), true}})}});
+        expect(eq(gr::samples_to_eos_tag(in).value_or(0UZ), 7UZ)) << "the end-of-stream tag behind the checked ones";
+        expect(!gr::samples_to_eos_tag(in, 8UZ).has_value()) << "none at or after sample 8";
+        expect(eq(in._endOfStreamScan.position, 3UZ)) << "an end-of-stream tag is never skipped, so each call still finds it";
+    } | TagBufferVariants{};
+
+    "samples_to_eos_tag resumes at the first unread tag once tags past its scan are consumed"_test = []<typename W>(W) {
+        using TagBuf = typename W::type;
+        PortIn<int, TagBufferType<TagBuf>> in;
+        in.materialiseDefaultBuffer();
+        auto w  = in.buffer().streamBuffer.new_writer();
+        auto tw = in.buffer().tagBuffer.new_writer();
+        {
+            auto ws = w.template tryReserve<SpanReleasePolicy::ProcessAll>(10UZ);
+            std::iota(ws.begin(), ws.end(), 0);
+            ws.publish(10UZ);
+        }
+        publishRawTags(tw, {{1UZ, propMap({{"id", "a"}})}, {2UZ, propMap({{"id", "b"}})}});
+        expect(!gr::samples_to_eos_tag(in).has_value());
+        expect(eq(in._endOfStreamScan.position, 2UZ));
+
+        publishRawTags(tw, {{3UZ, propMap({{"id", "c"}})}, {4UZ, propMap({{"id", "d"}})}});
+        {
+            auto read = in.tagReader().get(3UZ);
+            expect(read.consume(3UZ)) << "a, b and c, one past the scan";
+        }
+        publishRawTags(tw, {{6UZ, propMap({{"id", "eos"}, {gr::tag::kEndOfStream.key(), true}})}});
+        expect(eq(gr::samples_to_eos_tag(in).value_or(0UZ), 6UZ)) << "the end-of-stream tag behind the unread d";
+        expect(eq(in._endOfStreamScan.position, 4UZ)) << "restarted at d, the first unread tag, and passed it";
+    } | TagBufferVariants{};
+
+    "samples_to_eos_tag starts over on a new tag ring"_test = []<typename W>(W) {
+        using TagBuf = typename W::type;
+        using In     = PortIn<int, TagBufferType<TagBuf>>;
+        In in;
+        in.materialiseDefaultBuffer();
+        auto ownStream = in.buffer().streamBuffer.new_writer(); // an input counts as connected while its ring has a writer
+        auto ownWriter = in.buffer().tagBuffer.new_writer();
+        publishRawTags(ownWriter, {{0UZ, propMap({{"id", "a"}})}, {0UZ, propMap({{"id", "b"}})}, {0UZ, propMap({{"id", "c"}})}});
+        expect(!gr::samples_to_eos_tag(in).has_value());
+        expect(eq(in._endOfStreamScan.position, 3UZ));
+
+        In other;
+        other.materialiseDefaultBuffer();
+        auto rings       = other.buffer();
+        auto otherStream = rings.streamBuffer.new_writer();
+        auto otherWriter = rings.tagBuffer.new_writer();
+        in.setBuffer(rings.streamBuffer, rings.tagBuffer);
+        expect(eq(in._endOfStreamScan.position, 0UZ)) << "setBuffer forgets the old ring's scan, also when the new ring reuses its address";
+        publishRawTags(otherWriter, {{0UZ, propMap({{gr::tag::kEndOfStream.key(), true}})}, {0UZ, propMap({{"id", "d"}})}, {0UZ, propMap({{"id", "e"}})}, {0UZ, propMap({{"id", "f"}})}});
+        expect(eq(gr::samples_to_eos_tag(in).value_or(1UZ), 0UZ)) << "the first tag of the new ring ends the stream, though the old ring's scan had passed position 3";
+    } | TagBufferVariants{};
 };
 
 const boost::ut::suite<"port::BitMask"> _bitmask = [] { // NOSONAR (N.B. lambda size)
@@ -478,10 +579,12 @@ const boost::ut::suite<"PortMetaInfo"> _pmi = [] { // NOSONAR (N.B. lambda size)
         expect(eq(metaInfo.data_type.value, "float32"s));
     };
 
-    "initializer list ctor"_test = [] {
-        PortMetaInfo portMetaInfo({{gr::tag::kSampleRate.shortKey(), 48000.f}, {gr::tag::kSignalName.shortKey(), "TestSignal"}, //
-            {gr::tag::kSignalQuantity.shortKey(), "voltage"}, {gr::tag::kSignalUnit.shortKey(), "V"},                           //
-            {gr::tag::kSignalMin.shortKey(), -1.f}, {gr::tag::kSignalMax.shortKey(), 1.f}});
+    "update from a property_map sets every field it names"_test = [] {
+        const property_map metaInfo{{gr::tag::kSampleRate.shortKey(), 48000.f}, {gr::tag::kSignalName.shortKey(), "TestSignal"}, //
+            {gr::tag::kSignalQuantity.shortKey(), "voltage"}, {gr::tag::kSignalUnit.shortKey(), "V"},                            //
+            {gr::tag::kSignalMin.shortKey(), -1.f}, {gr::tag::kSignalMax.shortKey(), 1.f}};
+        PortMetaInfo       portMetaInfo;
+        expect(portMetaInfo.update(metaInfo).has_value());
 
         expect(eq(48000.f, portMetaInfo.sample_rate.value));
         expect(eq("TestSignal"_spmr, portMetaInfo.signal_name.value));
@@ -491,13 +594,11 @@ const boost::ut::suite<"PortMetaInfo"> _pmi = [] { // NOSONAR (N.B. lambda size)
         expect(eq(+1.f, portMetaInfo.signal_max.value));
     };
 
-    "initializer list ctor throw"_test = [] { //
-        expect(throws<std::exception>([&] { PortMetaInfo portMetaInfo({{gr::tag::kSampleRate.shortKey(), "WRONG TYPE STRING"s}}); }));
-    };
-
-    "property_map ctor throw"_test = [] {
-        property_map props = {{gr::tag::kSampleRate.shortKey(), "WRONG TYPE STRING"s}};
-        expect(throws<std::exception>([&] { PortMetaInfo portMetaInfo(props); }));
+    "update refuses a value of the wrong type and keeps the field as it was"_test = [] {
+        PortMetaInfo portMetaInfo;
+        const float  defaultSampleRate = portMetaInfo.sample_rate.value;
+        expect(!portMetaInfo.update(property_map{{gr::tag::kSampleRate.shortKey(), "WRONG TYPE STRING"s}}).has_value());
+        expect(eq(portMetaInfo.sample_rate.value, defaultSampleRate));
     };
 
     "update & get roundtrip"_test = [] {
@@ -725,6 +826,23 @@ const boost::ut::suite<"Buffer sizing & counts"> _buf = [] { // NOSONAR (N.B. la
         expect(eq(midSize, 4096UZ));
         expect(out.resizeBuffer(midSize * 2).has_value());
         expect(eq(out.buffer().streamBuffer.size(), midSize * 2UZ));
+    };
+
+    "resizing an output to the ring it has keeps that ring, any other size or memory replaces it"_test = [] {
+        std::pmr::monotonic_buffer_resource otherMemory; // outlives `out`, whose last ring it backs
+        PortOut<float>                      out;
+        expect(out.resizeBuffer(4096UZ).has_value());
+        const void* const firstRing = out.bufferIdentity();
+        expect(out.resizeBuffer(out.buffer().streamBuffer.size()).has_value());
+        expect(eq(out.bufferIdentity(), firstRing)) << "a scheduler restart asks again for the same size and memory";
+
+        expect(out.resizeBuffer(8192UZ).has_value());
+        const void* const largerRing = out.bufferIdentity();
+        expect(neq(largerRing, firstRing)) << "another size";
+        expect(eq(out.buffer().streamBuffer.size(), 8192UZ));
+
+        expect(out.resizeBuffer(8192UZ, &otherMemory).has_value());
+        expect(neq(out.bufferIdentity(), largerRing)) << "another memory resource";
     };
 
     "resize input after connect is still no-op"_test = [] {
@@ -1241,10 +1359,9 @@ const boost::ut::suite<"TensorEmit"> _tensorEmit = [] {
     using TensorRing = gr::ChunkBuffer<gr::TensorView<float>, gr::ProducerType::Single>;
 
     "a tensor item larger than the chunk slot is refused by gr::emit and stops the block with a message naming the item"_test = [] {
-        gr::ChunkPool pool(nullptr, kTensorChunkBytes, 64UZ, 1UZ);
-        TensorRing    ring(8UZ, pool);
-        auto          writer = ring.new_writer();
-        auto          span   = writer.reserve<gr::SpanReleasePolicy::ProcessNone>(2UZ);
+        TensorRing ring(8UZ, 0UZ, kTensorChunkBytes, 1UZ); // a pool of one chunk
+        auto       writer = ring.new_writer();
+        auto       span   = writer.reserve<gr::SpanReleasePolicy::ProcessNone>(2UZ);
 
         const std::array<std::size_t, 1> small{4UZ};
         const std::array<std::size_t, 1> larger{kTensorChunkBytes};
