@@ -17,10 +17,10 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(PluginLoad
     if (type.starts_with("gr::Graph")) {
         auto subGraphModel = std::unique_ptr<BlockModel>(std::make_unique<GraphWrapper<Graph>>().release());
         return addBlock(std::move(subGraphModel));
-    } else if (std::shared_ptr<BlockModel> block_load = loader.instantiate(type, std::move(initialSettings)); block_load) {
-        return addBlock(block_load);
-    } else if (std::shared_ptr<SchedulerModel> scheduler_load = loader.instantiateScheduler(type, std::move(initialSettings)); scheduler_load) {
-        return addBlock(SchedulerModel::asBlockModelPtr(scheduler_load));
+    } else if (std::shared_ptr<BlockModel> blockLoad = loader.instantiate(type, initialSettings); blockLoad) {
+        return addBlock(blockLoad);
+    } else if (std::shared_ptr<SchedulerModel> schedulerLoad = loader.instantiateScheduler(type, initialSettings); schedulerLoad) {
+        return addBlock(SchedulerModel::asBlockModelPtr(schedulerLoad));
     }
     return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
 }

@@ -86,11 +86,11 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
     }
 
     for (const auto& blk : blks) {
-        const auto _grcBlock = blk.get_if<property_map>();
-        if (!_grcBlock) {
+        const auto grcBlockMap = blk.get_if<property_map>();
+        if (!grcBlockMap) {
             continue;
         }
-        const auto& grcBlock = *_grcBlock;
+        const auto& grcBlock = *grcBlockMap;
 
         auto blockName = getProperty<std::string>(grcBlock, "parameters"sv, "name"sv);
         if (!blockName) {
@@ -108,12 +108,12 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
                 if (graphIt == grcBlock.end()) {
                     return {};
                 }
-                const Value graphEntry = (*graphIt).second;
-                const auto  _graphData = graphEntry.get_if<property_map>();
-                if (!_graphData) {
+                const Value graphEntry   = (*graphIt).second;
+                const auto  graphDataMap = graphEntry.get_if<property_map>();
+                if (!graphDataMap) {
                     return {};
                 }
-                const auto& graphData = *_graphData;
+                const auto& graphData = *graphDataMap;
                 gr::Graph&  graph     = *graphWrapper->graph();
                 if (auto result = loadGraphFromMap(loader, graph, graphData); !result.has_value()) {
                     return result;
@@ -123,8 +123,8 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
                 // Tensor<Value> decode requires Value::_resource for sub-Value allocations.
                 const Value exportedPortsValue = exportedPortsIt != graphData.end() ? Value{(*exportedPortsIt).second} : Value{};
                 const auto  exportedPorts      = exportedPortsValue.value_or(Tensor<Value>{});
-                for (const auto& exportedPort_ : exportedPorts) {
-                    auto exportedPort = exportedPort_.get_if<TensorView<Value>>();
+                for (const auto& exportedPortValue : exportedPorts) {
+                    auto exportedPort = exportedPortValue.get_if<TensorView<Value>>();
                     if (!exportedPort || exportedPort->size() != 4) {
                         return std::unexpected(gr::Error(std::format("Unable to parse exported port ({} instead of 4 elements)", exportedPort ? exportedPort->size() : -1UZ)));
                     }
@@ -231,15 +231,15 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
     }
 
     for (const auto& conn : connections) {
-        auto _connection = conn.get_if<TensorView<Value>>();
-        if (!_connection || _connection->size() < 4) {
-            return std::unexpected(gr::Error(std::format("Unable to parse connection ({} instead of >=4 elements)", _connection ? _connection->size() : -1UZ)));
+        auto connectionView = conn.get_if<TensorView<Value>>();
+        if (!connectionView || connectionView->size() < 4) {
+            return std::unexpected(gr::Error(std::format("Unable to parse connection ({} instead of >=4 elements)", connectionView ? connectionView->size() : -1UZ)));
         }
-        const auto& connection = *_connection;
+        const auto& connection = *connectionView;
 
         struct ParsedBlockPort {
-            decltype(createdBlocks)::iterator block_it;
-            PortDefinition                    port_definition;
+            decltype(createdBlocks)::iterator blockIt;
+            PortDefinition                    portDefinition;
         };
 
         auto parseBlockPort = [&](const Value& blockField, const Value& portField) -> std::expected<ParsedBlockPort, gr::Error> {
@@ -293,7 +293,7 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
         }
 
         if (connection.size() == 4) {
-            if (auto r = resultGraph.connect(src->block_it->second, src->port_definition, dst->block_it->second, dst->port_definition, EdgeParameters{.minBufferSize = undefined_size, .weight = graph::defaultWeight, .name = graph::defaultEdgeName}, location); !r) {
+            if (auto r = resultGraph.connect(src->blockIt->second, src->portDefinition, dst->blockIt->second, dst->portDefinition, EdgeParameters{.minBufferSize = undefined_size, .weight = graph::defaultWeight, .name = graph::defaultEdgeName}, location); !r.has_value()) {
                 return std::unexpected(gr::Error(std::format("connection failed: {}", r.error().message)));
             }
         } else {
@@ -308,7 +308,7 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
                 }
             }).visit(connection[4]);
 
-            if (auto r = resultGraph.connect(src->block_it->second, src->port_definition, dst->block_it->second, dst->port_definition, EdgeParameters{.minBufferSize = minBufferSize, .weight = graph::defaultWeight, .name = graph::defaultEdgeName}, location); !r) {
+            if (auto r = resultGraph.connect(src->blockIt->second, src->portDefinition, dst->blockIt->second, dst->portDefinition, EdgeParameters{.minBufferSize = minBufferSize, .weight = graph::defaultWeight, .name = graph::defaultEdgeName}, location); !r.has_value()) {
                 return std::unexpected(gr::Error(std::format("connection failed: {}", r.error().message)));
             }
         }

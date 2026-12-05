@@ -39,7 +39,7 @@
 
 namespace gr::thread_pool::thread {
 
-constexpr size_t THREAD_MAX_NAME_LENGTH = 16;
+constexpr size_t THREAD_MAX_NAME_LENGTH = 16; // gr:ignore public API
 
 template<class type>
 #if __cpp_lib_jthread >= 201911L
@@ -94,13 +94,13 @@ inline std::string getProcessName(const int /*pid*/ = -1) { return "unknown_proc
 #endif
 
 #if defined(_POSIX_THREADS) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-inline std::string getThreadName(thread_type auto&... thread) { return detail::getThreadName(detail::getPosixHandler(thread...)); }
+inline std::string getThreadName(thread_type auto&... thread) { return detail::getThreadName(detail::getPosixHandler(thread...)); } // gr:ignore public API
 #else
 inline std::string getThreadName(thread_type auto&... /*thread*/) { return "unknown thread name"; }
 #endif
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<void, Error> setProcessName(const std::string_view& processName, int pid = detail::getPid()) {
+[[nodiscard]] inline std::expected<void, Error> setProcessName(const std::string_view& processName, int pid = detail::getPid()) { // gr:ignore public API
     std::ofstream out(gr::format("/proc/{}/comm", pid), std::ios::out);
     if (!out.is_open()) {
         return std::unexpected(Error(gr::format("setProcessName({},{})", processName, pid)));
@@ -159,7 +159,7 @@ inline constexpr cpu_set_t getAffinityMask(const T& threadMap) {
 #endif
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<std::vector<bool>, Error> getThreadAffinity(thread_type auto&... thread) {
+[[nodiscard]] inline std::expected<std::vector<bool>, Error> getThreadAffinity(thread_type auto&... thread) { // gr:ignore public API
     const pthread_t handle = detail::getPosixHandler(thread...);
     if (handle == 0U) {
         return std::unexpected(Error("getThreadAffinity(thread_type) -- the thread is not running"));
@@ -179,7 +179,7 @@ inline constexpr cpu_set_t getAffinityMask(const T& threadMap) {
 template<class T>
 requires requires(T value) { value[0]; }
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<void, Error> setThreadAffinity(const T& threadMap, thread_type auto&... thread) {
+[[nodiscard]] inline std::expected<void, Error> setThreadAffinity(const T& threadMap, thread_type auto&... thread) { // gr:ignore public API
     const pthread_t handle = detail::getPosixHandler(thread...);
     if (handle == 0U) {
         return std::unexpected(Error(gr::format("setThreadAffinity(std::vector<bool, {}> = {{{}}}, thread_type) -- the thread is not running", threadMap.size(), gr::join(threadMap, ", "))));
@@ -197,7 +197,7 @@ requires requires(T value) { value[0]; }
 #endif
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<std::vector<bool>, Error> getProcessAffinity(const int pid = detail::getPid()) {
+[[nodiscard]] inline std::expected<std::vector<bool>, Error> getProcessAffinity(const int pid = detail::getPid()) { // gr:ignore public API
     if (pid <= 0) {
         return std::unexpected(Error(gr::format("getProcessAffinity({}) -- invalid pid", pid)));
     }
@@ -227,7 +227,7 @@ requires requires(T value) { value[0]; }
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 template<class T>
 requires requires(T value) { std::get<0>(value); }
-[[nodiscard]] inline std::expected<void, Error> setProcessAffinity(const T& threadMap, const int pid = detail::getPid()) {
+[[nodiscard]] inline std::expected<void, Error> setProcessAffinity(const T& threadMap, const int pid = detail::getPid()) { // gr:ignore public API
     if (pid <= 0) {
         return std::unexpected(Error(gr::format("setProcessAffinity(std::vector<bool, {}> = {{{}}}, {}) -- invalid pid", threadMap.size(), gr::join(threadMap, ", "), pid)));
     }
@@ -244,7 +244,7 @@ requires requires(T value) { std::get<0>(value); }
     return std::unexpected(Error("process affinity is not supported on this platform"));
 }
 #endif
-enum Policy : int { UNKNOWN = -1, OTHER = 0, FIFO = 1, ROUND_ROBIN = 2 };
+enum Policy : int { UNKNOWN = -1, OTHER = 0, FIFO = 1, ROUND_ROBIN = 2 }; // gr:ignore public API
 } // namespace gr::thread_pool::thread
 
 template<>
@@ -291,7 +291,7 @@ inline Policy getEnumPolicy(const int policy) {
 } // namespace detail
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<SchedulingParameter, Error> getProcessSchedulingParameter(const int pid = detail::getPid()) {
+[[nodiscard]] inline std::expected<SchedulingParameter, Error> getProcessSchedulingParameter(const int pid = detail::getPid()) { // gr:ignore public API
     if (pid <= 0) {
         return std::unexpected(Error(gr::format("getProcessSchedulingParameter({}) -- invalid pid", pid)));
     }
@@ -307,7 +307,7 @@ inline Policy getEnumPolicy(const int policy) {
 #endif
 
 #if defined(_POSIX_THREADS) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<void, Error> setProcessSchedulingParameter(Policy scheduler, int priority, const int pid = detail::getPid()) {
+[[nodiscard]] inline std::expected<void, Error> setProcessSchedulingParameter(Policy scheduler, int priority, const int pid = detail::getPid()) { // gr:ignore public API
     if (pid <= 0) {
         return std::unexpected(Error(gr::format("setProcessSchedulingParameter({}, {}, {}) -- invalid pid", scheduler, priority, pid)));
     }
@@ -331,7 +331,7 @@ inline Policy getEnumPolicy(const int policy) {
 #endif
 
 #if defined(_POSIX_THREADS) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<SchedulingParameter, Error> getThreadSchedulingParameter(thread_type auto&... thread) {
+[[nodiscard]] inline std::expected<SchedulingParameter, Error> getThreadSchedulingParameter(thread_type auto&... thread) { // gr:ignore public API
     const pthread_t handle = detail::getPosixHandler(thread...);
     if (handle == 0U) {
         return std::unexpected(Error("getThreadSchedulingParameter(thread_type) -- the thread is not running"));
@@ -348,7 +348,7 @@ inline Policy getEnumPolicy(const int policy) {
 #endif
 
 #if defined(_POSIX_THREADS) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
-[[nodiscard]] inline std::expected<void, Error> setThreadSchedulingParameter(Policy scheduler, int priority, thread_type auto&... thread) {
+[[nodiscard]] inline std::expected<void, Error> setThreadSchedulingParameter(Policy scheduler, int priority, thread_type auto&... thread) { // gr:ignore public API
     const pthread_t handle = detail::getPosixHandler(thread...);
     if (handle == 0U) {
         return std::unexpected(Error(gr::format("setThreadSchedulingParameter({}, {}, thread_type) -- the thread is not running", scheduler, priority)));

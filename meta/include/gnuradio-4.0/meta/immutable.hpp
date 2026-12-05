@@ -122,7 +122,7 @@ template<typename T>
 concept ImmutableType = is_immutable<T>::value;
 
 template<typename T>
-void appendText(std::string& out, const immutable<T>& value) {
+void appendText(std::string& out, const immutable<T>& value) { // gr:ignore the gr::appendText hook every printable type shares
     using gr::appendText;
     appendText(out, value.value());
 }

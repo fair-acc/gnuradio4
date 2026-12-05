@@ -154,7 +154,7 @@ const suite<"ComputeDomain"> _0 = [] {
     };
 };
 
-const suite<"AppendOnlyTable"> _appendOnlyTable = [] {
+const suite<"AppendOnlyTable"> appendOnlyTableTests = [] {
     "the newest entry of a name wins, and an entry beyond the capacity is refused"_test = [] {
         gr::AppendOnlyTable<int, 3UZ> table;
         expect(table.append("a", 1));

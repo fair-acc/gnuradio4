@@ -808,7 +808,7 @@ struct ThreadSplit {
     std::size_t threadReserve;
 };
 
-inline ThreadSplit computeDefaultThreadSplit(std::size_t threadLimit = gr::thread_pool::thread::getThreadLimit(), std::size_t reserve = 4UZ, std::size_t cpuCount = gr::thread_pool::thread::available_cpu_count()) {
+inline ThreadSplit computeDefaultThreadSplit(std::size_t threadLimit = gr::thread_pool::thread::getThreadLimit(), std::size_t reserve = 4UZ, std::size_t cpuCount = gr::thread_pool::thread::available_cpu_count()) { // gr:ignore public API
     const std::size_t usable = (threadLimit > reserve) ? threadLimit - std::clamp(reserve, 0UZ, threadLimit) : 1UZ;
 
 #ifdef __EMSCRIPTEN__
