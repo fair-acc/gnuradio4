@@ -1007,7 +1007,18 @@ public:
     CircularBuffer& operator=(CircularBuffer&&) noexcept = default;
 
     [[nodiscard]] std::size_t size() const noexcept { return _sharedView ? _sharedView->_size : 0UZ; }
-    void                      setPublishNotifier(std::shared_ptr<gr::Sequence> sequence) noexcept {
+
+    /// true when a new ring for `minSize` samples from `resource` (nullptr: the default) would have this ring's size and memory
+    [[nodiscard]] bool sameAsNew(std::size_t minSize, std::pmr::memory_resource* resource) const noexcept {
+        std::pmr::memory_resource* const requested = resource != nullptr ? resource : DefaultAllocator().resource();
+        if (!_sharedView || _sharedView->_resource != requested) {
+            return false;
+        }
+        const std::size_t newSize = CircularBufferView::align_with_page_size(minSize, _sharedView->_isMmapAllocated, allocationGranularity(requested));
+        return _sharedView->_size == newSize;
+    }
+
+    void setPublishNotifier(std::shared_ptr<gr::Sequence> sequence) noexcept {
         if (_sharedView) {
             _sharedView->setPublishNotifier(std::move(sequence));
         }

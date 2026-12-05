@@ -1079,10 +1079,19 @@ public:
             return {};
         } else {
             auto materialise = [&] {
-                if (dataResource) {
-                    _ioHandler = BufferType(min_size, std::pmr::polymorphic_allocator<typename BufferType::value_type>(dataResource)).new_writer();
-                } else {
-                    _ioHandler = BufferType(min_size).new_writer();
+                // a scheduler (re)start reconnects every edge: an unchanged ring is kept, so its double-mapped pages are not mapped and faulted again
+                const bool keepsRing = [&] {
+                    if constexpr (requires(const BufferType& ring) { ring.sameAsNew(min_size, dataResource); }) {
+                        return _ioHandler.buffer().sameAsNew(min_size, dataResource);
+                    }
+                    return false;
+                }();
+                if (!keepsRing) {
+                    if (dataResource) {
+                        _ioHandler = BufferType(min_size, std::pmr::polymorphic_allocator<typename BufferType::value_type>(dataResource)).new_writer();
+                    } else {
+                        _ioHandler = BufferType(min_size).new_writer();
+                    }
                 }
                 // tag ring decoupled from the (large) stream buffer: it holds only in-flight (unconsumed) tags,
                 // not a slot per sample. Capping it keeps the alloc-free (Shallow-housekeeping) steady state's
