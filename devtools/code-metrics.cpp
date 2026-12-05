@@ -1026,6 +1026,9 @@ void visitNested(CXCursor nesting, const Walk& walk) {
 }
 
 CXChildVisitResult visitCursor(CXCursor cursor, CXCursor syntacticParent, CXClientData walkContext) {
+    if (clang_isPreprocessing(clang_getCursorKind(cursor)) != 0) {
+        return CXChildVisit_Continue; // the detailed preprocessing record's macro and #include cursors hold no code
+    }
     Walk&             walk = *static_cast<Walk*>(walkContext);
     unsigned          line = 0;
     const std::string file = fileOf(clang_getCursorLocation(cursor), &line);
@@ -1217,7 +1220,7 @@ std::string libraryOf(const std::string& path) {
     return path.starts_with("/usr/") ? "system" : "other";
 }
 
-void visitInclusion(CXFile included, CXSourceLocation* stack, unsigned depth, CXClientData walkContext) {
+void visitInclusion(CXFile included, CXSourceLocation*, unsigned, CXClientData walkContext) {
     InclusionWalk&    walk         = *static_cast<InclusionWalk*>(walkContext);
     const std::string includedPath = fs::weakly_canonical(taken(clang_getFileName(included))).string();
     if (!walk.scope->own(includedPath)) {
@@ -1227,11 +1230,27 @@ void visitInclusion(CXFile included, CXSourceLocation* stack, unsigned depth, CX
         return;
     }
     walk.ownFiles.emplace_back(includedPath, included);
-    if (depth > 0) {
-        if (const std::string includer = fileOf(stack[0]); walk.scope->own(includer)) {
-            walk.findings->includes.emplace(includer, includedPath);
+}
+
+// every #include a file writes, also of a header that its include guard or #pragma once skips in this unit
+// (clang_getInclusions reports a header only where a unit first includes it); needs the detailed preprocessing record
+void noteIncludesWritten(CXTranslationUnit unit, CXFile file, const std::string& includer, const Scope& scope, Findings& findings) {
+    struct Written {
+        const std::string* includer;
+        const Scope*       scope;
+        Findings*          findings;
+    } written{.includer = &includer, .scope = &scope, .findings = &findings};
+    const auto noteDirective = [](void* context, CXCursor directive, CXSourceRange) {
+        const Written& into = *static_cast<Written*>(context);
+        if (CXFile included = clang_getIncludedFile(directive); included != nullptr) {
+            const std::string includedPath = fs::weakly_canonical(taken(clang_getFileName(included))).string();
+            if (into.scope->own(includedPath)) {
+                into.findings->includes.emplace(*into.includer, includedPath);
+            }
         }
-    }
+        return CXVisit_Continue;
+    };
+    clang_findIncludesInFile(unit, file, CXCursorAndRangeVisitor{.context = &written, .visit = noteDirective});
 }
 
 Findings analyse(CXTranslationUnit unit, CXCompileCommand command, const Scope& scope, std::mutex& claimLock, std::set<std::string>& claimedFiles) {
@@ -1239,6 +1258,7 @@ Findings analyse(CXTranslationUnit unit, CXCompileCommand command, const Scope& 
     InclusionWalk inclusions{.findings = &findings, .scope = &scope, .unitSource = fs::weakly_canonical(taken(clang_CompileCommand_getFilename(command))).string(), .ownFiles = {}};
     clang_getInclusions(unit, visitInclusion, &inclusions);
     for (const auto& [path, file] : inclusions.ownFiles) {
+        noteIncludesWritten(unit, file, path, scope, findings);
         bool claimedHere = false;
         {
             const std::scoped_lock lock{claimLock};
@@ -1697,7 +1717,10 @@ void printAmbientReach(const Findings& findings, const Scope& scope, bool list, 
     }
     std::map<std::string, std::set<std::string>> callersOf;
     for (const Call& call : findings.calls) {
-        if (scope.inSource(call.callerFile) && findings.definitions.contains(call.callerUsr) && findings.definitions.contains(call.calleeUsr)) {
+        // logging is write-only: what the logger reads (its clock, its sinks) does not reach a caller outside it
+        constexpr std::string_view kLoggerUsrPrefix = "c:@N@gr@N@log@";
+        const bool                 logs             = call.calleeUsr.starts_with(kLoggerUsrPrefix) && !call.callerUsr.starts_with(kLoggerUsrPrefix);
+        if (!logs && scope.inSource(call.callerFile) && findings.definitions.contains(call.callerUsr) && findings.definitions.contains(call.calleeUsr)) {
             callersOf[call.calleeUsr].insert(call.callerUsr);
         }
     }
@@ -1939,8 +1962,10 @@ int main(int argc, char** argv) {
     Findings              allFindings;
     std::mutex            claimLock;
     std::set<std::string> claimedFiles;
-    const auto            unitCount = devtools::forEachUnit(
-        arguments.front(), [&scope](const std::string& file) { return scope.own(file); }, jobs, CXTranslationUnit_KeepGoing, [&](CXTranslationUnit unit, CXCompileCommand command) { return analyse(unit, command, scope, claimLock, claimedFiles); },
+    // the detailed preprocessing record holds every #include written, also one an include guard skips
+    constexpr unsigned kParseOptions = CXTranslationUnit_KeepGoing | CXTranslationUnit_DetailedPreprocessingRecord;
+    const auto         unitCount     = devtools::forEachUnit(
+        arguments.front(), [&scope](const std::string& file) { return scope.own(file); }, jobs, kParseOptions, [&](CXTranslationUnit unit, CXCompileCommand command) { return analyse(unit, command, scope, claimLock, claimedFiles); },
         [&allFindings](Findings unitFindings) {
             allFindings.definitions.merge(unitFindings.definitions);
             allFindings.calls.merge(unitFindings.calls);

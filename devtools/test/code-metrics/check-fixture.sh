@@ -56,6 +56,8 @@ declare -A expectedReach=(
     [counterThroughTwoCalls]="global"
     [fileExists]="io"
     [~CountOnExit]="global"
+    [publish]="clock"
+    [warning]="clock"
 )
 reachOf() { # the categories of a function's place "line <n>: <categories> (directly: …)" under the ambient-reach figure
     placesOf "functions without ambient reach" | awk -F'\t' -v name="$1" '$2 ~ ("^src/[^ ]+ (.*::)?" name "\\(") { categories = $3; sub(/^line [0-9]+: /, "", categories); sub(/ \(directly:.*$/, "", categories); print categories; exit }'
@@ -63,8 +65,13 @@ reachOf() { # the categories of a function's place "line <n>: <categories> (dire
 for function in "${!expectedReach[@]}"; do
     [[ $(reachOf "$function") == "${expectedReach[$function]}" ]] || fail "$function reaches '$(reachOf "$function")', expected '${expectedReach[$function]}'"
 done
-for honest in limited sortInPlace stemOf reportCount depthTwoSplit chainSplit; do
+for honest in limited sortInPlace stemOf reportCount warnOnce middlePlusLeaf depthTwoSplit chainSplit; do
     [[ -z $(reachOf "$honest") ]] || fail "$honest reaches '$(reachOf "$honest")', expected nothing"
+done
+
+# include edges: Fixture.cpp includes Leaf.hpp before Middle.hpp, so Middle.hpp's own #include of Leaf.hpp is skipped, yet written
+for edge in "src/Middle -> src/Leaf" "src/Fixture -> src/Leaf" "src/Fixture -> src/Middle"; do
+    [[ -n $(placesOf "include edges" | awk -F'\t' -v key="$edge" '$2 == key') ]] || fail "the include edge $edge is not listed"
 done
 
 # unscoped pairs: each function's weight as counted by hand in src/Fixture.cpp, and none for a scope object or push_back
