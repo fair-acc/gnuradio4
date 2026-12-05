@@ -1092,6 +1092,23 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
     const auto maxThreads = gr::thread_pool::Manager::defaultCpuPool()->maxThreads();
     std::println("INFO: std::thread::hardware_concurrency() = {} - CPU thread bounds = [{}, {}]", std::thread::hardware_concurrency(), minThreads, maxThreads);
 
+    "a restarted graph keeps its edge rings and runs as before"_test = []<typename TPolicy> {
+        using namespace gr::testing;
+        constexpr gr::Size_t kSamples = 10'000U;
+        Graph                flow;
+        auto&                source = flow.emplaceBlock<ConstantSource<float>>({{"n_samples_max", kSamples}});
+        auto&                sink   = flow.emplaceBlock<CountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, sink).has_value()) << fatal;
+
+        scheduler::Simple<TPolicy::value> scheduler;
+        expect(scheduler.exchange(std::move(flow)).has_value()) << fatal;
+        expect(scheduler.runAndWait().has_value()) << fatal;
+        const void* const firstRing = source.out.bufferIdentity();
+        expect(scheduler.runAndWait().has_value()) << fatal;
+        expect(eq(source.out.bufferIdentity(), firstRing)) << "the restart reconnects the edge to the ring it had";
+        expect(eq(sink.count.value, kSamples)) << "and the second run delivers every sample";
+    } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::singleThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>>{};
+
     "SimpleScheduler_linear"_test = [] {
         std::shared_ptr<Tracer> trace = std::make_shared<Tracer>();
         gr::scheduler::Simple<> sched;
