@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <format>
+#include <memory_resource>
 #include <numeric>
 #include <ranges>
 #include <stdexcept>
@@ -825,6 +826,23 @@ const boost::ut::suite<"Buffer sizing & counts"> _buf = [] { // NOSONAR (N.B. la
         expect(eq(midSize, 4096UZ));
         expect(out.resizeBuffer(midSize * 2).has_value());
         expect(eq(out.buffer().streamBuffer.size(), midSize * 2UZ));
+    };
+
+    "resizing an output to the ring it has keeps that ring, any other size or memory replaces it"_test = [] {
+        std::pmr::monotonic_buffer_resource otherMemory; // outlives `out`, whose last ring it backs
+        PortOut<float>                      out;
+        expect(out.resizeBuffer(4096UZ).has_value());
+        const void* const firstRing = out.bufferIdentity();
+        expect(out.resizeBuffer(out.buffer().streamBuffer.size()).has_value());
+        expect(eq(out.bufferIdentity(), firstRing)) << "a scheduler restart asks again for the same size and memory";
+
+        expect(out.resizeBuffer(8192UZ).has_value());
+        const void* const largerRing = out.bufferIdentity();
+        expect(neq(largerRing, firstRing)) << "another size";
+        expect(eq(out.buffer().streamBuffer.size(), 8192UZ));
+
+        expect(out.resizeBuffer(8192UZ, &otherMemory).has_value());
+        expect(neq(out.bufferIdentity(), largerRing)) << "another memory resource";
     };
 
     "resize input after connect is still no-op"_test = [] {
