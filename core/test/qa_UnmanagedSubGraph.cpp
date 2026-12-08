@@ -103,10 +103,10 @@ const boost::ut::suite ExportPortsTests_ = [] {
 
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.graphUniqueName, graph::property::kSubgraphExportPort,                                                                                                                                   //
             property_map{{gr::message::key::kUniqueName, demo.pass2->unique_name.value()}, {gr::message::key::kPortDirection, "output"}, {gr::message::key::kPortName, "out"}, {gr::message::key::kExportFlag, true}, {gr::message::key::kExportedName, "outExp"}}, //
-            ReplyChecker{.expectedEndpoint = graph::property::kSubgraphExportedPort});
+            ReplyChecker{.expectedEndpoint = graph::property::kSubgraphExportedPort}, "SubgraphExportPort#1");
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.graphUniqueName, graph::property::kSubgraphExportPort,                                                                                                                                //
             property_map{{gr::message::key::kUniqueName, demo.pass1->unique_name.value()}, {gr::message::key::kPortDirection, "input"}, {gr::message::key::kPortName, "in"}, {gr::message::key::kExportFlag, true}, {gr::message::key::kExportedName, "inExp"}}, //
-            ReplyChecker{.expectedEndpoint = graph::property::kSubgraphExportedPort});
+            ReplyChecker{.expectedEndpoint = graph::property::kSubgraphExportedPort}, "SubgraphExportPort#2");
 
         for (const auto& block : graph.blocks()) {
             std::println("block in list: {} - state() : {}", block->name(), magic_enum::enum_name(block->state()));
@@ -114,8 +114,8 @@ const boost::ut::suite ExportPortsTests_ = [] {
         expect(eq(graph.blocks().size(), 3UZ)) << "should contain source->(copy->copy)->sink";
 
         // Make connections
-        sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, source.unique_name, "out", demo.graphUniqueName, "inExp", scheduler.unique_name);
-        sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, demo.graphUniqueName, "outExp", sink.unique_name, "in", scheduler.unique_name);
+        sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, source.unique_name, "out", demo.graphUniqueName, "inExp", scheduler.unique_name, "EmplaceEdge#1");
+        sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, demo.graphUniqueName, "outExp", sink.unique_name, "in", scheduler.unique_name, "EmplaceEdge#2");
 
         // Get the whole graph
         {
@@ -157,11 +157,11 @@ const boost::ut::suite ExportPortsTests_ = [] {
                     expect(eq(subGraphBlocks.size(), 2UZ));
                     expect(eq(subGraphConns.size(), 1UZ));
                     return true;
-                });
+                }, "GraphInspect#1");
         }
 
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, scheduler::property::kRemoveBlock, //
-            property_map{{gr::message::key::kUniqueName, demo.pass1->unique_name.value()}, {gr::message::key::kTargetGraph, demo.graphUniqueName}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlockRemoved, .expectedHasData = false});
+            property_map{{gr::message::key::kUniqueName, demo.pass1->unique_name.value()}, {gr::message::key::kTargetGraph, demo.graphUniqueName}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlockRemoved, .expectedHasData = false}, "RemoveBlock#1");
 
         // Stopping scheduler
         scheduler.requestStop();
@@ -277,7 +277,7 @@ const boost::ut::suite SubgraphBlockSettingsTests_ = [] {
         expect(eq(graph.blocks().size(), 3UZ)) << "should contain source->(copy->copy)->sink";
 
         // Sending messages to blocks in the subgraph
-        emit<Set>(toScheduler, {{"scaling_factor", 42.0f}}, {.endpoint = block::property::kStagedSetting, .serviceName = std::string(demo.settingsRecorder->unique_name)});
+        emit<Set>(toScheduler, {{"scaling_factor", 42.0f}}, {.endpoint = block::property::kStagedSetting, .serviceName = std::string(demo.settingsRecorder->unique_name), .clientRequestID = "StagedSetting#1"});
 
         // Stopping scheduler
         scheduler.requestStop();
@@ -339,7 +339,7 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
                     expect(!yamlStr.empty()) << "gr:yaml must not be empty";
                 }
                 return true;
-            });
+            }, "GraphInspect#2");
 
         scheduler.requestStop();
         std::ignore = schedulerThreadHandle.get();
@@ -392,7 +392,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
                 const auto& graphEdges = gr::test::getValueOrFail<property_map>(graphData.find_value("edges").value());
                 expect(eq(graphEdges.size(), 0UZ)) << "no edges (not connected in this test)";
                 return true;
-            });
+            }, "SchedulerInspect#1");
 
         scheduler.requestStop();
         std::ignore = schedulerThreadHandle.get();
@@ -437,7 +437,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
                     expect(yamlStr.find("ui_constraints") != std::string::npos);
                 }
                 return true;
-            });
+            }, "SchedulerInspect#2");
 
         scheduler.requestStop();
         std::ignore = schedulerThreadHandle.get();

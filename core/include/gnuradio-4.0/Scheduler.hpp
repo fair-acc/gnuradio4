@@ -1640,7 +1640,7 @@ protected:
 
                 auto replyData = serializeBlock(blocks[blocksBefore], BlockSerializationFlags::All, blockRegistry());
                 replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
-                this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
+                this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData), message::clientRequestID(message));
                 return {};
             }
 
@@ -1678,7 +1678,7 @@ protected:
 
         auto replyData = serializeBlock(newBlock, BlockSerializationFlags::All, blockRegistry());
         replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
-        this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
+        this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData), message::clientRequestID(message));
 
         // Message is sent as a reaction to emplaceBlock, no need for a separate one
         return {};
@@ -2227,7 +2227,7 @@ protected:
         property_map replaced = serializeBlock(newBlockRaw, BlockSerializationFlags::All, blockRegistry());
         replaced.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
         replaced.insert_or_assign(std::string_view(message::key::kReplacedBlockUniqueName), std::string{uniqueName});
-        return message::make(message::Command::Notify, {.endpoint = scheduler::property::kBlockReplaced}, std::move(replaced));
+        return message::make(message::Command::Notify, {.endpoint = scheduler::property::kBlockReplaced, .clientRequestID = message::clientRequestID(message)}, std::move(replaced));
     }
 };
 

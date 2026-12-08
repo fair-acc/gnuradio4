@@ -323,7 +323,7 @@ std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message
 }
 
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
-    Message                                  reply = message::make(message::Command::Notify, {.endpoint = graph::property::kBlockInspected});
+    Message                                  reply = message::make(message::Command::Notify, {.endpoint = graph::property::kBlockInspected, .clientRequestID = message::clientRequestID(request)});
     const std::expected<ValueMapView, Error> data  = message::data(request);
     if (!data.has_value()) {
         return toErrorReply(reply, "Invalid block specification");

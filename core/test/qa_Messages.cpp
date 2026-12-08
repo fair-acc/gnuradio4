@@ -206,11 +206,12 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive reply";
 
                 // trigger any message action
-                emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = "", .clientRequestID = "Unknown#1"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should receive heartbeat";
                 const Message heartbeat1 = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(heartbeat1, "client#42");
                 expect(gr::message::cmd(heartbeat1) == Notify) << std::format("mismatch between gr::message::cmd(heartbeat1) = {} and expected {} command", gr::message::cmd(heartbeat1), Notify);
                 expect(eq(gr::message::endpoint(heartbeat1), std::string(block::property::kHeartbeat)));
                 expect(gr::message::data(heartbeat1).has_value());
@@ -221,12 +222,13 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should receive heartbeat";
                 const Message heartbeat2 = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(heartbeat2, "client#42");
                 expect(gr::message::cmd(heartbeat2) == Notify) << std::format("mismatch between gr::message::cmd(heartbeat2) = {} and expected {} command", gr::message::cmd(heartbeat2), Notify);
                 expect(eq(gr::message::endpoint(heartbeat2), std::string(block::property::kHeartbeat)));
                 expect(gr::message::data(heartbeat2).has_value());
                 expect(gr::message::data(heartbeat2).value().contains(gr::message::key::kHeartbeat));
 
-                emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = "", .clientRequestID = "Unknown#2"});
                 unitTestBlock.processScheduledMessages();
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive heartbeat";
             };
@@ -384,11 +386,11 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
             "get - Settings"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = "", .clientRequestID = "Setting#1"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSetting);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSetting, "Setting#1");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(!replyPayload->empty());
@@ -397,11 +399,11 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get - StagedSettings"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = "", .clientRequestID = "StagedSetting#1"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive staged setting reply message";
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kStagedSetting);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kStagedSetting, "StagedSetting#1");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(replyPayload->empty());
@@ -485,7 +487,7 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
             "get all contexts default - w/o explicit serviceName"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "SettingsContexts#1"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
@@ -493,7 +495,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(allStored.size(), 1UZ));
                 expect(allStored.contains(""));
 
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsContexts);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsContexts, "SettingsContexts#1");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(replyPayload->contains(gr::message::key::kContexts));
@@ -503,11 +505,11 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get active context - w/o explicit serviceName"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#1"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext, "ActiveContext#1");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(replyPayload->contains(gr::tag::kContext.key()));
@@ -563,11 +565,11 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get active new_context - w/o explicit serviceName"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#3"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext, "ActiveContext#3");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(replyPayload->contains(gr::tag::kContext.key()));
@@ -576,7 +578,7 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get all contexts - w/o explicit serviceName"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "SettingsContexts#2"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
@@ -586,7 +588,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(allStored.contains("new_context"s));
                 expect(allStored.contains("test_context"s));
 
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsContexts);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsContexts, "SettingsContexts#2");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(replyPayload->contains(gr::message::key::kContexts));
@@ -607,21 +609,22 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(allStored.size(), 3UZ));
                 const std::uint64_t internalTimeForWasm = allStored.at("new_context")[0].context.time;
 
-                emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), internalTimeForWasm}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+                emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), internalTimeForWasm}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#3"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply         = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, "SettingsCtx#3");
                 std::string   activeContext = gr::test::getValueOrFail<std::string>(unitTestBlock.settings().activeContext().context);
                 expect(eq(""s, activeContext));
             };
 
             "get active back to default context '' - w/o explicit serviceName"_test = [&] {
-                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#4"});
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
+                const Message reply        = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext, "ActiveContext#4");
                 const auto    replyPayload = gr::message::data(reply);
                 expect(replyPayload.has_value()) << fatal;
                 expect(replyPayload->contains(gr::tag::kContext.key()));
@@ -672,22 +675,22 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "store and reset defaults only implement Set"_test = [&] {
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kStoreDefaults, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kStoreDefaults, .serviceName = "", .clientRequestID = "StoreDefaults#2"});
             process();
             expectSingleErrorReply("Get on StoreDefaults");
 
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kResetDefaults, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kResetDefaults, .serviceName = "", .clientRequestID = "ResetDefaults#2"});
             process();
             expectSingleErrorReply("Get on ResetDefaults");
         };
 
         "meta-information and UI constraints can be read"_test = [&] {
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = "", .clientRequestID = "MetaInformation#1"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "no reply to MetaInformation";
             expect(gr::message::data(consumeFirstReply(fromBlock)).has_value());
 
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = "", .clientRequestID = "UiConstraints#1"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "no reply to UiConstraints";
             expect(gr::message::data(consumeFirstReply(fromBlock)).has_value());
@@ -698,31 +701,31 @@ const boost::ut::suite MessagesTests = [] {
             process();
             expectSingleErrorReply("Set on MetaInformation");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = "", .clientRequestID = "MetaInformation#3"});
             process();
             expectSingleErrorReply("Disconnect on MetaInformation");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = "", .clientRequestID = "UiConstraints#2"});
             process();
             expectSingleErrorReply("Disconnect on UiConstraints");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = "", .clientRequestID = "Setting#6"});
             process();
             expectSingleErrorReply("Disconnect on Setting");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = "", .clientRequestID = "StagedSetting#5"});
             process();
             expectSingleErrorReply("Disconnect on StagedSetting");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "LifeCycleState#6"});
             process();
             expectSingleErrorReply("Disconnect on LifeCycleState");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#5"});
             process();
             expectSingleErrorReply("Disconnect on ActiveContext");
 
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "SettingsContexts#3"});
             process();
             expect(gr::message::data(consumeFirstReply(fromBlock)).has_value()) << "SettingsContexts can still be read";
 
@@ -792,10 +795,11 @@ const boost::ut::suite MessagesTests = [] {
 
             Tensor<Value> keys;
             keys.push_back(Value(std::string("factor")));
-            emit<Get>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {gr::message::key::kParameters, std::move(keys)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Get>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {gr::message::key::kParameters, std::move(keys)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#5"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ));
             const Message reply        = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(reply, "SettingsCtx#5");
             const auto    replyPayload = gr::message::data(reply);
             expect(replyPayload.has_value()) << fatal;
             if (gr::message::data(reply)) {
@@ -806,17 +810,18 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "a context can be addressed by its long key and activated with a timestamp"_test = [&] {
-            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#6"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ));
             const Message reply        = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(reply, "ActiveContext#6");
             const auto    replyPayload = gr::message::data(reply);
             expect(replyPayload.has_value()) << fatal;
             if (gr::message::data(reply)) {
                 expect(eq("stored_ctx"s, gr::test::getValueOrFail<std::string>(replyPayload->find_value(std::string_view{gr::tag::kContext}).value())));
             }
 
-            emit<Get>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Get>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#6"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "SettingsCtx accepts the prefixed keys as well";
             expect(gr::message::data(consumeFirstReply(fromBlock)).has_value());
@@ -849,11 +854,11 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "removing contexts that cannot be removed"_test = [&] {
-            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), ""}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), ""}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#10"});
             process();
             expectSingleErrorReply("the default context cannot be removed");
 
-            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "never_created"}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "never_created"}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#11"});
             process();
             expectSingleErrorReply("an unknown context cannot be removed");
         };
@@ -895,11 +900,12 @@ const boost::ut::suite MessagesTests = [] {
         expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive reply";
 
         // trigger any message action
-        emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = ""});
+        emit<Get>(toBlock, {}, {.endpoint = "Unknown", .serviceName = "", .clientRequestID = "Unknown#4"});
         processMessage();
 
         expect(eq(fromBlock.streamReader().available(), 2UZ)) << "should receive two heartbeats";
         const Message heartbeat1 = consumeFirstReply(fromBlock);
+        gr::testing::expectReplyClientRequestID(heartbeat1, "client#42");
         expect(gr::message::cmd(heartbeat1) == Notify) << std::format("mismatch between gr::message::cmd(heartbeat1) = {} and expected {} command", gr::message::cmd(heartbeat1), Notify);
         expect(eq(gr::message::endpoint(heartbeat1), std::string(block::property::kHeartbeat)));
         expect(gr::message::data(heartbeat1).has_value());
