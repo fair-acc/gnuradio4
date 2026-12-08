@@ -306,7 +306,8 @@ std::optional<Message> Graph::propertyCallbackInspectBlock([[maybe_unused]] std:
     using namespace std::string_literals;
 
     gr::Message reply;
-    reply.endpoint = graph::property::kBlockInspected;
+    reply.endpoint        = graph::property::kBlockInspected;
+    reply.clientRequestID = message.clientRequestID;
 
     if (!message.data) {
         reply.data = std::unexpected(Error{"Invalid block specification"s});

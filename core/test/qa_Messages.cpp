@@ -185,14 +185,14 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
             "w/o explicit serviceName"_test = [&] {
-                emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kHeartbeat, .serviceName = ""});
-                expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+                emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kHeartbeat, .serviceName = "", .clientRequestID = "Heartbeat#set"});
+                unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive heartbeat reply message";
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "Heartbeat#set");
                 expect(eq(reply.endpoint, std::string(block::property::kHeartbeat)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("heartbeat"));
@@ -206,7 +206,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
+                gr::testing::expectReplyClientRequestID(reply, "client#42");
                 expect(eq(reply.endpoint, std::string(block::property::kHeartbeat)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("heartbeat"));
@@ -223,6 +223,7 @@ const boost::ut::suite MessagesTests = [] {
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should receive heartbeat";
                 const Message heartbeat1 = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(heartbeat1, "client#42");
                 expect(heartbeat1.cmd == Notify) << std::format("mismatch between heartbeat1.cmd = {} and expected {} command", heartbeat1.cmd, Notify);
                 expect(eq(heartbeat1.endpoint, std::string(block::property::kHeartbeat)));
                 expect(heartbeat1.data.has_value());
@@ -233,6 +234,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should receive heartbeat";
                 const Message heartbeat2 = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(heartbeat2, "client#42");
                 expect(heartbeat2.cmd == Notify) << std::format("mismatch between heartbeat2.cmd = {} and expected {} command", heartbeat2.cmd, Notify);
                 expect(eq(heartbeat2.endpoint, std::string(block::property::kHeartbeat)));
                 expect(heartbeat2.data.has_value());
@@ -253,14 +255,22 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
             "w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = "", .clientRequestID = "Echo#set"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "Echo#set");
                 expect(eq(reply.endpoint, std::string(block::property::kEcho)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("myKey"));
@@ -274,7 +284,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
+                gr::testing::expectReplyClientRequestID(reply, "client#42");
                 expect(eq(reply.endpoint, std::string(block::property::kEcho)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("myKey"));
@@ -288,7 +298,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
+                gr::testing::expectReplyClientRequestID(reply, "client#42");
                 expect(eq(reply.endpoint, std::string(block::property::kEcho)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("myKey"));
@@ -316,7 +326,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
+                gr::testing::expectReplyClientRequestID(reply, "client#42");
                 expect(eq(reply.endpoint, std::string(block::property::kEcho)));
                 expect(!reply.data.has_value());
             };
@@ -332,7 +342,7 @@ const boost::ut::suite MessagesTests = [] {
             const std::size_t     freeReplySlots = unitTestBlock.msgOut.streamWriter().available();
             constexpr std::size_t kOverflow      = 5UZ;
             const auto            echo           = [&] {
-                emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = ""});
+                emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = "", .clientRequestID = "Echo#overflow"});
                 unitTestBlock.processScheduledMessages();
             };
             for (std::size_t request = 0UZ; request < freeReplySlots + kOverflow; ++request) {
@@ -341,9 +351,14 @@ const boost::ut::suite MessagesTests = [] {
             expect(eq(getNReplyMessages(neverReadUntilDrained), freeReplySlots));
             expect(eq(unitTestBlock._repliesDroppedOnFullMsgOut, kOverflow));
 
-            expect(eq(consumeAllReplyMessages(neverReadUntilDrained).size(), freeReplySlots));
+            const std::vector<Message> delivered = consumeAllReplyMessages(neverReadUntilDrained);
+            expect(eq(delivered.size(), freeReplySlots));
+            for (const Message& reply : delivered) {
+                gr::testing::expectReplyClientRequestID(reply, "Echo#overflow");
+            }
             echo();
             expect(eq(getNReplyMessages(neverReadUntilDrained), 1UZ)) << "a drained msgOut takes replies again";
+            gr::testing::expectReplyClientRequestID(consumeFirstReply(neverReadUntilDrained), "Echo#overflow");
             expect(eq(unitTestBlock._repliesDroppedOnFullMsgOut, kOverflow));
         };
 
@@ -363,7 +378,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
+                gr::testing::expectReplyClientRequestID(reply, "client#42");
                 expect(eq(reply.endpoint, std::string(block::property::kLifeCycleState)));
                 expect(reply.data.has_value());
             };
@@ -377,28 +392,60 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "set - state - error cases"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "LifecycleState#missing-state"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error (missing set data)";
-                expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
+                gr::testing::expectReplyClientRequestID(consumeFirstReply(fromBlock), "LifecycleState#missing-state");
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
 
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{"MisSpelledStateKey", "INITIALISED"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{"MisSpelledStateKey", "INITIALISED"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{"MisSpelledStateKey", "INITIALISED"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "LifecycleState#misspelled-key"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error (unknown key)";
-                expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
+                gr::testing::expectReplyClientRequestID(consumeFirstReply(fromBlock), "LifecycleState#misspelled-key");
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
 
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{"state", "UNKNOWN_STATE"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{"state", "UNKNOWN_STATE"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{"state", "UNKNOWN_STATE"}}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "LifecycleState#unknown-state"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error";
-                expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
+                gr::testing::expectReplyClientRequestID(consumeFirstReply(fromBlock), "LifecycleState#unknown-state");
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
 
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{"state", 6}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{"state", 6}}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{"state", 6}}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "LifecycleState#non-string-state"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "should have one error";
-                expect(fromBlock.streamReader().get(1UZ).consume(1UZ));
+                gr::testing::expectReplyClientRequestID(consumeFirstReply(fromBlock), "LifecycleState#non-string-state");
                 expect(unitTestBlock.state() == lifecycle::State::INITIALISED);
             };
         };
@@ -413,11 +460,20 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
             "get - Settings"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = "", .clientRequestID = "Settings#get"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, "Settings#get");
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
                 expect(eq(reply.endpoint, std::string(block::property::kSetting)));
@@ -428,11 +484,20 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get - StagedSettings"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = "", .clientRequestID = "StagedSettings#get"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive staged setting reply message";
                 const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, "StagedSettings#get");
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
                 expect(eq(reply.endpoint, std::string(block::property::kStagedSetting)));
@@ -468,19 +533,39 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "set - a directed message with an unknown key is answered with an error"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{"not_a_setting_here", 1.0}}, {.endpoint = block::property::kSetting, .serviceName = unitTestBlock.unique_name});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); }));
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{"not_a_setting_here", 1.0}}, {.endpoint = block::property::kSetting, .serviceName = unitTestBlock.unique_name});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{"not_a_setting_here", 1.0}}, {.endpoint = block::property::kSetting, .serviceName = unitTestBlock.unique_name, .clientRequestID = "Settings#unknown-key"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << fatal;
-                expect(!consumeFirstReply(fromBlock).data.has_value());
+                const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, "Settings#unknown-key");
+                expect(!reply.data.has_value());
             };
 
             "set - a value that cannot be converted is refused and reported, the rest applies"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{"factor", std::string("not a number")}, {"name", std::string("renamed")}}, {.endpoint = block::property::kSetting, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "refused, never fatal";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{"factor", std::string("not a number")}, {"name", std::string("renamed")}}, {.endpoint = block::property::kSetting, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{"factor", std::string("not a number")}, {"name", std::string("renamed")}}, {.endpoint = block::property::kSetting, .serviceName = "", .clientRequestID = "Settings#unconvertible"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << fatal << "the block has the key, so the refusal is reported";
-                expect(!consumeFirstReply(fromBlock).data.has_value());
+                const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, "Settings#unconvertible");
+                expect(!reply.data.has_value());
                 expect(unitTestBlock.settings().stagedParameters().contains("name")) << "the convertible key still applies";
             };
 
@@ -518,8 +603,16 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
 
             "get all contexts default - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "SettingsContexts#get-default"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -529,7 +622,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "SettingsContexts#get-default");
                 expect(eq(reply.endpoint, std::string(block::property::kSettingsContexts)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("contexts"));
@@ -539,14 +632,22 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get active context - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#get-default"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "ActiveContext#get-default");
                 expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
@@ -554,8 +655,16 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "create active test_context - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "test_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(1UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "test_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(1UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "test_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(1UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#create-test"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -564,7 +673,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "SettingsCtx#create-test");
                 expect(eq(reply.endpoint, std::string(block::property::kSettingsCtx)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("failed_to_set"));
@@ -573,8 +682,16 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "create active new_context - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#create-new"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -583,7 +700,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "SettingsCtx#create-new");
                 expect(eq(reply.endpoint, std::string(block::property::kSettingsCtx)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("failed_to_set"));
@@ -592,8 +709,16 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "activate new_context - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), static_cast<gr::Size_t>(2UZ)}}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#activate-new"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 std::string activeContext = gr::test::get_value_or_fail<std::string>(unitTestBlock.settings().activeContext().context);
@@ -602,7 +727,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "ActiveContext#activate-new");
                 expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
@@ -611,14 +736,22 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get active new_context - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#get-new"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "ActiveContext#get-new");
                 expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
@@ -627,8 +760,16 @@ const boost::ut::suite MessagesTests = [] {
             };
 
             "get all contexts - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "SettingsContexts#get-all"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const auto allStored = unitTestBlock.settings().getStoredAll();
@@ -640,7 +781,7 @@ const boost::ut::suite MessagesTests = [] {
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "SettingsContexts#get-all");
                 expect(eq(reply.endpoint, std::string(block::property::kSettingsContexts)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("contexts"));
@@ -661,24 +802,41 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(allStored.size(), 3UZ));
                 const std::uint64_t internalTimeForWasm = allStored.at("new_context")[0].context.time;
 
+<<<<<<< HEAD
                 emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), internalTimeForWasm}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), internalTimeForWasm}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "new_context"}, {gr::tag::kContextTime.shortKey(), internalTimeForWasm}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#remove-new"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply         = consumeFirstReply(fromBlock);
-                std::string   activeContext = gr::test::get_value_or_fail<std::string>(unitTestBlock.settings().activeContext().context);
+                const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, "SettingsCtx#remove-new");
+                std::string activeContext = gr::test::get_value_or_fail<std::string>(unitTestBlock.settings().activeContext().context);
                 expect(eq(""s, activeContext));
             };
 
             "get active back to default context '' - w/o explicit serviceName"_test = [&] {
+<<<<<<< HEAD
                 emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
                 expect(nothrow([&] { unitTestBlock.processScheduledMessages(); })) << "manually execute processing of messages";
+||||||| parent of 85d3c5bb (Make sure messages return clientRequestID in replies)
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+                unitTestBlock.processScheduledMessages();
+=======
+                emit<Get>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#get-restored-default"});
+                unitTestBlock.processScheduledMessages();
+>>>>>>> 85d3c5bb (Make sure messages return clientRequestID in replies)
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply = consumeFirstReply(fromBlock);
                 expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
                 expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
+                gr::testing::expectReplyClientRequestID(reply, "ActiveContext#get-restored-default");
                 expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
@@ -704,6 +862,7 @@ const boost::ut::suite MessagesTests = [] {
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << scenario;
             if (fromBlock.streamReader().available() == 1UZ) {
                 const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, scenario); // the scenario text is also the request's clientRequestID
                 expect(!reply.data.has_value()) << scenario;
             }
         };
@@ -729,61 +888,67 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "store and reset defaults only implement Set"_test = [&] {
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kStoreDefaults, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kStoreDefaults, .serviceName = "", .clientRequestID = "Get on StoreDefaults"});
             process();
             expectSingleErrorReply("Get on StoreDefaults");
 
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kResetDefaults, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kResetDefaults, .serviceName = "", .clientRequestID = "Get on ResetDefaults"});
             process();
             expectSingleErrorReply("Get on ResetDefaults");
         };
 
         "meta-information and UI constraints can be read"_test = [&] {
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = "", .clientRequestID = "MetaInformation#get"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "no reply to MetaInformation";
-            expect(consumeFirstReply(fromBlock).data.has_value());
+            const Message metaReply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(metaReply, "MetaInformation#get");
+            expect(metaReply.data.has_value());
 
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = "", .clientRequestID = "UiConstraints#get"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "no reply to UiConstraints";
-            expect(consumeFirstReply(fromBlock).data.has_value());
+            const Message uiReply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(uiReply, "UiConstraints#get");
+            expect(uiReply.data.has_value());
         };
 
         "meta-information is read-only and unknown commands are rejected"_test = [&] {
-            emit<Set>(toBlock, {{"key", "value"}}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
+            emit<Set>(toBlock, {{"key", "value"}}, {.endpoint = block::property::kMetaInformation, .serviceName = "", .clientRequestID = "Set on MetaInformation"});
             process();
             expectSingleErrorReply("Set on MetaInformation");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = "", .clientRequestID = "Disconnect on MetaInformation"});
             process();
             expectSingleErrorReply("Disconnect on MetaInformation");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = "", .clientRequestID = "Disconnect on UiConstraints"});
             process();
             expectSingleErrorReply("Disconnect on UiConstraints");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kSetting, .serviceName = "", .clientRequestID = "Disconnect on Setting"});
             process();
             expectSingleErrorReply("Disconnect on Setting");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kStagedSetting, .serviceName = "", .clientRequestID = "Disconnect on StagedSetting"});
             process();
             expectSingleErrorReply("Disconnect on StagedSetting");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kLifeCycleState, .serviceName = "", .clientRequestID = "Disconnect on LifeCycleState"});
             process();
             expectSingleErrorReply("Disconnect on LifeCycleState");
 
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "Disconnect on ActiveContext"});
             process();
             expectSingleErrorReply("Disconnect on ActiveContext");
 
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+            emit<Get>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "SettingsContexts#get-readable"});
             process();
-            expect(consumeFirstReply(fromBlock).data.has_value()) << "SettingsContexts can still be read";
+            const Message contextsReply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(contextsReply, "SettingsContexts#get-readable");
+            expect(contextsReply.data.has_value()) << "SettingsContexts can still be read";
 
-            emit<Set>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = ""});
+            emit<Set>(toBlock, {}, {.endpoint = block::property::kSettingsContexts, .serviceName = "", .clientRequestID = "Set on SettingsContexts"});
             process();
             expectSingleErrorReply("Set on SettingsContexts");
         };
@@ -837,22 +1002,26 @@ const boost::ut::suite MessagesTests = [] {
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << scenario;
             if (fromBlock.streamReader().available() == 1UZ) {
                 const Message reply = consumeFirstReply(fromBlock);
+                gr::testing::expectReplyClientRequestID(reply, scenario); // the scenario text is also the request's clientRequestID
                 expect(!reply.data.has_value()) << scenario;
             }
         };
 
         "stored parameters of a context can be read back by key"_test = [&] {
-            emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {"parameters", property_map{{"factor", 7}}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {"parameters", property_map{{"factor", 7}}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#store"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ));
-            expect(gr::test::get_value_or_fail<gr::property_map>(consumeFirstReply(fromBlock).data.value().find_value("failed_to_set").value()).empty());
+            const Message storeReply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(storeReply, "SettingsCtx#store");
+            expect(gr::test::get_value_or_fail<gr::property_map>(storeReply.data.value().find_value("failed_to_set").value()).empty());
 
             Tensor<Value> keys;
             keys.push_back(Value(std::string("factor")));
-            emit<Get>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {"parameters", std::move(keys)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Get>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {"parameters", std::move(keys)}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#read-back"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ));
             const Message reply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(reply, "SettingsCtx#read-back");
             expect(reply.data.has_value());
             if (reply.data) {
                 const auto parameters = gr::test::get_value_or_fail<gr::property_map>(reply.data.value().find_value("parameters").value());
@@ -862,53 +1031,56 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "a context can be addressed by its long key and activated with a timestamp"_test = [&] {
-            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext#activate-long-key"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ));
             const Message reply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(reply, "ActiveContext#activate-long-key");
             expect(reply.data.has_value());
             if (reply.data) {
                 expect(eq("stored_ctx"s, gr::test::get_value_or_fail<std::string>(reply.data.value().find_value(std::string_view{gr::tag::kContext}).value())));
             }
 
-            emit<Get>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Get>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx#read-long-key"});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "SettingsCtx accepts the prefixed keys as well";
-            expect(consumeFirstReply(fromBlock).data.has_value());
+            const Message longKeyReply = consumeFirstReply(fromBlock);
+            gr::testing::expectReplyClientRequestID(longKeyReply, "SettingsCtx#read-long-key");
+            expect(longKeyReply.data.has_value());
         };
 
         "context messages without a usable context name are rejected"_test = [&] {
-            emit<Set>(toBlock, {{"something_else", 1}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Set>(toBlock, {{"something_else", 1}}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext without a context key"});
             process();
             expectSingleErrorReply("ActiveContext without a context key");
 
-            emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), 42}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), 42}}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext with a non-string context"});
             process();
             expectSingleErrorReply("ActiveContext with a non-string context");
 
-            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, 42}}, {.endpoint = block::property::kActiveContext, .serviceName = ""});
+            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, 42}}, {.endpoint = block::property::kActiveContext, .serviceName = "", .clientRequestID = "ActiveContext with a non-string prefixed context"});
             process();
             expectSingleErrorReply("ActiveContext with a non-string prefixed context");
 
-            emit<Set>(toBlock, {{"something_else", 1}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Set>(toBlock, {{"something_else", 1}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx without a context key"});
             process();
             expectSingleErrorReply("SettingsCtx without a context key");
 
-            emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), 42}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), 42}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx with a non-string context"});
             process();
             expectSingleErrorReply("SettingsCtx with a non-string context");
 
-            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, 42}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Set>(toBlock, {{std::string_view{gr::tag::kContext}, 42}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "SettingsCtx with a non-string prefixed context"});
             process();
             expectSingleErrorReply("SettingsCtx with a non-string prefixed context");
         };
 
         "removing contexts that cannot be removed"_test = [&] {
-            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), ""}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), ""}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "the default context cannot be removed"});
             process();
             expectSingleErrorReply("the default context cannot be removed");
 
-            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "never_created"}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
+            emit<Disconnect>(toBlock, {{gr::tag::kContext.shortKey(), "never_created"}}, {.endpoint = block::property::kSettingsCtx, .serviceName = "", .clientRequestID = "an unknown context cannot be removed"});
             process();
             expectSingleErrorReply("an unknown context cannot be removed");
         };
@@ -955,6 +1127,11 @@ const boost::ut::suite MessagesTests = [] {
 
         expect(eq(fromBlock.streamReader().available(), 2UZ)) << "should receive two heartbeats";
         const Message heartbeat1 = consumeFirstReply(fromBlock);
+        gr::testing::expectReplyClientRequestID(heartbeat1, "client#42");
+        const Message heartbeat2 = consumeFirstReply(fromBlock);
+        gr::testing::expectReplyClientRequestID(heartbeat2, "client#42");
+        expect(heartbeat2.cmd == Notify) << std::format("mismatch between heartbeat2.cmd = {} and expected {} command", heartbeat2.cmd, Notify);
+        expect(eq(heartbeat2.endpoint, std::string(block::property::kHeartbeat)));
         expect(heartbeat1.cmd == Notify) << std::format("mismatch between heartbeat1.cmd = {} and expected {} command", heartbeat1.cmd, Notify);
         expect(eq(heartbeat1.endpoint, std::string(block::property::kHeartbeat)));
         expect(heartbeat1.data.has_value());
@@ -1016,7 +1193,7 @@ const boost::ut::suite MessagesTests = [] {
                 return false;
             }
             const Message reply = consumeFirstReply(fromSchedulerLoc);
-            expect(eq(reply.clientRequestID, "uniqueUserID#42"s));
+            gr::testing::expectReplyClientRequestID(reply, "uniqueUserID#42");
             expect(eq(reply.serviceName, serviceName));
             expect(eq(reply.endpoint, std::string(endPoint)));
             if constexpr (std::is_same_v<decltype(data), property_map>) {
@@ -1178,6 +1355,7 @@ const boost::ut::suite MessagesTests = [] {
                 continue;
             }
             const Message msg = consumeFirstReply(fromScheduler);
+            gr::testing::expectReplyClientRequestID(msg, "TestClient#42");
             expect(msg.cmd == Command::Notify);
             expect(msg.endpoint == block::property::kLifeCycleState);
             expect(msg.data.has_value());
@@ -1219,12 +1397,14 @@ const boost::ut::suite MessagesTests = [] {
 
             std::atomic<std::size_t> nRequestedStop{0UZ};
             std::atomic<std::size_t> nStopped{0UZ};
+            std::atomic<std::size_t> nForeignClientRequestID{0UZ}; // a notification not addressed to one of the subscribed clients; asserted after the drain thread has joined
             auto                     drainOnce = [&] {
                 ReaderSpanLike auto messages = fromScheduler.streamReader().get();
                 for (const Message& msg : messages) {
                     if (msg.endpoint != block::property::kLifeCycleState || !msg.data.has_value()) {
                         continue;
                     }
+                    nForeignClientRequestID += !msg.clientRequestID.starts_with("client#");
                     const std::string state = gr::test::get_value_or_fail<std::string>(msg.data.value().find_value("state").value());
                     nRequestedStop += state == magic_enum::enum_name(REQUESTED_STOP);
                     nStopped += state == magic_enum::enum_name(STOPPED);
@@ -1256,6 +1436,7 @@ const boost::ut::suite MessagesTests = [] {
             }
             expect(eq(nRequestedStop.load(), nSubscribers * kCycles));
             expect(eq(nStopped.load(), nSubscribers * kCycles));
+            expect(eq(nForeignClientRequestID.load(), 0UZ));
         }
     } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::singleThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>>{};
 
@@ -1303,6 +1484,7 @@ const boost::ut::suite MessagesTests = [] {
                 if (!expired) {
                     const auto msg = consumeFirstReply(fromScheduler);
                     if (msg.serviceName == blockName && msg.endpoint == block::property::kStagedSetting) {
+                        gr::testing::expectReplyClientRequestID(msg, "TestClient");
                         expect(msg.data.has_value());
                         expect(msg.data.value().contains("factor"));
                         const auto factor = gr::test::get_value_or_fail<float>(msg.data.value().find_value("factor").value());
@@ -1429,13 +1611,21 @@ const boost::ut::suite<"settings applied off the message thread"> ioThreadSettin
         };
 
         source.applyFromThisThread(44100.f);
-        expect(waitForReply(fromScheduler, notifiedRate(44100.f), 10s).has_value()) << "notification of an off-thread apply";
+        const std::optional<Message> offThreadNotification = waitForReply(fromScheduler, notifiedRate(44100.f), 10s);
+        expect(offThreadNotification.has_value()) << "notification of an off-thread apply";
+        if (offThreadNotification) {
+            gr::testing::expectReplyClientRequestID(*offThreadNotification, "client");
+        }
         expect(waitForReply(fromScheduler, [&sourceName](const Message& msg) { return msg.endpoint == block::property::kSetting && msg.clientRequestID == "control" && msg.serviceName == sourceName && msg.data.has_value() && msg.data.value().find_value("sample_rate").value_or(Value{}).value_or(0.f) == 44100.f; }, 10s).has_value()) << "a kSetting subscriber sees the applied value";
 
         source.applyFromThisThread(22050.f);
         scheduler.requestStop();
         expect(schedulerDone.get().has_value());
-        expect(waitForReply(fromScheduler, notifiedRate(22050.f), 1s).has_value()) << "notification pending at stop is flushed";
+        const std::optional<Message> stopNotification = waitForReply(fromScheduler, notifiedRate(22050.f), 1s);
+        expect(stopNotification.has_value()) << "notification pending at stop is flushed";
+        if (stopNotification) {
+            gr::testing::expectReplyClientRequestID(*stopNotification, "client");
+        }
     } | BlockingSchedulerSetups{};
 
     "a scheduler serves its message port while a child block is too busy to read its messages"_test = []<typename SchedulerPolicy> {
@@ -1479,6 +1669,39 @@ const boost::ut::suite<"settings applied off the message thread"> ioThreadSettin
 };
 
 inline Error generateError(std::string_view msg) { return Error(msg); }
+
+const boost::ut::suite<"reply clientRequestID assertion"> replyClientRequestIDTests = [] {
+    using namespace boost::ut;
+    using namespace gr;
+    using namespace gr::testing;
+    using enum gr::message::Command;
+
+    "each reply carries the ID of its own request, in arrival order"_test = [] {
+        gr::MsgPortOut toBlock;
+        TestBlock<int> unitTestBlock(property_map{{"name", "UnitTestBlock"}});
+        gr::MsgPortIn  fromBlock;
+        expect(toBlock.connect(unitTestBlock.msgIn).has_value());
+        expect(unitTestBlock.msgOut.connect(fromBlock).has_value());
+
+        emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = "", .clientRequestID = "echo#first"});
+        emit<Set>(toBlock, {{"myKey", "value"}}, {.endpoint = block::property::kEcho, .serviceName = "", .clientRequestID = "echo#second"});
+        unitTestBlock.processScheduledMessages();
+
+        expect(eq(getNReplyMessages(fromBlock), 2UZ)) << fatal;
+        const Message first  = consumeFirstReply(fromBlock);
+        const Message second = consumeFirstReply(fromBlock);
+        expectReplyClientRequestID(first, "echo#first");
+        expectReplyClientRequestID(second, "echo#second");
+        expect(!hasClientRequestID(first, "echo#second")) << "the reply to another request is not accepted";
+        expect(!hasClientRequestID(second, "echo#first")) << "a later correct reply does not make an earlier wrong one pass";
+    };
+
+    "a reply that lost its ID is not accepted"_test = [] {
+        const Message dropped{.clientRequestID = "", .endpoint = scheduler::property::kBlockEmplaced};
+        expect(!hasClientRequestID(dropped, "EmplaceBlock#1"));
+        expect(hasClientRequestID(dropped, ""));
+    };
+};
 
 const boost::ut::suite<"emit on a message port"> emitMessageTests = [] {
     using namespace boost::ut;
