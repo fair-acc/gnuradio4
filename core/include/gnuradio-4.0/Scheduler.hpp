@@ -1634,7 +1634,7 @@ protected:
 
                 auto replyData = serializeBlock(blockLoader(), blocks[blocksBefore], BlockSerializationFlags::All);
                 replyData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
-                this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
+                this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData), message.clientRequestID);
                 return {};
             }
 
@@ -1685,7 +1685,7 @@ protected:
 
         auto replyData = serializeBlock(blockLoader(), newBlock, BlockSerializationFlags::All);
         replyData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
-        this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
+        this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData), message.clientRequestID);
 
         // Message is sent as a reaction to emplaceBlock, no need for a separate one
         return {};
@@ -2326,6 +2326,7 @@ protected:
 
         std::optional<Message> result = gr::Message{};
         result->endpoint              = scheduler::property::kBlockReplaced;
+        result->clientRequestID       = message.clientRequestID;
         result->data                  = serializeBlock(blockLoader(), newBlockRaw, BlockSerializationFlags::All);
 
         result->data->insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});

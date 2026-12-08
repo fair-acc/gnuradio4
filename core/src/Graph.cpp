@@ -296,7 +296,8 @@ std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, co
     using namespace std::string_literals;
 
     gr::Message reply;
-    reply.endpoint = graph::property::kBlockInspected;
+    reply.endpoint        = graph::property::kBlockInspected;
+    reply.clientRequestID = request.clientRequestID;
 
     if (!request.data) {
         reply.data = std::unexpected(Error{"Invalid block specification"s});

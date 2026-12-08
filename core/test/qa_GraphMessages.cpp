@@ -90,11 +90,12 @@ const boost::ut::suite GraphMessageTests = [] {
         expect(scheduler.msgOut.connect(fromScheduler).has_value());
 
         "Get available block types"_test = [&] {
-            emit<Get>(toScheduler, {}, {.endpoint = graph::property::kRegistryBlockTypes, .serviceName = scheduler.graph().unique_name});
+            emit<Get>(toScheduler, {}, {.endpoint = graph::property::kRegistryBlockTypes, .serviceName = scheduler.graph().unique_name, .clientRequestID = "RegistryBlockTypes#1"});
             expect(nothrow([&] { scheduler.processScheduledMessages(); })) << "manually execute processing of messages";
 
             expect(eq(getNReplyMessages(fromScheduler), 1UZ));
             const Message reply = consumeFirstReply(fromScheduler);
+            gr::testing::expectReplyClientRequestID(reply, "RegistryBlockTypes#1");
             expect(eq(reply.serviceName, std::string(scheduler.graph().unique_name))) << "the reply comes from the graph it was addressed to";
 
             if (reply.data.has_value()) {
@@ -118,6 +119,50 @@ const boost::ut::suite GraphMessageTests = [] {
             } else {
                 expect(false) << std::format("data has no value - error: {}", reply.data.error());
             }
+        };
+
+        std::ignore = scheduler.changeStateTo(lifecycle::State::REQUESTED_STOP);
+        std::ignore = scheduler.changeStateTo(lifecycle::State::STOPPED);
+    };
+
+    "SchedulerRegistry tests"_test = [] {
+        BlockRegistry     blockRegistry;
+        SchedulerRegistry schedulerRegistry;
+        gr::registerBlock<gr::scheduler::Simple<>>(schedulerRegistry);
+        PluginLoader loader(blockRegistry, schedulerRegistry, {});
+
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> scheduler;
+        scheduler.attachBlockLoader(loader);
+        expect(scheduler.exchange(gr::Graph()).has_value()) << fatal;
+        expect(scheduler.changeStateTo(lifecycle::State::INITIALISED).has_value()) << fatal;
+        expect(scheduler.changeStateTo(lifecycle::State::RUNNING).has_value()) << fatal;
+
+        gr::MsgPortOut toScheduler;
+        gr::MsgPortIn  fromScheduler;
+        expect(toScheduler.connect(scheduler.msgIn).has_value());
+        expect(scheduler.msgOut.connect(fromScheduler).has_value());
+
+        "Get available scheduler types"_test = [&] {
+            emit<Get>(toScheduler, {}, {.endpoint = graph::property::kRegistrySchedulerTypes, .serviceName = scheduler.graph().unique_name, .clientRequestID = "RegistrySchedulerTypes#1"});
+            expect(nothrow([&] { scheduler.processScheduledMessages(); })) << "manually execute processing of messages";
+
+            expect(eq(getNReplyMessages(fromScheduler), 1UZ)) << fatal;
+            const Message reply = consumeFirstReply(fromScheduler);
+            gr::testing::expectReplyClientRequestID(reply, "RegistrySchedulerTypes#1");
+            expect(eq(reply.serviceName, std::string(scheduler.graph().unique_name))) << "the reply comes from the graph it was addressed to";
+            expect(eq(reply.endpoint, std::string(graph::property::kRegistrySchedulerTypes)));
+
+            expect(reply.data.has_value()) << fatal;
+            const auto foundTypes = reply.data.value().find_value("types");
+            expect(foundTypes.has_value()) << fatal << "`types` key not found";
+            auto schedulerTypes = gr::test::get_value_or_fail<std::vector<std::string>>(foundTypes.value());
+            std::ranges::sort(schedulerTypes);
+
+            auto expectedSchedulerTypes = schedulerRegistry.keys();
+            std::ranges::sort(expectedSchedulerTypes);
+
+            expect(eq(schedulerTypes, expectedSchedulerTypes));
+            expect(std::ranges::contains(schedulerTypes, std::string(gr::meta::type_name<gr::scheduler::Simple<>>()))) << "the registered scheduler type is listed";
         };
 
         std::ignore = scheduler.changeStateTo(lifecycle::State::REQUESTED_STOP);
