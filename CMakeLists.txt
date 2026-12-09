@@ -261,7 +261,9 @@ option(UB_SANITIZER "Enable undefined behavior sanitizer" OFF)
 option(THREAD_SANITIZER "Enable thread sanitizer" OFF)
 option(ENABLE_TBB "Enable the TBB dependency for std::execution::par in gcc" OFF)
 # AdaptiveCpp's SYCL headers name kernels and properties by `typeid`
-option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ${GR_USE_ADAPTIVE_CPP})
+# option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ${GR_USE_ADAPTIVE_CPP})
+# Temporarily ON until all known gaps and follow-ups are done.
+option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ON)
 option(ENABLE_EXAMPLES "Enable Example Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_TESTING "Enable Test Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_BENCHMARKS "Enable Benchmark Builds" ${GR_TOPLEVEL_PROJECT})
