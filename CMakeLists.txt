@@ -36,7 +36,8 @@ if(NOT MSVC)
   set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "-O2 -g1 -gz -DNDEBUG -ffunction-sections -fdata-sections")
   set(CMAKE_CXX_FLAGS_RELWITHASSERT "-O2 -DASSERT_ENABLED -ffunction-sections -fdata-sections")
   # '-s': strip debug symbols; MinSizeRel also defines `EMBEDDED` for the tree and its consumers (`gnuradio-options`)
-  set(CMAKE_CXX_FLAGS_MINSIZEREL "-Os -g0 -DNDEBUG -ffunction-sections -fdata-sections")
+  set(CMAKE_CXX_FLAGS_MINSIZEREL
+      "-Os -g0 -DNDEBUG -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables")
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")
   endif()
@@ -260,10 +261,38 @@ option(ADDRESS_SANITIZER "Enable address sanitizer" OFF)
 option(UB_SANITIZER "Enable undefined behavior sanitizer" OFF)
 option(THREAD_SANITIZER "Enable thread sanitizer" OFF)
 option(ENABLE_TBB "Enable the TBB dependency for std::execution::par in gcc" OFF)
-# AdaptiveCpp's SYCL headers name kernels and properties by `typeid`
-# option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ${GR_USE_ADAPTIVE_CPP})
-# Temporarily ON until all known gaps and follow-ups are done.
+set(GR_EMBEDDED_BUILD OFF)
+if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  set(GR_EMBEDDED_BUILD ON)
+endif()
+if(GR_EMBEDDED_BUILD AND (GR_USE_ADAPTIVE_CPP OR EMSCRIPTEN))
+  message(
+    FATAL_ERROR
+      "MinSizeRel builds a microcontroller image without RTTI and exceptions, which AdaptiveCpp and Emscripten need: build them as Release"
+  )
+endif()
 option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ON)
+option(GR_ENABLE_EXCEPTIONS
+       "Compile with exceptions, which consumers inherit; OFF leaves out the modules and tests that report by throwing"
+       ON)
+if(GR_EMBEDDED_BUILD AND (GR_ENABLE_RTTI OR GR_ENABLE_EXCEPTIONS))
+  message(
+    STATUS
+      "MinSizeRel builds a microcontroller image without RTTI and exceptions, whatever GR_ENABLE_RTTI and GR_ENABLE_EXCEPTIONS say"
+  )
+  set(GR_ENABLE_RTTI OFF)
+  set(GR_ENABLE_EXCEPTIONS OFF)
+endif()
+if(GR_USE_ADAPTIVE_CPP AND NOT (GR_ENABLE_RTTI AND GR_ENABLE_EXCEPTIONS))
+  message(
+    FATAL_ERROR
+      "AdaptiveCpp's SYCL headers name kernels by `typeid` and report errors by throwing: GR_ENABLE_RTTI and GR_ENABLE_EXCEPTIONS must be ON"
+  )
+endif()
+if(EMSCRIPTEN AND NOT GR_ENABLE_EXCEPTIONS)
+  message(
+    FATAL_ERROR "the Emscripten build compiles and links everything with -fexceptions: GR_ENABLE_EXCEPTIONS must be ON")
+endif()
 option(ENABLE_EXAMPLES "Enable Example Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_TESTING "Enable Test Builds" ${GR_TOPLEVEL_PROJECT})
 option(ENABLE_BENCHMARKS "Enable Benchmark Builds" ${GR_TOPLEVEL_PROJECT})
@@ -385,20 +414,19 @@ install(TARGETS gnuradio-options EXPORT gnuradio4Targets)
 # one setting for the tree and its consumers: a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a
 # core compiled without it does not provide
 if(NOT GR_ENABLE_RTTI)
-  target_compile_options(gnuradio-options INTERFACE -fno-rtti)
+  target_compile_options(gnuradio-options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
   string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-rtti")
 endif()
 # `EMBEDDED` (code size and features for microcontrollers) changes the core's ABI, e.g. what logging takes as format
 # arguments, so an install built with it passes it on to its consumers
-if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+if(GR_EMBEDDED_BUILD)
   target_compile_definitions(gnuradio-options INTERFACE EMBEDDED)
   string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -DEMBEDDED")
-  # one flavour: the tree and its consumers compile without exceptions, and what needs them is left out of the build
-  # (AdaptiveCpp's SYCL headers report errors by throwing)
-  if(NOT GR_USE_ADAPTIVE_CPP)
-    target_compile_options(gnuradio-options INTERFACE -fno-exceptions)
-    string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-exceptions")
-  endif()
+endif()
+# one flavour: the tree and its consumers compile without exceptions, and what needs them is left out of the build
+if(NOT GR_ENABLE_EXCEPTIONS)
+  target_compile_options(gnuradio-options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-exceptions")
 endif()
 
 message(
@@ -878,6 +906,13 @@ if(ENABLE_TESTING)
     set(GR4_DEP_CPP-HTTPLIB_MODE fetch)
   endif()
   gr4_resolve_dependency(cpp-httplib)
+  if(NOT GR_ENABLE_EXCEPTIONS)
+    get_target_property(_httplibTarget httplib::httplib ALIASED_TARGET)
+    if(NOT _httplibTarget)
+      set(_httplibTarget httplib::httplib)
+    endif()
+    set_property(TARGET ${_httplibTarget} APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS CPPHTTPLIB_NO_EXCEPTIONS)
+  endif()
 endif()
 
 # vir-simd → gnuradio4::vir: stable internal alias regardless of which path satisfied the dep. When fetched: install the
@@ -911,7 +946,7 @@ endif()
 find_package(Python3 3.12 COMPONENTS Interpreter Development NumPy)
 
 set(PYTHON_AVAILABLE OFF)
-if(Python3_FOUND AND NOT EMSCRIPTEN)
+if(Python3_FOUND AND NOT EMSCRIPTEN AND GR_ENABLE_EXCEPTIONS)
   execute_process(COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNumPy.py"
                   RESULT_VARIABLE NUMPY_NOT_FOUND OUTPUT_VARIABLE NUMPY_INCLUDE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
 
@@ -924,11 +959,9 @@ if(Python3_FOUND AND NOT EMSCRIPTEN)
   endif()
 endif()
 
-# MinSizeRel compiles the tree without exceptions (`gnuradio-options`); what reports errors by throwing is left out
-set(GR_EXCEPTIONS_DISABLED OFF)
-if(NOT MSVC AND NOT GR_USE_ADAPTIVE_CPP AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  set(GR_EXCEPTIONS_DISABLED ON)
-  set(ENABLE_BENCHMARKS OFF) # the benchmark harness reports through exceptions
+if(ENABLE_BENCHMARKS AND NOT GR_ENABLE_EXCEPTIONS)
+  message(STATUS "ENABLE_BENCHMARKS set to OFF: the benchmark harness reports through exceptions")
+  set(ENABLE_BENCHMARKS OFF)
 endif()
 
 add_subdirectory(bench) # custom ut addon for microbenchmarking

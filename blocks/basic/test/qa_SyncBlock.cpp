@@ -2,6 +2,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/SyncBlock.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <format>
@@ -204,6 +205,24 @@ const boost::ut::suite SyncBlockTests = [] {
             .expectedValues   = {},                                                                                                 //
             .expectedTags     = {{genDropTag(0, 68000), genSyncTag(32'000, 100)}, {genDropTag(0, 69000), genSyncTag(32'000, 100)}}, //
             .expectedNSamples = 231'000});
+    };
+
+    "a port count change of a connected SyncBlock is refused and keeps its ports"_test = [] {
+        SyncBlock<float>   block;
+        gr::PortOut<float> source;
+        gr::MsgPortIn      errors;
+        expect(block.msgOut.connect(errors).has_value());
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"n_ports", gr::Size_t{2U}}}).empty());
+        expect(eq(block.inputs.size(), 2UZ)) << fatal;
+        expect(source.connect(block.inputs[0UZ]).has_value());
+
+        expect(gr::testing::applySettings(block, {{"n_ports", gr::Size_t{3U}}}).empty());
+        expect(eq(block.n_ports.value, gr::Size_t{2U}));
+        expect(eq(block.inputs.size(), 2UZ));
+        expect(eq(block.outputs.size(), 2UZ));
+        expect(eq(errors.streamReader().available(), 1UZ));
     };
 };
 

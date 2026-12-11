@@ -79,22 +79,23 @@ void clearCache() { std::filesystem::remove_all(kCacheDir); }
 } // namespace
 
 bool hasOneSubgraphBlock(const gr::property_map& definition) {
-    try {
-        const auto blocks = definition.find_value("blocks").value().value_or(gr::Tensor<gr::Value>{});
-        if (blocks.size() != 1uz) {
-            return false;
-        }
-        // get_if<ValueMap>() returns std::optional<ValueMap> view-mode; materialise into owning
-        // copy so it survives the temp Value lifetime.
-        const auto blockOpt = blocks[0].get_if<gr::property_map>();
-        if (!blockOpt) {
-            return false;
-        }
-        const auto block = blockOpt->owned();
-        return block.find_value("id").value() == "SUBGRAPH";
-    } catch (...) {
+    const std::optional<gr::Value> blocksValue = definition.find_value("blocks");
+    if (!blocksValue) {
         return false;
     }
+    const auto blocks = blocksValue->value_or(gr::Tensor<gr::Value>{});
+    if (blocks.size() != 1uz) {
+        return false;
+    }
+    // get_if<ValueMap>() returns std::optional<ValueMap> view-mode; materialise into owning
+    // copy so it survives the temp Value lifetime.
+    const auto blockOpt = blocks[0].get_if<gr::property_map>();
+    if (!blockOpt) {
+        return false;
+    }
+    const gr::property_map         block = blockOpt->owned();
+    const std::optional<gr::Value> id    = block.find_value("id");
+    return id.has_value() && *id == "SUBGRAPH";
 }
 
 // exportedInputPorts()/exportedOutputPorts() return a nested map:
@@ -578,7 +579,7 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         expect(reply.has_value()) << fatal << "kEmplaceBlock must succeed";
         if (reply && reply->data.has_value()) {
             const auto& data               = reply->data.value();
-            const auto  newBlockUniqueName = gr::test::get_value_or_fail<std::string>(data.find_value("unique_name").value());
+            const auto  newBlockUniqueName = gr::test::getValueOrFail<std::string>(data.find_value("unique_name").value());
             // valid to access blocks() here because we waited for the reply to emplaceblock above, so graph modifying operations are done happening on the scheduler thread
             const auto& blocks = scheduler.graph().blocks();
             auto        it     = std::ranges::find_if(blocks, [&](const auto& b) { return b->uniqueName() == newBlockUniqueName; });

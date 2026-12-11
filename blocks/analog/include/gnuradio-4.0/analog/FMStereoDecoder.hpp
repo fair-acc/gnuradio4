@@ -85,18 +85,15 @@ Each output still needs a 15 kHz low-pass, which also removes the pilot, and FMD
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
         const bool validSampleRate     = std::isfinite(sample_rate.value) && static_cast<double>(sample_rate.value) >= kMinSampleRate;
         const bool validPilotThreshold = std::isfinite(pilot_threshold.value) && pilot_threshold.value > 0.f;
         if (!validSampleRate || !validPilotThreshold) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz must be finite and at least {} Hz and pilot_threshold {} finite and positive, keeping the previous settings", sample_rate.value, kMinSampleRate, pilot_threshold.value));
-            sample_rate     = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            pilot_threshold = oldSettings.value_or<float>("pilot_threshold", pilot_threshold.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz must be finite and at least {} Hz and pilot_threshold {} finite and positive", sample_rate.value, kMinSampleRate, pilot_threshold.value)));
         }
         _pilotLoop.phaseStep *= static_cast<double>(oldSettings.value_or<float>("sample_rate", sample_rate.value)) / static_cast<double>(sample_rate.value);
         updateFromSettings();
+        return {};
     }
 
     void updateFromSettings() noexcept {

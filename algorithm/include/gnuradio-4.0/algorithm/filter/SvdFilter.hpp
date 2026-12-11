@@ -4,15 +4,20 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <expected>
+#include <format>
 #include <limits>
 #include <numeric>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/SVD.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
 #include <gnuradio-4.0/TensorMath.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
+#include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr::algorithm::svd_filter {
@@ -70,11 +75,11 @@ template<typename T>
  * @brief Low-rank approximation via truncated SVD: A ≈ U_k × diag(S_k) × V_k^H
  */
 template<typename T>
-[[nodiscard]] Tensor<T> lowRankApproximation(const Tensor<T>& A, const Config<gr::meta::fundamental_base_value_type_t<T>>& config = {}) {
+[[nodiscard]] std::expected<Tensor<T>, gr::Error> lowRankApproximation(const Tensor<T>& A, const Config<gr::meta::fundamental_base_value_type_t<T>>& config = {}) {
     using RealT = gr::meta::fundamental_base_value_type_t<T>;
 
     if (A.rank() != 2) {
-        throw std::invalid_argument("Input must be a 2D tensor");
+        return std::unexpected(gr::Error(std::format("lowRankApproximation: input must be a 2D tensor, got rank {}", A.rank())));
     }
 
     const std::size_t m = A.extent(0);
@@ -83,7 +88,7 @@ template<typename T>
     Tensor<T>     U, V;
     Tensor<RealT> S;
     if (auto status = gr::math::gesvd(U, S, V, A); status != gr::math::svd::Status::Success && status != gr::math::svd::Status::EarlyReturn) {
-        throw std::runtime_error("SVD computation failed");
+        return std::unexpected(gr::Error(std::format("lowRankApproximation: SVD failed: {}", gr::meta::enumName(status).value_or("unknown status"))));
     }
 
     const std::size_t k = std::min(detail::computeEffectiveRank(std::span<const RealT>(S.data(), S.size()), config), std::min(m, n));
@@ -118,7 +123,7 @@ template<typename T>
  * @brief Denoise signal window using Hankel-SVD method.
  */
 template<typename T>
-[[nodiscard]] std::vector<T> denoiseWindow(std::span<const T> signal, std::size_t hankelRows = 0UZ, const Config<gr::meta::fundamental_base_value_type_t<T>>& config = {}) {
+[[nodiscard]] std::expected<std::vector<T>, gr::Error> denoiseWindow(std::span<const T> signal, std::size_t hankelRows = 0UZ, const Config<gr::meta::fundamental_base_value_type_t<T>>& config = {}) {
     const std::size_t N = signal.size();
     if (N < 2UZ) {
         return std::vector<T>(signal.begin(), signal.end());
@@ -126,9 +131,9 @@ template<typename T>
 
     hankelRows = (hankelRows == 0UZ) ? N / 2UZ : std::clamp(hankelRows, 1UZ, N);
 
-    auto H        = gr::math::hankel(signal, hankelRows).value();
-    auto H_approx = lowRankApproximation(H, config);
-    return gr::math::hankelAverage(H_approx).value();
+    return gr::math::hankel(signal, hankelRows) //
+        .and_then([&config](const Tensor<T>& H) { return lowRankApproximation(H, config); })
+        .and_then([](const Tensor<T>& hApprox) { return gr::math::hankelAverage(hApprox); });
 }
 
 /**
@@ -155,6 +160,7 @@ private:
     std::vector<T>       _outputCache;
     std::size_t          _cacheIndex{0UZ};
     bool                 _initialized{false};
+    bool                 _reportedSvdFailure{false};
 
     [[nodiscard]] bool needsLazyInit() const noexcept { return _config.boundaryPolicy != BoundaryPolicy::Default; }
 
@@ -165,11 +171,19 @@ private:
         }
     }
 
+    neverinline void reportSvdFailureOnce(const gr::Error& error) {
+        if (!std::exchange(_reportedSvdFailure, true)) {
+            gr::log::warning("SvdDenoiser: {}; windows the SVD cannot decompose pass through undenoised", error.message);
+        }
+    }
+
     void computeSvdAndCache() {
-        auto historySpan = _history.get_span(0UZ, _windowSize);
-        auto H           = gr::math::hankel(historySpan, _hankelRows).value();
-        auto H_approx    = lowRankApproximation(H, _config);
-        auto denoised    = gr::math::hankelAverage(H_approx).value();
+        const std::span<const T>                       historySpan    = _history.get_span(0UZ, _windowSize);
+        const std::expected<std::vector<T>, gr::Error> denoisedWindow = denoiseWindow<T>(historySpan, _hankelRows, _config);
+        if (!denoisedWindow) [[unlikely]] {
+            reportSvdFailureOnce(denoisedWindow.error());
+        }
+        const std::span<const T> denoised = denoisedWindow ? std::span<const T>(*denoisedWindow) : historySpan;
 
         const std::size_t delay    = (_windowSize - 1UZ) / 2UZ;
         const std::size_t startIdx = (_windowSize > delay) ? (_windowSize - 1UZ - delay) : 0UZ;
@@ -204,8 +218,9 @@ public:
     void reset() {
         _history.reset();
         _outputCache.clear();
-        _cacheIndex  = 0UZ;
-        _initialized = !needsLazyInit();
+        _cacheIndex         = 0UZ;
+        _initialized        = !needsLazyInit();
+        _reportedSvdFailure = false;
         if (_config.boundaryPolicy == BoundaryPolicy::Default) {
             fillHistory(static_cast<T>(_config.defaultValue));
         }

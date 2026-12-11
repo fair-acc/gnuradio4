@@ -214,8 +214,8 @@ const boost::ut::suite<"FFT algorithms and window functions"> windowTests = [] {
 
     "window corner cases"_test = []<typename T>() {
         static_assert(not magic_enum::enum_cast<gr::algorithm::window::Type>("UnknownWindow", magic_enum::case_insensitive).has_value());
-        expect(throws<std::invalid_argument>([] { std::ignore = create(gr::algorithm::window::Type::Kaiser, 1); })) << "invalid Kaiser window size";
-        expect(throws<std::invalid_argument>([] { std::ignore = create(gr::algorithm::window::Type::Kaiser, 2, -1.f); })) << "invalid Kaiser window beta";
+        expect(std::ranges::equal(create(gr::algorithm::window::Type::Kaiser, 1), std::vector{1.f})) << "a one-sample Kaiser window is {1}";
+        expect(std::ranges::equal(create(gr::algorithm::window::Type::Kaiser, 2, -1.f), create(gr::algorithm::window::Type::Kaiser, 2, 1.f))) << "a negative Kaiser beta gives the window of |beta|";
     } | std::tuple<float, double>();
 };
 
@@ -393,6 +393,15 @@ const boost::ut::suite<"FFT common kernel-callable cores"> fftCommonCoreTests = 
         std::vector<double> single{1.23};
         fft::unwrapPhase(single);
         expect(approx(single[0], 1.23, 1e-9));
+    };
+
+    "the spectrum of no samples is empty and clears an output that held one"_test = [] {
+        const std::vector<std::complex<double>> noSamples{};
+        std::vector<double>                     stale{1.0, 2.0};
+        expect(fft::computeMagnitudeSpectrum(noSamples).empty());
+        expect(fft::computePhaseSpectrum(noSamples).empty());
+        expect(fft::computeMagnitudeSpectrum(noSamples, stale).empty()) << "a previous spectrum must not survive as the result";
+        expect(stale.empty());
     };
 
     "unwrapPhase leaves an exact +pi difference uncorrected (tie convention)"_test = [] {

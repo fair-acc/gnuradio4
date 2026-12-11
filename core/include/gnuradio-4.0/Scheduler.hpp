@@ -613,19 +613,20 @@ public:
         return _currentProgress;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) noexcept {
+    std::expected<void, Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) noexcept {
         if (!newSettings.contains("poolName")) {
-            return;
+            return {};
         }
         const std::string_view requested{poolName.value};
         if (!_pool || _pool->name() == requested) {
-            return;
+            return {};
         }
-        if (auto r = gr::thread_pool::Manager::instance().get(requested); r) {
-            _pool = *r;
-        } else {
-            this->emitErrorMessage("settingsChanged(poolName)", std::format("unknown thread pool '{}': {}; keeping existing pool '{}'", requested, r.error().message, _pool->name()));
+        auto r = gr::thread_pool::Manager::instance().get(requested);
+        if (!r) {
+            return std::unexpected(Error(std::format("unknown thread pool '{}': {}", requested, r.error().message)));
         }
+        _pool = *r;
+        return {};
     }
 
     void stateChanged(lifecycle::State newState) { this->notifyListeners(block::property::kLifeCycleState, {{"state", std::string(gr::meta::enumName(newState).value_or(""))}}); }

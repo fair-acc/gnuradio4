@@ -146,8 +146,8 @@ transform," Proc. IEEE, vol. 66, no. 1, pp. 51-83, 1978.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("window")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "window")) {
             _windowCoefficients.clear();
         }
     }
@@ -330,8 +330,8 @@ Process., vol. 32, no. 2, pp. 236-243, 1984.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("window")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "window")) {
             _windowCoefficients.clear();
         }
     }

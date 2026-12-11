@@ -29,6 +29,7 @@
 #include <gnuradio-4.0/audio/AudioBlocks.hpp>
 #include <gnuradio-4.0/fileio/WavBlocks.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
@@ -167,8 +168,8 @@ void expectSingleFormatTag(const std::vector<gr::testing::OwningTag>& tags, floa
     if (tags.empty()) {
         return;
     }
-    expect(eq(gr::test::get_value_or_fail<float>(tags[0].map.find_value(gr::tag::kSampleRate).value()), sampleRate)) << caseName;
-    expect(eq(gr::test::get_value_or_fail<gr::Size_t>(tags[0].map.find_value(gr::tag::kNumChannels).value()), numChannels)) << caseName;
+    expect(eq(gr::test::getValueOrFail<float>(tags[0].map.find_value(gr::tag::kSampleRate).value()), sampleRate)) << caseName;
+    expect(eq(gr::test::getValueOrFail<gr::Size_t>(tags[0].map.find_value(gr::tag::kNumChannels).value()), numChannels)) << caseName;
 }
 
 template<typename TSource, typename T, typename TSampleCheck>
@@ -787,7 +788,7 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
         auto&     sink = graph.emplaceBlock<gr::audio::AudioSink<float>>();
         sink._measuredSampleRate.store(47999.f);
         sink.est_sample_rate = 12345.f;
-        sink.settingsChanged({}, {{"est_sample_rate", 12345.f}});
+        expect(sink.settingsChanged({}, {{"est_sample_rate", 12345.f}}).has_value());
         expect(eq(sink.est_sample_rate.value, 47999.f));
     };
 
@@ -1059,8 +1060,8 @@ void verifyCaptureFallback(ChannelPadding padding) {
             expect(eq(consumer._samples[index], reference[referenceIndex]));
         }
         expect(eq(consumer._tags.size(), 1UZ)) << fatal;
-        expect(eq(gr::test::get_value_or_fail<float>(consumer._tags[0].map.find_value(gr::tag::kSampleRate).value()), 48000.f));
-        expect(eq(gr::test::get_value_or_fail<gr::Size_t>(consumer._tags[0].map.find_value(gr::tag::kNumChannels).value()), mode == AudioPortMode::interleaved ? 2U : 1U));
+        expect(eq(gr::test::getValueOrFail<float>(consumer._tags[0].map.find_value(gr::tag::kSampleRate).value()), 48000.f));
+        expect(eq(gr::test::getValueOrFail<gr::Size_t>(consumer._tags[0].map.find_value(gr::tag::kNumChannels).value()), mode == AudioPortMode::interleaved ? 2U : 1U));
     }
 }
 
@@ -1122,8 +1123,8 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
         expect(consumer.processBulk(inputSpan) == gr::work::Status::OK);
         const auto timingTag = std::ranges::find_if(consumer._tags, [](const auto& candidate) { return candidate.map.contains(gr::tag::kTriggerTime); });
         expect(timingTag != consumer._tags.end()) << fatal;
-        expect(gt(gr::test::get_value_or_fail<float>(timingTag->map.find_value(gr::tag::kEstSampleRate).value()), 0.f));
-        expect(!gr::test::get_value_or_fail<gr::property_map>(timingTag->map.find_value(gr::tag::kTriggerMetaInfo).value()).contains("sample_rate"));
+        expect(gt(gr::test::getValueOrFail<float>(timingTag->map.find_value(gr::tag::kEstSampleRate).value()), 0.f));
+        expect(!gr::test::getValueOrFail<gr::property_map>(timingTag->map.find_value(gr::tag::kTriggerMetaInfo).value()).contains("sample_rate"));
     };
 
     "96 kHz capture fallback updates downstream settings to 48 kHz on every mono port"_test = [] {
@@ -1335,17 +1336,15 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
     "a port collection follows its width until a port is connected"_test = [] {
         SinkTestGraph<float, AudioPortMode::multiplexed> fixture({{"n_inputs", gr::Size_t{2U}}}, {0UZ, 1UZ});
         auto&                                            sink = fixture.sink;
-        expect(sink.settings().set({{"n_inputs", gr::Size_t{3U}}}).empty());
-        std::ignore = sink.settings().activateContext();
-        std::ignore = sink.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(sink, {{"n_inputs", gr::Size_t{3U}}}).empty());
         expect(eq(sink.n_inputs.value, 2U));
         expect(eq(sink.in.size(), 2UZ));
+        expect(gr::testing::applySettings(sink, {{"io_buffer_size", 2.f}}).empty());
+        expect(eq(sink.io_buffer_size.value, 2.f)) << "a later change that leaves n_inputs as it is is accepted";
 
         gr::Graph unconnected;
         auto&     source = unconnected.emplaceBlock<gr::audio::AudioSourceMultiplexed<float>>({{"n_outputs", gr::Size_t{8U}}});
-        expect(source.settings().set({{"n_outputs", gr::Size_t{2U}}}).empty());
-        std::ignore = source.settings().activateContext();
-        std::ignore = source.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(source, {{"n_outputs", gr::Size_t{2U}}}).empty());
         expect(eq(source.n_outputs.value, 2U));
         expect(eq(source.out.size(), 2UZ));
     };

@@ -64,6 +64,10 @@ if(GR_ENABLE_WEBGPU)
   list(APPEND gnuradio_core_sources src/DeviceContextWebGpu.cpp)
 endif()
 
+if(GR_EMBEDDED_BUILD)
+  list(APPEND gnuradio_core_sources src/TerminateHandler.cpp)
+endif()
+
 add_library(gnuradio-core STATIC ${gnuradio_core_sources})
 if(GR_ENABLE_WEBGPU) # on the target, so that every executable linking it, a downstream one too, links the runtime
   target_compile_definitions(gnuradio-core PUBLIC GR_ENABLE_WEBGPU=1)

@@ -190,14 +190,12 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         _mergedForwardedTag.clear();
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
+        if (newSettings.contains("rearm") && rearm.value != "auto" && rearm.value != "manual") {
+            return std::unexpected(gr::Error(std::format("rearm '{}' is neither 'auto' nor 'manual'", rearm.value)));
+        }
         if (newSettings.contains("sample_rate")) {
             _time.setRate(sample_rate.value);
-        }
-        if (newSettings.contains("rearm") && rearm.value != "auto" && rearm.value != "manual") {
-            const std::string previous = oldSettings.value_or<std::string>("rearm", std::string("auto"));
-            this->emitErrorMessage("settingsChanged()", std::format("rearm '{}' is neither 'auto' nor 'manual': keeps '{}'", rearm.value, previous));
-            rearm = previous;
         }
         if (const auto it = newSettings.find("n_pre"); it != newSettings.end()) {
             if constexpr (streamOut) {
@@ -219,6 +217,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
                 }
             }
         }
+        return {};
     }
 
     gr::work::Status processBulk(InputSpanLike auto& evtSpan, InputSpanLike auto& inSamples, OutputSpanLike auto& evtOutSpan, OutputSpanLike auto& outSamples) {

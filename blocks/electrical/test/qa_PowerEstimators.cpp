@@ -83,7 +83,7 @@ const boost::ut::suite<"Power Metrics Estimators"> powerEstimatorTests = [] {
             const std::string         testName = std::format("{}", gr::meta::type_name<PowerMetrics<T, kNPhases>>());
             PowerMetrics<T, kNPhases> block;
             block.decimation = sample_rate / output_rate;
-            block.initFilters();
+            expect(block.initFilters().has_value()) << "filters designed" << fatal;
 
             // prepare input spans
             std::vector<std::span<const T>> voltageSpans;

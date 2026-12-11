@@ -5,8 +5,11 @@
 #include <chrono>
 #include <complex>
 #include <cstdint>
+#include <cstdio>
+#include <expected>
 #include <format>
 #include <limits>
+#include <memory>
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -104,15 +107,15 @@ Input tags end here: the outputs carry metrics, not the input signal.
     gr::Size_t n_updates_res{0U};
     gr::Size_t n_updates_rate{0U};
 
-    gr::Size_t                               _nSamplesCounter{0};
-    std::ofstream                            _file;
-    std::chrono::time_point<ClockSourceType> _lastTimePoint = ClockSourceType::now();
-    float                                    _timeFromLastUpdate{0.f}; // in sec
-    bool                                     _addCsvHeader        = true;
-    const gr::device::DeviceContext*         _deviceDomainContext = nullptr;
-    DeviceCounts                             _lastDeviceCounts{}; // at the last evaluation
+    gr::Size_t                                                                       _nSamplesCounter{0};
+    std::unique_ptr<std::FILE, decltype([](std::FILE* file) { std::fclose(file); })> _file;
+    std::chrono::time_point<ClockSourceType>                                         _lastTimePoint = ClockSourceType::now();
+    float                                                                            _timeFromLastUpdate{0.f}; // in sec
+    bool                                                                             _addCsvHeader        = true;
+    const gr::device::DeviceContext*                                                 _deviceDomainContext = nullptr;
+    DeviceCounts                                                                     _lastDeviceCounts{}; // at the last evaluation
 
-    void start() {
+    std::expected<void, gr::Error> start() {
         _lastTimePoint       = ClockSourceType::now();
         _nSamplesCounter     = 0;
         n_writes             = 0U;
@@ -123,10 +126,10 @@ Input tags end here: the outputs carry metrics, not the input signal.
         if (!device_domain.value.empty() && _deviceDomainContext == nullptr) {
             gr::log::warning("{}: device_domain '{}' is not served, so its rates stay 0", this->name, device_domain.value);
         }
-        openFile();
+        return openCsvFile();
     }
 
-    void stop() { closeFile(); }
+    void stop() { _file.reset(); }
 
     gr::work::Status processBulk(gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outResSpan, gr::OutputSpanLike auto& outVirtSpan, gr::OutputSpanLike auto& outRateSpan, gr::OutputSpanLike auto& outSyncSpan, gr::OutputSpanLike auto& outDispatchSpan, gr::OutputSpanLike auto& outToHostSpan) {
         const std::size_t nSamples = std::min(inSpan.size(), static_cast<std::size_t>(evaluate_perf_rate - _nSamplesCounter));
@@ -147,20 +150,16 @@ Input tags end here: the outputs carry metrics, not the input signal.
     }
 
 private:
-    void closeFile() {
-        if (_file.is_open()) {
-            _file.close();
+    std::expected<void, gr::Error> openCsvFile() {
+        if (output_csv_file_path.value.empty()) {
+            return {};
         }
-    }
-
-    void openFile() {
-        if (output_csv_file_path != "") {
-            _file.open(output_csv_file_path, std::ios::out);
-            _addCsvHeader = true;
-            if (!_file) {
-                throw gr::exception(std::format("failed to open file '{}'.", output_csv_file_path));
-            }
+        _file.reset(std::fopen(output_csv_file_path.value.c_str(), "w"));
+        _addCsvHeader = true;
+        if (_file == nullptr) {
+            return std::unexpected(gr::Error(std::format("failed to open file '{}'", output_csv_file_path.value)));
         }
+        return {};
     }
 
     [[nodiscard]] DeviceCounts deviceCounts() const noexcept {
@@ -205,14 +204,14 @@ private:
                 const std::string rateText     = details::to_si_prefix(rate, "S/s");
                 const std::string residentText = details::to_si_prefix(residentSize, "b");
                 const std::string virtualText  = details::to_si_prefix(virtualSize, "b");
-                std::println("Performance at {}, #{} dT:{} s, rate:{}, memory_resident:{}, memory_virtual:{}", gr::time::getIsoTime(), n_writes, _timeFromLastUpdate, rateText, residentText, virtualText);
+                gr::println("Performance at {}, #{} dT:{} s, rate:{}, memory_resident:{}, memory_virtual:{}", gr::time::getIsoTime(), n_writes, _timeFromLastUpdate, rateText, residentText, virtualText);
             } else {
-                if (_file.is_open()) {
+                if (_file != nullptr) {
                     if (_addCsvHeader) {
-                        _file << "Id,Time,Rate [Hz],Memory.Resident[bytes],Memory.Virtual[bytes]\n";
+                        std::fputs("Id,Time,Rate [Hz],Memory.Resident[bytes],Memory.Virtual[bytes]\n", _file.get());
                         _addCsvHeader = false;
                     }
-                    _file << n_writes << "," << gr::time::getIsoTime() << "," << rate << "," << residentSize << "," << virtualSize << '\n';
+                    gr::println(_file.get(), "{},{},{},{},{}", n_writes, gr::time::getIsoTime(), rate, residentSize, virtualSize);
                 }
             }
             _timeFromLastUpdate = 0.f;

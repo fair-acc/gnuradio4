@@ -5,11 +5,14 @@
 #ifndef __EMSCRIPTEN__
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <thread>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -240,15 +243,25 @@ const boost::ut::suite<"gr::profiling Options"> _2 = [] {
     };
 
     "stdout output mode"_test = [] {
-        std::stringstream captured;
-        auto              old_buf = std::cout.rdbuf(captured.rdbuf());
+        std::FILE* const captured = std::tmpfile();
+        expect(captured != nullptr) << "temporary capture file" << fatal;
+        std::fflush(stdout);
+        const int savedStdout = ::dup(STDOUT_FILENO);
+        ::dup2(::fileno(captured), STDOUT_FILENO);
         {
             Profiler prof(Options{.output_mode = OutputMode::StdOut, .update_period = std::chrono::milliseconds{10}});
             auto     handler = prof.forThisThread();
             handler->instantEvent("stdout_test");
         }
-        std::cout.rdbuf(old_buf);
-        const auto output = captured.str();
+        std::fflush(stdout);
+        ::dup2(savedStdout, STDOUT_FILENO);
+        ::close(savedStdout);
+        std::rewind(captured);
+        std::string output;
+        for (int c = std::fgetc(captured); c != EOF; c = std::fgetc(captured)) {
+            output.push_back(static_cast<char>(c));
+        }
+        std::fclose(captured);
         expect(isValidJson(output)) << " output: " << output << "\n";
         expect(containsEvent(output, "stdout_test")) << " output: " << output << "\n";
     };

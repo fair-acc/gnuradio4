@@ -2,6 +2,7 @@
 #define GNURADIO_DATASETUTILS_HPP
 
 #include <gnuradio-4.0/DataSet.hpp>
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetHelper.hpp>
@@ -26,9 +27,9 @@ template<DataSetLike TDataSet>
         return false;
     }
 
-    std::expected<void, gr::Error> dsCheck = dataset::checkConsistency(dataSet);
-    if (!dsCheck) {
-        throw gr::exception(std::format("draw(const DataSet&, ...) - DataSet is not consistent - Error:\n{}", dsCheck.error().message), location);
+    if (const std::expected<void, gr::Error> consistent = dataset::checkConsistency(dataSet, "", location); !consistent) {
+        gr::log::warning("draw(): DataSet is not consistent, nothing drawn: {}", consistent.error().message);
+        return false;
     }
 
     if (config.reset_view == gr::graphs::ResetChartView::RESET) {
@@ -140,9 +141,9 @@ template<DataSetLike TDataSet>
         return false;
     }
 
-    std::expected<void, gr::Error> dsCheck = dataset::checkConsistency(dataSet);
-    if (!dsCheck) {
-        throw gr::exception(std::format("drawMountainRange(const DataSet&, ...) - DataSet is not consistent - Error:\n{}", dsCheck.error().message), location);
+    if (const std::expected<void, gr::Error> consistent = dataset::checkConsistency(dataSet, "", location); !consistent) {
+        gr::log::warning("drawMountainRange(): DataSet is not consistent, nothing drawn: {}", consistent.error().message);
+        return false;
     }
 
     if (config.reset_view == gr::graphs::ResetChartView::RESET) {
@@ -289,7 +290,7 @@ void updateMinMax(DataSet<T>& dataSet) {
 }
 
 template<typename T, typename... TDataSets>
-DataSet<T> merge(const DataSet<T>& first, const TDataSets&... others) {
+[[nodiscard]] std::expected<DataSet<T>, gr::Error> merge(const DataSet<T>& first, const TDataSets&... others) {
     DataSet<T> mergedDataSet;
 
     mergedDataSet.timestamp   = first.timestamp;
@@ -306,13 +307,12 @@ DataSet<T> merge(const DataSet<T>& first, const TDataSets&... others) {
     mergedDataSet.meta_information.reserve(sizeof...(others) + 1UZ);
     mergedDataSet.timing_events.reserve(sizeof...(others) + 1UZ);
 
-    // Helper lambda to add data from a single DataSet
-    auto addDataSet = [&mergedDataSet](const DataSet<T>& ds, size_t dsIndex) {
+    auto addDataSet = [&mergedDataSet](const DataSet<T>& ds, size_t dsIndex) -> std::expected<void, gr::Error> {
         if (ds.axis_values != mergedDataSet.axis_values) {
-            throw gr::exception(std::format("incompatible axis_values for DataSet {}", dsIndex));
+            return std::unexpected(gr::Error(std::format("incompatible axis_values for DataSet {}", dsIndex)));
         }
         if (ds.signal_names.size() > 1UZ || ds.signal_names.empty()) {
-            throw gr::exception(std::format("incompatible signal_name.size={} for DataSet {}", ds.signal_names.size(), dsIndex));
+            return std::unexpected(gr::Error(std::format("incompatible signal_name.size={} for DataSet {}", ds.signal_names.size(), dsIndex)));
         }
 
         // append signal values
@@ -327,13 +327,13 @@ DataSet<T> merge(const DataSet<T>& first, const TDataSets&... others) {
 
         // append timing events - N.B. index remain referenced to the original index of the sub-DataSet
         mergedDataSet.timing_events.push_back(ds.timing_events[0]);
+        return {};
     };
 
-    std::size_t dsIndex = 0UZ;
-    addDataSet(first, dsIndex++);         // add the first DataSet
-    (addDataSet(others, dsIndex++), ...); // add other DataSets
-
-    return mergedDataSet;
+    std::size_t                    dsIndex = 0UZ;
+    std::expected<void, gr::Error> added   = addDataSet(first, dsIndex++);
+    ((added = added.and_then([&] { return addDataSet(others, dsIndex++); })), ...);
+    return added.transform([&] { return std::move(mergedDataSet); });
 }
 
 namespace generate {

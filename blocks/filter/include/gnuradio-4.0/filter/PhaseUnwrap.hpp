@@ -118,10 +118,10 @@ A step of exactly +-pi stays uncorrected; a non-finite sample passes without cor
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         this->input_chunk_size  = frame_size.value;
         this->output_chunk_size = frame_size.value;
-        if (newSettings.contains("frame_size") || newSettings.contains("axis") || _previous.empty()) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "frame_size") || gr::settings::changesValue(oldSettings, newSettings, "axis") || _previous.empty()) {
             reset();
         }
     }

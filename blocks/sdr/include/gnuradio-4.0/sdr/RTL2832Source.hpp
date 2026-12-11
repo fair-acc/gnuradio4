@@ -122,7 +122,7 @@ A full output buffer drops samples; the next chunk carries their count in `n_dro
         return {requestedWork, 1UZ, work::Status::OK};
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, property_map& newSettings, property_map& forwardSettings) {
+    void settingsChanged(const property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) {
         if (!_device.isOpen()) {
             return;
         }
@@ -160,7 +160,7 @@ A full output buffer drops samples; the next chunk carries their count in `n_dro
         if (newSettings.contains("dc_blocker_cutoff") || newSettings.contains("dc_blocker_enabled")) {
             rebuildDcFilter();
         }
-        if (newSettings.contains("ppm_estimator_cutoff")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "ppm_estimator_cutoff")) {
             _rateEstimator.filter_cutoff_hz = ppm_estimator_cutoff;
             _rateEstimator.rebuildFilter();
         }
@@ -480,8 +480,12 @@ A full output buffer drops samples; the next chunk carries their count in `n_dro
         if constexpr (std::is_same_v<T, std::complex<float>>) {
             if (dc_blocker_enabled && dc_blocker_cutoff > 0.f && sample_rate > 0.f) {
                 auto coeffs = filter::iir::designFilter<float>(filter::Type::HIGHPASS, filter::FilterParameters{.order = 2UZ, .fHigh = static_cast<double>(dc_blocker_cutoff), .fs = static_cast<double>(sample_rate)}, filter::iir::Design::BUTTERWORTH);
-                _dcFilterI  = filter::Filter<float>(coeffs);
-                _dcFilterQ  = filter::Filter<float>(coeffs);
+                if (!coeffs) {
+                    this->emitErrorMessage("rebuildDcFilter()", std::format("{}; keeping the previous DC blocker", coeffs.error().message));
+                    return;
+                }
+                _dcFilterI = filter::Filter<float>(*coeffs);
+                _dcFilterQ = filter::Filter<float>(*coeffs);
             }
         }
     }

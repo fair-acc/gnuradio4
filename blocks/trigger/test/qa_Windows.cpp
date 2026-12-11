@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/basic/ClockSource.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -79,9 +80,7 @@ const boost::ut::suite<"BufferCount"> _bufferCount = [] {
         std::ignore = windows.settings().applyStagedParameters();
         expect(eq(windows.n_count.value, 5U));
 
-        expect(windows.settings().set({{"n_count", gr::Size_t(0)}}).empty());
-        std::ignore = windows.settings().activateContext();
-        std::ignore = windows.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(windows, {{"n_count", gr::Size_t(0)}}).empty());
         expect(eq(windows.n_count.value, 5U)) << "a window of no samples is not a window";
     };
 };

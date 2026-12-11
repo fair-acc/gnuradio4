@@ -50,13 +50,16 @@ struct AllpassHalfBand {
         params.fs    = 1.0;
 
         const auto analog = gr::filter::iir::designAnalogFilter(gr::filter::Type::LOWPASS, params, design);
+        if (!analog) {
+            return {};
+        }
         // the designer returns poles already scaled to the analog cutoff in rad/s, so they are normalised back
         // onto the unit circle here; the bilinear step below then has unit prewarp, which is what puts the
         // digital poles at +/- j*sqrt(alpha)
         const double   cutoff = 2.0 * std::numbers::pi * params.fLow / params.fs;
         std::vector<T> alpha;
         alpha.reserve(nSections);
-        for (const std::complex<double>& s : analog.poles) {
+        for (const std::complex<double>& s : analog->poles) {
             if (s.imag() <= 1e-12 * cutoff) {
                 continue; // one of each conjugate pair; the real pole contributes the branch delay instead
             }

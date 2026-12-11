@@ -4,17 +4,18 @@
 #include "CircularBuffer.hpp"
 
 #include <chrono>
+#include <cstdio>
 #include <format>
-#include <fstream>
-#include <iostream>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
 #include <unistd.h>
 
+#include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/thread/thread_affinity.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
 
@@ -322,24 +323,37 @@ public:
         auto io_pool = thread_pool::Manager::defaultIoPool();
         io_pool->execute([options, &reader = _reader, &finished = _finished, &consumer_done = _consumer_done]() {
             gr::thread_pool::thread::setThreadName(gr::meta::shorten_type_name(gr::meta::type_name<Profiler>()));
-            auto          file_name = options.output_file;
-            std::ofstream out_file;
+            auto       fileName = options.output_file;
+            std::FILE* outFile  = nullptr;
             if (options.output_mode == OutputMode::File) {
-                if (file_name.empty()) {
+                if (fileName.empty()) {
                     static int counter = 0;
-                    file_name          = std::format("profile.{}.{}.trace", getpid(), gr::atomic_ref(counter).fetch_add(1));
+                    fileName           = std::format("profile.{}.{}.trace", getpid(), gr::atomic_ref(counter).fetch_add(1));
                 }
-                out_file = std::ofstream(file_name, std::ios::out | std::ios::binary);
+                outFile = std::fopen(fileName.c_str(), "wb");
             }
+            const gr::on_scope_exit closeOutFile{[outFile] {
+                if (outFile != nullptr) {
+                    std::fclose(outFile);
+                }
+            }};
 
-            std::ostream& out_stream = options.output_mode == OutputMode::File ? out_file : std::cout;
-            const int     pid        = getpid();
+            std::FILE* const outStream = options.output_mode == OutputMode::File ? outFile : stdout;
+            if (outStream == nullptr) {
+                gr::log::warning("Profiler: cannot open '{}', the trace is discarded", fileName);
+            }
+            const auto write = [outStream]<typename... Args>(std::format_string<Args...> format, Args&&... args) {
+                if (outStream != nullptr) {
+                    gr::print(outStream, format, std::forward<Args>(args)...);
+                }
+            };
+            const int pid = getpid();
 
             // assign numerical values to threads as we see them
             std::unordered_map<std::thread::id, int> mapped_threads;
             bool                                     seen_finished = false;
 
-            std::print(out_stream, "[\n");
+            write("[\n");
             bool is_first = true;
             while (!seen_finished) {
                 const auto iteration_start = detail::clock::now();
@@ -352,9 +366,9 @@ public:
                         it = mapped_threads.emplace(event[0].thread_id, static_cast<int>(mapped_threads.size())).first;
                     }
                     if (!is_first) {
-                        std::print(out_stream, ",\n{}", event[0].toJSON(pid, it->second));
+                        write(",\n{}", event[0].toJSON(pid, it->second));
                     } else {
-                        std::print(out_stream, "{}", event[0].toJSON(pid, it->second));
+                        write("{}", event[0].toJSON(pid, it->second));
                     }
                     is_first    = false;
                     std::ignore = event.consume(1);
@@ -368,7 +382,7 @@ public:
                     }
                 }
             }
-            std::println(out_stream, "\n]");
+            write("\n]\n");
             gr::atomic_ref(consumer_done).store_release(true);
             gr::atomic_ref(consumer_done).notify_all();
         });

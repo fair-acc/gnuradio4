@@ -1,6 +1,7 @@
 #ifndef GNURADIO_TIME_DOMAIN_FILTER_HPP
 #define GNURADIO_TIME_DOMAIN_FILTER_HPP
 #include <algorithm>
+#include <cassert>
 #include <complex>
 #include <execution>
 #include <functional>
@@ -371,8 +372,8 @@ residency rather than for speed.
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (!newSettings.contains("b") && !newSettings.contains("a")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (!gr::settings::changesValue(oldSettings, newSettings, "b") && !gr::settings::changesValue(oldSettings, newSettings, "a")) {
             return;
         }
         ensureState();
@@ -475,9 +476,11 @@ computed.
     mutable gr::algorithm::filter::FastConvolution<ValueType> _convolution;
     mutable gr::Size_t                                        _stateEpoch = 0U;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { designFilter(); }
+    std::expected<void, gr::Error> start() { return designFilter(); }
 
-    void designFilter() {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { return designFilter(); }
+
+    [[nodiscard]] std::expected<void, gr::Error> designFilter() {
         using namespace gr::filter;
 
         FilterParameters params;
@@ -488,10 +491,42 @@ computed.
         params.gain  = static_cast<double>(gain);
 
         if (filter_domain == ConvolutionDomain::Frequency) {
-            designTransformedFilter(params);
-            return;
+            return designTransformedFilter(params);
         }
 
+        if constexpr (UncertainValueLike<T>) { // the uncertainty path keeps the cascade object it propagates through
+            if (coefficient_source == CoefficientSource::Manual) {
+                _filter = FilterImpl(FilterCoefficients<ValueType>{.b = {b.begin(), b.end()}, .a = {a.begin(), a.end()}});
+            } else if (filter_type == FilterType::FIR) {
+                auto designed = fir::designFilter<ValueType>(filter_response, params, fir_design_method);
+                if (!designed) {
+                    return std::unexpected(std::move(designed.error()));
+                }
+                _filter = FilterImpl(std::move(*designed));
+            } else {
+                auto designed = iir::designFilter<ValueType>(filter_response, params, iir_design_method);
+                if (!designed) {
+                    return std::unexpected(std::move(designed.error()));
+                }
+                _filter = FilterImpl(std::move(*designed));
+            }
+        } else {
+            if (coefficient_source == CoefficientSource::Manual) {
+                adoptRows(); // 'b' and 'a' are the sections the user gave
+            } else if (filter_type == FilterType::FIR) {
+                auto designed = fir::designFilter<DesignType>(filter_response, params, fir_design_method);
+                if (!designed) {
+                    return std::unexpected(std::move(designed.error()));
+                }
+                packSections(std::array{std::move(*designed)});
+            } else {
+                auto designed = iir::designFilter<DesignType>(filter_response, params, iir_design_method);
+                if (!designed) {
+                    return std::unexpected(std::move(designed.error()));
+                }
+                packSections(*designed);
+            }
+        }
         if constexpr (not TParent::ResamplingControl::kIsConst) {
             this->input_chunk_size  = std::max(gr::Size_t{1}, decimation.value);
             this->output_chunk_size = 1U;
@@ -499,25 +534,7 @@ computed.
         if constexpr (not TParent::StrideControl::kIsConst) {
             this->stride = 0U; // back-to-back
         }
-
-        if constexpr (UncertainValueLike<T>) { // the uncertainty path keeps the cascade object it propagates through
-            if (coefficient_source == CoefficientSource::Manual) {
-                _filter = FilterImpl(FilterCoefficients<ValueType>{.b = {b.begin(), b.end()}, .a = {a.begin(), a.end()}});
-            } else if (filter_type == FilterType::FIR) {
-                _filter = FilterImpl(fir::designFilter<ValueType>(filter_response, params, fir_design_method));
-            } else {
-                _filter = FilterImpl(iir::designFilter<ValueType>(filter_response, params, iir_design_method));
-            }
-            return;
-        } else {
-            if (coefficient_source == CoefficientSource::Manual) {
-                adoptRows(); // 'b' and 'a' are the sections the user gave
-            } else if (filter_type == FilterType::FIR) {
-                packSections(std::array{fir::designFilter<DesignType>(filter_response, params, fir_design_method)});
-            } else {
-                packSections(iir::designFilter<DesignType>(filter_response, params, iir_design_method));
-            }
-        }
+        return {};
     }
 
     /// one row per section, shorter sections zero-padded: a trailing zero coefficient multiplies a state slot that
@@ -611,41 +628,42 @@ computed.
     [[nodiscard]] std::size_t coefficientsPerSection() const noexcept { return std::max<std::size_t>(1UZ, static_cast<std::size_t>(_section_stride)); }
     [[nodiscard]] std::size_t sectionCount() const noexcept { return std::max<std::size_t>(1UZ, b.size() / coefficientsPerSection()); }
 
-    void designTransformedFilter(const filter::FilterParameters& params) {
+    [[nodiscard]] std::expected<void, gr::Error> designTransformedFilter(const filter::FilterParameters& params) {
         if constexpr (kCanTransform) {
             using Convolution = gr::algorithm::filter::FastConvolution<ValueType>;
 
             if (filter_type == FilterType::IIR) {
-                this->emitErrorMessage("BasicFilter::settingsChanged()", gr::Error("an overlap-save frame has nowhere to put feedback: filter_domain 'Frequency' is FIR only"));
-                return;
+                return std::unexpected(gr::Error("an overlap-save frame has nowhere to put feedback: filter_domain 'Frequency' is FIR only"));
             }
             // the tap spectrum is a host vector, and a kernel that reached it would read a host pointer: valid on
             // 'host:sycl', a fault or a hang on a real device. Refuse the domain rather than find out there.
             if (gr::ComputeDomain::parse(this->compute_domain.value).isDevice()) {
-                this->emitErrorMessage("BasicFilter::settingsChanged()", gr::Error(std::format("filter_domain 'Frequency' keeps its tap spectrum on the host, so it cannot run on '{}'", this->compute_domain.value)));
-                return;
+                return std::unexpected(gr::Error(std::format("filter_domain 'Frequency' keeps its tap spectrum on the host, so it cannot run on '{}'", this->compute_domain.value)));
             }
 
-            const std::vector<ValueType> taps = [&] {
+            const std::expected<std::vector<ValueType>, gr::Error> taps = [&]() -> std::expected<std::vector<ValueType>, gr::Error> {
                 if (coefficient_source == CoefficientSource::Manual) {
                     return std::vector<ValueType>(b.begin(), b.end());
                 }
-                const auto designed = gr::filter::fir::designFilter<DesignType>(filter_response, params, fir_design_method);
-                return std::vector<ValueType>(designed.b.begin(), designed.b.end());
+                return gr::filter::fir::designFilter<DesignType>(filter_response, params, fir_design_method).transform([](const auto& designed) { return std::vector<ValueType>(designed.b.begin(), designed.b.end()); });
             }();
+            if (!taps) {
+                return std::unexpected(taps.error());
+            }
 
-            const std::size_t frameSize = Convolution::frameSizeFor(taps.size(), static_cast<std::size_t>(outputs_per_frame));
-            const std::size_t nOutputs  = Convolution::outputsPerFrame(frameSize, taps.size());
+            const std::size_t frameSize = Convolution::frameSizeFor(taps->size(), static_cast<std::size_t>(outputs_per_frame));
+            const std::size_t nOutputs  = Convolution::outputsPerFrame(frameSize, taps->size());
 
-            _tapSpectrum = Convolution::transformTaps(taps, frameSize);
-            _convolution.prepareTaps(taps, frameSize);
+            _tapSpectrum = Convolution::transformTaps(*taps, frameSize);
+            _convolution.prepareTaps(*taps, frameSize);
 
             this->input_chunk_size  = static_cast<gr::Size_t>(frameSize);
             this->output_chunk_size = static_cast<gr::Size_t>(nOutputs);
             this->stride            = static_cast<gr::Size_t>(nOutputs);
+            return {};
         } else {
             std::ignore = params;
-            this->emitErrorMessage("BasicFilter::settingsChanged()", gr::Error("filter_domain 'Frequency' needs a plain floating-point sample type and a settable stride"));
+            return std::unexpected(gr::Error("filter_domain 'Frequency' needs a plain floating-point sample type and a settable stride"));
         }
     }
 
@@ -668,10 +686,8 @@ computed.
     [[nodiscard]] gr::work::Status processBulk(InputSpanLike auto& input, OutputSpanLike auto& output) const
     requires(not UncertainValueLike<T>)
     {
-        // the transform allocates and it throws, so it must not be compiled into a kernel at all: a device
-        // instantiation of this body leaves it out rather than trusting the setting to have been refused. Relying
-        // on the refusal alone pulls operator delete, __cxa_throw and the FFT's heap into the device module.
-        if constexpr (not std::same_as<std::remove_cvref_t<decltype(input)>, gr::device::DeviceInputSpan<T>>) {
+        constexpr bool kCompiledIntoKernel = std::same_as<std::remove_cvref_t<decltype(input)>, gr::device::DeviceInputSpan<T>>;
+        if constexpr (!kCompiledIntoKernel) {
             if (filter_domain == ConvolutionDomain::Frequency) {
                 return convolveFrames(input, output);
             }

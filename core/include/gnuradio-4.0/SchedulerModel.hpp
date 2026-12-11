@@ -22,8 +22,8 @@ public:
 
     virtual ~SchedulerModel() = default;
 
-    virtual void        setGraph(gr::Graph&&) = 0;
-    virtual BlockModel* asBlockModel()        = 0;
+    virtual void        setGraph(gr::Graph&&) noexcept = 0;
+    virtual BlockModel* asBlockModel() noexcept        = 0;
 
     static std::shared_ptr<BlockModel> asBlockModelPtr(std::shared_ptr<SchedulerModel> ptr) {
         if (!ptr) {
@@ -33,25 +33,25 @@ public:
         return std::shared_ptr<BlockModel>(ptr, ptr->asBlockModel());
     }
 
-    virtual void start() = 0;
-    virtual void stop()  = 0;
+    virtual void start() noexcept = 0;
+    virtual void stop() noexcept  = 0;
 
     /// Blocks workers from working in the current graph, and then recurses by calling the same
     /// on child schedulers. After this is called, it is guaranteed that this scheduler and all
     /// its descendants are not reading/writing to their graphs.
-    virtual void requestWorkQuiescenceAll() = 0;
-    virtual void releaseWorkQuiescenceAll() = 0;
+    virtual void requestWorkQuiescenceAll() noexcept = 0;
+    virtual void releaseWorkQuiescenceAll() noexcept = 0;
 
     /// Wait for a scheduler to have initialized its graph and start()ed all of its subschedulers.
     /// Internally invoked by requestWorkQuiescenceAll.
-    virtual void blockUntilWorking() = 0;
+    virtual void blockUntilWorking() noexcept = 0;
 
     /// May only be called within work quiescence
-    virtual void removeBlocks(std::span<const std::shared_ptr<BlockModel>> blocksToRemove) = 0;
+    virtual void removeBlocks(std::span<const std::shared_ptr<BlockModel>> blocksToRemove) noexcept = 0;
 
-    [[nodiscard]] virtual bool                          isProcessing() const { return false; }
-    virtual bool                                        waitDone([[maybe_unused]] std::chrono::milliseconds timeout = std::chrono::milliseconds::max(), [[maybe_unused]] std::chrono::milliseconds pollPeriod = std::chrono::milliseconds(1)) { return true; }
-    [[nodiscard]] virtual std::shared_ptr<gr::Sequence> progressHandle() const { return {}; }
+    [[nodiscard]] virtual bool                          isProcessing() const noexcept { return false; }
+    virtual bool                                        waitDone([[maybe_unused]] std::chrono::milliseconds timeout = std::chrono::milliseconds::max(), [[maybe_unused]] std::chrono::milliseconds pollPeriod = std::chrono::milliseconds(1)) noexcept { return true; }
+    [[nodiscard]] virtual std::shared_ptr<gr::Sequence> progressHandle() const noexcept { return {}; }
 };
 
 template<BlockLike TScheduler>
@@ -69,15 +69,15 @@ public:
 
     ~SchedulerWrapper() override { stop(); }
 
-    void setGraph(gr::Graph&& graph) final { std::ignore = this->blockRef().exchange(std::move(graph)); }
+    void setGraph(gr::Graph&& graph) noexcept final { std::ignore = this->blockRef().exchange(std::move(graph)); }
 
-    void removeBlocks(std::span<const std::shared_ptr<BlockModel>> blocksToRemove) final { this->blockRef().removeBlocks(blocksToRemove); };
+    void removeBlocks(std::span<const std::shared_ptr<BlockModel>> blocksToRemove) noexcept final { this->blockRef().removeBlocks(blocksToRemove); };
 
-    BlockModel* asBlockModel() final { return static_cast<BlockModel*>(this); }
+    BlockModel* asBlockModel() noexcept final { return static_cast<BlockModel*>(this); }
 
     SchedulerModel* asSchedulerModel() noexcept override { return this; }
 
-    void start() override {
+    void start() noexcept override {
         auto& sched = this->blockRef();
 
         if (sched.state() == gr::lifecycle::State::IDLE) {
@@ -101,21 +101,21 @@ public:
         });
     }
 
-    void requestWorkQuiescenceAll() override { this->blockRef().requestWorkQuiescenceAll(); }
-    void releaseWorkQuiescenceAll() override { this->blockRef().releaseWorkQuiescenceAll(); }
+    void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestWorkQuiescenceAll(); }
+    void releaseWorkQuiescenceAll() noexcept override { this->blockRef().releaseWorkQuiescenceAll(); }
 
-    [[nodiscard]] bool                          isProcessing() const override { return this->blockRef().isProcessing(); }
-    bool                                        waitDone(std::chrono::milliseconds timeout = std::chrono::milliseconds::max(), std::chrono::milliseconds pollPeriod = std::chrono::milliseconds(1)) override { return this->blockRef().waitDone(timeout, pollPeriod); }
-    [[nodiscard]] std::shared_ptr<gr::Sequence> progressHandle() const override { return this->blockRef().progressHandle(); }
+    [[nodiscard]] bool                          isProcessing() const noexcept override { return this->blockRef().isProcessing(); }
+    bool                                        waitDone(std::chrono::milliseconds timeout = std::chrono::milliseconds::max(), std::chrono::milliseconds pollPeriod = std::chrono::milliseconds(1)) noexcept override { return this->blockRef().waitDone(timeout, pollPeriod); }
+    [[nodiscard]] std::shared_ptr<gr::Sequence> progressHandle() const noexcept override { return this->blockRef().progressHandle(); }
 
-    void blockUntilWorking() override {
+    void blockUntilWorking() noexcept override {
         if (!_schedulerThread.joinable()) {
             return;
         }
         this->blockRef().blockUntilWorking();
     }
 
-    void stop() override {
+    void stop() noexcept override {
         if (this->blockRef().changeStateTo(gr::lifecycle::State::REQUESTED_STOP)) {
             // transitions to stopped/error do not fail
             std::ignore = this->blockRef().changeStateTo(gr::lifecycle::State::STOPPED);

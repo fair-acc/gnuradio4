@@ -17,6 +17,7 @@
 
 GR_REGISTER_BLOCK("gr::blocks::trigger::TakeN", gr::blocks::trigger::Run, ([T], true), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::trigger::SkipN", gr::blocks::trigger::Run, ([T], false), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
+GR_REGISTER_BLOCK(gr::blocks::trigger::ElementAt, [T], [ int16_t, int32_t, float, double ])
 
 namespace gr::blocks::trigger {
 
@@ -159,6 +160,114 @@ using TakeN = Run<T, true>;
 
 template<typename T>
 using SkipN = Run<T, false>;
+
+template<typename T>
+struct ElementAt : gr::Block<ElementAt<T>> {
+    using Description = Doc<R"(@brief emit item number n of the stream, or of every segment [elementAt]
+
+    in   ─1──2──3──7─▶             elementAt(2)
+    out  ───────3────│
+
+ [1] example: https://rxmarbles.com/#elementAt
+ [2] detailed documentation: https://reactivex.io/documentation/operators/elementat.html
+)">;
+
+    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
+    using A = gr::Annotated<U, description, Arguments...>;
+
+    gr::EventPortIn           evtIn;
+    gr::PortIn<T>             in;
+    gr::PortOut<T, gr::Async> out;
+
+    A<gr::Size_t, "n", Doc<"which sample, counting from zero">>                            n = 0U;
+    A<std::pmr::string, "segment filter", Doc<"starts a segment, empty = one per stream">> segment_filter;
+
+    mutable A<gr::Size_t, "n emitted", Doc<"samples emitted">>                            n_emitted = 0U;
+    mutable A<gr::Size_t, "n missed", Doc<"segments that ended before their nth sample">> n_missed  = 0U;
+
+    using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
+
+    MatchState _starts{};
+    bool       _segmented      = false;
+    gr::Size_t _settings_epoch = 0U;
+
+    GR_MAKE_REFLECTABLE(ElementAt, evtIn, in, out, n, segment_filter, n_emitted, n_missed, _starts, _segmented, _settings_epoch);
+
+    mutable std::size_t _position = 0UZ;
+    mutable MatchState  _startsMatching{};
+    mutable bool        _done       = false;
+    mutable gr::Size_t  _stateEpoch = std::numeric_limits<gr::Size_t>::max();
+
+    void start() { _stateEpoch = std::numeric_limits<gr::Size_t>::max(); }
+
+    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
+        _segmented      = detail::compileOptionalFilter(*this, segment_filter.value, std::string_view{}, _starts);
+        _settings_epoch = _settings_epoch + 1U;
+    }
+
+    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& evtSpan, gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outSpan) const {
+        if (_stateEpoch != _settings_epoch) {
+            _position       = 0UZ;
+            _done           = false;
+            _startsMatching = _starts;
+            _stateEpoch     = _settings_epoch;
+        }
+        bool restart = false;
+        for (const gr::property_map_view& event : evtSpan) {
+            restart = restart || (_segmented && !event.empty() && detail::matches(_startsMatching, event));
+        }
+        std::ignore = evtSpan.consume(evtSpan.size());
+
+        std::size_t emitted  = 0UZ;
+        std::size_t consumed = 0UZ;
+        for (const auto& tag : inSpan.rawTags()) {
+            const std::size_t at = tag.index - inSpan.streamIndex;
+            emitted += walk(inSpan, consumed, at, outSpan, emitted);
+            consumed = at;
+            restart  = restart || (_segmented && detail::matches(_startsMatching, gr::property_map_view{tag.map}));
+            if (restart) {
+                beginSegment();
+                restart = false;
+            }
+        }
+        if (restart) {
+            beginSegment();
+        }
+        emitted += walk(inSpan, consumed, inSpan.size(), outSpan, emitted);
+
+        outSpan.publish(emitted);
+        if (!inSpan.consume(inSpan.size())) {
+            return gr::work::Status::ERROR;
+        }
+        if (_done && !_segmented) {
+            return gr::work::Status::DONE;
+        }
+        return gr::work::Status::OK;
+    }
+
+private:
+    void beginSegment() const {
+        if (!_done && _position <= n) {
+            n_missed = n_missed + 1U;
+        }
+        _position = 0UZ;
+        _done     = false;
+    }
+
+    [[nodiscard]] std::size_t walk(const gr::InputSpanLike auto& inSpan, std::size_t from, std::size_t until, gr::OutputSpanLike auto& outSpan, std::size_t emitted) const {
+        std::size_t published = 0UZ;
+        for (std::size_t i = from; i < until; ++i) {
+            if (!_done && _position == n && emitted + published < outSpan.size()) {
+                outSpan[emitted + published] = inSpan[i];
+                ++published;
+                _done     = true;
+                n_emitted = n_emitted + 1U;
+            }
+            ++_position;
+        }
+        return published;
+    }
+};
 
 } // namespace gr::blocks::trigger
 

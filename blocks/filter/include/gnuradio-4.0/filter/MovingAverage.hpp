@@ -496,20 +496,16 @@ Extremes: the exponential form attacks instantly and releases exponentially; the
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (!newSettings.contains("frame_size") && !newSettings.contains("n_frames") && !newSettings.contains("decimation")) {
-            return;
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (!gr::settings::changesValue(oldSettings, newSettings, "frame_size") && !gr::settings::changesValue(oldSettings, newSettings, "n_frames") && !gr::settings::changesValue(oldSettings, newSettings, "decimation")) {
+            return {};
         }
         const std::uint64_t ringSamples = exponential || dumps() ? 0U : std::uint64_t{nLanes()} * n_frames.value;
         if (const std::uint64_t needed = std::max(chunk(), ringSamples); needed > kMaxStateSamples) [[unlikely]] {
-            const std::string message = std::format("frame_size {}, n_frames {} and decimation {} need {} samples at once, more than {}: keeps the previous window", frame_size.value, n_frames.value, decimation.value, needed, kMaxStateSamples);
-            this->emitErrorMessage("settingsChanged()", message);
-            frame_size = oldSettings.value_or<gr::Size_t>("frame_size", 1U);
-            n_frames   = oldSettings.value_or<gr::Size_t>("n_frames", 16U);
-            decimation = oldSettings.value_or<gr::Size_t>("decimation", 1U);
-            return;
+            return std::unexpected(gr::Error(std::format("frame_size {}, n_frames {} and decimation {} need {} samples at once, more than {}", frame_size.value, n_frames.value, decimation.value, needed, kMaxStateSamples)));
         }
         reset();
+        return {};
     }
 
     [[nodiscard]] std::size_t nLanes() const noexcept { return Kernel::kLanesPerPosition * frame_size.value; }

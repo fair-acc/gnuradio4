@@ -29,12 +29,12 @@ PMDemodulator recovers the message while |phase_deviation x[n]| < pi.)"">;
 
     [[nodiscard]] std::complex<T> processOne(T sample) const noexcept { return std::polar(T{1}, static_cast<T>(phase_deviation.value) * sample); }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validPhaseDeviation = std::isfinite(phase_deviation.value) && phase_deviation.value > 0.f;
         if (!validPhaseDeviation) {
-            this->emitErrorMessage("settingsChanged()", std::format("phase_deviation {} rad must be finite and positive, keeping the previous setting", phase_deviation.value));
-            phase_deviation = oldSettings.value_or<float>("phase_deviation", phase_deviation.value);
+            return std::unexpected(gr::Error(std::format("phase_deviation {} rad must be finite and positive", phase_deviation.value)));
         }
+        return {};
     }
 };
 
@@ -57,12 +57,12 @@ A remaining frequency offset shows up as a phase ramp that wraps at +/- pi.)"">;
 
     [[nodiscard]] T processOne(std::complex<T> sample) const noexcept { return sample == std::complex<T>{} ? T{0} : std::atan2(sample.imag(), sample.real()) / static_cast<T>(phase_deviation.value); }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validPhaseDeviation = std::isfinite(phase_deviation.value) && phase_deviation.value > 0.f;
         if (!validPhaseDeviation) {
-            this->emitErrorMessage("settingsChanged()", std::format("phase_deviation {} rad must be finite and positive, keeping the previous setting", phase_deviation.value));
-            phase_deviation = oldSettings.value_or<float>("phase_deviation", phase_deviation.value);
+            return std::unexpected(gr::Error(std::format("phase_deviation {} rad must be finite and positive", phase_deviation.value)));
         }
+        return {};
     }
 };
 

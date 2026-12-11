@@ -19,7 +19,6 @@
 #include <gnuradio-4.0/trigger/DigitalLine.hpp>
 #include <gnuradio-4.0/trigger/EventStore.hpp>
 #include <gnuradio-4.0/trigger/Events.hpp>
-#include <gnuradio-4.0/trigger/SamplePredicate.hpp>
 #include <gnuradio-4.0/trigger/SampleTest.hpp>
 #include <gnuradio-4.0/trigger/Segments.hpp>
 #include <gnuradio-4.0/trigger/WindowCollector.hpp>
@@ -48,7 +47,7 @@ struct SegmentProbe : gr::Block<SegmentProbe, gr::NoTagPropagation> {
     }
 };
 
-const boost::ut::suite<"SampleTest and SamplePredicate"> _sampleTests = [] {
+const boost::ut::suite<"SampleTest"> _sampleTests = [] {
     using namespace boost::ut;
 
     "each comparison holds as its name says"_test = [] {
@@ -62,39 +61,6 @@ const boost::ut::suite<"SampleTest and SamplePredicate"> _sampleTests = [] {
         expect(!holds(Comparison::notEqual, std::numeric_limits<float>::quiet_NaN(), 1.f)) << "a NaN holds nothing, so invalid data never passes";
         expect(holds(Comparison::inside, 2.f, 2.f, 3.f) && holds(Comparison::inside, 3.f, 2.f, 3.f) && !holds(Comparison::outside, 3.f, 2.f, 3.f)) << "closed at both ends";
         expect(!parseComparison("sideways").has_value()) << "an unknown name is refused, never read as greater";
-    };
-
-    "a predicate without an expression is the comparison against the threshold"_test = [] {
-        primitives::SamplePredicate<float> predicate;
-        expect(!predicate.configure("less", "", 0.5f).has_value());
-        expect(predicate(0.2f));
-        expect(!predicate(0.7f));
-        expect(predicate.hostOnlyReason().empty()) << "a comparison runs anywhere";
-    };
-
-    "an expression decides on the host, the comparison in a kernel"_test = [] {
-        primitives::SamplePredicate<float> predicate;
-        expect(!predicate.configure("greater", "x * x > threshold", 0.25f).has_value()) << fatal;
-        expect(predicate(-0.6f)) << "0.36 > 0.25, which the comparison 'greater' alone would refuse";
-        expect(!predicate(0.4f)) << "0.16 <= 0.25";
-        expect(!predicate.hostOnlyReason().empty());
-        expect(primitives::passes<true>(predicate, Comparison::greater, -0.6f, 0.25f));
-        expect(!primitives::passes<false>(predicate, Comparison::greater, -0.6f, 0.25f)) << "a kernel tests -0.6 > 0.25";
-    };
-
-    "an expression that does not compile is refused and the comparison kept"_test = [] {
-        primitives::SamplePredicate<float> predicate;
-        expect(predicate.configure("greater", "x >", 0.5f).has_value());
-        expect(predicate(0.7f));
-        expect(!predicate(0.3f));
-        expect(predicate.hostOnlyReason().empty());
-    };
-
-    "an expression on integer samples is refused and the comparison kept"_test = [] {
-        primitives::SamplePredicate<int> predicate;
-        expect(predicate.configure("greater", "x > 3", 3).has_value());
-        expect(predicate(4));
-        expect(!predicate(3));
     };
 };
 

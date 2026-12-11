@@ -3,13 +3,17 @@ add_library(gnuradio4::gnuradio-algorithm ALIAS gnuradio-algorithm)
 target_include_directories(gnuradio-algorithm INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>
                                                         $<INSTALL_INTERFACE:include/>)
 install(TARGETS gnuradio-algorithm EXPORT gnuradio4Targets)
+set(_withoutExprTk)
+if(NOT GR_ENABLE_EXCEPTIONS)
+  set(_withoutExprTk PATTERN "Expression.hpp" EXCLUDE)
+endif()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/algorithm"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0")
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0" ${_withoutExprTk})
 
 target_link_libraries(gnuradio-algorithm INTERFACE gnuradio4::gnuradio-options gnuradio4::gnuradio-meta gnuradio4::vir
                                                    gnuradio4::magic_enum)
 
-if(NOT GR_EXCEPTIONS_DISABLED) # ExprTk reports through exceptions
+if(GR_ENABLE_EXCEPTIONS)
   # `gr::algorithm::Expression` is compiled with ExprTk, once, so its users neither parse ExprTk nor need its RTTI
   add_library(gnuradio-expression STATIC src/Expression.cpp)
   add_library(gnuradio4::gnuradio-expression ALIAS gnuradio-expression)
@@ -60,11 +64,7 @@ target_compile_definitions(gnuradio-algorithm INTERFACE GR_HTTP_ENABLED=$<BOOL:$
 # propagate to top-level so the pkg-config template and gnuradio4Config can see it
 set(GR_HTTP_ENABLED ${GR_HTTP_ENABLED} PARENT_SCOPE)
 
-if(GR_EXCEPTIONS_DISABLED)
-  return() # the examples, benchmarks and tests of the algorithms report through exceptions
-endif()
-
-if(ENABLE_EXAMPLES)
+if(ENABLE_EXAMPLES AND GR_ENABLE_EXCEPTIONS)
   add_subdirectory(src)
 endif()
 

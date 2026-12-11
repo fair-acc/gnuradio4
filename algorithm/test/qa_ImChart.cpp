@@ -386,11 +386,11 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         expect(eq(axisOffset, LogAxisTransform::toScreen(xMin, xMin, xMax, axisOffset, axisWidth))) << "xMin does not correspond to min axis index";
         expect(eq(axisWidth - 1UZ, LogAxisTransform::toScreen(xMax, xMin, xMax, axisOffset, axisWidth))) << "xMax does not correspond to max axis index";
 
-        expect(throws([] { std::ignore = LogAxisTransform::toScreen(0.0, 10., 100., 5UZ, 65UZ); }));
-        expect(throws([] { std::ignore = LogAxisTransform::toScreen(1.0, 0., 100., 5UZ, 65UZ); }));
-        expect(throws([] { std::ignore = LogAxisTransform::toScreen(1.0, 10., 0., 5UZ, 65UZ); }));
-        expect(throws([] { std::ignore = LogAxisTransform::fromScreen(40, 0., 100., 5UZ, 65UZ); }));
-        expect(throws([] { std::ignore = LogAxisTransform::fromScreen(40, 10., 0., 5UZ, 65UZ); }));
+        expect(eq(LogAxisTransform::toScreen(0.0, 10., 100., 5UZ, 65UZ), 65UZ));
+        expect(eq(LogAxisTransform::toScreen(1.0, 0., 100., 5UZ, 65UZ), 65UZ));
+        expect(eq(LogAxisTransform::toScreen(1.0, 10., 0., 5UZ, 65UZ), 65UZ));
+        expect(std::isnan(LogAxisTransform::fromScreen(40, 0., 100., 5UZ, 65UZ)));
+        expect(std::isnan(LogAxisTransform::fromScreen(40, 10., 0., 5UZ, 65UZ)));
     } | std::vector{10., 20., 42., 50., 100.};
 
     "optimal tick position"_test = [](std::size_t axisWidth) {
@@ -439,16 +439,16 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
 
         auto chart = defaultConstructor ? gr::graphs::ImChart<sizeX, sizeY>() : gr::graphs::ImChart<sizeX, sizeY>({{xMin, xMax}, {yMin, yMax}});
 
-        expect(nothrow([&] { chart.draw(xValues, sineYValues, "sine-like"); }));
-        expect(nothrow([&] { chart.draw(xValues, cosineYValues, "cosine-like"); }));
+        chart.draw(xValues, sineYValues, "sine-like");
+        chart.draw(xValues, cosineYValues, "cosine-like");
 
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     } | std::vector{true, false};
 
     "basic chart - no data"_test = [&]() {
         using namespace gr::graphs;
         auto chart = gr::graphs::ImChart<sizeX, sizeY>();
-        expect(nothrow([&] { chart.draw(std::vector<double>(), std::vector<double>(), "sine-like"); }));
+        chart.draw(std::vector<double>(), std::vector<double>(), "sine-like");
     };
 
     "basic chart - bars"_test = [&]() {
@@ -471,10 +471,10 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
 
         auto chart        = gr::graphs::ImChart<sizeX, sizeY>({{xMin, xMax}, {0.0, 5.0}});
         chart.draw_border = true;
-        expect(nothrow([&] { chart.draw<Style::Bars>(xValues, gauss1, "gauss-like1"); }));
-        expect(nothrow([&] { chart.draw<Style::Bars>(xValues, gauss2, "gauss-like2"); }));
+        chart.draw<Style::Bars>(xValues, gauss1, "gauss-like1");
+        chart.draw<Style::Bars>(xValues, gauss2, "gauss-like2");
 
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     };
 
     "basic chart - drawing markers"_test = [&]() {
@@ -490,9 +490,9 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         }
 
         auto chart = gr::graphs::ImChart<sizeX, sizeY>({{xMin, xMax}, {yMin, yMax}});
-        expect(nothrow([&] { chart.draw<Style::Marker>(xValues, sineYValues, "sine-like"); }));
+        chart.draw<Style::Marker>(xValues, sineYValues, "sine-like");
 
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     };
 
     "basic chart - axis top"_test = [&]() {
@@ -508,9 +508,9 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         }
 
         auto chart = gr::graphs::ImChart<sizeX, sizeY>({{xMin, xMax}, {-10, 0}});
-        expect(nothrow([&] { chart.draw(xValues, sineYValues, "sine-like"); }));
+        chart.draw(xValues, sineYValues, "sine-like");
 
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     };
 
     "basic chart - axis top/centre"_test = [&]() {
@@ -526,9 +526,9 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         }
 
         auto chart = gr::graphs::ImChart<sizeX, sizeY>({{-50, +50}, {-10, 0}});
-        expect(nothrow([&] { chart.draw(xValues, sineYValues, "sine-like"); }));
+        chart.draw(xValues, sineYValues, "sine-like");
 
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     };
 
     "basic chart - log axis"_test = []() {
@@ -557,10 +557,10 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         }
 
         auto chart = gr::graphs::ImChart<width, 16, LogAxisTransform>({{0.1, 1'000.0}, {-100, 0}});
-        expect(nothrow([&] { chart.draw(xValues, response1, "low-pass1"); }));
-        expect(nothrow([&] { chart.draw(xValues, response2, "low-pass2"); }));
+        chart.draw(xValues, response1, "low-pass1");
+        chart.draw(xValues, response2, "low-pass2");
 
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     };
 
     "DataSet chart"_test = []() {
@@ -574,14 +574,15 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         auto sinDataSet    = generate::waveform<float>(generate::WaveType::Sine, kLength, kSamplingRate, kFrequency, kAmplitude, +kOffset);
         auto cosDataSet    = generate::waveform<float>(generate::WaveType::Cosine, kLength, kSamplingRate, kFrequency, kAmplitude, -kOffset);
         auto mergedDataSet = merge(sinDataSet, cosDataSet);
+        expect(mergedDataSet.has_value()) << fatal;
 
         expect(eq(sinDataSet.signal_values.size(), kLength));
         expect(eq(cosDataSet.signal_values.size(), kLength));
-        expect(eq(mergedDataSet.signal_values.size(), 2UZ * kLength));
+        expect(eq(mergedDataSet->signal_values.size(), 2UZ * kLength));
 
         draw(sinDataSet);
         draw(cosDataSet);
-        draw(mergedDataSet);
+        draw(*mergedDataSet);
     };
 };
 

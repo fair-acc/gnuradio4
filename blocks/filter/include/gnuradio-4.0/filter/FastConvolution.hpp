@@ -50,12 +50,11 @@ need.
     Algorithm                                _convolution; // holds the transform's plan and buffers across frames
     gr::device::DeviceFFT                    _deviceFft;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         if (taps.empty()) {
             // a filter with no taps is not a pass-through here: the frame would carry more outputs than points and
             // the discard below would wrap, so the design is refused while it can still be named
-            this->emitErrorMessage("settingsChanged()", "a transform-domain filter needs at least one tap");
-            return;
+            return std::unexpected(gr::Error("a transform-domain filter needs at least one tap"));
         }
         const std::size_t frameSize = Algorithm::frameSizeFor(taps.size(), static_cast<std::size_t>(outputs_per_frame));
         const std::size_t nOutputs  = Algorithm::outputsPerFrame(frameSize, taps.size());
@@ -66,6 +65,7 @@ need.
         this->input_chunk_size  = static_cast<gr::Size_t>(frameSize);
         this->output_chunk_size = static_cast<gr::Size_t>(nOutputs);
         this->stride            = static_cast<gr::Size_t>(nOutputs);
+        return {};
     }
 
     [[nodiscard]] gr::work::Status processBulk(InputSpanLike auto& input, OutputSpanLike auto& output) {

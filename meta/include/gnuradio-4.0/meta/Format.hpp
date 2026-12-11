@@ -27,7 +27,7 @@
 namespace gr {
 
 // The formatting front of library code: `std::format` syntax, checked at compile time in every build.
-// Hosted builds forward to `std::vformat_to` and `std::print`; `EMBEDDED` builds render each `{…}` in order through
+// Hosted builds forward to `std::vformat_to`; `EMBEDDED` builds render each `{…}` in order through
 // `appendText`, ignore format specifiers, and so link neither the `std::format` machinery nor `std::locale`.
 // A custom type prints under `EMBEDDED` through `void appendText(std::string&, const T&)`, found by argument-dependent lookup.
 //   gr::formatTo(text, "{} of {}", count, name);
@@ -58,21 +58,19 @@ void appendText(std::string& out, T value) {
     detail::appendChars(out, value);
 }
 
-// the text of GR4's `std::formatter<std::complex<T>>` default form: `{:g}`, or `({:g}{:+g}i)` with an imaginary part
+// the shortest round-trip form of each part, as the hosted `{:g}` would link libstdc++'s precision tables (about 13 kB)
 template<std::floating_point T>
 void appendText(std::string& out, const std::complex<T>& value) {
-    constexpr int kGeneralPrecision = 6; // `{:g}`'s default
-    auto          appendGeneral     = [&out](T part) { detail::appendChars(out, part, std::chars_format::general, kGeneralPrecision); };
     if (value.imag() == T{0}) {
-        appendGeneral(value.real());
+        detail::appendChars(out, value.real());
         return;
     }
     out.push_back('(');
-    appendGeneral(value.real());
+    detail::appendChars(out, value.real());
     if (!std::signbit(value.imag())) {
         out.push_back('+');
     }
-    appendGeneral(value.imag());
+    detail::appendChars(out, value.imag());
     out.append("i)");
 }
 
@@ -261,7 +259,6 @@ template<typename... Args>
     return out;
 }
 
-#if defined(EMBEDDED)
 namespace detail {
 inline void writeRendered(std::FILE* stream, std::string_view fmt, FormatArgs args, std::string_view lineEnd) {
     std::string text;
@@ -270,24 +267,15 @@ inline void writeRendered(std::FILE* stream, std::string_view fmt, FormatArgs ar
     std::fwrite(text.data(), 1UZ, text.size(), stream);
 }
 } // namespace detail
-#endif
 
 template<typename... Args>
 void print(std::FILE* stream, std::format_string<Args...> fmt, Args&&... args) {
-#if defined(EMBEDDED)
     detail::writeRendered(stream, fmt.get(), makeFormatArgs(args...), "");
-#else
-    std::print(stream, fmt, std::forward<Args>(args)...);
-#endif
 }
 
 template<typename... Args>
 void println(std::FILE* stream, std::format_string<Args...> fmt, Args&&... args) {
-#if defined(EMBEDDED)
     detail::writeRendered(stream, fmt.get(), makeFormatArgs(args...), "\n");
-#else
-    std::println(stream, fmt, std::forward<Args>(args)...);
-#endif
 }
 
 template<typename... Args>

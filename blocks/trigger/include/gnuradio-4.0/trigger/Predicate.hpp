@@ -1,9 +1,11 @@
 #ifndef GNURADIO_TRIGGER_PREDICATE_HPP
 #define GNURADIO_TRIGGER_PREDICATE_HPP
 
+#include <algorithm>
 #include <limits>
 #include <memory_resource>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <type_traits>
 
@@ -15,12 +17,13 @@
 #include <gnuradio-4.0/device/DeviceSpans.hpp>
 #include <gnuradio-4.0/trigger/Events.hpp>
 #include <gnuradio-4.0/trigger/SamplePredicate.hpp>
+#include <gnuradio-4.0/trigger/TakeSkip.hpp>
 
 namespace gr::blocks::trigger {
 
 GR_REGISTER_BLOCK("gr::blocks::trigger::TakeWhile", gr::blocks::trigger::WhileHolds, ([T], true), [ int16_t, int32_t, float, double ])
 GR_REGISTER_BLOCK("gr::blocks::trigger::SkipWhile", gr::blocks::trigger::WhileHolds, ([T], false), [ int16_t, int32_t, float, double ])
-GR_REGISTER_BLOCK(gr::blocks::trigger::ElementAt, [T], [ int16_t, int32_t, float, double ])
+GR_REGISTER_BLOCK(gr::blocks::trigger::SampleFilter, [T], [ int16_t, int32_t, float, double ])
 
 template<typename T, bool takes>
 struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
@@ -134,110 +137,82 @@ template<typename T>
 using SkipWhile = WhileHolds<T, false>;
 
 template<typename T>
-struct ElementAt : gr::Block<ElementAt<T>> {
-    using Description = Doc<R"(@brief emit item number n of the stream, or of every segment [elementAt]
+struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
+    using Description = Doc<R"(@brief pass the samples that satisfy a test, drop the rest [filter]
 
-    in   ─1──2──3──7─▶             elementAt(2)
-    out  ───────3────│
+    in   ─2──30──22──5──60──1─▶    filter
+    out  ────30──22────60─────▶    predicate = greater, threshold = 10
 
- [1] example: https://rxmarbles.com/#elementAt
- [2] detailed documentation: https://reactivex.io/documentation/operators/elementat.html
+ [1] example: https://rxmarbles.com/#filter
+ [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
 )">;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
 
-    gr::EventPortIn           evtIn;
-    gr::PortIn<T>             in;
-    gr::PortOut<T, gr::Async> out;
+    gr::PortIn<T>  in;
+    gr::PortOut<T> out;
 
-    A<gr::Size_t, "n", Doc<"which sample, counting from zero">>                            n = 0U;
-    A<std::pmr::string, "segment filter", Doc<"starts a segment, empty = one per stream">> segment_filter;
+    A<std::pmr::string, "predicate", Doc<"greater|greaterEqual|less|lessEqual|equal|notEqual">>  predicate = std::pmr::string("greater");
+    A<double, "threshold", Doc<"the value a sample is compared against">>                        threshold = 0.;
+    A<std::pmr::string, "expression", Doc<"ExprTk in x and threshold, empty = use 'predicate'">> expression;
 
-    mutable A<gr::Size_t, "n emitted", Doc<"samples emitted">>                            n_emitted = 0U;
-    mutable A<gr::Size_t, "n missed", Doc<"segments that ended before their nth sample">> n_missed  = 0U;
+    mutable A<gr::Size_t, "n passed", Doc<"samples forwarded">>             n_passed  = 0U;
+    mutable A<gr::Size_t, "n dropped", Doc<"samples that failed the test">> n_dropped = 0U;
 
-    using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
+    Comparison _comparison = Comparison::greater;
 
-    MatchState _starts{};
-    bool       _segmented      = false;
-    gr::Size_t _settings_epoch = 0U;
+    GR_MAKE_REFLECTABLE(SampleFilter, in, out, predicate, threshold, expression, n_passed, n_dropped, _comparison);
 
-    GR_MAKE_REFLECTABLE(ElementAt, evtIn, in, out, n, segment_filter, n_emitted, n_missed, _starts, _segmented, _settings_epoch);
+    mutable detail::SamplePredicate<T> _test;
+    detail::ErrorMemory                _deferredError{};
 
-    mutable std::size_t _position = 0UZ;
-    mutable MatchState  _startsMatching{};
-    mutable bool        _done       = false;
-    mutable gr::Size_t  _stateEpoch = std::numeric_limits<gr::Size_t>::max();
-
-    void start() { _stateEpoch = std::numeric_limits<gr::Size_t>::max(); }
+    void start() { detail::sendDeferredError(*this); }
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _segmented      = detail::compileOptionalFilter(*this, segment_filter.value, std::string_view{}, _starts);
-        _settings_epoch = _settings_epoch + 1U;
+        if (const auto refused = _test.configure(predicate.value, expression.value, static_cast<T>(threshold))) {
+            detail::reportError(*this, "settingsChanged()", *refused);
+        }
+        _comparison = _test.comparison;
     }
 
-    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& evtSpan, gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outSpan) const {
-        if (_stateEpoch != _settings_epoch) {
-            _position       = 0UZ;
-            _done           = false;
-            _startsMatching = _starts;
-            _stateEpoch     = _settings_epoch;
-        }
-        bool restart = false;
-        for (const gr::property_map_view& event : evtSpan) {
-            restart = restart || (_segmented && !event.empty() && detail::matches(_startsMatching, event));
-        }
-        std::ignore = evtSpan.consume(evtSpan.size());
+    void reset() {
+        n_passed  = 0U;
+        n_dropped = 0U;
+    }
 
-        std::size_t emitted  = 0UZ;
-        std::size_t consumed = 0UZ;
-        for (const auto& tag : inSpan.rawTags()) {
-            const std::size_t at = tag.index - inSpan.streamIndex;
-            emitted += walk(inSpan, consumed, at, outSpan, emitted);
-            consumed = at;
-            restart  = restart || (_segmented && detail::matches(_startsMatching, gr::property_map_view{tag.map}));
-            if (restart) {
-                beginSegment();
-                restart = false;
+    [[nodiscard]] std::string_view hostOnlyReason() const noexcept { return _test.hostOnlyReason(); }
+
+    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outSpan) const {
+        constexpr bool    kOnHost  = !gr::device::kIsDeviceSpan<std::remove_cvref_t<decltype(inSpan)>>;
+        const std::size_t nSamples = std::min(inSpan.size(), outSpan.size());
+        auto              tags     = inSpan.rawTags();
+        auto              next     = std::ranges::begin(tags);
+        std::size_t       emitted  = 0UZ;
+        for (std::size_t i = 0UZ; i < nSamples; ++i) {
+            const auto here = next;
+            while (next != std::ranges::end(tags) && (*next).index <= inSpan.streamIndex + i) {
+                ++next;
             }
+            const bool passes = detail::passes<kOnHost>(_test, _comparison, inSpan[i], static_cast<T>(threshold));
+            if (!passes) {
+                n_dropped = n_dropped + 1U;
+                continue;
+            }
+            for (auto tag = here; tag != next; ++tag) {
+                if ((*tag).index == inSpan.streamIndex + i) {
+                    outSpan.publishTag(gr::property_map_view{(*tag).map}, emitted);
+                }
+            }
+            outSpan[emitted++] = inSpan[i];
+            n_passed           = n_passed + 1U;
         }
-        if (restart) {
-            beginSegment();
-        }
-        emitted += walk(inSpan, consumed, inSpan.size(), outSpan, emitted);
 
         outSpan.publish(emitted);
-        if (!inSpan.consume(inSpan.size())) {
+        if (!inSpan.consume(nSamples)) {
             return gr::work::Status::ERROR;
         }
-        if (_done && !_segmented) {
-            return gr::work::Status::DONE;
-        }
         return gr::work::Status::OK;
-    }
-
-private:
-    void beginSegment() const {
-        if (!_done && _position <= n) {
-            n_missed = n_missed + 1U;
-        }
-        _position = 0UZ;
-        _done     = false;
-    }
-
-    [[nodiscard]] std::size_t walk(const gr::InputSpanLike auto& inSpan, std::size_t from, std::size_t until, gr::OutputSpanLike auto& outSpan, std::size_t emitted) const {
-        std::size_t published = 0UZ;
-        for (std::size_t i = from; i < until; ++i) {
-            if (!_done && _position == n && emitted + published < outSpan.size()) {
-                outSpan[emitted + published] = inSpan[i];
-                ++published;
-                _done     = true;
-                n_emitted = n_emitted + 1U;
-            }
-            ++_position;
-        }
-        return published;
     }
 };
 

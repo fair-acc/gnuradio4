@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/trigger/ClockedTriggers.hpp>
 #include <gnuradio-4.0/trigger/EventReduce.hpp>
 #include <gnuradio-4.0/trigger/EventShaping.hpp>
@@ -686,9 +687,7 @@ const boost::ut::suite<"acceptance: a settings change between runs"> _settings =
         std::ignore = block.settings().applyStagedParameters();
         expect(eq(block.n.value, 2U));
 
-        expect(block.settings().set({{"n", gr::Size_t(3)}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"n", gr::Size_t(3)}}).empty());
         expect(eq(block.n.value, 3U)) << "the new setting is the one that applies";
 
         const auto two   = scriptsAtChunkSizes<TakeN<float>>("a T:b c d e |", {{"filter", std::string("start")}, {"n", 2U}});

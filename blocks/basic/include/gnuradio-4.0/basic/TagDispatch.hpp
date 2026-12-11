@@ -35,19 +35,21 @@ struct TagDispatch : Block<TagDispatch<T, nPorts>, NoTagPropagation> {
     };
     std::vector<PendingTag> _pending; // reused across calls
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        detail::refuseNewPortCount<nPorts>(*this, newSettings, in);
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<nPorts>(*this, newSettings, in); !fixed) {
+            return fixed;
+        }
+        const std::size_t nInputs = nPorts == 0UZ ? std::size_t{n_ports.value} : in.size();
+        if (input_selector != kAllInputs && input_selector >= nInputs) {
+            return std::unexpected(gr::Error(std::format("input_selector {} names no input of {}", input_selector.value, nInputs)));
+        }
         if constexpr (nPorts == 0UZ) {
             if (newSettings.contains("n_ports") || in.size() != n_ports.value) {
                 in.resize(n_ports.value);
                 out.resize(n_ports.value);
             }
         }
-        if (input_selector != kAllInputs && input_selector >= in.size()) {
-            const gr::Size_t previous = oldSettings.value_or<gr::Size_t>("input_selector", kAllInputs);
-            this->emitErrorMessage("settingsChanged()", std::format("input_selector {} names no input of {}: keeps {}", input_selector.value, in.size(), previous));
-            input_selector = previous;
-        }
+        return {};
     }
 
     template<InputSpanLike TIn, OutputSpanLike TOut>

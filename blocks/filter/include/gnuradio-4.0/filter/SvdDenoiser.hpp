@@ -73,11 +73,11 @@ public:
             buildConfig());
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("window_size") || newSettings.contains("hankel_rows") ||
-            newSettings.contains("max_rank") || newSettings.contains("relative_threshold") ||
-            newSettings.contains("absolute_threshold") || newSettings.contains("energy_fraction") ||
-            newSettings.contains("hop_fraction")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "window_size") || gr::settings::changesValue(oldSettings, newSettings, "hankel_rows") ||
+            gr::settings::changesValue(oldSettings, newSettings, "max_rank") || gr::settings::changesValue(oldSettings, newSettings, "relative_threshold") ||
+            gr::settings::changesValue(oldSettings, newSettings, "absolute_threshold") || gr::settings::changesValue(oldSettings, newSettings, "energy_fraction") ||
+            gr::settings::changesValue(oldSettings, newSettings, "hop_fraction")) {
             _state.setParameters(
                 static_cast<std::size_t>(window_size),
                 static_cast<std::size_t>(hankel_rows),
