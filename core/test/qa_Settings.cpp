@@ -298,7 +298,7 @@ const boost::ut::suite SettingsTests = [] {
             expect(block.settings().activateContext() != std::nullopt);
             expect(eq(block.settings().stagedParameters().size(), 0UZ)); // same activeCtx, no changes
             expect(eq(block.settings().get().size(), 18UL));             // all active settings
-            expect(eq(gr::test::get_value_or_fail<float>(*block.settings().get("scaling_factor")), 1.f));
+            expect(eq(gr::test::getValueOrFail<float>(*block.settings().get("scaling_factor")), 1.f));
         };
 
         "with init parameter"_test = [] {
@@ -317,7 +317,7 @@ const boost::ut::suite SettingsTests = [] {
             block.settings().updateActiveParameters();
             expect(eq(block.settings().get().size(), 18UL));
             expect(eq(block.scaling_factor, 2.f));
-            expect(eq(gr::test::get_value_or_fail<float>(*block.settings().get("scaling_factor")), 2.f));
+            expect(eq(gr::test::getValueOrFail<float>(*block.settings().get("scaling_factor")), 2.f));
         };
 
         "empty via graph"_test = [] {
@@ -329,9 +329,9 @@ const boost::ut::suite SettingsTests = [] {
             expect(eq(block.settings().autoUpdateParameters().size(), 14UL)); // all isWritable settings (enable reflections)
             expect(eq(block.settings().get().size(), 18UL));
             expect(eq(block.scaling_factor, 1.f));
-            expect(eq(gr::test::get_value_or_fail<float>(*block.settings().get("scaling_factor")), 1.f));
-            expect(eq(gr::test::get_value_or_fail<std::vector<std::string>>(block.meta_information.value.find_value("test_enum_setting::enum_values").value()), std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"}));
-            expect(eq(gr::test::get_value_or_fail<std::vector<std::string>>(block.meta_information.value.find_value("annotated_test_enum_setting::enum_values").value()), std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"}));
+            expect(eq(gr::test::getValueOrFail<float>(*block.settings().get("scaling_factor")), 1.f));
+            expect(eq(gr::test::getValueOrFail<std::vector<std::string>>(block.meta_information.value.find_value("test_enum_setting::enum_values").value()), std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"}));
+            expect(eq(gr::test::getValueOrFail<std::vector<std::string>>(block.meta_information.value.find_value("annotated_test_enum_setting::enum_values").value()), std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"}));
         };
 
         "with init parameter via graph"_test = [] {
@@ -343,7 +343,7 @@ const boost::ut::suite SettingsTests = [] {
             expect(eq(block.settings().autoUpdateParameters().size(), 13UL)); // "scaling_factor" removed from auto updates
             expect(eq(block.settings().get().size(), 18UL));
             expect(eq(block.scaling_factor, 2.f));
-            expect(eq(gr::test::get_value_or_fail<float>(*block.settings().get("scaling_factor")), 2.f));
+            expect(eq(gr::test::getValueOrFail<float>(*block.settings().get("scaling_factor")), 2.f));
         };
     };
 
@@ -366,8 +366,8 @@ const boost::ut::suite SettingsTests = [] {
         expect(eq(block.settings().stagedParameters().size(), 0UZ)); // clear _staged after applyStagedParameters() call
         expect(eq(block.vector_setting, std::vector{42.f, 2.f, 3.f}));
         expect(eq(block._updateCount, 1)) << std::format("actual update count: {}\n", block._updateCount);
-        expect(eq(gr::test::get_value_or_fail<std::vector<float>>(*block.settings().get("vector_setting")), std::vector{42.f, 2.f, 3.f}));
-        expect(eq(gr::test::get_value_or_fail<std::vector<std::string>>(*block.settings().get("string_vector_setting")), std::vector<std::string>{"A", "B", "C"}));
+        expect(eq(gr::test::getValueOrFail<std::vector<float>>(*block.settings().get("vector_setting")), std::vector{42.f, 2.f, 3.f}));
+        expect(eq(gr::test::getValueOrFail<std::vector<std::string>>(*block.settings().get("string_vector_setting")), std::vector<std::string>{"A", "B", "C"}));
     };
 
     "gr::complex is a settable field type, scalar and vector, and round-trips under std::complex's tag"_test = [] {
@@ -386,8 +386,8 @@ const boost::ut::suite SettingsTests = [] {
         expect(block.vector_setting == gr::Tensor<complex<float>>(gr::data_from, {complex<float>{1.f, 1.f}, complex<float>{0.f, -2.f}}));
 
         // gr::complex and std::complex share one wire tag: a value set as gr::complex reads back as std::complex too
-        expect(gr::test::get_value_or_fail<complex<float>>(*block.settings().get("scaling_factor")) == complex<float>{2.f, 3.f});
-        expect(eq(gr::test::get_value_or_fail<std::complex<float>>(*block.settings().get("scaling_factor")), std::complex<float>{2.f, 3.f}));
+        expect(gr::test::getValueOrFail<complex<float>>(*block.settings().get("scaling_factor")) == complex<float>{2.f, 3.f});
+        expect(eq(gr::test::getValueOrFail<std::complex<float>>(*block.settings().get("scaling_factor")), std::complex<float>{2.f, 3.f}));
     };
 
     "canonical setting change is queued for gr: forwarding, non-canonical is not"_test = [] {
@@ -414,7 +414,7 @@ const boost::ut::suite SettingsTests = [] {
         expect(eq(block.string_vector_setting.value, std::vector<std::string>{"hello", "world", "!"}));
 
         // round-trip through get()
-        expect(eq(gr::test::get_value_or_fail<std::vector<std::string>>(*block.settings().get("string_vector_setting")), std::vector<std::string>{"hello", "world", "!"}));
+        expect(eq(gr::test::getValueOrFail<std::vector<std::string>>(*block.settings().get("string_vector_setting")), std::vector<std::string>{"hello", "world", "!"}));
     };
 
     "array-type support"_test = [] {
@@ -433,8 +433,8 @@ const boost::ut::suite SettingsTests = [] {
         expect(eq(block._updateCount, 1)) << std::format("actual update count: {}\n", block._updateCount);
 
         // round-trip through get()
-        expect(eq(gr::test::get_value_or_fail<std::array<float, 3>>(*block.settings().get("array_setting")), std::array{42.f, 2.f, 3.f}));
-        expect(eq(gr::test::get_value_or_fail<std::array<std::string, 3>>(*block.settings().get("string_array_setting")), std::array<std::string, 3>{"X", "Y", "Z"}));
+        expect(eq(gr::test::getValueOrFail<std::array<float, 3>>(*block.settings().get("array_setting")), std::array{42.f, 2.f, 3.f}));
+        expect(eq(gr::test::getValueOrFail<std::array<std::string, 3>>(*block.settings().get("string_array_setting")), std::array<std::string, 3>{"X", "Y", "Z"}));
     };
 
     "array-type size mismatch"_test = [] {
@@ -494,7 +494,7 @@ const boost::ut::suite SettingsTests = [] {
         expect(sink.settings().setStaged(property_map{{"ui_constraints", property_map{{"x", 6.f}, {"y", 42.f}}}}).empty());
         expect(eq(sink.settings().applyStagedParameters().forwardParameters.size(), 0UZ));
 
-        expect(eq(gr::test::get_value_or_fail<float>(src.ui_constraints["x"]), 6.f));
+        expect(eq(gr::test::getValueOrFail<float>(src.ui_constraints["x"]), 6.f));
         expect(eq(src.ui_constraints, sink.ui_constraints));
     };
 
@@ -545,7 +545,7 @@ const boost::ut::suite SettingsTests = [] {
         expect(eq(block2.sample_rate, 500.0f)) << "block2 matching sample_rate";
         expect(eq(sink.sample_rate, 100.0f)) << "sink matching src sample_rate";
 
-        auto activeRate = [](const auto& block) { return gr::test::get_value_or_fail<float>(*block.settings().get(std::string(gr::tag::kSampleRate.shortKey()))); };
+        auto activeRate = [](const auto& block) { return gr::test::getValueOrFail<float>(*block.settings().get(std::string(gr::tag::kSampleRate.shortKey()))); };
         expect(eq(activeRate(block1), 1000.0f)) << "block1 settings().get() must agree with its member";
         expect(eq(activeRate(block2), 500.0f)) << "block2 settings().get() must agree with its member";
     };
@@ -559,12 +559,12 @@ const boost::ut::suite SettingsTests = [] {
         auto& block = testGraph.emplaceBlock<Decimate<float>>({{kRateKey, kInputRate}, {"input_chunk_size", kDecimation}}); // emplaceBlock() runs Block::init()
 
         expect(eq(block.sample_rate, kInputRate)) << "member holds the input rate";
-        expect(eq(gr::test::get_value_or_fail<float>(*block.settings().get(kRateKey)), kInputRate)) << "settings().get() must agree with the member";
+        expect(eq(gr::test::getValueOrFail<float>(*block.settings().get(kRateKey)), kInputRate)) << "settings().get() must agree with the member";
 
         const auto forwarded = block._pendingForwardTags.find_value(kRateKey);
         expect(forwarded.has_value()) << "init() holds the forwarded rate for the first output";
         if (forwarded.has_value()) {
-            expect(eq(gr::test::get_value_or_fail<float>(*forwarded), kInputRate)) << "the forwarded rate must be the input rate, not the derived output rate";
+            expect(eq(gr::test::getValueOrFail<float>(*forwarded), kInputRate)) << "the forwarded rate must be the input rate, not the derived output rate";
         }
         expect(!block.settings().changed()) << "the forwarded rate must not be re-staged as a setting";
     };
@@ -602,12 +602,12 @@ const boost::ut::suite SettingsTests = [] {
         const auto defaultParOld = block.settings().defaultParameters();
         expect(eq(defaultParOld.size(), 18UZ));
         expect(eq(defaultParOld.value_or<std::string>("name", std::string()), "TestName"s));
-        expect(eq(gr::test::get_value_or_fail<float>(defaultParOld.find_value("scaling_factor").value()), 2.f));
+        expect(eq(gr::test::getValueOrFail<float>(defaultParOld.find_value("scaling_factor").value()), 2.f));
         block.settings().storeDefaults();
         const auto defaultParNew = block.settings().defaultParameters();
         expect(eq(defaultParNew.size(), 18UZ));
         expect(eq(defaultParNew.value_or<std::string>("name", std::string()), "TestNameAlt"s));
-        expect(eq(gr::test::get_value_or_fail<float>(defaultParNew.find_value("scaling_factor").value()), 42.f));
+        expect(eq(gr::test::getValueOrFail<float>(defaultParNew.find_value("scaling_factor").value()), 42.f));
         expect(block.settings().set({{"name", "TestNameAlt2"}, {"scaling_factor", 43.f}}).empty()) << "successful set returns empty map\n";
         expect(eq(block.settings().getNStoredParameters(), 1UZ)); // new parameters added, but old parameters removed
         expect(block.settings().activateContext() != std::nullopt);
@@ -645,7 +645,7 @@ const boost::ut::suite SettingsTests = [] {
         std::ignore         = block.settings().applyStagedParameters();
         const auto defaults = block.settings().defaultParameters();
         expect(eq(defaults.template value_or<std::string>("name", std::string()), "TestNameAlt"s));
-        expect(eq(gr::test::get_value_or_fail<float>(defaults.find_value("scaling_factor").value()), 42.f));
+        expect(eq(gr::test::getValueOrFail<float>(defaults.find_value("scaling_factor").value()), 42.f));
         expect(eq(defaults.size(), 18UZ)) << "a control key is no setting";
     };
 
@@ -740,8 +740,8 @@ const boost::ut::suite AnnotationTests = [] {
         expect(scaling.min.is_monostate() && scaling.max.is_monostate()) << "no limits, none read";
 
         const settings::SettingMetaInformation rate = settings::metaInformation(published, "sample_rate");
-        expect(eq(gr::test::get_value_or_fail<float>(rate.min), 0.f)) << "a limit in the setting's own type";
-        expect(eq(gr::test::get_value_or_fail<float>(rate.max), static_cast<float>(std::numeric_limits<int64_t>::max())));
+        expect(eq(gr::test::getValueOrFail<float>(rate.min), 0.f)) << "a limit in the setting's own type";
+        expect(eq(gr::test::getValueOrFail<float>(rate.max), static_cast<float>(std::numeric_limits<int64_t>::max())));
 
         const settings::SettingMetaInformation plainEnum = settings::metaInformation(published, "test_enum_setting");
         expect(plainEnum.enumValues == std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"});
@@ -760,11 +760,11 @@ const boost::ut::suite AnnotationTests = [] {
         expect(eq(block.meta_information.value.value_or<std::string>("scaling_factor::description", std::string()), "scaling factor"sv));
         expect(eq(block.meta_information.value.value_or<std::string>("scaling_factor::documentation", std::string()), "y = a * x"sv));
         expect(eq(block.meta_information.value.value_or<std::string>("scaling_factor::unit", std::string()), "As"sv));
-        expect(!gr::test::get_value_or_fail<bool>(block.meta_information.value.find_value("scaling_factor::visible").value())) << "expert setting hidden by default";
+        expect(!gr::test::getValueOrFail<bool>(block.meta_information.value.find_value("scaling_factor::visible").value())) << "expert setting hidden by default";
         expect(!block.meta_information.value.contains("scaling_factor::min")) << "no limits, no min published";
         expect(!block.meta_information.value.contains("scaling_factor::max")) << "no limits, no max published";
-        expect(eq(gr::test::get_value_or_fail<float>(block.meta_information.value.find_value("sample_rate::min").value()), 0.f)) << "int64_t limit published as field type float";
-        expect(eq(gr::test::get_value_or_fail<float>(block.meta_information.value.find_value("sample_rate::max").value()), static_cast<float>(std::numeric_limits<int64_t>::max())));
+        expect(eq(gr::test::getValueOrFail<float>(block.meta_information.value.find_value("sample_rate::min").value()), 0.f)) << "int64_t limit published as field type float";
+        expect(eq(gr::test::getValueOrFail<float>(block.meta_information.value.find_value("sample_rate::max").value()), static_cast<float>(std::numeric_limits<int64_t>::max())));
         expect(!block.scaling_factor.visible());
         expect(eq(block.scaling_factor.description(), "scaling factor"sv));
         expect(eq(block.scaling_factor.unit(), "As"sv));
@@ -794,7 +794,7 @@ const boost::ut::suite AnnotationTests = [] {
         expect(not needPowerOfTwoAlt.validate_and_set(5));
         expect(block.settings().set({{gr::tag::kSampleRate.shortKey(), -1.0f}}).empty()) << "successful set returns empty map";
         expect(eq(block.settings().getNStoredParameters(), 1UZ)); // new parameters added, but old parameters removed
-        expect(eq(gr::test::get_value_or_fail<float>(block.settings().getStored(gr::tag::kSampleRate.shortKey()).value()), -1.f));
+        expect(eq(gr::test::getValueOrFail<float>(block.settings().getStored(gr::tag::kSampleRate.shortKey()).value()), -1.f));
         expect(block.settings().activateContext() != std::nullopt);
         expect(eq(block.settings().stagedParameters().size(), 1UZ));                        // sample_rate
         expect(eq(block.settings().applyStagedParameters().forwardParameters.size(), 1UZ)); // sample_rate
@@ -935,20 +935,20 @@ const boost::ut::suite CtxSettingsTests = [] {
         auto ctx5    = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow + std::chrono::seconds(5)));
         auto ctxNull = SettingsCtx();
         // one key
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), 10.f));          // return as ctx.time = std::chrono::system_clock::now()
-        expect(settings.getStored("scaling_factor", ctxM1) == std::nullopt);                                         // return std::nullopt, all settings ctx times are in the future
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctx0).value()), 10.f));    // return exact
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctx1).value()), 10.f));    // return previous
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctx2).value()), 12.f));    // return exact
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctx3).value()), 12.f));    // return previous
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctx4).value()), 14.f));    // return exact
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctx5).value()), 14.f));    // return latest
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor", ctxNull).value()), 10.f)); // return as ctx.time = std::chrono::system_clock::now()
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), 10.f));          // return as ctx.time = std::chrono::system_clock::now()
+        expect(settings.getStored("scaling_factor", ctxM1) == std::nullopt);                                      // return std::nullopt, all settings ctx times are in the future
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctx0).value()), 10.f));    // return exact
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctx1).value()), 10.f));    // return previous
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctx2).value()), 12.f));    // return exact
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctx3).value()), 12.f));    // return previous
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctx4).value()), 14.f));    // return exact
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctx5).value()), 14.f));    // return latest
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor", ctxNull).value()), 10.f)); // return as ctx.time = std::chrono::system_clock::now()
         // several keys
         std::vector<std::string> parameterKeys = {"scaling_factor", "name"};
 
         const property_map params = settings.getStored(parameterKeys).value(); // return as ctx.time = std::chrono::system_clock::now()
-        expect(eq(gr::test::get_value_or_fail<float>(params.find_value("scaling_factor").value()), 10.f));
+        expect(eq(gr::test::getValueOrFail<float>(params.find_value("scaling_factor").value()), 10.f));
         expect(eq(params.value_or<std::string>("name", std::string()), "TestName10"s));
         const property_map paramsAll = settings.getStored().value(); // test API without parameters, should return all keys
         expect(eq(paramsAll.size(), 2UZ));
@@ -956,31 +956,31 @@ const boost::ut::suite CtxSettingsTests = [] {
         expect(settings.getStored(parameterKeys, ctxM1) == std::nullopt); // return std::nullopt, all settings ctx times are in the future
 
         const property_map params0 = settings.getStored(parameterKeys, ctx0).value(); // return exact
-        expect(eq(gr::test::get_value_or_fail<float>(params0.find_value("scaling_factor").value()), 10.f));
+        expect(eq(gr::test::getValueOrFail<float>(params0.find_value("scaling_factor").value()), 10.f));
         expect(eq(params0.value_or<std::string>("name", std::string()), "TestName10"s));
 
         const property_map params1 = settings.getStored(parameterKeys, ctx1).value(); // return previous
-        expect(eq(gr::test::get_value_or_fail<float>(params1.find_value("scaling_factor").value()), 10.f));
+        expect(eq(gr::test::getValueOrFail<float>(params1.find_value("scaling_factor").value()), 10.f));
         expect(eq(params1.value_or<std::string>("name", std::string()), "TestName10"s));
 
         const property_map params2 = settings.getStored(parameterKeys, ctx2).value(); // return exact
-        expect(eq(gr::test::get_value_or_fail<float>(params2.find_value("scaling_factor").value()), 12.f));
+        expect(eq(gr::test::getValueOrFail<float>(params2.find_value("scaling_factor").value()), 12.f));
         expect(eq(params2.value_or<std::string>("name", std::string()), "TestName12"s));
 
         const property_map params3 = settings.getStored(parameterKeys, ctx3).value(); // return previous
-        expect(eq(gr::test::get_value_or_fail<float>(params3.find_value("scaling_factor").value()), 12.f));
+        expect(eq(gr::test::getValueOrFail<float>(params3.find_value("scaling_factor").value()), 12.f));
         expect(eq(params3.value_or<std::string>("name", std::string()), "TestName12"s));
 
         const property_map params4 = settings.getStored(parameterKeys, ctx4).value(); // return exact
-        expect(eq(gr::test::get_value_or_fail<float>(params4.find_value("scaling_factor").value()), 14.f));
+        expect(eq(gr::test::getValueOrFail<float>(params4.find_value("scaling_factor").value()), 14.f));
         expect(eq(params4.value_or<std::string>("name", std::string()), "TestName14"s));
 
         const property_map params5 = settings.getStored(parameterKeys, ctx5).value(); // return latest
-        expect(eq(gr::test::get_value_or_fail<float>(params5.find_value("scaling_factor").value()), 14.f));
+        expect(eq(gr::test::getValueOrFail<float>(params5.find_value("scaling_factor").value()), 14.f));
         expect(eq(params5.value_or<std::string>("name", std::string()), "TestName14"s));
 
         const property_map paramsNull = settings.getStored(parameterKeys, ctxNull).value(); // return as ctx.time = std::chrono::system_clock::now()
-        expect(eq(gr::test::get_value_or_fail<float>(paramsNull.find_value("scaling_factor").value()), 10.f));
+        expect(eq(gr::test::getValueOrFail<float>(paramsNull.find_value("scaling_factor").value()), 10.f));
         expect(eq(paramsNull.value_or<std::string>("name", std::string()), "TestName10"s));
     };
 #ifdef __EMSCRIPTEN__
@@ -1004,7 +1004,7 @@ const boost::ut::suite CtxSettingsTests = [] {
         expect(eq(vec.size(), 1UZ));
         expect(eq(vec[0].first.time, timeNowNs + 2));
 
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), 12.f));
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), 12.f));
     };
 #endif
     "CtxSettings Expired Parameters"_test = [] {
@@ -1021,25 +1021,25 @@ const boost::ut::suite CtxSettingsTests = [] {
         auto ctxM20 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow - std::chrono::seconds(20)));
         expect(settings.set({{"scaling_factor", -20.f}}, ctxM20).empty());
         expect(eq(settings.getNStoredParameters(), 1UZ));
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), -20.f));
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), -20.f));
 
         // now - 10
         auto ctxM10 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow - std::chrono::seconds(10)));
         expect(settings.set({{"scaling_factor", -10.f}}, ctxM10).empty());
         expect(eq(settings.getNStoredParameters(), 1UZ)); // ctxM20 should be outdated and removed
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), -10.f));
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), -10.f));
 
         // now + 10
         auto ctx10 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow + std::chrono::seconds(10)));
         expect(settings.set({{"scaling_factor", 10.f}}, ctx10).empty());
         expect(eq(settings.getNStoredParameters(), 2UZ)); // ctxM10 and ctx10
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), -10.f));
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), -10.f));
 
         // now - 5
         auto ctxM5 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow - std::chrono::seconds(5)));
         expect(settings.set({{"scaling_factor", -5.f}}, ctxM5).empty());
         expect(eq(settings.getNStoredParameters(), 2UZ)); // ctxM10 should be outdated and removed
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), -5.f));
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), -5.f));
 
         settings.expiry_time = 2'000'000'000; // expiry_time is in ns
 
@@ -1059,7 +1059,7 @@ const boost::ut::suite CtxSettingsTests = [] {
         auto ctxM1 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow - std::chrono::seconds(1)));
         expect(settings.set({{"scaling_factor", -1.f}}, ctxM1).empty());
         expect(eq(settings.getNStoredParameters(), 3UZ)); // ctxM1 is not expired and should be stored
-        expect(eq(gr::test::get_value_or_fail<float>(settings.getStored("scaling_factor").value()), -1.f));
+        expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), -1.f));
     };
 
     auto matchPred = [](std::string_view table, std::string_view search, std::size_t attempt) -> std::optional<bool> {
@@ -1106,15 +1106,15 @@ const boost::ut::suite CtxSettingsTests = [] {
         expect(settings.set({{"scaling_factor", 103}}, ctx2).empty()) << "successful set returns empty map";
 
         // exact matches
-        expect(eq(gr::test::get_value_or_fail<int>(settings.getStored("scaling_factor", ctx0).value()), 101));
-        expect(eq(gr::test::get_value_or_fail<int>(settings.getStored("scaling_factor", ctx1).value()), 102));
-        expect(eq(gr::test::get_value_or_fail<int>(settings.getStored("scaling_factor", ctx2).value()), 103));
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx0).value()), 101));
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx1).value()), 102));
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx2).value()), 103));
 
         // matching by using the custom predicate (no exact matching possible anymore)
         const auto ctx3 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=1:S=1:P=2");
-        expect(eq(gr::test::get_value_or_fail<int>(settings.getStored("scaling_factor", ctx3).value()), 102)); // no setting for 'P=2' -> fall back to "FAIR.SELECTOR.C=1:S=1"
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx3).value()), 102)); // no setting for 'P=2' -> fall back to "FAIR.SELECTOR.C=1:S=1"
         const auto ctx4 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=1:S=2:P=2");
-        expect(eq(gr::test::get_value_or_fail<int>(settings.getStored("scaling_factor", ctx4).value()), 103)); // no setting for 'S=2' and 'P=2' -> fall back to "FAIR.SELECTOR.C=1"
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx4).value()), 103)); // no setting for 'S=2' and 'P=2' -> fall back to "FAIR.SELECTOR.C=1"
 
         // doesn't exist
         auto ctx5 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=2:S=2:P=2");
@@ -1129,7 +1129,7 @@ const boost::ut::suite CtxSettingsTests = [] {
         block.setSettings(s);
         auto ctx0 = SettingsCtx(settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()));
         expect(block.settings().set({{"name", "TestNameAlt"}, {"scaling_factor", 42.f}}, ctx0).empty()) << "successful set returns empty map";
-        expect(eq(gr::test::get_value_or_fail<float>(block.settings().getStored("scaling_factor").value()), 42.f)); // TODO:
+        expect(eq(gr::test::getValueOrFail<float>(block.settings().getStored("scaling_factor").value()), 42.f)); // TODO:
     };
 
     "CtxSettings autoUpdateParameters"_test = [&] {
@@ -1202,7 +1202,7 @@ const boost::ut::suite CtxSettingsTests = [] {
             expect(eq(vec.size(), 1UZ)) << block.name.value;              // no stored parameters were added via Tag
             expect(eq(vec[0].settings.size(), 14UZ)) << block.name.value; // always store all parameters
 
-            expect(eq(gr::test::get_value_or_fail<float>(vec[0].settings.find_value(gr::tag::kSampleRate.shortKey()).value()), 1000.f)); // Parameters changed via Tag are not changed in the storedParameters
+            expect(eq(gr::test::getValueOrFail<float>(vec[0].settings.find_value(gr::tag::kSampleRate.shortKey()).value()), 1000.f)); // Parameters changed via Tag are not changed in the storedParameters
 
             const auto& autoUpdate = block.settings().autoUpdateParameters();
             expect(eq(autoUpdate.size(), 7UZ)) << block.name.value;
@@ -1274,18 +1274,16 @@ connections:
         gr::registerBlock<SettingsChangeRecorder, double>(registry);
         gr::registerBlock<Sink, double>(registry);
         PluginLoader loader(registry, schedulerRegistry, {});
-        try {
-            gr::scheduler::Simple<> sched;
-            if (auto ret = sched.exchange(loadGrc(loader, std::string(grc)).value()); !ret) {
-                expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
-            }
-            expect(sched.runAndWait().has_value());
-            gr::graph::forEachBlock<gr::block::Category::NormalBlock>(sched.graph(), [](std::shared_ptr<BlockModel> block) { //
-                expect(eq(gr::test::get_value_or_fail<float>(*block->settings().get(gr::tag::kSampleRate.shortKey())), 123456.f)) << std::format("sample_rate forwarded to {}", block->name());
-            });
-        } catch (const std::string& e) {
-            expect(false) << std::format("GRC loading failed: {}\n", e);
+        auto         graph = loadGrc(loader, std::string(grc));
+        expect(graph.has_value()) << [&] { return std::format("GRC loading failed: {}", graph.error()); } << fatal;
+        gr::scheduler::Simple<> sched;
+        if (auto ret = sched.exchange(std::move(*graph)); !ret) {
+            expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
+        expect(sched.runAndWait().has_value());
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(sched.graph(), [](std::shared_ptr<BlockModel> block) { //
+            expect(eq(gr::test::getValueOrFail<float>(*block->settings().get(gr::tag::kSampleRate.shortKey())), 123456.f)) << std::format("sample_rate forwarded to {}", block->name());
+        });
     };
 #endif
 };

@@ -204,7 +204,9 @@ std::optional<property_map> CtxSettingsBase::takeDeferredNotification() {
 }
 
 void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
-    std::scoped_lock lock(_mutex, other._mutex);
+    const bool      thisFirst = std::less<>{}(&_mutex, &other._mutex);
+    std::lock_guard firstLock(thisFirst ? _mutex : other._mutex);
+    std::lock_guard secondLock(thisFirst ? other._mutex : _mutex);
     gr::atomic_ref(_changed).store_release(gr::atomic_ref(other._changed).load_acquire());
     _storedParameters     = other._storedParameters;
     _defaultParameters    = other._defaultParameters;
@@ -217,7 +219,9 @@ void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
 }
 
 void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
-    std::scoped_lock lock(_mutex, other._mutex);
+    const bool      thisFirst = std::less<>{}(&_mutex, &other._mutex);
+    std::lock_guard firstLock(thisFirst ? _mutex : other._mutex);
+    std::lock_guard secondLock(thisFirst ? other._mutex : _mutex);
     gr::atomic_ref(_changed).store_release(gr::atomic_ref(other._changed).load_acquire());
     _storedParameters     = std::move(other._storedParameters);
     _defaultParameters    = std::move(other._defaultParameters);

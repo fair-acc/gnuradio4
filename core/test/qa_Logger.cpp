@@ -215,7 +215,7 @@ const boost::ut::suite<"gr::log"> _fatal = [] {
         expect(eq(std::string_view{records.records[0].text, records.records[0].textLength}, "w 1"sv));
     };
 
-#if !defined(EMBEDDED) // `EMBEDDED` compiles the core without exceptions: a malformed run-time format string ends the program
+#if __cpp_exceptions // without exceptions, a malformed run-time format string ends the program
     "runtime format failure yields diagnostic record instead of throwing"_test = [] {
         gr::log::HistoryLoggerBackend capture;
         ScopedBackend                 scoped(capture);

@@ -1,9 +1,7 @@
 #ifndef GNURADIO_MEMORYMONITOR_HPP
 #define GNURADIO_MEMORYMONITOR_HPP
 
-#include <filesystem>
-#include <stdexcept>
-#include <string>
+#include <cstddef>
 
 #if defined(_WIN32) || defined(_WIN64)
 // clang-format off
@@ -11,7 +9,7 @@
 #include <psapi.h>
 // clang-format on
 #elif defined(__linux__)
-#include <fstream>
+#include <cstdio>
 #include <unistd.h>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
@@ -53,16 +51,17 @@ inline Stat getUsage() {
     return {.residentSize = 0UZ, .virtualSize = emscripten_get_heap_size()};
 
 #elif defined(__linux__)
-    if (!std::filesystem::exists("/proc/self/statm")) {
-        return {};
-    }
-    std::ifstream stat("/proc/self/statm");
-    if (!stat.is_open()) {
+    std::FILE* const statm = std::fopen("/proc/self/statm", "r");
+    if (statm == nullptr) {
         return {};
     }
     std::size_t sizePages     = 0UZ;
     std::size_t residentPages = 0UZ;
-    stat >> sizePages >> residentPages;
+    const int   nRead         = std::fscanf(statm, "%zu %zu", &sizePages, &residentPages);
+    std::fclose(statm);
+    if (nRead != 2) {
+        return {};
+    }
     const auto pageSize = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
     return {.residentSize = residentPages * pageSize, .virtualSize = sizePages * pageSize};
 

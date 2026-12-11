@@ -154,9 +154,7 @@ struct std::formatter<gr::Error> {
             presentation = *it++;
         }
         if (it != end && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format specifier for gr::Error");
-#endif
+            gr::rejectFormatSpecifier("gr::Error");
         }
         return it;
     }

@@ -4,6 +4,8 @@
 #include <chrono>
 #include <complex>
 #include <concepts>
+#include <cstdio>
+#include <cstdlib>
 #include <expected>
 #include <format>
 #include <source_location>
@@ -12,11 +14,18 @@
 #include <vector>
 
 #include <gnuradio-4.0/meta/Format.hpp>
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/UncertainValue.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr {
+/// not `constexpr`, so an unknown specifier in a format string checked at compile time fails to compile
+[[noreturn]] neverinline inline void rejectFormatSpecifier(std::string_view formattedType) {
+    std::fprintf(stderr, "invalid format specifier for %.*s\n", static_cast<int>(formattedType.size()), formattedType.data());
+    std::abort();
+}
+
 namespace time {
 template<typename Clock, typename Duration>
 [[nodiscard]] inline std::string getIsoTime(std::chrono::time_point<Clock, Duration> timePoint) noexcept {
@@ -87,9 +96,7 @@ struct std::formatter<std::source_location, char> {
             presentation = *it++;
         }
         if (it != end && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format specifier for source_location");
-#endif
+            gr::rejectFormatSpecifier("std::source_location");
         }
         return it;
     }
@@ -119,9 +126,7 @@ struct std::formatter<std::complex<T>, char> {
             presentation = *it++;
         }
         if (it != end && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format"); // TODO: gr::log::fatal once diagnostics live in meta layer
-#endif
+            gr::rejectFormatSpecifier("std::complex");
         }
         return it;
     }
@@ -241,10 +246,9 @@ constexpr auto format_join(OutputIt out, const Container& container, std::string
 
 template<typename Container>
 constexpr std::string join(const Container& container, std::string_view separator = ", ") {
-    std::ostringstream ss;
-    auto               out = std::ostream_iterator<char>(ss);
-    format_join(out, container, separator);
-    return ss.str();
+    std::string joined;
+    format_join(std::back_inserter(joined), container, separator);
+    return joined;
 }
 
 } // namespace gr
@@ -261,9 +265,7 @@ struct std::formatter<std::vector<bool>> {
             presentation = *it++;
         }
         if (it != end && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format");
-#endif
+            gr::rejectFormatSpecifier("std::vector<bool>");
         }
         return it;
     }
@@ -349,9 +351,7 @@ struct std::formatter<T[N], char> {
         }
 
         if (it == ctx.end() || *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format specifier for C-style array"); // TODO: gr::log::fatal once diagnostics live in meta layer
-#endif
+            gr::rejectFormatSpecifier("a C-style array");
         }
 
         return it + 1;

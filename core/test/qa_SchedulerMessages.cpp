@@ -967,7 +967,7 @@ const boost::ut::suite TopologyGraphTests = [] {
                 }
 
                 const auto& data  = reply.data.value();
-                const auto& edges = gr::test::get_value_or_fail<property_map>(data.find_value(serialization_fields::BLOCK_EDGES).value());
+                const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value(serialization_fields::BLOCK_EDGES).value());
                 expect(eq(edges.size(), 0UZ)) << "removed edge must not appear in the inspected graph";
                 return true;
             });
@@ -982,11 +982,11 @@ const boost::ut::suite TopologyGraphTests = [] {
                 if (reply.endpoint != graph::property::kGraphInspected) {
                     return false;
                 }
-                const auto& edges = gr::test::get_value_or_fail<property_map>(reply.data.value().find_value(serialization_fields::BLOCK_EDGES).value());
+                const auto& edges = gr::test::getValueOrFail<property_map>(reply.data.value().find_value(serialization_fields::BLOCK_EDGES).value());
                 for (const auto& [index, edgeValue] : edges) {
-                    const auto& edge = gr::test::get_value_or_fail<property_map>(edgeValue);
-                    endpoints.emplace_back(gr::test::get_value_or_fail<std::string>(edge.find_value(serialization_fields::EDGE_SOURCE_BLOCK).value()), //
-                        gr::test::get_value_or_fail<std::string>(edge.find_value(serialization_fields::EDGE_DESTINATION_BLOCK).value()));
+                    const auto& edge = gr::test::getValueOrFail<property_map>(edgeValue);
+                    endpoints.emplace_back(gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::EDGE_SOURCE_BLOCK).value()), //
+                        gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::EDGE_DESTINATION_BLOCK).value()));
                 }
                 return true;
             });
@@ -1181,7 +1181,7 @@ const boost::ut::suite TopologyGraphTests = [] {
                 if (reply.endpoint == scheduler::property::kGraphGRC && reply.data.has_value()) {
                     const auto& data = reply.data.value();
                     expect(data.contains("value")) << "Reply should contain 'value' field";
-                    const auto& yaml = gr::test::get_value_or_fail<std::string>(data.find_value("value").value());
+                    const auto& yaml = gr::test::getValueOrFail<std::string>(data.find_value("value").value());
                     expect(!yaml.empty()) << "YAML string should not be empty";
                     std::println("YAML content:\n{}", yaml);
 
@@ -1304,8 +1304,8 @@ const boost::ut::suite TopologyGraphTests = [] {
                    && c2.template value_or<float>("x", 0.f) == 43.f;
         })) << "waiting for ui_constraints to be applied (copy1.x==42, copy2.x==43)";
 
-        expect(eq(42.f, gr::test::get_value_or_fail<float>(uiConstraintsFor(copy1)["x"])));
-        expect(eq(43.f, gr::test::get_value_or_fail<float>(uiConstraintsFor(copy2)["x"])));
+        expect(eq(42.f, gr::test::getValueOrFail<float>(uiConstraintsFor(copy1)["x"])));
+        expect(eq(43.f, gr::test::getValueOrFail<float>(uiConstraintsFor(copy2)["x"])));
 
         // Check if block introspection includes ui_constraints
         {
@@ -1326,9 +1326,9 @@ const boost::ut::suite TopologyGraphTests = [] {
                 std::set<float> seenUiConstraintsY;
 
                 for (const auto& child : children) {
-                    const auto uiConstraints = gr::getProperty<gr::property_map>(gr::test::get_value_or_fail<gr::property_map>(child.second), "parameters"s, "ui_constraints"s).value();
-                    seenUiConstraintsX.insert(gr::test::get_value_or_fail<float>(uiConstraints.find_value("x").value()));
-                    seenUiConstraintsY.insert(gr::test::get_value_or_fail<float>(uiConstraints.find_value("y").value()));
+                    const auto uiConstraints = gr::getProperty<gr::property_map>(gr::test::getValueOrFail<gr::property_map>(child.second), "parameters"s, "ui_constraints"s).value();
+                    seenUiConstraintsX.insert(gr::test::getValueOrFail<float>(uiConstraints.find_value("x").value()));
+                    seenUiConstraintsY.insert(gr::test::getValueOrFail<float>(uiConstraints.find_value("y").value()));
                 }
 
                 expect(seenUiConstraintsX == std::set<float>{42, 43});
@@ -1339,8 +1339,8 @@ const boost::ut::suite TopologyGraphTests = [] {
         scheduler.scheduler().requestStop();
         expect(awaitCondition(scheduler, [&] { return scheduler.state() != lifecycle::State::RUNNING; })) << "scheduler stopped";
 
-        expect(eq(42.f, gr::test::get_value_or_fail<float>(copy1.ui_constraints["x"])));
-        expect(eq(43.f, gr::test::get_value_or_fail<float>(copy2.ui_constraints["x"])));
+        expect(eq(42.f, gr::test::getValueOrFail<float>(copy1.ui_constraints["x"])));
+        expect(eq(43.f, gr::test::getValueOrFail<float>(copy2.ui_constraints["x"])));
     };
 };
 
@@ -1432,12 +1432,12 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
 
             const auto& data = reply.data.value();
 
-            graphUniqueName = gr::test::get_value_or_fail<std::string>(data.find_value(serialization_fields::BLOCK_UNIQUE_NAME).value());
+            graphUniqueName = gr::test::getValueOrFail<std::string>(data.find_value(serialization_fields::BLOCK_UNIQUE_NAME).value());
 
-            const auto& children = gr::test::get_value_or_fail<property_map>(data.find_value("children").value());
+            const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
             expect(eq(children.size(), 4UZ));
 
-            const auto& edges = gr::test::get_value_or_fail<property_map>(data.find_value("edges").value());
+            const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value("edges").value());
             expect(eq(edges.size(), 3UZ)) << "the chain took the sink's input, so the direct edge is gone";
             return true;
         });
@@ -1450,7 +1450,7 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
             }
 
             const auto& data     = reply.data.value();
-            const auto& children = gr::test::get_value_or_fail<property_map>(data.find_value("children").value());
+            const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
             expect(eq(children.size(), 1UZ));
 
             for (const auto& [childUniqueName, child] : children) {
@@ -1533,7 +1533,7 @@ const boost::ut::suite InspectBlockTests = [] {
             const auto& data = reply->data.value();
             expect(data.contains("yamlData")) << "yamlData key must be present";
             if (data.contains("yamlData")) {
-                const auto yaml = gr::test::get_value_or_fail<std::string>(data.find_value("yamlData").value());
+                const auto yaml = gr::test::getValueOrFail<std::string>(data.find_value("yamlData").value());
                 expect(!yaml.empty()) << "yamlData must not be empty";
             }
         }
@@ -1558,7 +1558,7 @@ const boost::ut::suite EmplaceBlockFromYamlTests = [] {
         auto inspectReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{existingBlock.unique_name}}, {"serialization_format", "yaml"s}}, [](const Message& msg) { return msg.endpoint == graph::property::kBlockInspected; });
 
         expect(fatal(inspectReply.has_value())) << "kInspectBlock must succeed";
-        const auto yamlDef = gr::test::get_value_or_fail<std::string>(inspectReply->data.value().find_value("yamlData").value());
+        const auto yamlDef = gr::test::getValueOrFail<std::string>(inspectReply->data.value().find_value("yamlData").value());
 
         const auto blockCountBefore = scheduler.graph().blocks().size();
 
@@ -1571,7 +1571,7 @@ const boost::ut::suite EmplaceBlockFromYamlTests = [] {
         if (emplaceReply) {
             const auto& replyData = emplaceReply->data.value();
             expect(replyData.contains("id")) << "reply must contain id";
-            const auto newId = gr::test::get_value_or_fail<std::string>(replyData.find_value("id").value());
+            const auto newId = gr::test::getValueOrFail<std::string>(replyData.find_value("id").value());
             expect(!newId.empty()) << "id must not be empty";
         }
     };

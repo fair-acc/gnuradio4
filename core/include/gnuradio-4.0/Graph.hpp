@@ -252,7 +252,7 @@ public:
 
     GraphWrapper(TSubGraph&& original) : BlockWrapper<TSelf>(std::move(original)) { initExportPorts(); }
 
-    [[nodiscard]] std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) override {
+    [[nodiscard]] std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) noexcept override {
         auto [infoIt, infoFound] = findExportedPortInfo(uniqueBlockName, portDirection, portName);
         if (infoFound == exportFlag) {
             return std::unexpected(Error(gr::format("Port {} in block {} export status already as desired {}", portName, uniqueBlockName, exportFlag)));
@@ -292,7 +292,7 @@ public:
     [[nodiscard]] std::span<const Edge> edges() const noexcept override { return this->blockRef().edges(); }
     [[nodiscard]] std::span<Edge>       edges() noexcept override { return this->blockRef().edges(); }
 
-    [[nodiscard]] gr::Graph* graph() final {
+    [[nodiscard]] gr::Graph* graph() noexcept final {
         if constexpr (requires { this->blockRef().graph(); }) {
             return &(this->blockRef().graph());
         } else {
@@ -310,8 +310,8 @@ public:
         }
         return result;
     }
-    [[nodiscard]] gr::property_map exportedInputPorts() final { return exportedPortsFor(_exportedInputPortsForBlock); }
-    [[nodiscard]] gr::property_map exportedOutputPorts() final { return exportedPortsFor(_exportedOutputPortsForBlock); }
+    [[nodiscard]] gr::property_map exportedInputPorts() noexcept final { return exportedPortsFor(_exportedInputPortsForBlock); }
+    [[nodiscard]] gr::property_map exportedOutputPorts() noexcept final { return exportedPortsFor(_exportedOutputPortsForBlock); }
 
 private:
     std::expected<DynamicPort*, Error> findPortInBlock(std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, log::CallSite location = {}) {
@@ -1502,9 +1502,7 @@ struct std::formatter<gr::graph::AdjacencyList> {
         if (it != ctx.end() && (*it == 's' || *it == 'l')) {
             formatSpecifier = *it++;
         } else if (it != ctx.end() && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format specifier for AdjacencyList: must be 's' or 'l'");
-#endif
+            gr::rejectFormatSpecifier("gr::AdjacencyList ('s' or 'l')");
         }
         return it;
     }

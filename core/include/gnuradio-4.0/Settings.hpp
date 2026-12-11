@@ -16,6 +16,7 @@
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/ValueHelper.hpp>
+#include <gnuradio-4.0/WaitStrategy.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
@@ -75,7 +76,7 @@ inline constexpr uint64_t convertTimePointToUint64Ns(const std::chrono::time_poi
     return static_cast<uint64_t>(ns);
 }
 
-static auto nullMatchPred = [](auto, auto, auto) { return std::nullopt; };
+inline constexpr auto nullMatchPred = [](std::string_view, std::string_view, std::size_t) -> std::optional<bool> { return std::nullopt; };
 
 /// a public setting's entries in a block's `meta_information` are `<setting><suffix>`, written by `CtxSettings` and read by `metaInformation`
 inline constexpr std::string_view kDescriptionSuffix   = "::description";
@@ -608,7 +609,7 @@ struct SettingsBase {
  */
 class CtxSettingsBase : public SettingsBase {
 public:
-    using MatchPredicate = std::function<std::optional<bool>(std::string_view, std::string_view, std::size_t)>;
+    using MatchPredicate = std::optional<bool> (*)(std::string_view table, std::string_view search, std::size_t attempt);
 
     /// one public writable setting: `set` converts a value into a parameter map, `applyStaged` writes it into the block's member
     struct SettingRow {
@@ -637,8 +638,8 @@ protected:
     const SettingsLayout* _layout;
     void*                 _block;
 
-    mutable bool       _changed{false};
-    mutable std::mutex _mutex{};
+    mutable bool              _changed{false};
+    mutable gr::AtomicMutex<> _mutex{};
 
     // all routed through the block's mechanics resource (captured via TLS at construction)
     mutable StoredParametersMap                _storedParameters{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
@@ -887,7 +888,8 @@ public:
 
     explicit CtxSettings(TBlock& block, MatchPredicate matchPred = settings::nullMatchPred) noexcept : CtxSettingsBase(layout(), &block) {
         static_assert(refl::reflectable<TBlock>, "a block's settings are its reflected members");
-        _matchPred = std::move(matchPred);
+        assert(matchPred != nullptr && "settings::nullMatchPred stands for no predicate");
+        _matchPred = matchPred;
         if constexpr (requires { &TBlock::settingsChanged; }) { // if settingsChanged is defined
             static_assert(HasSettingsChangedCallback<TBlock>, "if provided, settingsChanged must have either a `(const property_map& old, property_map& new, property_map& fwd)`"
                                                               "or `(const property_map& old, property_map& new)` paremeter signatures.");

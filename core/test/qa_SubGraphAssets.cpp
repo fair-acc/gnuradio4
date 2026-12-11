@@ -578,7 +578,7 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         expect(reply.has_value()) << fatal << "kEmplaceBlock must succeed";
         if (reply && reply->data.has_value()) {
             const auto& data               = reply->data.value();
-            const auto  newBlockUniqueName = gr::test::get_value_or_fail<std::string>(data.find_value("unique_name").value());
+            const auto  newBlockUniqueName = gr::test::getValueOrFail<std::string>(data.find_value("unique_name").value());
             // valid to access blocks() here because we waited for the reply to emplaceblock above, so graph modifying operations are done happening on the scheduler thread
             const auto& blocks = scheduler.graph().blocks();
             auto        it     = std::ranges::find_if(blocks, [&](const auto& b) { return b->uniqueName() == newBlockUniqueName; });

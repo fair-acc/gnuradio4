@@ -361,7 +361,7 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
         expect(sched.runAndWait().has_value()) << "scheduler run";
 
         expect(eq(filter.sample_rate, kInputRate)) << "filter member holds its input rate";
-        expect(eq(gr::test::get_value_or_fail<float>(*filter.settings().get("sample_rate")), kInputRate)) << "filter settings().get() must agree with its member";
+        expect(eq(gr::test::getValueOrFail<float>(*filter.settings().get("sample_rate")), kInputRate)) << "filter settings().get() must agree with its member";
         expect(eq(sink.sample_rate, kInputRate / static_cast<float>(kDecimation))) << "rate seen downstream";
     };
 };
