@@ -1,6 +1,7 @@
 #include <boost/ut.hpp>
 
 #include <gnuradio-4.0/math/RepackBits.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/StreamProbes.hpp>
 
 namespace {
@@ -43,9 +44,7 @@ const auto repackBitsTests = [] {
         gr::blocks::math::RepackBits<Byte> block;
         block.settings().init();
         std::ignore = block.settings().applyStagedParameters();
-        std::ignore = block.settings().set({{"bits_out", gr::Size_t{9U}}});
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        std::ignore = gr::testing::applySettings(block, {{"bits_out", gr::Size_t{9U}}});
         expect(eq(block.bits_out.value, gr::Size_t{8U}));
     };
     "the output rate is the input rate times bits_in / bits_out, at default settings too"_test = [] {

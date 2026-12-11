@@ -39,25 +39,21 @@ concept FftStreamPair = FftPrecision<T> && std::same_as<U, std::complex<T>>;
 template<typename T, typename U>
 concept FftSpectrumPair = FftSpectrumOutput<U> && (std::same_as<T, typename U::value_type> || std::same_as<T, std::complex<typename U::value_type>>);
 
-/// both specialisations derive their chunk sizes from `fft_size`, so a settings change that also names one is
-/// contradicting itself. Saying so beats silently discarding the caller's value or slicing by a size the
-/// framework does not plan for.
-template<typename TBlock>
-void refuseChunkSizeOverride(TBlock& block, const property_map& newSettings, gr::Size_t derived) {
+/// both specialisations derive their chunk sizes from `fft_size`: a change that also names one contradicts itself and is refused
+[[nodiscard]] inline std::expected<void, gr::Error> checkChunkSizesDerived(const property_map& oldSettings, const property_map& newSettings, gr::Size_t derived) {
     for (const auto& key : {"input_chunk_size", "output_chunk_size"}) {
-        const auto it = newSettings.find(std::string_view{key});
-        if (it == newSettings.end()) {
+        if (!settings::changesValue(oldSettings, newSettings, key)) {
             continue;
         }
-        if (const auto* requested = (*it).second.template get_if<gr::Size_t>(); requested != nullptr && *requested != derived) {
-            block.emitErrorMessage("settingsChanged()", std::format("{} is derived from fft_size ({}) and cannot be set to {}", key, derived, *requested));
+        if (const auto* requested = (*newSettings.find(std::string_view{key})).second.template get_if<gr::Size_t>(); requested != nullptr && *requested != derived) {
+            return std::unexpected(gr::Error(std::format("{} is derived from fft_size ({}) and cannot be set to {}", key, derived, *requested)));
         }
     }
+    return {};
 }
 constexpr bool isPowerOfTwo(std::size_t n) noexcept { return std::has_single_bit(n); }
 
 } // namespace detail
-using detail::refuseChunkSizeOverride;
 
 GR_REGISTER_BLOCK("gr::blocks::fft::FFT", gr::blocks::fft::FFT, [T], [ float, double ])
 GR_REGISTER_BLOCK("gr::blocks::fft::FFT", gr::blocks::fft::FFT, ([T], [U]), [float], [gr::DataSet<float>])
@@ -93,20 +89,23 @@ emits one windowed magnitude/phase `DataSet` per transform instead of the raw bi
     gr::algorithm::FFT<ComplexType, ComplexType> _cpuFft;
     gr::device::DeviceFFT                        _deviceFft;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        refuseChunkSizeOverride(*this, newSettings, static_cast<gr::Size_t>(fft_size));
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> derived = detail::checkChunkSizesDerived(oldSettings, newSettings, static_cast<gr::Size_t>(fft_size)); !derived) {
+            return derived;
+        }
         // whole transforms only: the seam consumes exactly `count`, so a partial batch drifts the windows
         this->input_chunk_size  = fft_size;
         this->output_chunk_size = fft_size;
 
-        if (newSettings.contains("window") || newSettings.contains("fft_size")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "window") || gr::settings::changesValue(oldSettings, newSettings, "fft_size")) {
             _windowCoefficients.assign(window == gr::algorithm::window::Type::None ? 0UZ : fft_size.value, T{1});
             gr::algorithm::window::create(std::span<T>(_windowCoefficients), window);
         }
-        const bool windowOrDirectionChanged = newSettings.contains("window") || newSettings.contains("inverse");
+        const bool windowOrDirectionChanged = gr::settings::changesValue(oldSettings, newSettings, "window") || gr::settings::changesValue(oldSettings, newSettings, "inverse");
         if (windowOrDirectionChanged && inverse && window != gr::algorithm::window::Type::None) {
             this->emitErrorMessage("settingsChanged()", "a window applies to the forward transform only: the inverse runs unwindowed");
         }
+        return {};
     }
 
     [[nodiscard]] bool windows() const noexcept { return !inverse && window != gr::algorithm::window::Type::None; }
@@ -356,20 +355,22 @@ streaming form, which emits the bins themselves and applies no window.
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, property_map& newSettings, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) {
         // dropping sample_rate from the forwarded settings opts out of the N:1 rescale, which would corrupt
         // the axis; the emitted DataSet carries its own
         forwardSettings.erase(gr::tag::kSampleRate.shortKey());
+        if (std::expected<void, gr::Error> derived = detail::checkChunkSizesDerived(oldSettings, newSettings, static_cast<gr::Size_t>(fft_size)); !derived) {
+            return derived;
+        }
         _time.setRate(sample_rate);
-
-        refuseChunkSizeOverride(*this, newSettings, static_cast<gr::Size_t>(fft_size));
         this->input_chunk_size = static_cast<gr::Size_t>(fft_size);
 
-        if (!newSettings.contains("fft_size") && !newSettings.contains("window")) {
-            return;
+        if (!gr::settings::changesValue(oldSettings, newSettings, "fft_size") && !gr::settings::changesValue(oldSettings, newSettings, "window")) {
+            return {};
         }
         _inData.clear(); // force the rebuild below: `window` may have changed at an unchanged size
         ensureHostScratch(static_cast<std::size_t>(fft_size));
+        return {};
     }
 
     /// the scratch one transform needs. Called where it is USED as well as from `settingsChanged`, because the

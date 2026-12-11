@@ -9,6 +9,7 @@
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
 #include <gnuradio-4.0/algorithm/ImGraph.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 
 #include <array>
 #include <atomic>
@@ -781,9 +782,7 @@ const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
         gr::MsgPortIn           fromScheduler;
         expect(sched.msgOut.connect(fromScheduler).has_value());
 
-        std::ignore = sched.settings().set({{"poolName", kAltPoolName}});
-        std::ignore = sched.settings().activateContext();
-        std::ignore = sched.settings().applyStagedParameters();
+        std::ignore = gr::testing::applySettings(sched, {{"poolName", kAltPoolName}});
 
         expect(eq(std::string_view(sched.poolName.value), kAltPoolName)) << "poolName reflectable should reflect the new value";
 
@@ -800,15 +799,15 @@ const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
         std::ignore = gr::testing::consumeAllReplyMessages(fromScheduler); // discard any setup-time messages
 
         static constexpr std::string_view kBogusPoolName = "qa_definitely_not_a_pool_xyz";
-        std::ignore                                      = sched.settings().set({{"poolName", kBogusPoolName}});
-        std::ignore                                      = sched.settings().activateContext();
-        std::ignore                                      = sched.settings().applyStagedParameters();
+        const std::string                 poolInUse{sched.poolName.value};
+        std::ignore = gr::testing::applySettings(sched, {{"poolName", kBogusPoolName}});
+        expect(eq(std::string_view{sched.poolName.value}, std::string_view{poolInUse})) << "the setting names the pool still in use";
 
         const auto messages     = gr::testing::consumeAllReplyMessages(fromScheduler);
         bool       sawPoolError = false;
         for (const auto& msg : messages) {
-            if (msg.endpoint == "settingsChanged(poolName)" && !msg.data.has_value()) {
-                expect(msg.data.error().message.find(kBogusPoolName) != std::string::npos) << "error message should mention the rejected pool name";
+            if (msg.endpoint == "settings" && msg.data.has_value()) {
+                expect(msg.data->value_or<std::string>("error", std::string()).contains(kBogusPoolName)) << "the notice names the rejected pool";
                 sawPoolError = true;
             }
         }
@@ -1050,10 +1049,7 @@ const boost::ut::suite<"SchedulerExchangeRestore"> SchedulerExchangeRestoreTests
         expect(sched.msgOut.connect(fromScheduler).has_value());
 
         static constexpr std::string_view kBogusPoolName = "qa_exchange_not_a_pool";
-        std::ignore                                      = sched.settings().set({{"poolName", kBogusPoolName}});
-        std::ignore                                      = sched.settings().activateContext();
-        std::ignore                                      = sched.settings().applyStagedParameters();
-        std::ignore                                      = consumeAllReplyMessages(fromScheduler); // discard the error raised when the setting was applied
+        sched.poolName                                   = std::string(kBogusPoolName);
 
         expect(sched.exchange(getGraphLinear(trace)).has_value()) << "an unknown pool must not make exchange() fail";
 

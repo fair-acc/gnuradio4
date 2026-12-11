@@ -1,3 +1,5 @@
+#include <cassert>
+
 #include <gnuradio-4.0/Settings.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 
@@ -208,14 +210,15 @@ void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
     std::lock_guard firstLock(thisFirst ? _mutex : other._mutex);
     std::lock_guard secondLock(thisFirst ? other._mutex : _mutex);
     gr::atomic_ref(_changed).store_release(gr::atomic_ref(other._changed).load_acquire());
-    _storedParameters     = other._storedParameters;
-    _defaultParameters    = other._defaultParameters;
-    _initBlockParameters  = other._initBlockParameters;
-    _autoUpdateParameters = other._autoUpdateParameters;
-    _matchPred            = other._matchPred;
-    _activeCtx            = other._activeCtx;
-    _stagedParameters     = other._stagedParameters;
-    _activeParameters     = other._activeParameters;
+    _storedParameters            = other._storedParameters;
+    _defaultParameters           = other._defaultParameters;
+    _initBlockParameters         = other._initBlockParameters;
+    _autoUpdateParameters        = other._autoUpdateParameters;
+    _autoUpdateRestoredOnRefusal = other._autoUpdateRestoredOnRefusal;
+    _matchPred                   = other._matchPred;
+    _activeCtx                   = other._activeCtx;
+    _stagedParameters            = other._stagedParameters;
+    _activeParameters            = other._activeParameters;
 }
 
 void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
@@ -223,14 +226,15 @@ void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
     std::lock_guard firstLock(thisFirst ? _mutex : other._mutex);
     std::lock_guard secondLock(thisFirst ? other._mutex : _mutex);
     gr::atomic_ref(_changed).store_release(gr::atomic_ref(other._changed).load_acquire());
-    _storedParameters     = std::move(other._storedParameters);
-    _defaultParameters    = std::move(other._defaultParameters);
-    _initBlockParameters  = std::move(other._initBlockParameters);
-    _autoUpdateParameters = std::move(other._autoUpdateParameters);
-    _matchPred            = std::exchange(other._matchPred, settings::nullMatchPred);
-    _activeCtx            = std::exchange(other._activeCtx, {});
-    _stagedParameters     = std::move(other._stagedParameters);
-    _activeParameters     = std::move(other._activeParameters);
+    _storedParameters            = std::move(other._storedParameters);
+    _defaultParameters           = std::move(other._defaultParameters);
+    _initBlockParameters         = std::move(other._initBlockParameters);
+    _autoUpdateParameters        = std::move(other._autoUpdateParameters);
+    _autoUpdateRestoredOnRefusal = std::move(other._autoUpdateRestoredOnRefusal);
+    _matchPred                   = std::exchange(other._matchPred, settings::nullMatchPred);
+    _activeCtx                   = std::exchange(other._activeCtx, {});
+    _stagedParameters            = std::move(other._stagedParameters);
+    _activeParameters            = std::move(other._activeParameters);
 }
 
 std::optional<std::string> CtxSettingsBase::findBestMatchCtx(std::string_view contextToSearch) const {
@@ -359,6 +363,7 @@ void CtxSettingsBase::removeExpiredStoredParameters() {
     const auto removeFromAutoUpdateParameters = [this](const auto& begin, const auto& end) {
         for (auto it = begin; it != end; it++) {
             _autoUpdateParameters.erase(it->context);
+            _autoUpdateRestoredOnRefusal.erase(it->context);
         }
     };
     std::uint64_t now = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
@@ -518,8 +523,14 @@ property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ct
     if (!_autoUpdateParameters.contains(ctx)) {
         auto inherited             = getBestMatchAutoUpdateParameters(ctx);
         _autoUpdateParameters[ctx] = inherited ? std::move(*inherited) : allWritableBits();
+        if (const auto origin = findBestMatchSettingsCtx(ctx); origin.has_value()) {
+            if (const auto pending = _autoUpdateRestoredOnRefusal.find(*origin); pending != _autoUpdateRestoredOnRefusal.end()) {
+                _autoUpdateRestoredOnRefusal.try_emplace(ctx, pending->second);
+            }
+        }
     }
     auto& currentAutoUpdateParameters = _autoUpdateParameters[ctx];
+    _autoUpdateRestoredOnRefusal.try_emplace(ctx, currentAutoUpdateParameters);
 
     for (const auto& [key, value] : parameters) {
         if (value.is_monostate()) {
@@ -667,7 +678,7 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
     }
     std::lock_guard lg(_mutex);
 
-    const bool   hasSettingsChanged = _layout->settingsChanged != nullptr;
+    const bool   hasSettingsChanged = _layout->acceptsSettings != nullptr;
     property_map oldSettings;
     if (hasSettingsChanged) {
         storeCurrentParameters(oldSettings);
@@ -693,9 +704,21 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
 
     updateActiveParametersUnlocked();
 
-    if (!staged.empty()) {
-        _layout->settingsChanged(_block, oldSettings, staged, result.forwardParameters);
+    if (!staged.empty() && !_layout->acceptsSettings(_block, oldSettings, staged, result.forwardParameters)) {
+        const auto autoUpdateBefore = _autoUpdateRestoredOnRefusal.find(_activeCtx);
+        for (const auto& applied : result.appliedParameters) {
+            const SettingRow&           row      = *findRow(applied.first);
+            const auto                  previous = oldSettings.find(applied.first);
+            [[maybe_unused]] const bool restored = previous != oldSettings.end() && row.restoreUnvalidated(_block, applied.first, (*previous).second);
+            assert(restored && "a value the block held converts back");
+            if (autoUpdateBefore != _autoUpdateRestoredOnRefusal.end()) {
+                _autoUpdateParameters[_activeCtx][rowIndex(row)] = autoUpdateBefore->second[rowIndex(row)];
+            }
+        }
+        result.appliedParameters.clear();
+        result.forwardParameters.clear();
     }
+    _autoUpdateRestoredOnRefusal.erase(_activeCtx);
 
     updateActiveParametersUnlocked();
 

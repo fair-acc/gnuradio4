@@ -39,20 +39,19 @@ The rows of `matrix` give the outputs, its columns the inputs; a matrix that is 
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
         if (!newSettings.contains("matrix")) {
-            return;
+            return {};
         }
         const Tensor<T>& proposed  = matrix.value;
         const auto       connected = [](const auto& ports) { return std::ranges::any_of(ports, [](const auto& port) { return port.isConnected(); }); };
         const bool       reshapes  = proposed.rank() != 2UZ || proposed.extent(0UZ) != out.size() || proposed.extent(1UZ) != in.size();
         if (proposed.rank() != 2UZ || proposed.empty() || (reshapes && (connected(in) || connected(out)))) [[unlikely]] {
-            this->emitErrorMessage("settingsChanged()", std::format("a matrix of rank {} and {} elements is not outputs × inputs, or reshapes connected ports: keeps the previous one", proposed.rank(), proposed.size()));
-            matrix = oldSettings.value_or<Tensor<T>>("matrix", Tensor<T>{});
-            return;
+            return std::unexpected(gr::Error(std::format("a matrix of rank {} and {} elements is not outputs × inputs, or reshapes connected ports", proposed.rank(), proposed.size())));
         }
         in.resize(proposed.extent(1UZ));
         out.resize(proposed.extent(0UZ));
+        return {};
     }
 };
 

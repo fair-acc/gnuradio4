@@ -33,6 +33,7 @@
 #include <gnuradio-4.0/digital/RootRaisedCosineFilter.hpp>
 #include <gnuradio-4.0/digital/SymbolSync.hpp>
 #include <gnuradio-4.0/math/Rotator.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/testing/StreamProbes.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -270,13 +271,6 @@ void startOutsideScheduler(TBlock& block) {
 }
 
 template<typename TBlock>
-void applySettings(TBlock& block, const gr::property_map& settings) {
-    boost::ut::expect(block.settings().set(settings).empty());
-    boost::ut::expect(block.settings().activateContext() != std::nullopt);
-    std::ignore = block.settings().applyStagedParameters();
-}
-
-template<typename TBlock>
 void expectRejected(const gr::property_map& update) {
     using namespace boost::ut;
     using TInput = InputType<TBlock>;
@@ -287,7 +281,7 @@ void expectRejected(const gr::property_map& update) {
     startOutsideScheduler(unchanged);
     expect(block.msgOut.connect(errors).has_value()) << fatal;
     const gr::property_map settingsBefore = block.settings().get();
-    applySettings(block, update);
+    expect(gr::testing::applySettings(block, update).empty());
     expect(eq(errors.streamReader().available(), 1UZ)) << "one error reported";
     expect(block.settings().get() == settingsBefore) << "previous settings kept";
     if constexpr (ProcessesSamples<TBlock>) {
@@ -519,10 +513,10 @@ const auto costasLoopTests = [] {
     "settings change"_test = []<typename T> {
         CostasLoop<T> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"min_frequency", 500.f}, {"max_frequency", 600.f}});
+        expect(gr::testing::applySettings(block, {{"min_frequency", 500.f}, {"max_frequency", 600.f}}).empty());
         expect(approx(std::get<1>(processSample(block, {T{1}, T{0}})), T{500}, T(1e-3))) << "loop frequency moved into the new range";
 
-        applySettings(block, {{"constellation", settingName(Constellation::QPSK)}, {"min_frequency", 0.f}, {"max_frequency", 0.f}});
+        expect(gr::testing::applySettings(block, {{"constellation", settingName(Constellation::QPSK)}, {"min_frequency", 0.f}, {"max_frequency", 0.f}}).empty());
         std::complex<T> symbolEstimate;
         for (std::size_t n = 0UZ; n < 4'000UZ; ++n) {
             symbolEstimate = std::get<0>(processSample(block, phasor<T>(std::numbers::pi / 4. + 0.3)));
@@ -616,7 +610,7 @@ const auto constellationModulatorTests = [] {
         const std::vector<std::uint8_t> bits = randomBits(50UZ);
         ConstellationModulator<T>       block;
         startOutsideScheduler(block);
-        applySettings(block, {{"samples_per_symbol", gr::Size_t{8U}}});
+        expect(gr::testing::applySettings(block, {{"samples_per_symbol", gr::Size_t{8U}}}).empty());
         expect(eq(block.output_chunk_size.value, gr::Size_t{8U})) << "eight output samples per symbol";
         block.reset();
         const std::vector<std::complex<T>>      shaped   = modulate(block, bits);
@@ -624,7 +618,7 @@ const auto constellationModulatorTests = [] {
         for (std::size_t i = 0UZ; i < shaped.size(); ++i) {
             expect(approx(distance(shaped[i], std::complex<T>(expected[i])), T{0}, kTolerance<T>)) << "i=" << i;
         }
-        applySettings(block, {{"constellation", settingName(Constellation::QAM16)}});
+        expect(gr::testing::applySettings(block, {{"constellation", settingName(Constellation::QAM16)}}).empty());
         expect(eq(block.input_chunk_size.value, gr::Size_t{4U})) << "four input bits per symbol";
     } | kTypes;
 
@@ -805,9 +799,9 @@ const auto symbolSyncTests = [] {
     "settings change"_test = [] {
         SymbolSync<float> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"samples_per_symbol", 8.f}});
+        expect(gr::testing::applySettings(block, {{"samples_per_symbol", 8.f}}).empty());
         expect(eq(block.in.min_samples, static_cast<gr::Size_t>(std::ceil(1.5 * 8. * 1.005)) + 4U)) << "input window follows the longest symbol period";
-        applySettings(block, {{"loop_bandwidth", 0.1f}, {"rate_tolerance", 0.1f}});
+        expect(gr::testing::applySettings(block, {{"loop_bandwidth", 0.1f}, {"rate_tolerance", 0.1f}}).empty());
         expect(eq(block.in.min_samples, static_cast<gr::Size_t>(std::ceil(1.5 * 8. * 1.1)) + 4U)) << "largest loop_bandwidth and rate_tolerance allowed";
     };
 
@@ -887,7 +881,7 @@ const auto rootRaisedCosineFilterTests = [] {
     "settings change"_test = []<typename T> {
         RootRaisedCosineFilter<T> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"samples_per_symbol", gr::Size_t{8U}}, {"excess_bandwidth", 1.f}});
+        expect(gr::testing::applySettings(block, {{"samples_per_symbol", gr::Size_t{8U}}, {"excess_bandwidth", 1.f}}).empty());
         expectImpulseResponse(block, rootRaisedCosineTaps<T>(8UZ, 1., 10UZ));
     } | kTypes;
 
@@ -943,7 +937,7 @@ const auto constellationDemapperTests = [] {
     "settings change"_test = [] {
         ConstellationDemapper<float> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"constellation", settingName(Constellation::QAM16)}});
+        expect(gr::testing::applySettings(block, {{"constellation", settingName(Constellation::QAM16)}}).empty());
         expect(eq(block.output_chunk_size.value, gr::Size_t{4U})) << "four output bits per symbol";
         expect(demap(block, {std::complex<float>{3.f, 1.f} / std::sqrt(10.f)}) == std::vector<std::uint8_t>{1U, 0U, 1U, 1U}) << "in-phase +3 as 10, quadrature +1 as 11";
     };

@@ -64,8 +64,8 @@ validation.)"">;
         _sampleCount = 0;
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("seed")) {
+    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "seed")) {
             _rng = gr::rng::Xoshiro256pp(seed);
         }
     }

@@ -12,6 +12,7 @@
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/math/Histogram.hpp>
 #include <gnuradio-4.0/math/TensorPeakFinder.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/EventScript.hpp>
@@ -218,9 +219,7 @@ const auto histogramTests = [] {
         std::ignore = histogram.settings().applyStagedParameters();
         expect(eq(histogram.n_bins.value, 5U));
 
-        expect(histogram.settings().set({{"n_bins", gr::Size_t(0)}, {"bin_max", -1.}, {"trigger_name", std::string("[start")}}).empty());
-        std::ignore = histogram.settings().activateContext();
-        std::ignore = histogram.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(histogram, {{"n_bins", gr::Size_t(0)}, {"bin_max", -1.}, {"trigger_name", std::string("[start")}}).empty());
 
         expect(eq(histogram.n_bins.value, 5U)) << "a histogram of no bins counts nothing, so the previous count stays";
         expect(approx(histogram.bin_max.value, 1., 1e-12)) << "an inverted range has no bin to fill, so the previous edge stays";
@@ -238,14 +237,10 @@ const auto histogramTests = [] {
         }
         expect(eq(histogram._histogram.inRange.count, std::uint64_t{10}));
 
-        expect(histogram.settings().set({{"axis_unit", gr::Tensor<gr::pmt::Value>(gr::data_from, {gr::pmt::Value("ms")})}}).empty());
-        std::ignore = histogram.settings().activateContext();
-        std::ignore = histogram.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(histogram, {{"axis_unit", gr::Tensor<gr::pmt::Value>(gr::data_from, {gr::pmt::Value("ms")})}}).empty());
         expect(eq(histogram._histogram.inRange.count, std::uint64_t{10})) << "settingsChanged fires on any setting, and must not throw an accumulation away";
 
-        expect(histogram.settings().set({{"n_bins", gr::Size_t(10)}}).empty());
-        std::ignore = histogram.settings().activateContext();
-        std::ignore = histogram.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(histogram, {{"n_bins", gr::Size_t(10)}}).empty());
         expect(eq(histogram._histogram.inRange.count, std::uint64_t{0})) << "a change of shape has no counts to keep";
         expect(eq(histogram._counts.size(), 10UZ));
         expect(eq(histogram._histogram.bins.size(), 10UZ)) << "and the accumulator views the new storage, not the old";
@@ -517,9 +512,7 @@ const auto histogram2DTests = [] {
         histogram.settings().init();
         std::ignore = histogram.settings().applyStagedParameters();
 
-        expect(histogram.settings().set({{"n_bins_x", gr::Size_t(0)}, {"n_bins_y", gr::Size_t(0)}, {"x_max", -1.}, {"y_max", -1.}, {"weight_column", 1}, {"time_constant", -1.}, {"trigger_name", std::string("[start")}}).empty());
-        std::ignore = histogram.settings().activateContext();
-        std::ignore = histogram.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(histogram, {{"n_bins_x", gr::Size_t(0)}, {"n_bins_y", gr::Size_t(0)}, {"x_max", -1.}, {"y_max", -1.}, {"weight_column", 1}, {"time_constant", -1.}, {"trigger_name", std::string("[start")}}).empty());
 
         expect(eq(histogram.n_bins_x.value, 2U)) << "a map of no columns counts nothing, so the previous count stays";
         expect(eq(histogram.n_bins_y.value, 2U)) << "and no rows";
@@ -536,14 +529,10 @@ const auto histogram2DTests = [] {
         std::ignore = histogram.settings().applyStagedParameters();
         histogram.start();
         histogram._histogram.add(0.5, 0.5);
-        expect(histogram.settings().set({{"time_constant", 5.}}).empty());
-        std::ignore = histogram.settings().activateContext();
-        std::ignore = histogram.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(histogram, {{"time_constant", 5.}}).empty());
         expect(eq(histogram._histogram.entriesInRange, 1.)) << "settingsChanged fires on any setting, and must not throw an accumulation away";
 
-        expect(histogram.settings().set({{"n_bins_y", gr::Size_t(3)}}).empty());
-        std::ignore = histogram.settings().activateContext();
-        std::ignore = histogram.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(histogram, {{"n_bins_y", gr::Size_t(3)}}).empty());
         expect(eq(histogram._histogram.entriesInRange, 0.)) << "a change of shape has no counts to keep";
         expect(eq(histogram._histogram.bins.size(), 6UZ)) << "and the accumulator views the new storage, not the old";
     };

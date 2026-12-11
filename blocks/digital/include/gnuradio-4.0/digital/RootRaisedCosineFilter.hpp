@@ -65,18 +65,15 @@ It also removes the noise outside (1 + excess_bandwidth) times the symbol rate a
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSamplesPerSymbol = samples_per_symbol.value >= 2U && samples_per_symbol.value <= kMaxSamplesPerSymbol;
         const bool validFilterSpan       = filter_span.value >= 1U && filter_span.value <= kMaxFilterSpan;
         const bool validExcessBandwidth  = std::isfinite(excess_bandwidth.value) && excess_bandwidth.value > 0.f && excess_bandwidth.value <= 1.f;
         if (!validSamplesPerSymbol || !validFilterSpan || !validExcessBandwidth) {
-            this->emitErrorMessage("settingsChanged()", std::format("samples_per_symbol {} must be within [2, {}], filter_span {} within [1, {}] and excess_bandwidth {} within (0, 1], keeping the previous settings", samples_per_symbol.value, kMaxSamplesPerSymbol, filter_span.value, kMaxFilterSpan, excess_bandwidth.value));
-            samples_per_symbol = oldSettings.value_or<gr::Size_t>("samples_per_symbol", samples_per_symbol.value);
-            filter_span        = oldSettings.value_or<gr::Size_t>("filter_span", filter_span.value);
-            excess_bandwidth   = oldSettings.value_or<float>("excess_bandwidth", excess_bandwidth.value);
-            return;
+            return std::unexpected(gr::Error(std::format("samples_per_symbol {} must be within [2, {}], filter_span {} within [1, {}] and excess_bandwidth {} within (0, 1]", samples_per_symbol.value, kMaxSamplesPerSymbol, filter_span.value, kMaxFilterSpan, excess_bandwidth.value)));
         }
         updateFromSettings();
+        return {};
     }
 
     void updateFromSettings() {

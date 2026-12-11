@@ -124,28 +124,24 @@ A tag on a dropped sample moves to the next kept one; a new m, n or offset appli
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         if (!newSettings.contains("m") && !newSettings.contains("n") && !newSettings.contains("offset")) {
-            return;
+            return {};
         }
         const auto oldM = oldSettings.value_or<gr::Size_t>("m", 1U);
         const auto oldN = oldSettings.value_or<gr::Size_t>("n", 2U);
         if (m.value > n.value || offset.value >= n.value) [[unlikely]] {
-            const std::string refusal = std::format("m = {} and offset = {} do not fit n = {}: keeps the previous selection", m.value, offset.value, n.value);
-            this->emitErrorMessage("settingsChanged()", refusal);
-            m      = oldM;
-            n      = oldN;
-            offset = oldSettings.value_or<gr::Size_t>("offset", 0U);
-            return;
+            return std::unexpected(gr::Error(std::format("m = {} and offset = {} do not fit n = {}", m.value, offset.value, n.value)));
         }
         if (!detail::chunkFitsBuffer(*this, in, n.value, std::format("a chunk of n = {} samples", n.value))) {
-            return;
+            return {};
         }
         this->input_chunk_size  = n.value;
         this->output_chunk_size = m.value;
         if (static_cast<float>(m.value) / static_cast<float>(n.value) != static_cast<float>(oldM) / static_cast<float>(oldN)) {
             _settings_epoch++;
         }
+        return {};
     }
 };
 

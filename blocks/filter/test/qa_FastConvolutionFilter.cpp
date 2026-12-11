@@ -11,6 +11,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/filter/FastConvolution.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
@@ -117,16 +118,17 @@ const auto fastConvolution = [] {
         gr::MsgPortIn                            fromBlock;
         expect(filter.msgOut.connect(fromBlock).has_value());
 
-        filter.taps.clear();
-        filter.settingsChanged({}, {});
+        filter.settings().init();
+        expect(gr::testing::applySettings(filter, {{"taps", std::vector<float>{}}}).empty());
 
         expect(filter.input_chunk_size.value == gr::Size_t(1)) << "the frame geometry must not be adopted";
+        expect(eq(filter.taps.size(), 1UZ)) << "the previous taps are kept";
 
         bool refused = false;
         if (const std::size_t available = fromBlock.streamReader().available(); available != 0UZ) {
             auto span = fromBlock.streamReader().get(available);
             for (const gr::Message& message : span) {
-                refused = refused || (!message.data.has_value() && message.data.error().message.find("at least one tap") != std::string::npos);
+                refused = refused || (message.data.has_value() && message.data->value_or<std::string>("error", std::string{}).contains("at least one tap"));
             }
             std::ignore = span.consume(available);
         }

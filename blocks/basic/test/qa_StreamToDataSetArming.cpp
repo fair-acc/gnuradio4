@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/basic/StreamToDataSet.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/EventScript.hpp>
@@ -443,9 +444,7 @@ const auto arming = [] {
         std::ignore = extract.settings().applyStagedParameters();
         expect(eq(extract.rearm.value, std::string("manual"))) << fatal;
 
-        expect(extract.settings().set({{"rearm", std::string("sometimes")}}).empty());
-        std::ignore = extract.settings().activateContext();
-        std::ignore = extract.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(extract, {{"rearm", std::string("sometimes")}}).empty());
 
         expect(eq(extract.rearm.value, std::string("manual"))) << "an unknown mode must not fall back to auto in silence";
     };

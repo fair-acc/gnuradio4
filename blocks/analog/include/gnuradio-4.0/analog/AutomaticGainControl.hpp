@@ -74,23 +74,17 @@ At one sample per symbol, an attack_time of at least 100 symbols keeps the level
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate      = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validTargetAmplitude = std::isfinite(target_amplitude.value) && target_amplitude.value > 0.f;
         const bool validMaxGain         = std::isfinite(max_gain.value);
         const bool validAttackTime      = std::isfinite(attack_time.value) && attack_time.value > 0.f;
         const bool validDecayTime       = std::isfinite(decay_time.value) && decay_time.value > 0.f;
         if (!validSampleRate || !validTargetAmplitude || !validMaxGain || !validAttackTime || !validDecayTime) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz, target_amplitude {}, attack_time {} s and decay_time {} s must be finite and positive and max_gain {} dB finite, keeping the previous settings", sample_rate.value, target_amplitude.value, attack_time.value, decay_time.value, max_gain.value));
-            sample_rate      = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            target_amplitude = oldSettings.value_or<float>("target_amplitude", target_amplitude.value);
-            max_gain         = oldSettings.value_or<float>("max_gain", max_gain.value);
-            attack_time      = oldSettings.value_or<float>("attack_time", attack_time.value);
-            decay_time       = oldSettings.value_or<float>("decay_time", decay_time.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz, target_amplitude {}, attack_time {} s and decay_time {} s must be finite and positive and max_gain {} dB finite", sample_rate.value, target_amplitude.value, attack_time.value, decay_time.value, max_gain.value)));
         }
         updateFromSettings();
+        return {};
     }
 
     void updateFromSettings() noexcept {

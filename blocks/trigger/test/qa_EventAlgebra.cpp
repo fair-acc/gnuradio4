@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/basic/ClockSource.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -208,9 +209,7 @@ const boost::ut::suite<"Count"> _count = [] {
         std::ignore = counter.settings().applyStagedParameters();
         expect(eq(counter.n.value, 5U));
 
-        expect(counter.settings().set({{"n", gr::Size_t(0)}}).empty());
-        std::ignore = counter.settings().activateContext();
-        std::ignore = counter.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(counter, {{"n", gr::Size_t(0)}}).empty());
         expect(eq(counter.n.value, 5U)) << "a prescale of no events has no meaning, so the previous one stays";
     };
 
@@ -610,9 +609,7 @@ const boost::ut::suite<"Then"> _then = [] {
         auto&                     then = fixture.emplace<Then>({{"trigger_filter", std::string("edge")}, {"max_delay", 0.5}});
         then.settings().init();
         std::ignore = then.settings().applyStagedParameters();
-        expect(then.settings().set({{"max_delay", 0.}}).empty());
-        std::ignore = then.settings().activateContext();
-        std::ignore = then.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(then, {{"max_delay", 0.}}).empty());
         expect(eq(then.max_delay.value, 0.5)) << "a wait of no time would report every gap as a timeout";
     };
 };

@@ -37,15 +37,19 @@ given 'sample_rate' in Hz (N.B sample_rate is normalised to '1' by default).
 
     GR_MAKE_REFLECTABLE(Rotator, in, out, sample_rate, frequency_shift, initial_phase, phase_increment);
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("frequency_shift") && !newSettings.contains("phase_increment")) {
-            phase_increment = value_type(2) * static_cast<value_type>(std::numbers::pi_v<float> * frequency_shift / sample_rate);
-        } else if (!newSettings.contains("frequency_shift") && newSettings.contains("phase_increment")) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        const bool newFrequencyShift = settings::changesValue(oldSettings, newSettings, "frequency_shift");
+        const bool newPhaseIncrement = settings::changesValue(oldSettings, newSettings, "phase_increment");
+        if (newFrequencyShift && newPhaseIncrement) {
+            return std::unexpected(gr::Error(std::format("'frequency_shift' {} Hz and 'phase_increment' {} rad set together (XOR)", frequency_shift.value, phase_increment.value)));
+        }
+        if (newPhaseIncrement) {
             frequency_shift = static_cast<float>(phase_increment / (value_type(2) * std::numbers::pi_v<value_type>)) * sample_rate;
-        } else if (newSettings.contains("frequency_shift") && newSettings.contains("phase_increment")) {
-            throw gr::exception(std::format("cannot set both 'frequency_shift' and 'phase_increment' in new setting (XOR): {}", newSettings));
+        } else if (newFrequencyShift || settings::changesValue(oldSettings, newSettings, "sample_rate")) {
+            phase_increment = value_type(2) * static_cast<value_type>(std::numbers::pi_v<float> * frequency_shift / sample_rate);
         }
         _accumulated_phase = initial_phase;
+        return {};
     }
 
     [[nodiscard]] constexpr T processOne(const T& inSample) noexcept {
