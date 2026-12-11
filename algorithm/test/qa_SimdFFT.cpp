@@ -36,13 +36,16 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
             expect(!SimdFFT<T, Transform::Real>::canProcessSize(invalidN, Order::Ordered));
             expect(!SimdFFT<T, Transform::Complex>::canProcessSize(invalidN, Order::Ordered) || invalidN == 48); // 48 is OK for complex
 
-            // verify exception thrown
-            expect(throws<gr::exception>([&invalidN] {
-                SimdFFT<T, Transform::Real>               setup(invalidN);
-                std::vector<T, gr::allocator::Aligned<T>> in(invalidN);
-                std::vector<T, gr::allocator::Aligned<T>> out(invalidN);
-                setup.transform(forward, ordered, in, out);
-            })) << std::format("N={} should throw", invalidN);
+            SimdFFT<T, Transform::Real>               setup;
+            std::vector<T, gr::allocator::Aligned<T>> in(invalidN);
+            std::vector<T, gr::allocator::Aligned<T>> out(invalidN);
+            expect(!setup.resize(invalidN).has_value()) << std::format("N={} should be refused", invalidN);
+            expect(!setup.transform(forward, ordered, in, out).has_value()) << "a transform without a plan is refused";
+
+            constexpr std::size_t kValidN = SimdFFT<T, Transform::Real>::minSize();
+            expect(setup.resize(kValidN).has_value()) << fatal;
+            expect(!setup.resize(invalidN).has_value());
+            expect(eq(setup.size(), kValidN)) << "a refused size keeps the previous plan";
         } | std::array{7UZ, 11UZ, 14UZ, 17UZ, 31UZ, 35UZ, 48UZ, 49UZ}; // primes and non-factorable
 
         using enum Transform;
@@ -89,8 +92,10 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
                         }
                     }
 
-                    SimdFFT<T, Flag::transform> setup(N);
-                    setup.template transform<Direction::Forward, Flag::ordering>(input, output);
+                    SimdFFT<T, Flag::transform> setup;
+
+                    expect(setup.resize(N).has_value()) << fatal;
+                    expect(setup.template transform<Direction::Forward, Flag::ordering>(input, output).has_value());
 
                     // compute magnitudes
                     const std::size_t num_bins = is_real ? (N / 2 + 1) : N;
@@ -145,8 +150,10 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
                     }
                 }
 
-                SimdFFT<T, Flag::transform> setup(N);
-                setup.template transform<Direction::Forward, Flag::ordering>(input, spectrum);
+                SimdFFT<T, Flag::transform> setup;
+
+                expect(setup.resize(N).has_value()) << fatal;
+                expect(setup.template transform<Direction::Forward, Flag::ordering>(input, spectrum).has_value());
                 T spectrum_energy = T{0};
                 for (std::size_t i = 0; i < nSamples; ++i) {
                     spectrum_energy += std::abs(spectrum[i]);
@@ -154,7 +161,7 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
 
                 std::string spectrumE = std::format("spectrum energy: {}, first few values: {} {} {} {}", //
                     spectrum_energy, spectrum[0], spectrum[1], spectrum[2], spectrum[3]);
-                setup.template transform<Direction::Backward, Flag::ordering>(spectrum, reconstructed);
+                expect(setup.template transform<Direction::Backward, Flag::ordering>(spectrum, reconstructed).has_value());
 
                 for (auto& val : reconstructed) {
                     val /= N;
@@ -213,9 +220,11 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
                     }
                 }
 
-                SimdFFT<T, Flag::transform> setup(N);
-                setup.template transform<Direction::Forward, Flag::ordering>(input, spectrum);
-                setup.template transform<Direction::Backward, Flag::ordering>(spectrum, reconstructed);
+                SimdFFT<T, Flag::transform> setup;
+
+                expect(setup.resize(N).has_value()) << fatal;
+                expect(setup.template transform<Direction::Forward, Flag::ordering>(input, spectrum).has_value());
+                expect(setup.template transform<Direction::Backward, Flag::ordering>(spectrum, reconstructed).has_value());
 
                 for (auto& val : reconstructed) {
                     val /= N;
@@ -367,8 +376,10 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
             std::vector<T, gr::allocator::Aligned<T>> input(N, T(1.5f)); // constant DC
             std::vector<T, gr::allocator::Aligned<T>> output(N);
 
-            SimdFFT<T, Real> setup(N);
-            setup.template transform<Direction::Forward, Ordered>(input, output);
+            SimdFFT<T, Real> setup;
+
+            expect(setup.resize(N).has_value()) << fatal;
+            expect(setup.template transform<Direction::Forward, Ordered>(input, output).has_value());
 
             // all energy should be at DC
             expect(le(std::abs(output[0] - T(1.5) * T(N)), T(1e-4f))) << "DC component";
@@ -386,8 +397,9 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
             }
 
             std::vector<T, gr::allocator::Aligned<T>> output(N);
-            SimdFFT<T, Real>                          setup(N);
-            setup.template transform<Direction::Forward, Ordered>(input, output);
+            SimdFFT<T, Real>                          setup;
+            expect(setup.resize(N).has_value()) << fatal;
+            expect(setup.template transform<Direction::Forward, Ordered>(input, output).has_value());
 
             // all energy at Nyquist (bin N/2)
             expect(gt(std::abs(output[1]), T(0.9) * T(N))) << "Nyquist magnitude";
@@ -407,10 +419,12 @@ boost::ut::suite<"SimdFFT Comprehensive"> _ = [] {
                 sum[i] = x[i] + y[i];
             }
 
-            SimdFFT<T, Complex> setup(N);
-            setup.transform(forward, ordered, x, fx);
-            setup.transform(forward, ordered, y, fy);
-            setup.transform(forward, ordered, sum, fsum);
+            SimdFFT<T, Complex> setup;
+
+            expect(setup.resize(N).has_value()) << fatal;
+            expect(setup.transform(forward, ordered, x, fx).has_value());
+            expect(setup.transform(forward, ordered, y, fy).has_value());
+            expect(setup.transform(forward, ordered, sum, fsum).has_value());
 
             // check FFT(x+y) = FFT(x) + FFT(y)
             T max_error = T{0};

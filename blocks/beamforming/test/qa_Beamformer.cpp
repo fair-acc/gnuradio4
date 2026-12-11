@@ -174,10 +174,10 @@ const auto block = [] {
         steering._selectionColumns = 3UZ;
         expect(le(std::abs(steering._delays[1] + 0.25f), 1e-7f)) << "1 m at 4 m/s";
         steering.propagation_speed = 2.0;
-        steering.settingsChanged({}, {});
+        expect(steering.settingsChanged({}, {}).has_value());
         expect(le(std::abs(steering._delays[1] + 0.5f), 1e-7f)) << "1 m at 2 m/s";
         steering.propagation_speed = 0.0;
-        steering.settingsChanged({}, {});
+        expect(steering.settingsChanged({}, {}).has_value());
         expect(eq(steering._sources, 0UZ)) << "no speed: the selection places no source";
     };
 

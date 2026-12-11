@@ -489,7 +489,7 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         chart.draw(xValues, sgFiltered, "SG");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";
@@ -530,7 +530,7 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         chart.draw(xValues, sgFiltered, "SG");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
     };
 
     "Gaussian peak"_test = [] {
@@ -578,7 +578,7 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         chart.draw(xValues, sgFiltered, "SG");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";
@@ -632,7 +632,7 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         chart.draw(xValues, sgFiltered, "SG");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";

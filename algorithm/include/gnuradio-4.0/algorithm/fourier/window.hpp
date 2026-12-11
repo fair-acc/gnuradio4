@@ -72,6 +72,10 @@ void create(std::span<T> container, Type windowFunction, const T beta = kDefault
     if (n == 0) {
         return;
     }
+    if (period == 0UZ) {
+        container[0] = static_cast<T>(1);
+        return;
+    }
 
     using enum Type;
     switch (windowFunction) {
@@ -162,13 +166,6 @@ void create(std::span<T> container, Type windowFunction, const T beta = kDefault
     case Kaiser: {
         // formula: w(n) = I0(beta * sqrt(1 - ((2*n/period) - 1)^2)) / I0(beta)
         // reference: J. F. Kaiser and R. W. Schafer. On the use of the i0-sinh window for spectrum analysis. IEEE Transactions on Acoustics, Speech, and Signal Processing, 28(1):105–107, 1980.
-        if (beta < 0) {
-            throw std::invalid_argument("beta must be non-negative");
-        }
-        if (length <= 1) {
-            throw std::invalid_argument("n must be larger than one");
-        }
-
         const T factor = static_cast<T>(1) / static_cast<T>(period);
         const T i0Beta = detail::bessel_i0(static_cast<T>(beta)); // Compute the zeroth order modified Bessel function of the first kind for beta
         std::ranges::transform(std::views::iota(0UL, n), container.begin(), [beta, factor, i0Beta](const auto i) {

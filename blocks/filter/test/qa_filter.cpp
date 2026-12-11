@@ -25,30 +25,30 @@
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 
 template<typename T, typename Range>
 requires std::floating_point<T>
-constexpr size_t estimate_settling_time(const Range& step_response, std::size_t offset = 0, T step_value = 1.0, T threshold = 0.001) {
-    if (offset >= step_response.size()) {
-        throw std::out_of_range("Offset is greater than the size of the step response.");
+constexpr std::optional<std::size_t> estimateSettlingTime(const Range& stepResponse, std::size_t offset = 0, T stepValue = 1.0, T threshold = 0.001) {
+    if (offset >= stepResponse.size()) {
+        return std::nullopt;
     }
-    const T lower_bound = step_value - threshold;
-    const T upper_bound = step_value + threshold;
+    const T lowerBound = stepValue - threshold;
+    const T upperBound = stepValue + threshold;
 
-    auto begin = step_response.begin() + static_cast<typename Range::difference_type>(offset);
-    auto end   = step_response.end();
+    auto begin = stepResponse.begin() + static_cast<typename Range::difference_type>(offset);
+    auto end   = stepResponse.end();
 
-    auto it = std::find_if(begin, end, [lower_bound, upper_bound](T sample) { return sample >= lower_bound && sample <= upper_bound; });
+    auto it = std::find_if(begin, end, [lowerBound, upperBound](T sample) { return sample >= lowerBound && sample <= upperBound; });
 
-    // If no such sample is found, return an error
     if (it == end) {
-        throw gr::exception("No settling found within the given threshold.");
+        return std::nullopt;
     }
 
     // Check if all subsequent samples stay within the acceptable range
     auto it_next = it;
     while (it_next != end) {
-        it_next = std::find_if(it_next, end, [lower_bound, upper_bound](T sample) { return sample < lower_bound || sample > upper_bound; });
+        it_next = std::find_if(it_next, end, [lowerBound, upperBound](T sample) { return sample < lowerBound || sample > upperBound; });
 
         if (it_next != end) {
             it = it_next++;
@@ -106,16 +106,17 @@ const boost::ut::suite SequenceTests = [] {
         expect(eq(iir_response1[0], 0.0));
         expect(eq(iir_response2[0], 0.0));
 
-        const std::size_t fir_settling_time  = estimate_settling_time<double>(fir_response);
-        const std::size_t iir_settling_time1 = estimate_settling_time<double>(iir_response1);
-        const std::size_t iir_settling_time2 = estimate_settling_time<double>(iir_response2);
-        expect(eq(fir_settling_time, 10u)) << "FIR settling time";
-        expect(eq(iir_settling_time1, 5u)) << "IIR (I) settling time";
-        expect(eq(iir_settling_time2, 5u)) << "IIR (II) settling time";
+        const std::optional<std::size_t> firSettlingTime  = estimateSettlingTime<double>(fir_response);
+        const std::optional<std::size_t> iirSettlingTime1 = estimateSettlingTime<double>(iir_response1);
+        const std::optional<std::size_t> iirSettlingTime2 = estimateSettlingTime<double>(iir_response2);
+        expect(firSettlingTime.has_value() && iirSettlingTime1.has_value() && iirSettlingTime2.has_value()) << "every filter settles" << fatal;
+        expect(eq(*firSettlingTime, 10u)) << "FIR settling time";
+        expect(eq(*iirSettlingTime1, 5u)) << "IIR (I) settling time";
+        expect(eq(*iirSettlingTime2, 5u)) << "IIR (II) settling time";
 
-        std::println("FIR      filter settling time: {} ms", fir_settling_time);
-        std::println("IIR (I)  filter settling time: {} ms", iir_settling_time1);
-        std::println("IIR (II) filter settling time: {} ms", iir_settling_time2);
+        std::println("FIR      filter settling time: {} ms", *firSettlingTime);
+        std::println("IIR (I)  filter settling time: {} ms", *iirSettlingTime1);
+        std::println("IIR (II) filter settling time: {} ms", *iirSettlingTime2);
     };
 
     "IIR equality tests"_test = [] {
@@ -187,7 +188,7 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
             filter.sample_rate       = kSampleRate;
             filter.iir_design_method = filter::iir::Design::CHEBYSHEV1;
             filter.fir_design_method = algorithm::window::Type::Hamming;
-            filter.designFilter(); // triggers filter re-computation and setting of internal enums
+            expect(filter.designFilter().has_value()) << "designed" << fatal;
 
             "verify in-band signal passes through"_test = [&filter] {
                 std::vector<T> outputSignal;
@@ -247,7 +248,7 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
         filter.iir_design_method = filter::iir::Design::CHEBYSHEV1;
         filter.fir_design_method = algorithm::window::Type::Hamming;
         filter.decimation        = kFilterDecimation;
-        filter.designFilter(); // triggers filter re-computation and setting of internal enums
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
 
         expect(eq(filter.input_chunk_size, kFilterDecimation)) << "kFilterDecimation type mismatch";
 
@@ -355,9 +356,7 @@ const boost::ut::suite<"Basic[Decimating]Filter"> BasicFilterTests = [] {
         expect(flow.connect<"out", "in">(filter, sink).has_value());
 
         gr::scheduler::Simple<> sched;
-        if (auto ret = sched.exchange(std::move(flow)); !ret) {
-            throw std::runtime_error(std::format("failed to initialise scheduler: {}", ret.error()));
-        }
+        expect(sched.exchange(std::move(flow)).has_value()) << "scheduler initialised" << fatal;
         expect(sched.runAndWait().has_value()) << "scheduler run";
 
         expect(eq(filter.sample_rate, kInputRate)) << "filter member holds its input rate";
@@ -378,7 +377,7 @@ template<typename TPrepare>
     auto&     sink   = flow.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"log_samples", true}});
 
     prepare(dut);
-    dut.designFilter();
+    boost::ut::expect(dut.designFilter().has_value()) << "designed" << boost::ut::fatal;
 
     boost::ut::expect(flow.connect<"out", "in">(source, dut).has_value());
     boost::ut::expect(flow.connect<"out", "in">(dut, sink).has_value());
@@ -403,7 +402,7 @@ const auto basicFilterAxisTests = [] {
         filter.filter_type        = FilterType::FIR;
         filter.coefficient_source = CoefficientSource::Manual;
         filter.b                  = gr::Tensor<T>(taps);
-        filter.designFilter();
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
 
         std::vector<T> impulseResponse{filter.filterOne(T{1})};
         for (std::size_t i = 1UZ; i < taps.size(); ++i) {
@@ -453,7 +452,7 @@ const auto basicFilterAxisTests = [] {
             filter.sample_rate     = 1000.f;
             filter.f_low           = 100.f;
             filter.gain            = 2.f;
-            filter.designFilter();
+            expect(filter.designFilter().has_value()) << "designed" << fatal;
             T settled{};
             for (std::size_t i = 0UZ; i < 2000UZ; ++i) {
                 settled = filter.filterOne(T{1});
@@ -469,7 +468,7 @@ const auto basicFilterAxisTests = [] {
         filter.coefficient_source = CoefficientSource::Manual;
         filter.b                  = gr::Tensor<C>(std::vector<C>{C{0.25f}, C{0.5f}, C{0.25f}});
         filter.a                  = gr::Tensor<C>(std::vector<C>{C{1.f}});
-        filter.designFilter();
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
         const C              impulse{1.f, 2.f};
         const std::vector<C> response{filter.filterOne(impulse), filter.filterOne(C{}), filter.filterOne(C{})};
         for (std::size_t i = 0UZ; i < taps.size(); ++i) {
@@ -479,10 +478,12 @@ const auto basicFilterAxisTests = [] {
 
     "an IIR is refused the transform rather than silently given the tap form"_test = [] {
         BasicFilter<T> filter;
-        filter.filter_type   = FilterType::IIR;
-        filter.filter_domain = ConvolutionDomain::Frequency;
-        filter.designFilter();
+        filter.filter_type                            = FilterType::IIR;
+        filter.filter_domain                          = ConvolutionDomain::Frequency;
+        const std::expected<void, gr::Error> designed = filter.designFilter();
+        expect(!designed.has_value()) << "an IIR has no transform" << fatal;
 
+        expect(designed.error().message.contains("FIR only")) << "the refusal says why";
         expect(eq(filter.input_chunk_size, gr::Size_t(1))) << "the frame geometry must not be adopted";
     };
 
@@ -496,7 +497,7 @@ const auto basicFilterAxisTests = [] {
         return messages;
     };
 
-    const auto sawErrorMentioning = [](const std::vector<gr::Message>& messages, std::string_view fragment) { return std::ranges::any_of(messages, [fragment](const gr::Message& message) { return !message.data.has_value() && message.data.error().message.find(fragment) != std::string::npos; }); };
+    const auto sawNoticeMentioning = [](const std::vector<gr::Message>& messages, std::string_view fragment) { return std::ranges::any_of(messages, [fragment](const gr::Message& message) { return message.data.has_value() && message.data->value_or<std::string>("error", std::string{}).contains(fragment); }); };
 
     "designed taps take the transform route and adopt its frame geometry"_test = [] {
         BasicFilter<T> filter;
@@ -505,7 +506,7 @@ const auto basicFilterAxisTests = [] {
         filter.coefficient_source = CoefficientSource::Designed;
         filter.sample_rate        = 1000.f;
         filter.f_low              = 100.f;
-        filter.designFilter();
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
 
         expect(gt(filter.input_chunk_size.value, gr::Size_t(1))) << "the overlap-save frame is the input chunk";
         expect(gt(filter.output_chunk_size.value, gr::Size_t(0)));
@@ -517,13 +518,14 @@ const auto basicFilterAxisTests = [] {
         gr::MsgPortIn  fromBlock;
         expect(filter.msgOut.connect(fromBlock).has_value());
 
-        filter.filter_type    = FilterType::FIR;
-        filter.filter_domain  = ConvolutionDomain::Frequency;
-        filter.compute_domain = std::string("gpu:sycl");
-        filter.designFilter();
+        filter.filter_type                            = FilterType::FIR;
+        filter.filter_domain                          = ConvolutionDomain::Frequency;
+        filter.compute_domain                         = std::string("gpu:sycl");
+        const std::expected<void, gr::Error> designed = filter.designFilter();
+        expect(!designed.has_value()) << "a device has no host tap spectrum" << fatal;
 
         expect(eq(filter.input_chunk_size, gr::Size_t(1))) << "the frame geometry must not be adopted";
-        expect(sawErrorMentioning(drainMessages(fromBlock), "gpu:sycl")) << "the refusal names the compute domain";
+        expect(designed.error().message.contains("gpu:sycl")) << "the refusal names the compute domain";
     };
 
     "the transform is refused for a sample type that cannot ride it"_test = [&] {
@@ -531,11 +533,58 @@ const auto basicFilterAxisTests = [] {
         gr::MsgPortIn                          fromBlock;
         expect(filter.msgOut.connect(fromBlock).has_value());
 
-        filter.filter_type   = FilterType::FIR;
-        filter.filter_domain = ConvolutionDomain::Frequency;
-        filter.designFilter();
+        filter.filter_type                            = FilterType::FIR;
+        filter.filter_domain                          = ConvolutionDomain::Frequency;
+        const std::expected<void, gr::Error> designed = filter.designFilter();
+        expect(!designed.has_value()) << "an uncertain value cannot ride the transform" << fatal;
 
-        expect(sawErrorMentioning(drainMessages(fromBlock), "plain floating-point sample type")) << "the refusal says why";
+        expect(designed.error().message.contains("plain floating-point sample type")) << "the refusal says why";
+    };
+
+    "a change the design refuses is put back as a whole and the filter in use is kept"_test = [&] {
+        BasicFilter<T> filter;
+        gr::MsgPortIn  fromBlock;
+        expect(filter.msgOut.connect(fromBlock).has_value());
+        filter.settings().init();
+        std::ignore = filter.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(filter, {{"filter_order", gr::Size_t{4U}}}).empty());
+        const std::vector<T> designedB(filter.b.begin(), filter.b.end());
+        expect(drainMessages(fromBlock).empty()) << "a designable change raises nothing" << fatal;
+
+        expect(gr::testing::applySettings(filter, {{"iir_design_method", "BESSEL"}, {"filter_order", gr::Size_t{12U}}, {"decimation", gr::Size_t{2U}}}).empty());
+        expect(eq(filter.filter_order.value, gr::Size_t{4U})) << "the order is put back";
+        expect(filter.iir_design_method.value == filter::iir::Design::BUTTERWORTH) << "the design method is put back";
+        expect(eq(filter.decimation.value, gr::Size_t{1U})) << "a setting changed alongside is put back too";
+        expect(eq(filter.input_chunk_size.value, gr::Size_t{1U})) << "the chunking follows the restored decimation";
+        expect(std::ranges::equal(filter.b, designedB)) << "the filter in use is kept";
+        expect(sawNoticeMentioning(drainMessages(fromBlock), "Bessel filter order 12")) << "the refusal says why";
+    };
+
+    "a first design the block cannot run falls back to the default settings"_test = [&] {
+        BasicFilter<T> filter({{"iir_design_method", "BESSEL"}, {"filter_order", gr::Size_t{12U}}});
+        gr::MsgPortIn  fromBlock;
+        expect(filter.msgOut.connect(fromBlock).has_value());
+        filter.settings().init();
+        std::ignore = filter.settings().applyStagedParameters();
+
+        expect(eq(filter.filter_order.value, gr::Size_t{3U})) << "the default order";
+        expect(filter.iir_design_method.value == filter::iir::Design::BUTTERWORTH) << "the default design method";
+        expect(filter.start().has_value()) << fatal;
+        expect(gt(filter.b.size(), 1UZ)) << "a designed low-pass runs once started, not a pass-through";
+        expect(sawNoticeMentioning(drainMessages(fromBlock), "Bessel filter order 12")) << "the refusal says why";
+    };
+
+    "a design that fails at start refuses the start and puts the block into ERROR"_test = [] {
+        BasicFilter<T> filter;
+        filter.settings().init();
+        std::ignore              = filter.settings().applyStagedParameters();
+        filter.iir_design_method = filter::iir::Design::BESSEL;
+        filter.filter_order      = 12U;
+        expect(filter.changeStateTo(gr::lifecycle::State::INITIALISED).has_value()) << fatal;
+        const std::expected<void, gr::Error> started = filter.changeStateTo(gr::lifecycle::State::RUNNING);
+        expect(!started.has_value()) << fatal;
+        expect(filter.state() == gr::lifecycle::State::ERROR);
+        expect(started.error().message.contains("Bessel filter order 12")) << "the error says why";
     };
 
     "a designed cascade runs its rows, and every served device returns what the host returns"_test = [] {
@@ -577,7 +626,7 @@ const auto basicFilterAxisTests = [] {
             filter.filter_order    = 4U;
             filter.f_low           = 150.f;
             filter.sample_rate     = kRate;
-            filter.designFilter();
+            expect(filter.designFilter().has_value()) << "designed" << fatal;
             std::size_t n       = 0UZ;
             float       settled = 0.f;
             for (; n < 400UZ; ++n) { // settle
@@ -591,7 +640,7 @@ const auto basicFilterAxisTests = [] {
             for (std::size_t step = 1UZ; step <= 50UZ; ++step) {
                 const std::vector<float> stateBefore(filter._state.begin(), filter._state.end());
                 filter.f_low = 150.f + 2.f * static_cast<float>(step); // 152 .. 250 Hz, far above the tone
-                filter.designFilter();
+                expect(filter.designFilter().has_value()) << "designed" << fatal;
                 if (step == 1UZ) {
                     expect(std::ranges::equal(stateBefore, filter._state)) << gr::meta::enumName(type).value_or("") << "a retune of the same shape leaves the state as it was";
                 }
@@ -613,14 +662,14 @@ const auto basicFilterAxisTests = [] {
         filter.filter_type        = FilterType::FIR;
         filter.coefficient_source = CoefficientSource::Manual;
         filter.b                  = gr::Tensor<float>(taps);
-        filter.designFilter();
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
 
         for (std::size_t i = 0UZ; i < 64UZ; ++i) { // drive the state away from zero
             std::ignore = filter.filterOne(1.0f);
         }
         const gr::Size_t epochBefore = filter._design_epoch;
         filter.b                     = gr::Tensor<float>(std::vector<float>{1.0f});
-        filter.designFilter();
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
         expect(gt(filter._design_epoch, epochBefore)) << "a redesign must bump the epoch the kernel compares against";
 
         // the state belongs to the coefficients that are gone, so the first sample of a pass-through must be itself
@@ -643,7 +692,7 @@ const auto basicFilterAxisTests = [] {
         filter.coefficient_source = CoefficientSource::Manual;
         filter.a                  = gr::Tensor<float>(std::vector<float>{1.0f});
         filter.b                  = gr::Tensor<float>(std::vector<float>(kLong, 1.0f / static_cast<float>(kLong)));
-        filter.designFilter();
+        expect(filter.designFilter().has_value()) << "designed" << fatal;
 
         expect(eq(filter.coefficientsPerSection(), kLong)) << "the section must be kept at its own length";
         for (std::size_t i = 0UZ; i < kLong; ++i) { // fill the history with ones, so the moving average settles at one

@@ -186,16 +186,19 @@ vol. 13, no. 4, pp. 67-94, 1996.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        gr::algorithm::refuseGeometry(*this, oldSettings, newSettings, _inputElements);
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> geometry = gr::algorithm::checkGeometry(*this, newSettings, _inputElements); !geometry) {
+            return geometry;
+        }
         if (_selection.empty() || _selectionColumns == 0UZ) {
-            return;
+            return {};
         }
         if (const auto selected = placeSources(_selection, _selection.size() / _selectionColumns, _selectionColumns); !selected) {
             _sources = 0UZ;
             this->emitErrorMessage("settingsChanged()", selected.error());
             this->requestStop();
         }
+        return {};
     }
 
     /** the element delays [K, M] of the sources peak rows [K, columns] name; an error says what does not fit */

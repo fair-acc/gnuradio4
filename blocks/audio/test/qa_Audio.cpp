@@ -29,6 +29,7 @@
 #include <gnuradio-4.0/audio/AudioBlocks.hpp>
 #include <gnuradio-4.0/fileio/WavBlocks.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
@@ -787,7 +788,7 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
         auto&     sink = graph.emplaceBlock<gr::audio::AudioSink<float>>();
         sink._measuredSampleRate.store(47999.f);
         sink.est_sample_rate = 12345.f;
-        sink.settingsChanged({}, {{"est_sample_rate", 12345.f}});
+        expect(sink.settingsChanged({}, {{"est_sample_rate", 12345.f}}).has_value());
         expect(eq(sink.est_sample_rate.value, 47999.f));
     };
 
@@ -1335,17 +1336,15 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
     "a port collection follows its width until a port is connected"_test = [] {
         SinkTestGraph<float, AudioPortMode::multiplexed> fixture({{"n_inputs", gr::Size_t{2U}}}, {0UZ, 1UZ});
         auto&                                            sink = fixture.sink;
-        expect(sink.settings().set({{"n_inputs", gr::Size_t{3U}}}).empty());
-        std::ignore = sink.settings().activateContext();
-        std::ignore = sink.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(sink, {{"n_inputs", gr::Size_t{3U}}}).empty());
         expect(eq(sink.n_inputs.value, 2U));
         expect(eq(sink.in.size(), 2UZ));
+        expect(gr::testing::applySettings(sink, {{"io_buffer_size", 2.f}}).empty());
+        expect(eq(sink.io_buffer_size.value, 2.f)) << "a later change that leaves n_inputs as it is is accepted";
 
         gr::Graph unconnected;
         auto&     source = unconnected.emplaceBlock<gr::audio::AudioSourceMultiplexed<float>>({{"n_outputs", gr::Size_t{8U}}});
-        expect(source.settings().set({{"n_outputs", gr::Size_t{2U}}}).empty());
-        std::ignore = source.settings().activateContext();
-        std::ignore = source.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(source, {{"n_outputs", gr::Size_t{2U}}}).empty());
         expect(eq(source.n_outputs.value, 2U));
         expect(eq(source.out.size(), 2UZ));
     };

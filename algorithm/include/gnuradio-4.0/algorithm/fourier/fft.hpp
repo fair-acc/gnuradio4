@@ -2,11 +2,12 @@
 #define GNURADIO_ALGORITHM_FFT_HPP
 
 #include <bit>
+#include <cassert>
 #include <complex>
 #include <execution>
+#include <expected>
 #include <numbers>
 #include <ranges>
-#include <stdexcept>
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/fourier/SimdFFT.hpp>
@@ -130,11 +131,12 @@ struct FFT {
             precomputeBluesteinTable(size); // added
         }
 
-        if (useSimdFFT && SimdFFT<ValueType, kTransform>::canProcessSize(size, Order::Ordered) && trySimdFFT(in, out)) { // use SimdFFT if enabled and size is supported
+        if (useSimdFFT && SimdFFT<ValueType, kTransform>::canProcessSize(size, Order::Ordered)) {
+            [[maybe_unused]] const std::expected<void, gr::Error> simdDone = trySimdFFT(in, out);
+            assert(simdDone.has_value() && "SimdFFT transforms every size canProcessSize() admits, from aligned buffers");
             return out;
         }
 
-        // fallback to original implementation
         std::ranges::transform(in, out.begin(), [](auto v) {
             if constexpr (std::floating_point<TInput>) {
                 return TOutput(ValueType(v), 0);
@@ -169,22 +171,21 @@ struct FFT {
     }
 
     template<typename InRange, typename OutRange>
-    bool trySimdFFT(const InRange& in, OutRange&& out) const {
-        if (simdFFT.size() != in.size()) {
-            simdFFT.resize(in.size());
+    std::expected<void, gr::Error> trySimdFFT(const InRange& in, OutRange&& out) const {
+        if (std::expected<void, gr::Error> resized = simdFFT.resize(in.size()); !resized) {
+            return resized;
         }
         if constexpr (kTransform == Transform::Complex) {
-            return trySimdFFT_C2C(in, out, in.size());
+            return trySimdFFTC2C(in, out, in.size());
         } else if constexpr (kDirection == Direction::Forward) {
-            return trySimdFFT_R2C(in, out, in.size());
-        } else if constexpr (kDirection == Direction::Backward) {
-            return trySimdFFT_C2R(in, out, in.size());
+            return trySimdFFTR2C(in, out, in.size());
+        } else {
+            return trySimdFFTC2R(in, out, in.size());
         }
-        return false;
     }
 
 private:
-    bool trySimdFFT_C2C(const auto& in, auto&& out, std::size_t N) const {
+    std::expected<void, gr::Error> trySimdFFTC2C(const auto& in, auto&& out, std::size_t N) const {
         using InputValueType        = typename std::remove_cvref_t<decltype(in)>::value_type::value_type;
         const std::size_t nElements = 2UZ * N;
         static_assert(sizeof(std::complex<ValueType>) == 2 * sizeof(ValueType), "SimdFFT backend expects interleaved scalars; complex<T> must be 2*T bytes.");
@@ -193,8 +194,7 @@ private:
             if (gr::allocator::isAligned(in.data(), 64UZ) && gr::allocator::isAligned(out.data(), 64UZ)) { // zero-copy path (same precision and aligned)
                 std::span<const ValueType> inputSpan(reinterpret_cast<const ValueType*>(in.data()), nElements);
                 std::span<ValueType>       outputSpan(reinterpret_cast<ValueType*>(out.data()), nElements);
-                simdFFT.template transform<kDirection, Order::Ordered>(inputSpan, outputSpan);
-                return true;
+                return simdFFT.template transform<kDirection, Order::Ordered>(inputSpan, outputSpan);
             } // future else: copy and avoid reinterpret_cast (slightly UB)
         }
 
@@ -212,16 +212,18 @@ private:
             alignedInputBuffer[i] = static_cast<ValueType>(inputPtr[i]);
         }
 
-        simdFFT.template transform<kDirection, Order::Ordered>(alignedInputBuffer, alignedOutputBuffer);
+        if (std::expected<void, gr::Error> done = simdFFT.template transform<kDirection, Order::Ordered>(alignedInputBuffer, alignedOutputBuffer); !done) {
+            return done;
+        }
 
         // copy output with type conversion if needed
         auto* outputPtr = reinterpret_cast<ValueType*>(out.data());
         std::memcpy(outputPtr, alignedOutputBuffer.data(), nElements * sizeof(ValueType));
 
-        return true;
+        return {};
     }
 
-    bool trySimdFFT_R2C(const auto& in, auto&& out, std::size_t N) const {
+    std::expected<void, gr::Error> trySimdFFTR2C(const auto& in, auto&& out, std::size_t N) const {
         using InputValueType = typename std::remove_cvref_t<decltype(in)>::value_type;
         static_assert(std::is_trivially_copyable_v<InputValueType>);
         static_assert(std::is_trivially_copyable_v<ValueType>);
@@ -234,13 +236,17 @@ private:
 
         if constexpr (std::is_same_v<InputValueType, ValueType>) {
             if (gr::allocator::isAligned(in.data(), 64UZ)) { // input is cacheline-aligned
-                simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{in.data(), N}, alignedOutputBuffer);
+                if (std::expected<void, gr::Error> done = simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{in.data(), N}, alignedOutputBuffer); !done) {
+                    return done;
+                }
             } else { // not cacheline-aligned -> copy to aligned scratch
                 if (alignedInputBuffer.size() != N) {
                     alignedInputBuffer.resize(N);
                 }
                 std::memcpy(alignedInputBuffer.data(), in.data(), N * sizeof(ValueType));
-                simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{alignedInputBuffer.data(), N}, alignedOutputBuffer);
+                if (std::expected<void, gr::Error> done = simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{alignedInputBuffer.data(), N}, alignedOutputBuffer); !done) {
+                    return done;
+                }
             }
         } else { // type conversion needed
             if (alignedInputBuffer.size() != N) {
@@ -249,7 +255,9 @@ private:
             for (std::size_t i = 0; i < N; ++i) { // element-wise conversion (memcpy is invalid across types)
                 alignedInputBuffer[i] = static_cast<ValueType>(in[i]);
             }
-            simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{alignedInputBuffer.data(), N}, alignedOutputBuffer);
+            if (std::expected<void, gr::Error> done = simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{alignedInputBuffer.data(), N}, alignedOutputBuffer); !done) {
+                return done;
+            }
         }
 
         // unpack to full spectrum: [DC, Nyquist, re1, im1, re2, im2, ...] → N complex values
@@ -264,10 +272,10 @@ private:
             out[k]                      = TOutput(static_cast<ValueType>(alignedOutputBuffer[2 * mirrorIdx]), -static_cast<ValueType>(alignedOutputBuffer[2 * mirrorIdx + 1])); // Conjugate
         }
 
-        return true;
+        return {};
     }
 
-    bool trySimdFFT_C2R(const auto& in, auto&& out, std::size_t N) const {
+    std::expected<void, gr::Error> trySimdFFTC2R(const auto& in, auto&& out, std::size_t N) const {
         using InComplex = typename std::remove_cvref_t<decltype(in)>::value_type;  // std::complex<Tin>
         using OutScalar = typename std::remove_cvref_t<decltype(out)>::value_type; // e.g. float/double
         static_assert(std::is_trivially_copyable_v<InComplex>);
@@ -307,7 +315,9 @@ private:
             outUse = alignedOutputBuffer.data();
         }
 
-        simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{alignedInputBuffer.data(), N}, std::span<ValueType>{outUse, N}); // transform: N packed (ValueType) → N real (ValueType)
+        if (std::expected<void, gr::Error> done = simdFFT.template transform<kDirection, Order::Ordered>(std::span<const ValueType>{alignedInputBuffer.data(), N}, std::span<ValueType>{outUse, N}); !done) { // N packed (ValueType) → N real (ValueType)
+            return done;
+        }
 
         if constexpr (std::is_same_v<OutScalar, ValueType>) {
             if (!directOut) {
@@ -320,14 +330,12 @@ private:
             }
         }
 
-        return true;
+        return {};
     }
 
     void transformRadix2(std::ranges::input_range auto& inPlace) const {
         const std::size_t N = inPlace.size();
-        if (!std::has_single_bit(N)) {
-            throw std::invalid_argument(std::format("Input data must be power-of-two, input size: {}", inPlace.size()));
-        }
+        assert(std::has_single_bit(N) && "compute() takes the radix-2 path for powers of two only");
 
         for (std::size_t i = 0UZ; i < N; ++i) {
             const std::size_t j = bitReverseTable[i];
@@ -372,9 +380,7 @@ private:
         }
 
         // convolve input with chirp function
-        if (a.size() != bluesteinChirpFFT.size()) {
-            throw std::domain_error("mismatched lengths for convolution");
-        }
+        assert(a.size() == bluesteinChirpFFT.size() && "precomputeBluesteinTable() sized the chirp for this length");
         if (!fftCache) {
             fftCache = std::make_unique<FFT<TOutput, TOutput>>();
         }

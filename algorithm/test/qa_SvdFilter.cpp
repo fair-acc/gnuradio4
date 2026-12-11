@@ -1,9 +1,13 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <random>
+#include <ranges>
+#include <span>
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
@@ -24,11 +28,12 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
                 }
             }
 
-            auto   A_approx = lowRankApproximation(A, Config<double>{.maxRank = 1UZ});
+            auto aApprox = lowRankApproximation(A, Config<double>{.maxRank = 1UZ});
+            expect(aApprox.has_value()) << fatal;
             double maxError = 0.0;
             for (std::size_t i = 0UZ; i < 4UZ; ++i) {
                 for (std::size_t j = 0UZ; j < 4UZ; ++j) {
-                    maxError = std::max(maxError, std::abs(A[i, j] - A_approx[i, j]));
+                    maxError = std::max(maxError, std::abs(A[i, j] - (*aApprox)[i, j]));
                 }
             }
             expect(lt(maxError, 1e-10)) << "rank-1 approximation error: " << maxError;
@@ -43,9 +48,10 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
                 }
             }
 
-            auto A_approx = lowRankApproximation(A, Config<double>{.relativeThreshold = 0.01});
-            expect(A_approx.extent(0) == A.extent(0));
-            expect(A_approx.extent(1) == A.extent(1));
+            auto aApprox = lowRankApproximation(A, Config<double>{.relativeThreshold = 0.01});
+            expect(aApprox.has_value()) << fatal;
+            expect(aApprox->extent(0) == A.extent(0));
+            expect(aApprox->extent(1) == A.extent(1));
         };
     };
 
@@ -60,10 +66,11 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
                 clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * 50.0 * static_cast<double>(i) / fs);
             }
 
-            auto   denoised = denoiseWindow<double>(clean, N / 2UZ, config);
+            auto denoised = denoiseWindow<double>(clean, N / 2UZ, config);
+            expect(denoised.has_value()) << fatal;
             double maxError = 0.0;
             for (std::size_t i = 0UZ; i < N; ++i) {
-                maxError = std::max(maxError, std::abs(clean[i] - denoised[i]));
+                maxError = std::max(maxError, std::abs(clean[i] - (*denoised)[i]));
             }
             expect(lt(maxError, 0.1)) << "clean signal distortion: " << maxError;
         };
@@ -78,18 +85,42 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
                 noisy[i] = clean[i] + noise(gen);
             }
 
-            auto   denoised      = denoiseWindow<double>(noisy, N / 2UZ, config);
+            auto denoised = denoiseWindow<double>(noisy, N / 2UZ, config);
+            expect(denoised.has_value()) << fatal;
             double noisyError    = 0.0;
             double denoisedError = 0.0;
             for (std::size_t i = 0UZ; i < N; ++i) {
                 noisyError += (noisy[i] - clean[i]) * (noisy[i] - clean[i]);
-                denoisedError += (denoised[i] - clean[i]) * (denoised[i] - clean[i]);
+                denoisedError += ((*denoised)[i] - clean[i]) * ((*denoised)[i] - clean[i]);
             }
             noisyError    = std::sqrt(noisyError / static_cast<double>(N));
             denoisedError = std::sqrt(denoisedError / static_cast<double>(N));
 
             expect(lt(denoisedError, noisyError)) << "denoising should reduce error";
         };
+    };
+
+    "a window the SVD cannot decompose passes through, delayed by the group delay (windowSize - 1) / 2"_test = [] {
+        constexpr Config<double> kConfig{.maxRank = 2UZ};
+        constexpr std::size_t    kWindowSize = 32UZ;
+        constexpr std::size_t    kNanPeriod  = 8UZ;
+        constexpr double         kNaN        = std::numeric_limits<double>::quiet_NaN();
+        std::vector<double>      input(4UZ * kWindowSize);
+        for (std::size_t i = 0UZ; i < input.size(); ++i) {
+            input[i] = i % kNanPeriod == kNanPeriod / 2UZ ? kNaN : static_cast<double>(i);
+        }
+        expect(!denoiseWindow<double>(std::span<const double>(input).first(kWindowSize), 16UZ, kConfig).has_value()) << "a window with a NaN sample has no SVD";
+
+        SvdDenoiser<double> denoiser(kWindowSize, 16UZ, kConfig);
+        std::vector<double> output;
+        for (const double sample : input) {
+            output.push_back(denoiser.processOne(sample));
+        }
+        constexpr std::size_t kDelay       = (kWindowSize - 1UZ) / 2UZ;
+        const auto            passedAsIs   = [&](std::size_t n) { return std::isnan(input[n - kDelay]) ? std::isnan(output[n]) : output[n] == input[n - kDelay]; };
+        const auto            steadyState  = std::views::iota(kWindowSize, input.size());
+        const auto            nMismatching = std::ranges::count_if(steadyState, [&](std::size_t n) { return !passedAsIs(n); });
+        expect(nMismatching == 0) << "every window holds a NaN, so every output sample is the input sample kDelay earlier";
     };
 
     "streaming denoiser BoundaryPolicy"_test = [] {
@@ -182,7 +213,8 @@ const boost::ut::suite<"SVD filter algorithm"> svdFilterTests = [] {
             }
 
             auto denoised = denoiseWindow<C>(signal, N / 2UZ, config);
-            expect(eq(denoised.size(), N));
+            expect(denoised.has_value()) << fatal;
+            expect(eq(denoised->size(), N));
         };
     };
 };
@@ -207,14 +239,16 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
         "denoiseWindow with 2 samples"_test = [] {
             std::vector<double> signal = {1.0, 2.0};
             auto                result = denoiseWindow<double>(signal, 1UZ, Config<double>{});
-            expect(eq(result.size(), 2UZ));
+            expect(result.has_value()) << fatal;
+            expect(eq(result->size(), 2UZ));
         };
 
         "denoiseWindow with 1 sample returns copy"_test = [] {
             std::vector<double> signal = {42.0};
             auto                result = denoiseWindow<double>(signal, 1UZ, Config<double>{});
-            expect(eq(result.size(), 1UZ));
-            expect(eq(result[0], 42.0));
+            expect(result.has_value()) << fatal;
+            expect(eq(result->size(), 1UZ));
+            expect(eq((*result)[0], 42.0));
         };
     };
 
@@ -227,11 +261,12 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
 
             Config<double> config{.energyFraction = 1.0};
             auto           denoised = denoiseWindow<double>(signal, 16UZ, config);
-            expect(eq(denoised.size(), signal.size()));
+            expect(denoised.has_value()) << fatal;
+            expect(eq(denoised->size(), signal.size()));
 
             double maxError = 0.0;
             for (std::size_t i = 0UZ; i < signal.size(); ++i) {
-                maxError = std::max(maxError, std::abs(signal[i] - denoised[i]));
+                maxError = std::max(maxError, std::abs(signal[i] - (*denoised)[i]));
             }
             expect(lt(maxError, 1e-10)) << "energyFraction=1 should preserve signal exactly";
         };
@@ -244,8 +279,9 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
 
             Config<double> config{.energyFraction = 0.0};
             auto           denoised = denoiseWindow<double>(signal, 8UZ, config);
-            expect(eq(denoised.size(), signal.size()));
-            expect(std::isfinite(denoised[0]));
+            expect(denoised.has_value()) << fatal;
+            expect(eq(denoised->size(), signal.size()));
+            expect(std::isfinite((*denoised)[0]));
         };
 
         "maxRank = 1 produces rank-1 approximation"_test = [] {
@@ -256,7 +292,8 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
 
             Config<double> config{.maxRank = 1UZ};
             auto           denoised = denoiseWindow<double>(signal, 16UZ, config);
-            expect(eq(denoised.size(), signal.size()));
+            expect(denoised.has_value()) << fatal;
+            expect(eq(denoised->size(), signal.size()));
         };
 
         "absoluteThreshold filters small singular values"_test = [] {
@@ -267,7 +304,8 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
 
             Config<double> config{.absoluteThreshold = 1.0};
             auto           denoised = denoiseWindow<double>(signal, 16UZ, config);
-            expect(eq(denoised.size(), signal.size()));
+            expect(denoised.has_value()) << fatal;
+            expect(eq(denoised->size(), signal.size()));
         };
 
         "relativeThreshold filters by ratio"_test = [] {
@@ -278,7 +316,8 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
 
             Config<double> config{.relativeThreshold = 0.5};
             auto           denoised = denoiseWindow<double>(signal, 16UZ, config);
-            expect(eq(denoised.size(), signal.size()));
+            expect(denoised.has_value()) << fatal;
+            expect(eq(denoised->size(), signal.size()));
         };
     };
 
@@ -344,8 +383,9 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
             Config<double> config{.maxRank = 2UZ};
             auto           result = denoiseWindow<double>(signal, 32UZ, config);
 
-            expect(eq(result.size(), 64UZ));
-            for (const auto& val : result) {
+            expect(result.has_value()) << fatal;
+            expect(eq(result->size(), 64UZ));
+            for (const auto& val : *result) {
                 expect(std::isfinite(val));
                 expect(approx(val, 5.0, 0.1)) << "near-DC should be close to 5.0";
             }
@@ -391,8 +431,8 @@ const boost::ut::suite<"mountain range visualisation"> mountainRangeTests = [] {
             }
         }
 
-        expect(nothrow([&] { chart.drawMountainRange(xValues, traces, "wave"); }));
-        expect(nothrow([&] { chart.draw(); }));
+        chart.drawMountainRange(xValues, traces, "wave");
+        chart.draw();
     };
 
     "mountain range with custom offsets"_test = [] {
@@ -423,8 +463,8 @@ const boost::ut::suite<"mountain range visualisation"> mountainRangeTests = [] {
             }
         }
 
-        expect(nothrow([&] { chart.drawMountainRange(xValues, traces, "peak", 1UZ, 1UZ, 0UZ); }));
-        expect(nothrow([&] { chart.draw(); }));
+        chart.drawMountainRange(xValues, traces, "peak", 1UZ, 1UZ, 0UZ);
+        chart.draw();
     };
 };
 
@@ -470,12 +510,13 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t    svdWindowSize = 40UZ;
         constexpr Config<double> svdConfig{.maxRank = 2UZ, .energyFraction = 0.80};
 
-        Filter<double>      firFilter(firCoeffs);
+        Filter<double>      firFilter(*firCoeffs);
         SvdDenoiser<double> svdFilter(svdWindowSize, svdWindowSize / 2UZ, svdConfig);
         std::vector<double> lpFiltered(N), svdFiltered(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
@@ -498,7 +539,7 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         chart.draw(xValues, lpFiltered, "LP");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -522,12 +563,13 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t    svdWindowSize = 112UZ;
         constexpr Config<double> svdConfig{.maxRank = 3UZ, .energyFraction = 0.80};
 
-        Filter<double>      firFilter(firCoeffs);
+        Filter<double>      firFilter(*firCoeffs);
         SvdDenoiser<double> svdFilter(svdWindowSize, svdWindowSize / 2UZ, svdConfig);
         std::vector<double> lpFiltered(N), svdFiltered(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
@@ -550,7 +592,7 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         chart.draw(xValues, lpFiltered, "LP");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -574,12 +616,13 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t    svdWindowSize = 104UZ;
         constexpr Config<double> svdConfig{.maxRank = 2UZ, .energyFraction = 0.80};
 
-        Filter<double>      firFilter(firCoeffs);
+        Filter<double>      firFilter(*firCoeffs);
         SvdDenoiser<double> svdFilter(svdWindowSize, svdWindowSize / 2UZ, svdConfig);
         std::vector<double> lpFiltered(N), svdFiltered(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
@@ -602,7 +645,7 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         chart.draw(xValues, lpFiltered, "LP");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -624,12 +667,13 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t    svdWindowSize = 128UZ;
         constexpr Config<double> svdConfig{.maxRank = 1UZ, .energyFraction = 0.70};
 
-        Filter<double>      firFilter(firCoeffs);
+        Filter<double>      firFilter(*firCoeffs);
         SvdDenoiser<double> svdFilter(svdWindowSize, svdWindowSize / 2UZ, svdConfig);
         std::vector<double> lpFiltered(N), svdFiltered(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
@@ -652,7 +696,7 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         chart.draw(xValues, lpFiltered, "LP");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -684,19 +728,21 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         constexpr std::size_t    svdWindowSize = 71UZ;
         constexpr Config<double> svdConfig{.maxRank = 2UZ, .energyFraction = 0.99};
         auto                     svdFiltered = denoiseWindow<double>(noisyDs.signal_values, svdWindowSize, svdConfig);
+        expect(svdFiltered.has_value()) << fatal;
 
         auto maDs = gr::dataset::filter::applyMovingAverage(noisyDs, svdWindowSize);
+        expect(maDs.has_value()) << fatal;
 
         const auto            cleanSignal = cleanDs.signalValues(0UZ);
         const auto            noisySignal = noisyDs.signalValues(0UZ);
-        const auto            maSignal    = maDs.signalValues(0UZ);
+        const auto            maSignal    = maDs->signalValues(0UZ);
         constexpr std::size_t skipEdge    = 20UZ;
         double                noisyRms = 0.0, maRms = 0.0, svdRms = 0.0;
         std::size_t           count = 0UZ;
         for (std::size_t i = skipEdge; i < N - skipEdge; ++i) {
             noisyRms += std::pow(noisySignal[i] - cleanSignal[i], 2.0);
             maRms += std::pow(maSignal[i] - cleanSignal[i], 2.0);
-            svdRms += std::pow(svdFiltered[i] - cleanSignal[i], 2.0);
+            svdRms += std::pow((*svdFiltered)[i] - cleanSignal[i], 2.0);
             ++count;
         }
         noisyRms = std::sqrt(noisyRms / static_cast<double>(count));
@@ -708,9 +754,9 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         ImChart<kChartWidth, kChartHeight> chart;
         chart.draw(cleanDs.axis_values[0], noisySignal, "noisy");
         chart.draw(cleanDs.axis_values[0], maSignal, "MA");
-        chart.draw(cleanDs.axis_values[0], svdFiltered, "SVD");
+        chart.draw(cleanDs.axis_values[0], *svdFiltered, "SVD");
         chart.draw(cleanDs.axis_values[0], cleanSignal, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(maRms, noisyRms)) << "MA should reduce noise";
@@ -733,12 +779,13 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t    svdWindowSize = 88UZ;
         constexpr Config<double> svdConfig{.maxRank = 2UZ, .energyFraction = 0.80};
 
-        Filter<double>      firFilter(firCoeffs);
+        Filter<double>      firFilter(*firCoeffs);
         SvdDenoiser<double> svdFilter(svdWindowSize, svdWindowSize / 2UZ, svdConfig);
         std::vector<double> lpFiltered(N), svdFiltered(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
@@ -761,7 +808,7 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         chart.draw(xValues, lpFiltered, "LP");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -790,12 +837,13 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t    svdWindowSize = 91UZ;
         constexpr Config<double> svdConfig{.maxRank = 3UZ, .energyFraction = 0.70};
 
-        Filter<double>      firFilter(firCoeffs);
+        Filter<double>      firFilter(*firCoeffs);
         SvdDenoiser<double> svdFilter(svdWindowSize, svdWindowSize / 2UZ, svdConfig);
         std::vector<double> lpFiltered(N), svdFiltered(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
@@ -818,7 +866,7 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         chart.draw(xValues, lpFiltered, "LP");
         chart.draw(xValues, svdFiltered, "SVD");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(svdRms, lpRms)) << "SVD should outperform LP on wideband signals";
     };
@@ -907,12 +955,13 @@ const boost::ut::suite<"visual spectrum analysis"> ssaVisualisationTests = [] {
         }
 
         // SSA Step 1: Embedding - build Hankel matrix H[i,j] = signal[i+j]
-        auto H                    = gr::math::hankel<double>(signal, L).value();
-        const auto [nRows, nCols] = std::pair{H.extent(0), H.extent(1)}; // L, K = N - L + 1
+        const auto H = gr::math::hankel<double>(signal, L);
+        expect(H.has_value()) << fatal;
+        const auto [nRows, nCols] = std::pair{H->extent(0), H->extent(1)}; // L, K = N - L + 1
 
         // SSA Step 2: SVD decomposition H = U · S · V^T
         gr::Tensor<double> U, S, V;
-        auto               status = gr::math::gesvd(U, S, V, H);
+        auto               status = gr::math::gesvd(U, S, V, *H);
         expect(status == gr::math::svd::Status::Success || status == gr::math::svd::Status::EarlyReturn);
 
         const std::size_t nSV = std::min({nComponents, S.size(), nRows, nCols});
@@ -926,7 +975,9 @@ const boost::ut::suite<"visual spectrum analysis"> ssaVisualisationTests = [] {
                     Xi[r, c] = S[i] * U[r, i] * V[c, i];
                 }
             }
-            return gr::math::hankelAverage(Xi).value();
+            auto averaged = gr::math::hankelAverage(Xi);
+            expect(averaged.has_value()) << fatal;
+            return *std::move(averaged);
         };
 
         std::vector<std::vector<double>> components(nSV);
@@ -946,14 +997,14 @@ const boost::ut::suite<"visual spectrum analysis"> ssaVisualisationTests = [] {
         for (std::size_t i = 0UZ; i < nSV; ++i) {
             chart.draw(xValues, components[i], "F" + std::to_string(i));
         }
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         // Plot 2: Singular values (log Y-axis)
 
         ImChart<180UZ, 15UZ, LinearAxisTransform, LogAxisTransform> chartS( // s
             {{-1.0, static_cast<double>(std::min(2 * nComponents, S.size())) + 0.0}, {0.5, 200.0}});
         chartS.draw<Style::Marker>(svIndices, svValues, "S");
-        expect(nothrow([&] { chartS.draw(); }));
+        chartS.draw();
 
         // sanity checks
         expect(gt(S[0], S[1])) << "singular values should be descending";

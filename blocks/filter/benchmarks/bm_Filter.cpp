@@ -64,8 +64,10 @@ template<typename TBlock, typename TPrepare>
         auto& sink   = flow.emplaceBlock<CountingSink<float>>({});
 
         prepare(dut);
-        if constexpr (requires { dut.settingsChanged(gr::property_map{}, gr::property_map{}); }) {
-            dut.settingsChanged({}, {}); // the coefficients 'prepare' just set have to be designed before the run
+        if constexpr (requires { dut.settingsChanged(gr::property_map{}, gr::property_map{}).value(); }) {
+            dut.settingsChanged({}, {}).value();
+        } else if constexpr (requires { dut.settingsChanged(gr::property_map{}, gr::property_map{}); }) {
+            dut.settingsChanged({}, {});
         }
 
         std::ignore = flow.connect<"out", "in">(source, dut);
@@ -118,7 +120,7 @@ template<typename TBlock, typename TPrepare>
     params.fLow         = 0.1;
     params.fs           = 1.0;
     const auto sections = gr::filter::iir::designFilter<float>(gr::filter::Type::LOWPASS, params, gr::filter::iir::Design::BUTTERWORTH);
-    return sections.front();
+    return sections.value().front();
 }
 
 using gr::test::kFilterLengths; // the canonical sweep every throughput table in this tree uses
