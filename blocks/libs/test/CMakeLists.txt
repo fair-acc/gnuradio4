@@ -1,22 +1,19 @@
 if(NOT EMSCRIPTEN AND TARGET gnuradio4::GrBasicBlocksShared)
-  # it registers the blocks of every module, also of those a build without exceptions leaves out
-  if(NOT GR_EXCEPTIONS_DISABLED)
-    add_ut_test(qa_KnownSharedLibBlocks)
-    target_link_libraries(
-      qa_KnownSharedLibBlocks
-      PRIVATE gnuradio-core
-              gnuradio4::GrAnalogBlocksShared
-              gnuradio4::GrDigitalBlocksShared
-              gnuradio4::GrAudioBlocksShared
-              gnuradio4::GrTestingBlocksShared
-              gnuradio4::GrFileIoBlocksShared
-              gnuradio4::GrBasicBlocksShared
-              gnuradio4::GrElectricalBlocksShared
-              gnuradio4::GrHttpBlocksShared
-              gnuradio4::GrFilterBlocksShared
-              gnuradio4::GrFourierBlocksShared
-              gnuradio4::GrTriggerBlocksShared)
-  endif()
+  add_ut_test(qa_KnownSharedLibBlocks)
+  target_link_libraries(
+    qa_KnownSharedLibBlocks
+    PRIVATE gnuradio-core
+            gnuradio4::GrAnalogBlocksShared
+            gnuradio4::GrDigitalBlocksShared
+            gnuradio4::GrAudioBlocksShared
+            gnuradio4::GrTestingBlocksShared
+            gnuradio4::GrFileIoBlocksShared
+            gnuradio4::GrBasicBlocksShared
+            gnuradio4::GrElectricalBlocksShared
+            gnuradio4::GrHttpBlocksShared
+            gnuradio4::GrFilterBlocksShared
+            gnuradio4::GrFourierBlocksShared
+            gnuradio4::GrTriggerBlocksShared)
 
   add_executable(qa_apptest_KnownStaticLibBlocks qa_apptest_KnownStaticLibBlocks.cpp)
   setup_test(qa_apptest_KnownStaticLibBlocks)

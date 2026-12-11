@@ -23,6 +23,7 @@
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
+#include <gnuradio-4.0/testing/TagMonitors.hpp>
 #include <gnuradio-4.0/trigger/Events.hpp>
 
 /** the fixtures every qa_ file in this directory shares: one scripted event source, one recording event sink, one collecting stream sink */
@@ -37,6 +38,21 @@ struct Kept {
     TBlock*     operator->() const { return block; }
     friend bool operator==(const Kept& kept, std::nullptr_t) { return kept.block == nullptr; }
 };
+
+template<typename TBlock>
+[[nodiscard]] inline std::vector<float> through(std::vector<float> samples, gr::property_map settings) {
+    gr::testing::GraphFixture fixture;
+    const gr::Size_t          n      = static_cast<gr::Size_t>(samples.size());
+    auto&                     source = fixture.template emplace<gr::testing::TagSource<float>>({{"n_samples_max", n}, {"values", std::move(samples)}, {"mark_tag", false}});
+    auto&                     block  = fixture.template emplace<TBlock>(std::move(settings));
+    auto&                     sink   = fixture.template emplace<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_ONE>>();
+
+    boost::ut::expect(fixture.template connect<"out", "in">(source, block).has_value());
+    boost::ut::expect(fixture.template connect<"out", "in">(block, sink).has_value());
+    boost::ut::expect(fixture.run().has_value());
+
+    return std::vector<float>(sink._samples.begin(), sink._samples.end());
+}
 
 /** a marble script's whitespace-separated tokens, each still carrying its `TAG:` prefix if it had one */
 [[nodiscard]] inline std::vector<std::string_view> tokensOf(std::string_view script) {

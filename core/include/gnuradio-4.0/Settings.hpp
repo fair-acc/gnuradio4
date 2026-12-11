@@ -649,7 +649,7 @@ public:
         void (*reset)(void* block)                                                                                                = nullptr;
     };
 
-    [[nodiscard]] static bool isDefaultsControl(std::string_view name) noexcept;
+    [[nodiscard]] static constexpr bool isDefaultsControl(std::string_view name) noexcept { return name == gr::tag::kResetDefaults.shortKey() || name == gr::tag::kStoreDefaults.shortKey(); }
 
 protected:
     const SettingsLayout* _layout;
@@ -848,42 +848,44 @@ public:
         return rows;
     }
 
-    [[nodiscard]] static std::span<const SettingRow> settingRows() noexcept {
+    [[nodiscard]] static constexpr std::span<const SettingRow> settingRows() noexcept {
         static constexpr auto kRows = makeSettingRows();
         return kRows;
     }
 
-    [[nodiscard]] static bool isSetting(std::string_view name) noexcept { return std::ranges::binary_search(settingRows(), name, {}, &SettingRow::name); }
+    [[nodiscard]] static constexpr bool isSetting(std::string_view name) noexcept { return std::ranges::binary_search(settingRows(), name, {}, &SettingRow::name); }
 
-    [[nodiscard]] static const CanonicalIdFlags& canonicalSettingIds() {
-        static const auto ids = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name); });
-        return ids;
+    [[nodiscard]] static constexpr const CanonicalIdFlags& canonicalSettingIds() noexcept {
+        static constexpr auto kIds = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name); });
+        return kIds;
     }
 
-    [[nodiscard]] static const CanonicalIdFlags& canonicalRelevantIds() {
-        static const auto ids = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name) || isDefaultsControl(name) || name == gr::tag::kContext.shortKey(); });
-        return ids;
+    [[nodiscard]] static constexpr const CanonicalIdFlags& canonicalRelevantIds() noexcept {
+        static constexpr auto kIds = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name) || isDefaultsControl(name) || name == gr::tag::kContext.shortKey(); });
+        return kIds;
     }
 
-    [[nodiscard]] static const std::vector<ParameterReader>& parameterReaders() {
-        static const std::vector<ParameterReader> readers = [] {
-            std::vector<ParameterReader> result;
-            refl::for_each_data_member_index<TBlock>([&result](auto kIdx) {
-                using Type = unwrap_if_wrapped_t<std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>>;
-                if constexpr (settings::isReadableMember<Type>() && settings::kIsPublicSetting<TBlock, kIdx>) {
-                    result.push_back(&readParameterImpl<kIdx, Type>);
-                }
-            });
-            return result;
-        }();
+    template<std::size_t kIdx>
+    static constexpr bool kHasParameterReader = settings::isReadableMember<unwrap_if_wrapped_t<std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>>>() && settings::kIsPublicSetting<TBlock, kIdx>;
+
+    [[nodiscard]] static consteval auto makeParameterReaders() {
+        constexpr std::size_t                 nReaders = []<std::size_t... kIs>(std::index_sequence<kIs...>) { return (std::size_t{kHasParameterReader<kIs>} + ... + 0UZ); }(std::make_index_sequence<refl::data_member_count<TBlock>>{});
+        std::array<ParameterReader, nReaders> readers{};
+        std::size_t                           reader = 0UZ;
+        refl::for_each_data_member_index<TBlock>([&readers, &reader](auto kIdx) {
+            if constexpr (kHasParameterReader<kIdx>) {
+                readers[reader++] = &readParameterImpl<kIdx, unwrap_if_wrapped_t<std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>>>;
+            }
+        });
         return readers;
     }
 
-    [[nodiscard]] neverinline static const SettingsLayout& layout() {
-        static const SettingsLayout kLayout = [] {
+    [[nodiscard]] static constexpr const SettingsLayout& layout() noexcept {
+        static constexpr auto           kReaders = makeParameterReaders();
+        static constexpr SettingsLayout kLayout  = [] {
             SettingsLayout result;
             result.rows        = settingRows();
-            result.readers     = parameterReaders();
+            result.readers     = kReaders;
             result.relevantIds = &canonicalRelevantIds();
             result.blockName   = [](const void* block) -> std::string_view {
                 if constexpr (requires(const TBlock& typed) { std::string_view{typed.name.value}; }) {

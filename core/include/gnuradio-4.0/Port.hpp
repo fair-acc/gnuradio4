@@ -222,16 +222,16 @@ Follows the ISO 80000-1:2022 Quantities and Units conventions:
     explicit PortMetaInfo(std::string_view dataTypeName) noexcept : data_type(dataTypeName) {};
 
     [[nodiscard]] std::expected<void, Error> update(const property_map_view& metaInfo, log::CallSite location = {}) noexcept {
-        static const auto metaKeyIds = pmt::keys::idFlagsWhere([](std::string_view fieldKey) {
+        static constexpr auto kMetaKeyIds = pmt::keys::idFlagsWhere([](std::string_view fieldKey) {
             bool namesMember = false;
             refl::for_each_data_member_index<PortMetaInfo>([&](auto kIdx) { namesMember = namesMember || refl::data_member_name<PortMetaInfo, kIdx>.view() == fieldKey; });
             return namesMember;
         });
-        const auto        keys       = metaInfo.keys();
-        bool              any        = false;
+        const auto            keys        = metaInfo.keys();
+        bool                  any         = false;
         for (auto it = keys.begin(); it != keys.end() && !any; ++it) {
             const std::uint16_t id = it.keyId();
-            any                    = metaKeyIds[id < metaKeyIds.size() ? id : pmt::keys::lookupShortId(gr::tag::settingsKey(*it))];
+            any                    = kMetaKeyIds[id < kMetaKeyIds.size() ? id : pmt::keys::lookupShortId(gr::tag::settingsKey(*it))];
         }
         if (!any) {
             return {};

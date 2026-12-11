@@ -16,13 +16,23 @@ if(ENABLE_EXAMPLES)
   endif()
 
   # like a microcontroller image: not position independent, so the size gate counts their constant tables as `.rodata`,
-  # and their own code without exceptions (the core's objects keep theirs; AdaptiveCpp's SYCL headers need them)
+  # and their own code without RTTI and exceptions
   if(NOT EMSCRIPTEN AND NOT GR_USE_ADAPTIVE_CPP AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     foreach(probe IN ITEMS main mainGraph mainScheduler)
       if(TARGET ${probe})
         set_target_properties(${probe} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
-        target_compile_options(${probe} PRIVATE -fno-pie -fno-exceptions)
+        target_compile_options(${probe} PRIVATE -fno-pie -fno-rtti -fno-exceptions)
         target_link_options(${probe} PRIVATE -no-pie)
+        # a linker reading archives in order takes libstdc++'s terminate handler unless the core's is named first
+        if(GR_EMBEDDED_BUILD AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+          target_link_options(
+            ${probe}
+            PRIVATE
+            -static-libstdc++
+            -static-libgcc
+            "LINKER:-Map=$<TARGET_FILE:${probe}>.map"
+            "LINKER:--undefined=_ZN9__gnu_cxx27__verbose_terminate_handlerEv")
+        endif()
       endif()
     endforeach()
   endif()

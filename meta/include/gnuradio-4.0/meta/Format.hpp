@@ -58,21 +58,19 @@ void appendText(std::string& out, T value) {
     detail::appendChars(out, value);
 }
 
-// the text of GR4's `std::formatter<std::complex<T>>` default form: `{:g}`, or `({:g}{:+g}i)` with an imaginary part
+// the shortest round-trip form of each part, as the hosted `{:g}` would link libstdc++'s precision tables (about 13 kB)
 template<std::floating_point T>
 void appendText(std::string& out, const std::complex<T>& value) {
-    constexpr int kGeneralPrecision = 6; // `{:g}`'s default
-    auto          appendGeneral     = [&out](T part) { detail::appendChars(out, part, std::chars_format::general, kGeneralPrecision); };
     if (value.imag() == T{0}) {
-        appendGeneral(value.real());
+        detail::appendChars(out, value.real());
         return;
     }
     out.push_back('(');
-    appendGeneral(value.real());
+    detail::appendChars(out, value.real());
     if (!std::signbit(value.imag())) {
         out.push_back('+');
     }
-    appendGeneral(value.imag());
+    detail::appendChars(out, value.imag());
     out.append("i)");
 }
 

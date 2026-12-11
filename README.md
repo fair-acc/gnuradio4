@@ -89,11 +89,13 @@ echo 1 | sudo tee /sys/block/zram0/reset
 
 - **`GR_ENABLE_BLOCK_REGISTRY`** (default: ON): enables a runtime registry of blocks.
   Turning this off gives fully static builds.
-- **`EMBEDDED`** (default: OFF): reduces code size and runtime features for constrained systems.
-  Also implicitly enabled by `-DCMAKE_BUILD_TYPE=MinSizeRel`.
 - **`WARNINGS_AS_ERRORS`** (default: ON): treats all compiler warnings as errors (`-Werror`).
-- **`GR_ENABLE_RTTI`** (default: OFF, ON with AdaptiveCpp, whose SYCL headers use `typeid`): compiles with run-time type information.
+- **`GR_ENABLE_RTTI`** (default: ON): compiles with run-time type information.
   Consumers inherit the setting, as a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a GR4 built without it does not provide: code using `dynamic_cast` or `typeid` together with GR4 types needs a GR4 built with `-DGR_ENABLE_RTTI=ON`.
+- **`GR_ENABLE_EXCEPTIONS`** (default: ON): compiles with exceptions; consumers inherit the setting.
+  OFF leaves out what reports by throwing: the `onnx` and `sdr` modules, the ExprTk expression blocks and predicates, the Python blocks, the examples of `algorithm` and the benchmarks.
+  AdaptiveCpp needs both RTTI and exceptions, Emscripten exceptions.
+- **`-DCMAKE_BUILD_TYPE=MinSizeRel`** builds a microcontroller image: it defines `EMBEDDED` (code size and runtime features for constrained systems) for the tree and its consumers and builds without RTTI and exceptions, whatever `GR_ENABLE_RTTI` and `GR_ENABLE_EXCEPTIONS` say.
 - **`TIMETRACE`** (default: OFF): activates Clang’s `-ftime-trace` for per-file compilation timing.
 - **`ADDRESS_SANITIZER`** (default: OFF): enables AddressSanitizer (can be combined with `UB_SANITIZER`; not with `THREAD_SANITIZER`).
 - **`UB_SANITIZER`** (default: OFF): enables undefined-behaviour checks (can be combined with `ADDRESS_SANITIZER`; not with `THREAD_SANITIZER`). On GCC, a few UBSan categories (`null`, `bounds`, `object-size`, `alignment`, `vptr`, nonnull attributes) are disabled so consteval code in the core still compiles; use the `ci-linux-asan` preset for the combined ASan+UBSan Debug workflow.
