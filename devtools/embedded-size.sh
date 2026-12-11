@@ -55,8 +55,10 @@ EOF
 cc -O2 -shared -fPIC -o "$workDir/peak-heap.so" "$workDir/peak-heap.c"
 
 kHostedSymbols='^(pthread_create|pthread_mutex_lock|pthread_cond_wait|mmap|mmap64|dlopen)$|^std::(locale|thread)\b'
-echo "| binary | .text | .rodata | unwind | static RAM | peak heap | peak RSS | hosted symbols |"
-echo "| ------ | ----: | ------: | -----: | ---------: | --------: | -------: | -------------- |"
+kHostedMembers='\((locale_init|ios_init|fs_path|thread)\.o\)'
+kExceptionMembers='\((eh_throw|eh_personality|unwind-dw2)\.o\)'
+echo "| binary | .text | .rodata | unwind | static RAM | peak heap | peak RSS | hosted symbols | exception runtime |"
+echo "| ------ | ----: | ------: | -----: | ---------: | --------: | -------: | -------------- | ----------------- |"
 status=0
 for binary in "$@"; do
     sections=$(size -A "$binary")
@@ -64,9 +66,14 @@ for binary in "$@"; do
     /usr/bin/time -f "peak-rss-kb %M" env LD_PRELOAD="$workDir/peak-heap.so" "$binary" >/dev/null 2>"$workDir/run.log" || { echo "error: $binary exits non-zero, so its peak heap and RSS are not measured" >&2; status=1; }
     peakHeap=$(awk '/^peak-heap-bytes/ { print $2 }' "$workDir/run.log")
     peakRss=$(awk '/^peak-rss-kb/ { print $2 * 1024 }' "$workDir/run.log")
-    hosted=$({ nm -D -C "$binary" 2>/dev/null; nm -C "$binary" 2>/dev/null; } | sed -E 's/^ *[0-9a-fA-F]* +[A-Za-z?-] //; s/@.*//' | grep -E -o "$kHostedSymbols" | sort -u | paste -sd, || true)
+    linkedMembers() { [[ ! -f $binary.map ]] || awk '/^Discarded input sections/ { skip = 1 } /^Linker script and memory map/ { skip = 0 } !skip' "$binary.map" | grep -E -o "$1" | tr -d '()'; }
+    hosted=$({
+        { nm -D -C "$binary" 2>/dev/null; nm -C "$binary" 2>/dev/null; } | sed -E 's/^ *[0-9a-fA-F]* +[A-Za-z?-] //; s/@.*//' | grep -E -o "$kHostedSymbols"
+        linkedMembers "$kHostedMembers"
+    } | sort -u | paste -sd, || true)
+    exceptionRuntime=$(linkedMembers "$kExceptionMembers" | sort -u | paste -sd, || true)
     [[ -z $hosted ]] || status=1
-    printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' "$(basename "$binary")" "$(sectionBytes .text)" "$(sectionBytes .rodata)" \
-        "$(sectionBytes .eh_frame .eh_frame_hdr .gcc_except_table)" "$(sectionBytes .data .bss .tdata .tbss)" "${peakHeap:-?}" "${peakRss:-?}" "${hosted:-none}"
+    printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' "$(basename "$binary")" "$(sectionBytes .text)" "$(sectionBytes .rodata)" \
+        "$(sectionBytes .eh_frame .eh_frame_hdr .gcc_except_table)" "$(sectionBytes .data .bss .tdata .tbss)" "${peakHeap:-?}" "${peakRss:-?}" "${hosted:-none}" "${exceptionRuntime:-none}"
 done
 exit $status

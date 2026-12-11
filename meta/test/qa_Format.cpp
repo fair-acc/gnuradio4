@@ -71,15 +71,17 @@ const boost::ut::suite<"gr::format"> formatTests = [] {
         expect(rendersAsStdFormat(std::vector{std::pair{1, std::vector{2, 3}}})) << "a range of pairs of ranges";
     };
 
-    "the embedded renderer prints complex numbers as GR4's complex formatter does"_test = [] {
-        expect(rendersAsStdFormat(std::complex<double>{1.5, 0.0})) << "a real value without its imaginary part";
-        expect(rendersAsStdFormat(std::complex<double>{1.5, -0.0})) << "a negative zero imaginary part counts as zero";
-        expect(rendersAsStdFormat(std::complex<double>{1.0, 2.0}));
-        expect(rendersAsStdFormat(std::complex<double>{-1.0, -2.5}));
-        expect(rendersAsStdFormat(std::complex<double>{1.0 / 3.0, 1e-7})) << "six significant digits, as `{:g}`";
-        expect(rendersAsStdFormat(std::complex<float>{1e20f, 3.0f}));
-        expect(rendersAsStdFormat(std::complex<double>{0.0, std::numeric_limits<double>::quiet_NaN()})) << "an explicit sign on NaN, as `{:+g}`";
-        expect(rendersAsStdFormat(std::complex<double>{0.0, -std::numeric_limits<double>::infinity()}));
+    "the embedded renderer prints complex numbers in the shortest round-trip form of each part"_test = [] {
+        auto shortestForm    = []<typename T>(const std::complex<T>& value) { return value.imag() == T{0} ? std::format("{}", value.real()) : std::format("({}{:+}i)", value.real(), value.imag()); };
+        auto rendersShortest = [&shortestForm](const auto& value) { return renderedEmbedded("{}", value) == shortestForm(value); };
+        expect(rendersShortest(std::complex<double>{1.5, 0.0})) << "a real value without its imaginary part";
+        expect(rendersShortest(std::complex<double>{1.5, -0.0})) << "a negative zero imaginary part counts as zero";
+        expect(rendersShortest(std::complex<double>{1.0, 2.0}));
+        expect(rendersShortest(std::complex<double>{-1.0, -2.5}));
+        expect(eq(renderedEmbedded("{}", std::complex<double>{1.0 / 3.0, 1e-7}), "(0.3333333333333333+1e-07i)"s)) << "every digit a round trip needs, not `{:g}`'s six";
+        expect(rendersShortest(std::complex<float>{1e20f, 3.0f}));
+        expect(rendersShortest(std::complex<double>{0.0, std::numeric_limits<double>::quiet_NaN()})) << "an explicit sign on NaN, as `{:+}`";
+        expect(rendersShortest(std::complex<double>{0.0, -std::numeric_limits<double>::infinity()}));
     };
 
     "the embedded renderer fills fields in order, ignores specifiers and keeps doubled braces literal"_test = [] {

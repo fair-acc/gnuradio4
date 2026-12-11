@@ -18,21 +18,8 @@ set(GR_BLOCK_MODULES
     testing
     timing
     trigger)
-if(GR_EXCEPTIONS_DISABLED)
-  # modules whose blocks report errors by throwing are left out of a build without exceptions
-  list(
-    REMOVE_ITEM
-    GR_BLOCK_MODULES
-    audio
-    localisation
-    beamforming
-    fileio
-    filter
-    fourier
-    http
-    math
-    onnx
-    sdr)
+if(NOT GR_ENABLE_EXCEPTIONS)
+  list(REMOVE_ITEM GR_BLOCK_MODULES onnx sdr)
 endif()
 foreach(module IN LISTS GR_BLOCK_MODULES)
   add_subdirectory(${module})

@@ -466,8 +466,6 @@ void stageDefaultsControl(std::string_view name, const ValueView& value, propert
 }
 } // namespace
 
-bool CtxSettingsBase::isDefaultsControl(std::string_view name) noexcept { return name == gr::tag::kResetDefaults.shortKey() || name == gr::tag::kStoreDefaults.shortKey(); }
-
 const CtxSettingsBase::SettingRow* CtxSettingsBase::findRow(std::string_view name) const noexcept {
     const std::span<const SettingRow> rows = _layout->rows;
     const auto                        it   = std::ranges::lower_bound(rows, name, {}, &SettingRow::name);

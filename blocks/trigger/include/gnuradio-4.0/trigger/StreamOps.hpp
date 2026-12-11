@@ -12,7 +12,6 @@
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/trigger/EventReduce.hpp>
 #include <gnuradio-4.0/trigger/Events.hpp>
-#include <gnuradio-4.0/trigger/SamplePredicate.hpp>
 #include <gnuradio-4.0/trigger/Segments.hpp>
 #include <limits>
 #include <memory_resource>
@@ -20,6 +19,10 @@
 #include <ranges>
 #include <string>
 #include <vector>
+
+#if __cpp_exceptions
+#include <gnuradio-4.0/trigger/Predicate.hpp>
+#endif
 
 namespace gr::blocks::trigger {
 
@@ -91,88 +94,6 @@ struct Pairwise : gr::Block<Pairwise<T>, gr::NoTagPropagation> {
         n_pairs = n_pairs + static_cast<gr::Size_t>(emitted);
         previousSpan.publish(emitted);
         currentSpan.publish(emitted);
-        if (!inSpan.consume(nSamples)) {
-            return gr::work::Status::ERROR;
-        }
-        return gr::work::Status::OK;
-    }
-};
-
-GR_REGISTER_BLOCK(gr::blocks::trigger::SampleFilter, [T], [ int16_t, int32_t, float, double ])
-
-template<typename T>
-struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
-    using Description = Doc<R"(@brief pass the samples that satisfy a test, drop the rest [filter]
-
-    in   ─2──30──22──5──60──1─▶    filter
-    out  ────30──22────60─────▶    predicate = greater, threshold = 10
-
- [1] example: https://rxmarbles.com/#filter
- [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
-)">;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
-    gr::PortIn<T>  in;
-    gr::PortOut<T> out;
-
-    A<std::pmr::string, "predicate", Doc<"greater|greaterEqual|less|lessEqual|equal|notEqual">>  predicate = std::pmr::string("greater");
-    A<double, "threshold", Doc<"the value a sample is compared against">>                        threshold = 0.;
-    A<std::pmr::string, "expression", Doc<"ExprTk in x and threshold, empty = use 'predicate'">> expression;
-
-    mutable A<gr::Size_t, "n passed", Doc<"samples forwarded">>             n_passed  = 0U;
-    mutable A<gr::Size_t, "n dropped", Doc<"samples that failed the test">> n_dropped = 0U;
-
-    Comparison _comparison = Comparison::greater;
-
-    GR_MAKE_REFLECTABLE(SampleFilter, in, out, predicate, threshold, expression, n_passed, n_dropped, _comparison);
-
-    mutable detail::SamplePredicate<T> _test;
-    detail::ErrorMemory                _deferredError{};
-
-    void start() { detail::sendDeferredError(*this); }
-
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        if (const auto refused = _test.configure(predicate.value, expression.value, static_cast<T>(threshold))) {
-            detail::reportError(*this, "settingsChanged()", *refused);
-        }
-        _comparison = _test.comparison;
-    }
-
-    void reset() {
-        n_passed  = 0U;
-        n_dropped = 0U;
-    }
-
-    [[nodiscard]] std::string_view hostOnlyReason() const noexcept { return _test.hostOnlyReason(); }
-
-    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outSpan) const {
-        constexpr bool    kOnHost  = !gr::device::kIsDeviceSpan<std::remove_cvref_t<decltype(inSpan)>>;
-        const std::size_t nSamples = std::min(inSpan.size(), outSpan.size());
-        auto              tags     = inSpan.rawTags();
-        auto              next     = std::ranges::begin(tags);
-        std::size_t       emitted  = 0UZ;
-        for (std::size_t i = 0UZ; i < nSamples; ++i) {
-            const auto here = next;
-            while (next != std::ranges::end(tags) && (*next).index <= inSpan.streamIndex + i) {
-                ++next;
-            }
-            const bool passes = detail::passes<kOnHost>(_test, _comparison, inSpan[i], static_cast<T>(threshold));
-            if (!passes) {
-                n_dropped = n_dropped + 1U;
-                continue;
-            }
-            for (auto tag = here; tag != next; ++tag) {
-                if ((*tag).index == inSpan.streamIndex + i) {
-                    outSpan.publishTag(gr::property_map_view{(*tag).map}, emitted);
-                }
-            }
-            outSpan[emitted++] = inSpan[i];
-            n_passed           = n_passed + 1U;
-        }
-
-        outSpan.publish(emitted);
         if (!inSpan.consume(nSamples)) {
             return gr::work::Status::ERROR;
         }
