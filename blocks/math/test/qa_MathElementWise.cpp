@@ -12,6 +12,7 @@
 
 #include <gnuradio-4.0/device/DeviceRelocatable.hpp>
 #include <gnuradio-4.0/math/Math.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/testing/StreamProbes.hpp>
 
@@ -145,9 +146,7 @@ const auto elementWise = [] {
     "an unknown function name is refused and the previous function kept"_test = [] {
         Transcendental<float> block(property_map{{"function", "cos"}});
         block.init(block.progress);
-        std::ignore = block.settings().set({{"function", "sine"}});
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        std::ignore = gr::testing::applySettings(block, {{"function", "sine"}});
         expect(block.function.value == TranscendentalFunction::cos);
     };
 };

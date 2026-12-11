@@ -26,6 +26,7 @@
 #include <gnuradio-4.0/analog/PMModulation.hpp>
 #include <gnuradio-4.0/analog/PhaseLockedLoop.hpp>
 #include <gnuradio-4.0/analog/PowerSquelch.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/testing/StreamProbes.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -140,13 +141,6 @@ void startOutsideScheduler(TBlock& block) {
 }
 
 template<typename TBlock>
-void applySettings(TBlock& block, const gr::property_map& settings) {
-    boost::ut::expect(block.settings().set(settings).empty());
-    boost::ut::expect(block.settings().activateContext() != std::nullopt);
-    std::ignore = block.settings().applyStagedParameters();
-}
-
-template<typename TBlock>
 void expectRejected(const gr::property_map& update) {
     using namespace boost::ut;
     using TInput = InputType<TBlock>;
@@ -157,7 +151,7 @@ void expectRejected(const gr::property_map& update) {
     startOutsideScheduler(unchanged);
     expect(block.msgOut.connect(errors).has_value()) << fatal;
     const gr::property_map settingsBefore = block.settings().get();
-    applySettings(block, update);
+    boost::ut::expect(gr::testing::applySettings(block, update).empty());
     expect(eq(errors.streamReader().available(), 1UZ)) << "one error reported";
     expect(block.settings().get() == settingsBefore) << "previous settings kept";
     for (const TInput sample : {TInput{1}, TInput{-1}}) {
@@ -244,7 +238,7 @@ const auto fmDemodulatorTests = [] {
         for (std::size_t n = 0UZ; n < 8UZ; ++n) {
             std::ignore = processSample(block, phasor<T>(phaseStep(kOffset) * static_cast<double>(n)));
         }
-        applySettings(block, {{"frequency_deviation", 15'000.f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"frequency_deviation", 15'000.f}}).empty());
         expect(approx(processSample(block, phasor<T>(phaseStep(kOffset) * 8.)), static_cast<T>(kOffset / 15'000.), kTolerance<T>)) << "new gain and phase history";
     } | kTypes;
 
@@ -337,7 +331,7 @@ const auto fmModulatorTests = [] {
         FMModulator<T> block;
         startOutsideScheduler(block);
         std::ignore = processSample(block, T{1});
-        applySettings(block, {{"frequency_deviation", 30'000.f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"frequency_deviation", 30'000.f}}).empty());
         expect(approx(distance(processSample(block, T{1}), phasor<T>(kUnitInputPhaseStep + phaseStep(30'000.))), T{0}, kTolerance<T>)) << "new step and continuous phase";
     } | kTypes;
 
@@ -394,7 +388,7 @@ const auto deemphasisTests = [] {
         for (std::size_t n = 0UZ; n < 8UZ; ++n) {
             std::ignore = processSample(block, T{1});
         }
-        applySettings(block, {{"time_constant", kLongerTimeConstant}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"time_constant", kLongerTimeConstant}}).empty());
         const double remainingAfterEightSamples = std::pow(lowPassPole(kTimeConstant), 8.);
         expect(approx(processSample(block, T{1}), static_cast<T>(1. - remainingAfterEightSamples * lowPassPole(kLongerTimeConstant)), kTolerance<T>)) << "new time constant and output history";
     } | kTypes;
@@ -452,7 +446,7 @@ const auto preemphasisTests = [] {
         FMPreemphasis<T> block;
         startOutsideScheduler(block);
         std::ignore = processSample(block, T{1});
-        applySettings(block, {{"time_constant", kLongerTimeConstant}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"time_constant", kLongerTimeConstant}}).empty());
         const double newPole = lowPassPole(kLongerTimeConstant);
         expect(approx(processSample(block, T{0}), static_cast<T>(-newPole / (1. - newPole)), kTolerance<T>)) << "new time constant and input history";
     } | kTypes;
@@ -540,7 +534,7 @@ const auto fmStereoDecoderTests = [] {
         FMStereoDecoder<T> block;
         startOutsideScheduler(block);
         std::ignore = decodeStereo(block, twoTones, 0UZ, kLockingSamples);
-        applySettings(block, {{"pilot_threshold", 1.f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"pilot_threshold", 1.f}}).empty());
         const auto [left, right] = decodeStereo(block, twoTones, kLockingSamples, 64UZ);
         expect(left == right) << "mono once the pilot is below the threshold";
     } | kTypes;
@@ -581,7 +575,7 @@ const auto amModulatorTests = [] {
     "settings change"_test = []<typename T> {
         AMModulator<T> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"modulation_index", 0.25f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"modulation_index", 0.25f}}).empty());
         expect(approx(distance(block.processOne(T{1}), std::complex<T>{T(1.25), T{0}}), T{0}, kTolerance<T>));
     } | kTypes;
 
@@ -664,7 +658,7 @@ const auto amDemodulatorTests = [] {
         AMDemodulator<T> block;
         startOutsideScheduler(block);
         std::ignore = processSample(block, phasor<T>(0., 1.));
-        applySettings(block, {{"modulation_index", 0.25f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"modulation_index", 0.25f}}).empty());
         expect(approx(processSample(block, phasor<T>(0., 1.5)), T{2}, kTolerance<T>)) << "new modulation index and kept carrier level";
     } | kTypes;
 
@@ -695,7 +689,7 @@ const auto pmModulatorTests = [] {
     "settings change"_test = []<typename T> {
         PMModulator<T> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"phase_deviation", 0.25f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"phase_deviation", 0.25f}}).empty());
         expect(approx(distance(block.processOne(T{2}), phasor<T>(0.5)), T{0}, kTolerance<T>));
     } | kTypes;
 
@@ -734,7 +728,7 @@ const auto pmDemodulatorTests = [] {
     "settings change"_test = []<typename T> {
         PMDemodulator<T> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"phase_deviation", 0.25f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"phase_deviation", 0.25f}}).empty());
         expect(approx(block.processOne(phasor<T>(0.5)), T{2}, kTolerance<T>));
     } | kTypes;
 
@@ -792,7 +786,7 @@ const auto phaseLockedLoopTests = [] {
     "settings change"_test = []<typename T> {
         PhaseLockedLoop<T> block;
         startOutsideScheduler(block);
-        applySettings(block, {{"min_frequency", 500.f}, {"max_frequency", 600.f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"min_frequency", 500.f}, {"max_frequency", 600.f}}).empty());
         expect(approx(std::get<2>(processSample(block, phasor<T>(0.))), T{500}, T(1e-3))) << "loop frequency moved into the new range";
     } | kTypes;
 
@@ -802,7 +796,7 @@ const auto phaseLockedLoopTests = [] {
         for (std::size_t n = 0UZ; n < kLockingSamples; ++n) {
             std::ignore = processSample(block, phasor<T>(kCarrierPhase + phaseStep(kCarrierOffset) * static_cast<double>(n)));
         }
-        applySettings(block, {{"sample_rate", 480'000.f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"sample_rate", 480'000.f}}).empty());
         expect(approx(std::get<2>(processSample(block, phasor<T>(0.))), static_cast<T>(kCarrierOffset), T(1e-3))) << "loop frequency kept in Hz";
     } | kTypes;
 
@@ -927,7 +921,7 @@ const auto automaticGainControlTests = [] {
         AutomaticGainControl<T> block;
         startOutsideScheduler(block);
         std::ignore = processSample(block, phasor<T>(0., 2.));
-        applySettings(block, {{"target_amplitude", 0.25f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"target_amplitude", 0.25f}}).empty());
         expect(approx(std::abs(processSample(block, phasor<T>(0., 2.))), T(0.25), kTolerance<T>)) << "new target and kept mean power";
     } | kTypes;
 
@@ -992,7 +986,7 @@ const auto powerSquelchTests = [] {
         PowerSquelch<T> block({{"threshold", -30.f}, {"time_constant", kSquelchTimeConstant}});
         startOutsideScheduler(block);
         std::ignore = countPassed(block, -20., kSquelchSettlingSamples);
-        applySettings(block, {{"threshold", -10.f}});
+        boost::ut::expect(gr::testing::applySettings(block, {{"threshold", -10.f}}).empty());
         expect(eq(countPassed(block, -20., 64UZ), 0UZ)) << "closes on a raised threshold";
     } | kTypes;
 

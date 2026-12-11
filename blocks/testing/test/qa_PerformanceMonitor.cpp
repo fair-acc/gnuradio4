@@ -144,6 +144,15 @@ const auto tests = [] {
         expect(eq(dispatches._samples.size(), 2UZ)) << "the dispatch rate is reported, as 0";
         expect(std::ranges::all_of(dispatches._samples, [](double rate) { return rate == 0.; }));
     };
+
+    "a CSV file that cannot be opened refuses the start and puts the monitor into ERROR"_test = [] {
+        PerformanceMonitor<float> monitor({{"output_csv_file_path", std::string("/nonexistent-directory/performance.csv")}});
+        monitor.init(monitor.progress);
+        const std::expected<void, gr::Error> started = monitor.changeStateTo(gr::lifecycle::State::RUNNING);
+        expect(!started.has_value()) << fatal;
+        expect(started.error().message.contains("failed to open file '/nonexistent-directory/performance.csv'"));
+        expect(monitor.state() == gr::lifecycle::State::ERROR);
+    };
 };
 const auto deviceTests = [] {
     using gr::testing::operator""_domain_test;

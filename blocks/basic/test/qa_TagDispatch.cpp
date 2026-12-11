@@ -1,6 +1,7 @@
 #include <boost/ut.hpp>
 #include <gnuradio-4.0/basic/TagDispatch.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
@@ -71,13 +72,9 @@ const boost::ut::suite<"TagDispatch"> tagDispatchTests = [] {
         expect(router.msgOut.connect(errors).has_value());
         router.settings().init();
         std::ignore = router.settings().applyStagedParameters();
-        expect(router.settings().set({{"n_ports", gr::Size_t{2U}}, {"input_selector", gr::Size_t{1U}}}).empty());
-        std::ignore = router.settings().activateContext();
-        std::ignore = router.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(router, {{"n_ports", gr::Size_t{2U}}, {"input_selector", gr::Size_t{1U}}}).empty());
         expect(eq(router.in.size(), 2UZ));
-        expect(router.settings().set({{"input_selector", gr::Size_t{2U}}}).empty());
-        std::ignore = router.settings().activateContext();
-        std::ignore = router.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(router, {{"input_selector", gr::Size_t{2U}}}).empty());
         expect(eq(router.input_selector.value, gr::Size_t{1U}));
         expect(eq(errors.streamReader().available(), 1UZ));
     };

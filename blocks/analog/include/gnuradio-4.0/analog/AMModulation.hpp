@@ -31,12 +31,12 @@ Below -1 the envelope folds over and the message is distorted (overmodulation).)
 
     [[nodiscard]] constexpr std::complex<T> processOne(T sample) const noexcept { return {T{1} + static_cast<T>(modulation_index.value) * sample, T{0}}; }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validModulationIndex = std::isfinite(modulation_index.value) && modulation_index.value > 0.f;
         if (!validModulationIndex) {
-            this->emitErrorMessage("settingsChanged()", std::format("modulation_index {} must be finite and positive, keeping the previous setting", modulation_index.value));
-            modulation_index = oldSettings.value_or<float>("modulation_index", modulation_index.value);
+            return std::unexpected(gr::Error(std::format("modulation_index {} must be finite and positive", modulation_index.value)));
         }
+        return {};
     }
 };
 
@@ -92,19 +92,15 @@ It undoes AMModulator with the same modulation_index.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate          = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validModulationIndex     = std::isfinite(modulation_index.value) && modulation_index.value > 0.f;
         const bool validCarrierTimeConstant = std::isfinite(carrier_time_constant.value) && carrier_time_constant.value > 0.f;
         if (!validSampleRate || !validModulationIndex || !validCarrierTimeConstant) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz, modulation_index {} and carrier_time_constant {} s must be finite and positive, keeping the previous settings", sample_rate.value, modulation_index.value, carrier_time_constant.value));
-            sample_rate           = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            modulation_index      = oldSettings.value_or<float>("modulation_index", modulation_index.value);
-            carrier_time_constant = oldSettings.value_or<float>("carrier_time_constant", carrier_time_constant.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz, modulation_index {} and carrier_time_constant {} s must be finite and positive", sample_rate.value, modulation_index.value, carrier_time_constant.value)));
         }
         updateSmoothingFactor();
+        return {};
     }
 
     void updateSmoothingFactor() noexcept { _smoothingFactor = -std::expm1(-1. / (static_cast<double>(sample_rate.value) * static_cast<double>(carrier_time_constant.value))); }

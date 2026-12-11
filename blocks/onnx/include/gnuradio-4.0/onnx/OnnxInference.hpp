@@ -133,14 +133,14 @@ Tensor<T> outputs have no metadata and stay unmarked.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("model_path") || newSettings.contains("execution_provider") || newSettings.contains("intra_op_threads")) {
+    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "model_path") || gr::settings::changesValue(oldSettings, newSettings, "execution_provider") || gr::settings::changesValue(oldSettings, newSettings, "intra_op_threads")) {
             loadModel();
         }
-        if (newSettings.contains("normalise_mode") || newSettings.contains("normalise_expr") || newSettings.contains("clip_min") || newSettings.contains("clip_max") || newSettings.contains("resample_mode")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "normalise_mode") || gr::settings::changesValue(oldSettings, newSettings, "normalise_expr") || gr::settings::changesValue(oldSettings, newSettings, "clip_min") || gr::settings::changesValue(oldSettings, newSettings, "clip_max") || gr::settings::changesValue(oldSettings, newSettings, "resample_mode")) {
             configurePreprocess();
         }
-        if (newSettings.contains("history_depth") || newSettings.contains("history_stride")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "history_depth") || gr::settings::changesValue(oldSettings, newSettings, "history_stride")) {
             updatePortConstraints();
             while (_historyBuffer.size() > std::max<std::size_t>(1UZ, static_cast<std::size_t>(history_depth.value))) {
                 _historyBuffer.pop_front(); // a shrunk window must drop the oldest frames, not keep serving them

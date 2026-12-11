@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/algorithm/dataset/DataSetMath.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
@@ -181,6 +182,23 @@ const auto fftTests = [] {
         static_assert(!isWellFormedFFT<std::complex<float>, DataSet<double>>, "mismatched complex precision must not compile");
         static_assert(!isWellFormedFFT<std::complex<double>, DataSet<float>>, "mismatched complex precision must not compile");
         static_assert(!isWellFormedFFT<std::complex<float>, std::complex<std::complex<float>>>, "stream mode requires T to be floating-point");
+    };
+
+    "a chunk size carried over unchanged is accepted, an explicit one other than fft_size refused"_test = [] {
+        using gr::blocks::fft::detail::checkChunkSizesDerived;
+        const gr::property_map oldSettings{{"fft_size", gr::Size_t{1024U}}, {"input_chunk_size", gr::Size_t{1024U}}, {"output_chunk_size", gr::Size_t{1024U}}};
+        expect(checkChunkSizesDerived(oldSettings, {{"fft_size", gr::Size_t{512U}}, {"input_chunk_size", gr::Size_t{1024U}}, {"output_chunk_size", gr::Size_t{1024U}}}, 512U).has_value()) << "staged, not changed";
+        expect(checkChunkSizesDerived(oldSettings, {{"fft_size", gr::Size_t{512U}}, {"input_chunk_size", gr::Size_t{512U}}}, 512U).has_value()) << "the size fft_size derives";
+        expect(!checkChunkSizesDerived(oldSettings, {{"fft_size", gr::Size_t{512U}}, {"output_chunk_size", gr::Size_t{256U}}}, 512U).has_value());
+
+        FFT<float> fft;
+        fft.settings().init();
+        std::ignore = fft.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(fft, {{"fft_size", gr::Size_t{512U}}}).empty());
+        expect(eq(fft.fft_size.value, gr::Size_t{512U}));
+        expect(eq(fft.input_chunk_size.value, gr::Size_t{512U})) << "derived, though the previous chunk size was staged with it";
+        expect(gr::testing::applySettings(fft, {{"input_chunk_size", gr::Size_t{100U}}}).empty());
+        expect(eq(fft.input_chunk_size.value, gr::Size_t{512U})) << "refused";
     };
 
     "FFT flow graph example"_test = [] {

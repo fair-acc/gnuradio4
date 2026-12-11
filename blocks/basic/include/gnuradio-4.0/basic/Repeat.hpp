@@ -75,8 +75,8 @@ An `n` whose copies the output buffer cannot hold is refused when the graph star
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (!newSettings.contains("n")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (!gr::settings::changesValue(oldSettings, newSettings, "n")) {
             return;
         }
         if (!detail::chunkFitsBuffer(*this, out, n.value, std::format("n = {} copies", n.value))) {

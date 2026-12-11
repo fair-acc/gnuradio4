@@ -208,24 +208,25 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
         return finishFrames(inputs, output, 1UZ, std::numeric_limits<std::size_t>::max());
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        detail::refuseNewPortCount<nPorts>(*this, newSettings, in);
-        resizePorts();
-        if (newSettings.contains("stride") && this->stride.value > detail::kMaxRunLength) {
-            const gr::Size_t previous = oldSettings.value_or<gr::Size_t>("stride", 0U);
-            this->emitErrorMessage("settingsChanged()", std::format("stride {} exceeds {}: keeps {}", this->stride.value, detail::kMaxRunLength, previous));
-            this->stride = previous;
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<nPorts>(*this, newSettings, in); !fixed) {
+            return fixed;
         }
+        if (newSettings.contains("stride") && this->stride.value > detail::kMaxRunLength) {
+            return std::unexpected(gr::Error(std::format("stride {} exceeds {}", this->stride.value, detail::kMaxRunLength)));
+        }
+        resizePorts();
         if (newSettings.contains("filter")) {
             _gated.filtered = gr::blocks::trigger::detail::compileOptionalFilter(*this, filter.value, std::string_view{}, _gated.opens);
         }
         const std::size_t chunk = _gated.active || evtIn.isConnected() ? 1UZ : std::max<std::size_t>(size.value, this->stride.value);
         const std::string what  = std::format("size {} or stride {}", size.value, this->stride.value);
         if (!std::ranges::all_of(in, [&](const auto& port) { return detail::chunkFitsBuffer(*this, port, chunk, what); })) {
-            return;
+            return {};
         }
         this->input_chunk_size  = static_cast<gr::Size_t>(chunk);
         this->output_chunk_size = 1U;
+        return {};
     }
 
     /** frame `index`, uninitialised, of shape [M] or [M,N]; none, with the error reported and the graph stopped, when its storage is exhausted */
@@ -443,9 +444,12 @@ its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams agai
         return consumeAndPublish(input, std::span(outputs), fit);
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        detail::refuseNewPortCount<nPorts>(*this, newSettings, out);
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<nPorts>(*this, newSettings, out); !fixed) {
+            return fixed;
+        }
         resizePorts();
+        return {};
     }
 
     [[nodiscard]] static constexpr std::size_t samplesPerOutput(const TensorView<T>& tensor) noexcept { return tensor.rank() == 2UZ ? tensor.extent(1UZ) : 1UZ; }

@@ -64,21 +64,16 @@ Before FMDemodulator, it mutes the noise between stations.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate   = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validThreshold    = std::isfinite(threshold.value);
         const bool validHysteresis   = std::isfinite(hysteresis.value) && hysteresis.value >= 0.f;
         const bool validTimeConstant = std::isfinite(time_constant.value) && time_constant.value > 0.f;
         if (!validSampleRate || !validThreshold || !validHysteresis || !validTimeConstant) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz and time_constant {} s must be finite and positive, threshold {} dB finite and hysteresis {} dB finite and non-negative, keeping the previous settings", sample_rate.value, time_constant.value, threshold.value, hysteresis.value));
-            sample_rate   = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            threshold     = oldSettings.value_or<float>("threshold", threshold.value);
-            hysteresis    = oldSettings.value_or<float>("hysteresis", hysteresis.value);
-            time_constant = oldSettings.value_or<float>("time_constant", time_constant.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz and time_constant {} s must be finite and positive, threshold {} dB finite and hysteresis {} dB finite and non-negative", sample_rate.value, time_constant.value, threshold.value, hysteresis.value)));
         }
         updateFromSettings();
+        return {};
     }
 
     void updateFromSettings() noexcept {

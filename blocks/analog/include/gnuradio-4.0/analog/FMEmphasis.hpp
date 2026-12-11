@@ -52,17 +52,14 @@ Broadcast FM uses 50 µs, or 75 µs in the Americas and South Korea; 0 passes th
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate   = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validTimeConstant = std::isfinite(time_constant.value) && time_constant.value >= 0.f;
         if (!validSampleRate || !validTimeConstant) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz must be finite and positive and time_constant {} s finite and non-negative, keeping the previous settings", sample_rate.value, time_constant.value));
-            sample_rate   = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            time_constant = oldSettings.value_or<float>("time_constant", time_constant.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz must be finite and positive and time_constant {} s finite and non-negative", sample_rate.value, time_constant.value)));
         }
         updateDifferenceGain();
+        return {};
     }
 
     void updateDifferenceGain() noexcept {
@@ -114,17 +111,14 @@ For stereo, use one on each output of FMStereoDecoder.
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate   = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validTimeConstant = std::isfinite(time_constant.value) && time_constant.value >= 0.f;
         if (!validSampleRate || !validTimeConstant) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz must be finite and positive and time_constant {} s finite and non-negative, keeping the previous settings", sample_rate.value, time_constant.value));
-            sample_rate   = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            time_constant = oldSettings.value_or<float>("time_constant", time_constant.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz must be finite and positive and time_constant {} s finite and non-negative", sample_rate.value, time_constant.value)));
         }
         updateSmoothingFactor();
+        return {};
     }
 
     void updateSmoothingFactor() noexcept {

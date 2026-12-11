@@ -7,6 +7,7 @@
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 
 namespace {
 
@@ -121,6 +122,37 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
         }
         auto output = execRotator(input, {{"frequency_shift", -1.5f}, {"sample_rate", fs}});
         plotTimeDomain(input, output, fs, "2->.5 Hz");
+    };
+
+    "frequency_shift and phase_increment set together are refused and keep their values"_test = [] {
+        Rotator<std::complex<float>> rotator;
+        gr::MsgPortIn                errors;
+        expect(rotator.msgOut.connect(errors).has_value());
+        rotator.settings().init();
+        std::ignore = rotator.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(rotator, {{"sample_rate", 4.f}, {"frequency_shift", 1.f}}).empty());
+        expect(approx(rotator.phase_increment.value, std::numbers::pi_v<float> / 2.f, 1e-6f)) << "2 pi * 1 Hz / 4 Hz";
+
+        expect(gr::testing::applySettings(rotator, {{"frequency_shift", 2.f}, {"phase_increment", 0.1f}}).empty());
+        expect(eq(rotator.frequency_shift.value, 1.f));
+        expect(approx(rotator.phase_increment.value, std::numbers::pi_v<float> / 2.f, 1e-6f));
+        expect(eq(errors.streamReader().available(), 1UZ));
+
+        expect(gr::testing::applySettings(rotator, {{"frequency_shift", 0.5f}}).empty());
+        expect(approx(rotator.phase_increment.value, std::numbers::pi_v<float> / 4.f, 1e-6f)) << "a later change of one of them alone is accepted: 2 pi * 0.5 Hz / 4 Hz";
+        expect(eq(errors.streamReader().available(), 1UZ)) << "no further refusal";
+    };
+
+    "a sample_rate change alone keeps the frequency_shift and recomputes the phase_increment"_test = [] {
+        Rotator<std::complex<float>> rotator;
+        rotator.settings().init();
+        std::ignore = rotator.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(rotator, {{"sample_rate", 4.f}, {"frequency_shift", 1.f}}).empty());
+        expect(approx(rotator.phase_increment.value, std::numbers::pi_v<float> / 2.f, 1e-6f)) << "2 pi * 1 Hz / 4 Hz";
+
+        expect(gr::testing::applySettings(rotator, {{"sample_rate", 8.f}}).empty());
+        expect(eq(rotator.frequency_shift.value, 1.f));
+        expect(approx(rotator.phase_increment.value, std::numbers::pi_v<float> / 4.f, 1e-6f)) << "2 pi * 1 Hz / 8 Hz";
     };
 };
 

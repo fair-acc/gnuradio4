@@ -52,8 +52,8 @@ private:
 public:
     void start() { _state = algorithm::savitzky_golay::SavitzkyGolayFilter<T>(static_cast<std::size_t>(window_size), static_cast<std::size_t>(poly_order), buildConfig()); }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("window_size") || newSettings.contains("poly_order") || newSettings.contains("deriv_order") || newSettings.contains("sample_rate") || newSettings.contains("alignment")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "window_size") || gr::settings::changesValue(oldSettings, newSettings, "poly_order") || gr::settings::changesValue(oldSettings, newSettings, "deriv_order") || gr::settings::changesValue(oldSettings, newSettings, "sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "alignment")) {
             _state.setParameters(static_cast<std::size_t>(window_size), static_cast<std::size_t>(poly_order), buildConfig());
         }
     }
@@ -101,8 +101,8 @@ private:
 public:
     void start() { updateCoefficients(); }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("window_size") || newSettings.contains("poly_order") || newSettings.contains("deriv_order") || newSettings.contains("boundary_policy")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "window_size") || gr::settings::changesValue(oldSettings, newSettings, "poly_order") || gr::settings::changesValue(oldSettings, newSettings, "deriv_order") || gr::settings::changesValue(oldSettings, newSettings, "boundary_policy")) {
             updateCoefficients();
         }
     }

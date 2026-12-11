@@ -6,7 +6,6 @@
 #include <concepts>
 #include <format>
 #include <numbers>
-#include <string_view>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -68,22 +67,16 @@ The frequency output, the offset in Hz, may stay unconnected.
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
         const bool validSampleRate    = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validLoopBandwidth = std::isfinite(loop_bandwidth.value) && loop_bandwidth.value > 0.f;
         const bool validRange         = std::isfinite(min_frequency.value) && std::isfinite(max_frequency.value) && min_frequency.value <= max_frequency.value;
         if (!validSampleRate || !validLoopBandwidth || !validRange) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz and loop_bandwidth {} Hz must be finite and positive and min_frequency {} Hz <= max_frequency {} Hz finite, keeping the previous settings", sample_rate.value, loop_bandwidth.value, min_frequency.value, max_frequency.value));
-            constellation  = gr::meta::parseEnum<Constellation>(oldSettings.value_or<std::string_view>("constellation", "")).value_or(constellation.value);
-            sample_rate    = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            loop_bandwidth = oldSettings.value_or<float>("loop_bandwidth", loop_bandwidth.value);
-            min_frequency  = oldSettings.value_or<float>("min_frequency", min_frequency.value);
-            max_frequency  = oldSettings.value_or<float>("max_frequency", max_frequency.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz and loop_bandwidth {} Hz must be finite and positive and min_frequency {} Hz <= max_frequency {} Hz finite", sample_rate.value, loop_bandwidth.value, min_frequency.value, max_frequency.value)));
         }
         _core.phaseStep *= static_cast<double>(oldSettings.value_or<float>("sample_rate", sample_rate.value)) / static_cast<double>(sample_rate.value);
         updateFromSettings();
+        return {};
     }
 
     void updateFromSettings() {

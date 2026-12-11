@@ -1,10 +1,15 @@
 #include <boost/ut.hpp>
 
+#include <array>
+#include <expected>
 #include <format>
 #include <map>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 #ifdef __GNUC__
 #pragma GCC diagnostic push // ignore warning of external libraries that from this lib-context we do not have any control over
@@ -239,6 +244,64 @@ const boost::ut::suite StateMachineTest = [] {
         expect(machine.changeStateTo(State::RUNNING).has_value());
         expect(machine.state() == State::RUNNING);
         expect(eq(machine.startCalled, 0)) << "start() should not be called";
+    };
+
+    "a start() that returns an error puts the machine into ERROR and passes the error on, with or without exceptions"_test = [] {
+        struct RefusingStart : public gr::lifecycle::StateMachine<RefusingStart> {
+            int startCalled{};
+
+            std::string_view uniqueName() const { return "refusing"; }
+
+            std::expected<void, gr::Error> start() {
+                startCalled++;
+                return std::unexpected(gr::Error("no device"));
+            }
+        } machine;
+
+        expect(machine.changeStateTo(State::INITIALISED).has_value());
+        const std::expected<void, gr::Error> started = machine.changeStateTo(State::RUNNING);
+        expect(!started.has_value()) << fatal;
+        expect(eq(started.error().message, std::string("Block 'refusing': no device")));
+        expect(machine.state() == State::ERROR);
+        expect(eq(machine.startCalled, 1));
+    };
+
+    "every lifecycle method that returns an error puts the machine into ERROR and passes the error on"_test = [] {
+        struct Refusing : public gr::lifecycle::StateMachine<Refusing> {
+            std::string_view refuses;
+
+            std::string_view uniqueName() const { return "refusing"; }
+
+            [[nodiscard]] std::expected<void, gr::Error> refuse(std::string_view method) const {
+                if (method == refuses) {
+                    return std::unexpected(gr::Error(std::format("no {}", method)));
+                }
+                return {};
+            }
+            std::expected<void, gr::Error> init() { return refuse("init"); }
+            std::expected<void, gr::Error> stop() { return refuse("stop"); }
+            std::expected<void, gr::Error> pause() { return refuse("pause"); }
+            std::expected<void, gr::Error> resume() { return refuse("resume"); }
+            std::expected<void, gr::Error> reset() { return refuse("reset"); }
+        };
+        const std::array<std::pair<std::string_view, std::vector<State>>, 5UZ> paths{{
+            {"init", {State::INITIALISED}},
+            {"stop", {State::INITIALISED, State::RUNNING, State::REQUESTED_STOP}},
+            {"pause", {State::INITIALISED, State::RUNNING, State::REQUESTED_PAUSE}},
+            {"resume", {State::INITIALISED, State::RUNNING, State::REQUESTED_PAUSE, State::PAUSED, State::RUNNING}},
+            {"reset", {State::INITIALISED, State::RUNNING, State::REQUESTED_STOP, State::STOPPED, State::INITIALISED}},
+        }};
+        for (const auto& [method, path] : paths) {
+            Refusing machine;
+            machine.refuses = method;
+            std::expected<void, gr::Error> last;
+            for (const State to : path) {
+                last = machine.changeStateTo(to);
+            }
+            expect(!last.has_value()) << method;
+            expect(last.has_value() || last.error().message == std::format("Block 'refusing': no {}", method)) << method;
+            expect(machine.state() == State::ERROR) << method;
+        }
     };
 
 #if __cpp_exceptions

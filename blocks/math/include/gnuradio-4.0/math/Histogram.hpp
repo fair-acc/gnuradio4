@@ -114,15 +114,15 @@ auto& jitter = graph.emplaceBlock<Histogram<double>>({{"bin_min", 0.}, {"bin_max
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
         if (n_bins == 0U) {
-            keepPreviousSetting(*this, n_bins, "n_bins", oldSettings, kDefaultBins, "a histogram of no bins counts nothing");
+            return std::unexpected(gr::Error("'n_bins' 0 refused (a histogram of no bins counts nothing)"));
         }
         if (bin_max <= bin_min) {
-            keepPreviousSetting(*this, bin_max, "bin_max", oldSettings, bin_min.value + 1., "an empty or inverted range has no bin to fill");
+            return std::unexpected(gr::Error(std::format("'bin_min' {} and 'bin_max' {} refused (an empty or inverted range has no bin to fill)", bin_min.value, bin_max.value)));
         }
         if (const auto set = _snapshot.setFilter(trigger_name.value); !set) {
-            keepPreviousSetting(*this, trigger_name, "trigger_name", oldSettings, std::string(), set.error());
+            return std::unexpected(gr::Error(std::format("'trigger_name' '{}' refused ({})", trigger_name.value, set.error())));
         }
         if (_counts.size() != static_cast<std::size_t>(n_bins.value)) {
             resize();
@@ -130,6 +130,7 @@ auto& jitter = graph.emplaceBlock<Histogram<double>>({{"bin_min", 0.}, {"bin_max
             _histogram.binMin = bin_min;
             _histogram.binMax = bin_max;
         }
+        return {};
     }
 
     [[nodiscard]] bool snapshotDue(std::chrono::steady_clock::time_point now) const { return _snapshot.due(now, static_cast<std::size_t>(n_samples.value), timeout.value); }
@@ -313,27 +314,27 @@ Its axes go out as `gr:axis_*` tags, y first, at the bin centres, with the first
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
         if (n_bins_x == 0U) {
-            keepPreviousSetting(*this, n_bins_x, "n_bins_x", oldSettings, kDefaultBins, "a map of no columns counts nothing");
+            return std::unexpected(gr::Error("'n_bins_x' 0 refused (a map of no columns counts nothing)"));
         }
         if (n_bins_y == 0U) {
-            keepPreviousSetting(*this, n_bins_y, "n_bins_y", oldSettings, kDefaultBins, "a map of no rows counts nothing");
+            return std::unexpected(gr::Error("'n_bins_y' 0 refused (a map of no rows counts nothing)"));
         }
         if (x_max <= x_min) {
-            keepPreviousSetting(*this, x_max, "x_max", oldSettings, x_min.value + 1., "an empty or inverted range has no bin to fill");
+            return std::unexpected(gr::Error(std::format("'x_min' {} and 'x_max' {} refused (an empty or inverted range has no bin to fill)", x_min.value, x_max.value)));
         }
         if (y_max <= y_min) {
-            keepPreviousSetting(*this, y_max, "y_max", oldSettings, y_min.value + 1., "an empty or inverted range has no bin to fill");
+            return std::unexpected(gr::Error(std::format("'y_min' {} and 'y_max' {} refused (an empty or inverted range has no bin to fill)", y_min.value, y_max.value)));
         }
         if (weight_column < -1 || weight_column == 0 || weight_column == 1) {
-            keepPreviousSetting(*this, weight_column, "weight_column", oldSettings, std::int32_t(-1), "columns 0 and 1 are x and y");
+            return std::unexpected(gr::Error(std::format("'weight_column' {} refused (columns 0 and 1 are x and y)", weight_column.value)));
         }
         if (!(time_constant >= 0.)) {
-            keepPreviousSetting(*this, time_constant, "time_constant", oldSettings, 0., "a negative time constant grows the map without bound");
+            return std::unexpected(gr::Error(std::format("'time_constant' {} s refused (a negative time constant grows the map without bound)", time_constant.value)));
         }
         if (const auto set = _snapshot.setFilter(trigger_name.value); !set) {
-            keepPreviousSetting(*this, trigger_name, "trigger_name", oldSettings, std::string(), set.error());
+            return std::unexpected(gr::Error(std::format("'trigger_name' '{}' refused ({})", trigger_name.value, set.error())));
         }
         const auto nBinsX = static_cast<std::size_t>(n_bins_x.value);
         const auto nBinsY = static_cast<std::size_t>(n_bins_y.value);
@@ -346,6 +347,7 @@ Its axes go out as `gr:axis_*` tags, y first, at the bin centres, with the first
             _histogram.yMax = y_max;
         }
         _axesPublished = false;
+        return {};
     }
 
     [[nodiscard]] bool snapshotDue(std::chrono::steady_clock::time_point now) const { return _snapshot.due(now, static_cast<std::size_t>(n_samples.value), timeout.value); }

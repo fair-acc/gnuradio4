@@ -56,17 +56,14 @@ FMDemodulator with the same settings recovers the message.
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate         = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validFrequencyDeviation = std::isfinite(frequency_deviation.value) && frequency_deviation.value > 0.f;
         if (!validSampleRate || !validFrequencyDeviation) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz and frequency_deviation {} Hz must be finite and positive, keeping the previous settings", sample_rate.value, frequency_deviation.value));
-            sample_rate         = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            frequency_deviation = oldSettings.value_or<float>("frequency_deviation", frequency_deviation.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz and frequency_deviation {} Hz must be finite and positive", sample_rate.value, frequency_deviation.value)));
         }
         updateSensitivity();
+        return {};
     }
 
     void updateSensitivity() noexcept { _sensitivity = 2. * std::numbers::pi * static_cast<double>(frequency_deviation.value) / static_cast<double>(sample_rate.value); }
@@ -114,17 +111,14 @@ Follow it with FMDeemphasis, or with FMStereoDecoder for stereo.
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/, property_map& forwardSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         const bool validSampleRate         = std::isfinite(sample_rate.value) && sample_rate.value > 0.f;
         const bool validFrequencyDeviation = std::isfinite(frequency_deviation.value) && frequency_deviation.value > 0.f;
         if (!validSampleRate || !validFrequencyDeviation) {
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} Hz and frequency_deviation {} Hz must be finite and positive, keeping the previous settings", sample_rate.value, frequency_deviation.value));
-            sample_rate         = oldSettings.value_or<float>("sample_rate", sample_rate.value);
-            frequency_deviation = oldSettings.value_or<float>("frequency_deviation", frequency_deviation.value);
-            forwardSettings.erase("sample_rate");
-            return;
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz and frequency_deviation {} Hz must be finite and positive", sample_rate.value, frequency_deviation.value)));
         }
         updateGain();
+        return {};
     }
 
     void updateGain() noexcept { _gain = static_cast<T>(static_cast<double>(sample_rate.value) / (2. * std::numbers::pi * static_cast<double>(frequency_deviation.value))); }

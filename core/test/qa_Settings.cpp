@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 
 #include "message_utils.hpp"
 
@@ -1562,6 +1563,197 @@ const boost::ut::suite<"a setting named like a canonical tag key"> _canonicalSet
         static_assert(hasCanonicalSettingType<float>("gain"));
         static_assert(hasCanonicalSettingType<std::string>("sample rate"));
         static_assert(hasCanonicalSettingType<std::vector<int>>("coefficients"));
+    };
+};
+
+namespace {
+enum class Shape { Square, Triangle };
+
+struct BlockRefusingTogether : gr::Block<BlockRefusingTogether> {
+    gr::PortIn<float>  in{};
+    gr::PortOut<float> out{};
+
+    gr::Annotated<float, "gain">                               gain        = 1.f;
+    Shape                                                      shape       = Shape::Square;
+    gr::Annotated<std::vector<float>, "taps">                  taps        = std::vector<float>{1.f};
+    gr::Annotated<std::string, "label">                        label       = "first";
+    gr::Annotated<float, "sample_rate", gr::Limits<1.f, 1e6f>> sample_rate = 1000.f;
+    bool                                                       accept      = true;
+
+    GR_MAKE_REFLECTABLE(BlockRefusingTogether, in, out, gain, shape, taps, label, sample_rate, accept);
+
+    [[nodiscard]] constexpr float processOne(float value) const noexcept { return value; }
+
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/, gr::property_map& forwardSettings) {
+        forwardSettings.insert_or_assign("gain", gain.value);
+        if (!accept) {
+            return std::unexpected(gr::Error("accept is false"));
+        }
+        return {};
+    }
+};
+
+struct BlockRefusingReset : gr::Block<BlockRefusingReset> {
+    gr::PortIn<float>  in{};
+    gr::PortOut<float> out{};
+
+    gr::Annotated<float, "gain"> gain = 1.f;
+
+    GR_MAKE_REFLECTABLE(BlockRefusingReset, in, out, gain);
+
+    [[nodiscard]] constexpr float processOne(float value) const noexcept { return value; }
+
+    std::expected<void, gr::Error> reset() { return std::unexpected(gr::Error("cannot reset while armed")); }
+};
+} // namespace
+
+const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
+    using namespace boost::ut;
+    using namespace gr;
+
+    "puts back every setting a refused change named, enum, vector and string included, and no other, and sends one notice"_test = [] {
+        BlockRefusingTogether block;
+        gr::MsgPortIn         errors;
+        expect(block.msgOut.connect(errors).has_value()) << fatal;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"gain", 3.f}}).empty());
+        expect(eq(block.gain.value, 3.f)) << "an accepted change" << fatal;
+
+        expect(gr::testing::applySettings(block, {{"shape", "Triangle"}, {"taps", std::vector<float>{1.f, 2.f, 3.f}}, {"label", "second"}, {"accept", false}}).empty());
+        expect(block.shape == Shape::Square) << "an enum stored by name";
+        expect(block.taps.value == std::vector<float>{1.f}) << "a vector";
+        expect(eq(block.label.value, std::string("first"))) << "a string";
+        expect(block.accept) << "the setting that caused the refusal";
+        expect(eq(block.gain.value, 3.f)) << "a setting the refused change did not name keeps its value";
+
+        const std::vector<gr::Message> messages = gr::testing::consumeAllReplyMessages(errors);
+        expect(eq(messages.size(), 1UZ)) << "one notice" << fatal;
+        expect(eq(messages[0].endpoint, std::string("settings")));
+        expect(messages[0].data.has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph" << fatal;
+        expect(eq(messages[0].data->value_or<std::string>("error", std::string()), std::string("accept is false; keeping the previous settings")));
+    };
+
+    "the stored set holds what was put back, so the next activation does not refuse again"_test = [] {
+        BlockRefusingTogether block;
+        gr::MsgPortIn         notices;
+        expect(block.msgOut.connect(notices).has_value()) << fatal;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+
+        expect(gr::testing::applySettings(block, {{"label", "second"}, {"accept", false}}).empty());
+        expect(block.settings().getStored("accept").value_or(gr::pmt::Value{}).value_or(false)) << "the refusing value is not stored";
+        std::ignore = block.settings().activateContext();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block.label.value, std::string("first")));
+        expect(eq(gr::testing::consumeAllReplyMessages(notices).size(), 1UZ)) << "the refusal, once";
+    };
+
+    "a value outside its limits and a refused change in one set leave every value in use"_test = [] {
+        BlockRefusingTogether block;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+
+        expect(block.settings().set({{"sample_rate", -1.f}, {"label", "second"}, {"accept", false}}).empty());
+        std::ignore       = block.settings().activateContext();
+        const auto result = block.settings().applyStagedParameters();
+        expect(result.refusedParameters.contains("sample_rate")) << "outside its limits";
+        expect(result.appliedParameters.empty()) << "what passed the limits was put back";
+        expect(eq(block.sample_rate.value, 1000.f));
+        expect(eq(block.label.value, std::string("first")));
+        expect(block.accept);
+    };
+
+    "a refused change forwards none of its keys, an accepted one forwards them"_test = [] {
+        BlockRefusingTogether block;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+
+        std::ignore        = block.settings().set({{"sample_rate", 0.f}, {"gain", 2.f}, {"accept", false}});
+        std::ignore        = block.settings().activateContext();
+        const auto refused = block.settings().applyStagedParameters();
+        expect(refused.forwardParameters.empty()) << "neither the out-of-limits sample_rate nor the gain settingsChanged added";
+        expect(eq(block.sample_rate.value, 1000.f));
+
+        expect(block.settings().set({{"sample_rate", 2000.f}}).empty());
+        std::ignore         = block.settings().activateContext();
+        const auto accepted = block.settings().applyStagedParameters();
+        expect(accepted.forwardParameters.contains("sample_rate"));
+        expect(accepted.forwardParameters.contains("gain"));
+        expect(eq(block.sample_rate.value, 2000.f));
+    };
+
+    "a change refused at construction leaves the defaults in use"_test = [] {
+        Graph                  testGraph;
+        BlockRefusingTogether& block = testGraph.emplaceBlock<BlockRefusingTogether>({{"label", "second"}, {"accept", false}});
+        std::ignore                  = block.settings().applyStagedParameters();
+        expect(eq(block.label.value, std::string("first")));
+        expect(block.accept);
+    };
+
+    "a context whose change is refused keeps the values in use, and a later context applies its own"_test = [] {
+        using namespace std::string_literals;
+        Graph                  testGraph;
+        BlockRefusingTogether& block = testGraph.emplaceBlock<BlockRefusingTogether>();
+        std::ignore                  = block.settings().applyStagedParameters();
+
+        const auto        now = std::chrono::system_clock::now();
+        const SettingsCtx refusedCtx{gr::settings::convertTimePointToUint64Ns(now + std::chrono::hours(1)), "test-context"};
+        const SettingsCtx acceptedCtx{gr::settings::convertTimePointToUint64Ns(now + std::chrono::hours(2)), "test-context"};
+        expect(block.settings().set({{"label", "second"}, {"accept", false}}, refusedCtx).empty());
+        expect(block.settings().set({{"label", "third"}}, acceptedCtx).empty());
+
+        block.settings().autoUpdate(property_map{tag::kContext("test-context"s), tag::kTriggerTime(refusedCtx.time)});
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block.label.value, "first"s));
+
+        block.settings().autoUpdate(property_map{tag::kContext("test-context"s), tag::kTriggerTime(acceptedCtx.time)});
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block.label.value, "third"s));
+    };
+
+    "a sample_rate a refused change named keeps following the stream"_test = [] {
+        Graph                  testGraph;
+        BlockRefusingTogether& block = testGraph.emplaceBlock<BlockRefusingTogether>();
+        std::ignore                  = block.settings().applyStagedParameters();
+
+        expect(gr::testing::applySettings(block, {{"sample_rate", 2000.f}, {"accept", false}}).empty());
+        expect(eq(block.sample_rate.value, 1000.f)) << fatal;
+        block.settings().autoUpdate(property_map{tag::kSampleRate(3000.f)});
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block.sample_rate.value, 3000.f)) << "the refused set did not pin it";
+    };
+
+    "a sample_rate staged by one set and refused together with a later set keeps following the stream"_test = [] {
+        Graph                  testGraph;
+        BlockRefusingTogether& block = testGraph.emplaceBlock<BlockRefusingTogether>();
+        std::ignore                  = block.settings().applyStagedParameters();
+
+        expect(block.settings().set({{"sample_rate", 2000.f}}).empty());
+        expect(block.settings().set({{"accept", false}}).empty());
+        std::ignore = block.settings().activateContext();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block.sample_rate.value, 1000.f)) << fatal;
+        block.settings().autoUpdate(property_map{tag::kSampleRate(3000.f)});
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block.sample_rate.value, 3000.f)) << "neither set pinned it";
+    };
+
+    "a reset() that refuses reset_defaults is reported and puts the block into ERROR"_test = [] {
+        Graph               testGraph;
+        BlockRefusingReset& block = testGraph.emplaceBlock<BlockRefusingReset>();
+        gr::MsgPortIn       errors;
+        expect(block.msgOut.connect(errors).has_value()) << fatal;
+        std::ignore = block.settings().applyStagedParameters();
+
+        expect(block.settings().setStaged(property_map{{std::string(gr::tag::kResetDefaults.shortKey()), true}}).empty());
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block.state() == gr::lifecycle::State::ERROR);
+        const std::vector<gr::Message> messages = gr::testing::consumeAllReplyMessages(errors);
+        expect(eq(messages.size(), 1UZ)) << fatal;
+        expect(eq(messages[0].endpoint, std::string("reset()")));
+        expect(!messages[0].data.has_value()) << fatal;
+        expect(messages[0].data.error().message.contains("cannot reset while armed"));
     };
 };
 

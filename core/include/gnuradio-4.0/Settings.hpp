@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <concepts>
+#include <expected>
 #include <format>
 #include <mutex>
 #include <optional>
@@ -13,6 +14,7 @@
 #include <gnuradio-4.0/AtomicRef.hpp>
 #include <gnuradio-4.0/BlockTraits.hpp>
 #include <gnuradio-4.0/Complex.hpp>
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/ValueHelper.hpp>
@@ -319,6 +321,9 @@ struct SettingsCtx {
     [[nodiscard]] std::size_t hash() const noexcept { return detail::hash_combine(std::hash<std::uint64_t>()(time), context); }
 };
 
+template<typename TResult>
+concept SettingsChangedResult = std::is_void_v<TResult> || std::same_as<TResult, std::expected<void, Error>>;
+
 /**
  * @brief a concept verifying whether a processing block optionally provides a `settingsChanged` callback to react to
  * block configuration changes and/or to influence forwarded downstream parameters.
@@ -328,12 +333,14 @@ struct SettingsCtx {
  * 2. `settingsChanged(oldSettings, newSettings, forwardSettings)`
  *    - `forwardSettings` influences subsequent blocks.
  *      A forwarded `sample_rate` is the block's input rate. Block converts it when publishing an output tag.
+ * `newSettings` holds every key staged for the active context, changed or not: `settings::changesValue` tells which carry a new value.
+ * Returning `std::unexpected` refuses the change as a whole: every key of `newSettings` gets its previous value back.
  */
 template<typename BlockType>
 concept HasSettingsChangedCallback = requires(BlockType* block, const property_map& oldSettings, property_map& newSettings) {
-    { block->settingsChanged(oldSettings, newSettings) };
+    { block->settingsChanged(oldSettings, newSettings) } -> SettingsChangedResult;
 } or requires(BlockType* block, const property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) {
-    { block->settingsChanged(oldSettings, newSettings, forwardSettings) };
+    { block->settingsChanged(oldSettings, newSettings, forwardSettings) } -> SettingsChangedResult;
 };
 
 /**
@@ -346,6 +353,15 @@ concept HasSettingsResetCallback = requires(TBlock* block) {
 };
 
 namespace settings {
+[[nodiscard]] inline bool changesValue(const property_map& oldSettings, const property_map& newSettings, std::string_view key) {
+    const auto requested = newSettings.find(key);
+    if (requested == newSettings.end()) {
+        return false;
+    }
+    const auto previous = oldSettings.find(key);
+    return previous == oldSettings.end() || !((*previous).second == (*requested).second);
+}
+
 /**
  * @brief Convert the given `value` to type `T`. If conversion fails or return diagnostic text.
  */
@@ -616,6 +632,7 @@ public:
         std::string_view name;
         std::optional<std::string> (*set)(std::string_view key, const ValueView& value, property_map& parameters);
         bool (*applyStaged)(void* block, std::string_view key, const ValueView& value);
+        bool (*restoreUnvalidated)(void* block, std::string_view key, const ValueView& value);
     };
     using ParameterReader  = void (*)(const void* block, property_map& parameters);
     using CanonicalIdFlags = std::array<bool, gr::pmt::keys::kCanonical.size() + 1UZ>;
@@ -628,7 +645,7 @@ public:
         std::string_view (*blockName)(const void* block)                                                                          = nullptr;
         property_map* (*metaInformation)(void* block)                                                                             = nullptr;
         void (*publishMetaInformation)(void* block)                                                                               = nullptr;
-        void (*settingsChanged)(void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) = nullptr;
+        bool (*acceptsSettings)(void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) = nullptr;
         void (*reset)(void* block)                                                                                                = nullptr;
     };
 
@@ -646,6 +663,7 @@ protected:
     property_map                               _defaultParameters{ResourceProfile::currentTls().mechanicsResource()};
     property_map                               _initBlockParameters{ResourceProfile::currentTls().mechanicsResource()};
     std::pmr::map<SettingsCtx, AutoUpdateBits> _autoUpdateParameters{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
+    std::pmr::map<SettingsCtx, AutoUpdateBits> _autoUpdateRestoredOnRefusal{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
     MatchPredicate                             _matchPred = settings::nullMatchPred;
     SettingsCtx                                _activeCtx{};
     property_map                               _stagedParameters{ResourceProfile::currentTls().mechanicsResource()};
@@ -732,12 +750,17 @@ protected:
 
 template<typename TBlock>
 class CtxSettings : public CtxSettingsBase {
-    template<std::size_t kIdx, typename RawType, typename Type>
+    template<std::size_t kIdx, typename RawType, typename Type, bool kValidate>
     static bool applyStagedImpl(void* block, std::string_view key, const ValueView& stagedValue) {
         auto&               member = refl::data_member<kIdx>(*static_cast<TBlock*>(block));
         std::optional<Type> value  = detail::stagedAs<Type>(key, stagedValue);
-        if constexpr (is_annotated<RawType>()) {
+        if constexpr (is_annotated<RawType>() && kValidate) {
             return value && member.validate_and_set(*value);
+        } else if constexpr (is_annotated<RawType>()) {
+            if (value) {
+                member.value = std::move(*value);
+            }
+            return value.has_value();
         } else {
             if (value) {
                 member = std::move(*value);
@@ -818,7 +841,7 @@ public:
             using Type               = unwrap_if_wrapped_t<RawType>;
             if constexpr (kIsSettingMember<kI>) {
                 static_assert(tag::hasCanonicalSettingType<Type>(refl::data_member_name<TBlock, kI>.view()), "a setting named like a canonical tag key must have the tag's value type, or a std::vector of it");
-                rows[row++] = SettingRow{refl::data_member_name<TBlock, kI>.view(), &detail::setParameterImpl<Type>, &applyStagedImpl<kI, RawType, Type>};
+                rows[row++] = SettingRow{refl::data_member_name<TBlock, kI>.view(), &detail::setParameterImpl<Type>, &applyStagedImpl<kI, RawType, Type, true>, &applyStagedImpl<kI, RawType, Type, false>};
             }
         });
         std::ranges::sort(rows, {}, &SettingRow::name);
@@ -873,13 +896,35 @@ public:
                 result.metaInformation        = [](void* block) -> property_map* { return &static_cast<TBlock*>(block)->meta_information.value; };
                 result.publishMetaInformation = &publishMetaInformation;
             }
-            if constexpr (requires(TBlock& typed, property_map& oldSettings, property_map& newSettings) { typed.settingsChanged(oldSettings, newSettings); }) {
-                result.settingsChanged = [](void* block, property_map& oldSettings, property_map& newSettings, property_map&) { static_cast<TBlock*>(block)->settingsChanged(oldSettings, newSettings); };
-            } else if constexpr (requires(TBlock& self, property_map& before, property_map& after, property_map& forwarded) { self.settingsChanged(before, after, forwarded); }) {
-                result.settingsChanged = [](void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) { static_cast<TBlock*>(block)->settingsChanged(oldSettings, newSettings, forwardSettings); };
+            if constexpr (HasSettingsChangedCallback<TBlock>) {
+                result.acceptsSettings = [](void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) -> bool {
+                    TBlock&    typed               = *static_cast<TBlock*>(block);
+                    const auto callSettingsChanged = [&] {
+                        if constexpr (requires { typed.settingsChanged(oldSettings, newSettings); }) {
+                            return typed.settingsChanged(oldSettings, newSettings);
+                        } else {
+                            return typed.settingsChanged(oldSettings, newSettings, forwardSettings);
+                        }
+                    };
+                    if constexpr (std::is_void_v<decltype(callSettingsChanged())>) {
+                        callSettingsChanged();
+                    } else if (std::expected<void, Error> accepted = callSettingsChanged(); !accepted) [[unlikely]] {
+                        typed.reportRefusedSettings(accepted.error().message + "; keeping the previous settings");
+                        return false;
+                    }
+                    return true;
+                };
             }
             if constexpr (HasSettingsResetCallback<TBlock>) {
-                result.reset = [](void* block) { static_cast<TBlock*>(block)->reset(); };
+                result.reset = [](void* block) {
+                    TBlock& typed = *static_cast<TBlock*>(block);
+                    if constexpr (std::is_void_v<decltype(typed.reset())>) {
+                        typed.reset();
+                    } else if (std::expected<void, Error> done = typed.reset(); !done) [[unlikely]] {
+                        typed.emitErrorMessage("reset()", std::move(done.error()));
+                        std::ignore = typed.changeStateTo(std::remove_cvref_t<decltype(typed.state())>::ERROR);
+                    }
+                };
             }
             return result;
         }();
@@ -892,7 +937,7 @@ public:
         _matchPred = matchPred;
         if constexpr (requires { &TBlock::settingsChanged; }) { // if settingsChanged is defined
             static_assert(HasSettingsChangedCallback<TBlock>, "if provided, settingsChanged must have either a `(const property_map& old, property_map& new, property_map& fwd)`"
-                                                              "or `(const property_map& old, property_map& new)` paremeter signatures.");
+                                                              "or `(const property_map& old, property_map& new)` parameter signature, and return `void` or `std::expected<void, gr::Error>`.");
         }
 
         if constexpr (requires { &TBlock::reset; }) { // if reset is defined

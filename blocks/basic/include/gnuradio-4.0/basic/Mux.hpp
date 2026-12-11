@@ -112,19 +112,18 @@ inline constexpr bool kHoldsEvents = std::same_as<typename std::remove_cvref_t<T
 
 [[nodiscard]] inline Tensor<gr::Size_t> unitRuns(std::size_t nPorts) { return Tensor<gr::Size_t>(gr::data_from, std::vector<gr::Size_t>(nPorts == 0UZ ? 2UZ : nPorts, 1U)); }
 
-/** true when `lengths` holds one run of 1..kMaxRunLength per port, a turn of events no longer than an event output's claim, and, once a port is connected, as many runs as there are ports; else the previous setting is kept */
+/** fails unless `lengths` holds one run of 1..kMaxRunLength per port, a turn of events no longer than an event output's claim,
+ * and, once a port is connected, as many runs as there are ports */
 template<typename T, std::size_t nPorts>
-[[nodiscard]] bool acceptLengths(auto& block, const auto& ports, const property_map& oldSettings, std::string_view what) {
+[[nodiscard]] std::expected<void, gr::Error> checkLengths(const auto& block, const auto& ports, std::string_view what) {
     const bool        connected = std::ranges::any_of(ports, [](const auto& port) { return port.isConnected(); });
     const std::size_t turn      = std::ranges::fold_left(block.lengths.value, 0UZ, std::plus{});
     const std::size_t maxTurn   = kIsEvent<T> ? kEventPortConfig.streamSlotsPerPublish : std::numeric_limits<std::size_t>::max();
     if (validLengths(block.lengths.value, nPorts) && turn <= maxTurn && !(connected && block.lengths.value.size() != ports.size())) {
-        return true;
+        return {};
     }
     const std::span refused(block.lengths.value.data(), block.lengths.value.size());
-    block.emitErrorMessage("settingsChanged()", std::format("lengths {} refused: one run of 1..{} per {}, a turn of at most {} events, fixed once connected", refused, kMaxRunLength, what, kEventPortConfig.streamSlotsPerPublish));
-    block.lengths = oldSettings.value_or<Tensor<gr::Size_t>>("lengths", unitRuns(nPorts));
-    return false;
+    return std::unexpected(gr::Error(std::format("lengths {} refused: one run of 1..{} per {}, a turn of at most {} events, fixed once connected", refused, kMaxRunLength, what, kEventPortConfig.streamSlotsPerPublish)));
 }
 
 /** samples per second on the edge a tag describes: its `sample_rate`, per channel where it also carries `num_channels`, times those channels */
@@ -277,14 +276,18 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
         return publishTurns(inputs, output, layout, nTurns);
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (newSettings.contains("lengths") && detail::acceptLengths<T, nPorts>(*this, in, oldSettings, "input")) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (newSettings.contains("lengths")) {
+            if (std::expected<void, gr::Error> checked = detail::checkLengths<T, nPorts>(*this, in, "input"); !checked) {
+                return checked;
+            }
             const std::size_t turn = turnLayoutOf(lengths.value).turn();
             if (detail::chunkFitsBuffer(*this, out, turn, std::format("a turn of {} samples", turn))) {
                 applyLengths();
                 _announceRate = _inputSampleRate > 0.f;
             }
         }
+        return {};
     }
 
     [[nodiscard]] static std::size_t wholeTurns(const auto& inputs, const auto& output, const TurnLayout& layout) noexcept {
@@ -546,14 +549,18 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
         return publishTurns(input, outputs, layout, nTurns);
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (newSettings.contains("lengths") && detail::acceptLengths<T, nPorts>(*this, out, oldSettings, "output")) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (newSettings.contains("lengths")) {
+            if (std::expected<void, gr::Error> checked = detail::checkLengths<T, nPorts>(*this, out, "output"); !checked) {
+                return checked;
+            }
             const std::size_t turn = turnLayoutOf(lengths.value).turn();
             if (detail::chunkFitsBuffer(*this, in, turn, std::format("a turn of {} samples", turn))) {
                 applyLengths();
                 _announceRate = _inputSampleRate > 0.f;
             }
         }
+        return {};
     }
 
     [[nodiscard]] static std::size_t wholeTurns(const auto& input, const auto& outputs, const TurnLayout& layout) noexcept {
@@ -844,17 +851,15 @@ The stream ends when the passed group's ends; every input needs a connection.)">
         return passedEnded ? gr::work::Status::DONE : gr::work::Status::OK;
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
+        if (group >= n_groups) {
+            return std::unexpected(gr::Error(std::format("group {} refused: there are {} groups", group.value, n_groups.value)));
+        }
         if (newSettings.contains("n_groups") || newSettings.contains("n_channels")) {
             in.resize(static_cast<std::size_t>(n_groups.value) * n_channels.value);
             out.resize(n_channels.value);
         }
-        if (group >= n_groups) {
-            const gr::Size_t previous = oldSettings.value_or<gr::Size_t>("group", 0U);
-            const gr::Size_t kept     = previous < n_groups ? previous : 0U;
-            this->emitErrorMessage("settingsChanged()", std::format("group {} refused: there are {} groups; keeps {}", group.value, n_groups.value, kept));
-            group = kept;
-        }
+        return {};
     }
 };
 

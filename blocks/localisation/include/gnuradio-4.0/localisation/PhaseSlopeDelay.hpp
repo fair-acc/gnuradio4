@@ -160,12 +160,11 @@ A one-bin estimate tags its ambiguity period.
         return work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
         if (f_min > f_max) {
-            this->emitErrorMessage("settingsChanged()", std::format("band [{}, {}] Hz is inverted: keeps the previous band", f_min.value, f_max.value));
-            f_min = oldSettings.value_or<float>("f_min", 0.f);
-            f_max = oldSettings.value_or<float>("f_max", std::numeric_limits<float>::max());
+            return std::unexpected(gr::Error(std::format("band [{}, {}] Hz is inverted", f_min.value, f_max.value)));
         }
+        return {};
     }
 };
 

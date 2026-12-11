@@ -99,43 +99,43 @@ you can set the `backPressure` property to false.
 
     std::size_t _selectedSrc = 0UZ;
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (newSettings.contains("n_inputs") || newSettings.contains("n_outputs")) {
-            std::print("{}: configuration changed: n_inputs {} -> {}, n_outputs {} -> {}\n", this->name, oldSettings.value_or<gr::Size_t>("n_inputs", gr::Size_t{0}),              //
-                newSettings.contains("n_inputs") ? newSettings.value_or<std::string>("n_inputs", "same"s) : "same"s, oldSettings.value_or<gr::Size_t>("n_outputs", gr::Size_t{0}), //
-                newSettings.contains("n_outputs") ? newSettings.value_or<std::string>("n_outputs", "same"s) : "same"s);
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        const bool portCountChanged = newSettings.contains("n_inputs") || newSettings.contains("n_outputs");
+        if (!portCountChanged && !newSettings.contains("map_in") && !newSettings.contains("map_out")) {
+            return {};
+        }
+        if (map_in.value.size() != map_out.value.size()) {
+            return std::unexpected(gr::Error(std::format("map_in ({}) and map_out ({}) need the same number of elements", map_in.value.size(), map_out.value.size())));
+        }
+
+        std::map<std::size_t, std::vector<std::size_t>> mappingInOut{};
+        std::map<std::size_t, std::vector<std::size_t>> mappingOutIn{};
+        std::set<std::pair<gr::Size_t, gr::Size_t>>     duplicateSet{};
+        for (auto i : std::views::iota(static_cast<std::size_t>(0), map_in.value.size())) {
+            gr::Size_t inIdx  = map_in.value[i];
+            gr::Size_t outIdx = map_out.value[i];
+
+            if (!duplicateSet.insert({inIdx, outIdx}).second) {
+                return std::unexpected(gr::Error(std::format("duplicate pair (in:{}, out:{}) at i={}", inIdx, outIdx, i)));
+            }
+            if (inIdx >= n_inputs) {
+                return std::unexpected(gr::Error(std::format("map_in[{}] = {} is >= n_inputs ({})", i, inIdx, n_inputs)));
+            }
+            if (outIdx >= n_outputs) {
+                return std::unexpected(gr::Error(std::format("map_out[{}] = {} is >= n_outputs ({})", i, outIdx, n_outputs)));
+            }
+            mappingInOut[inIdx].push_back(outIdx);
+            mappingOutIn[outIdx].push_back(inIdx);
+        }
+
+        if (portCountChanged) {
+            gr::log::info("{}: configuration changed: n_inputs {} -> {}, n_outputs {} -> {}", this->name.value, oldSettings.value_or<gr::Size_t>("n_inputs", gr::Size_t{0}), n_inputs, oldSettings.value_or<gr::Size_t>("n_outputs", gr::Size_t{0}), n_outputs);
             inputs.resize(n_inputs);
             outputs.resize(n_outputs);
         }
-        if (newSettings.contains("map_in") || newSettings.contains("map_out")) {
-            assert(map_in.value.size() == map_out.value.size() && "map_in and map_out must have the same length");
-            _internalMappingInOut.clear();
-            _internalMappingOutIn.clear();
-
-            if (map_in.value.size() != map_out.value.size()) {
-                throw std::invalid_argument("Input and output map need to have the same number of elements");
-            }
-
-            std::set<std::pair<gr::Size_t, gr::Size_t>> duplicateSet{};
-            for (auto i : std::views::iota(static_cast<std::size_t>(0), map_in.value.size())) {
-                gr::Size_t inIdx  = map_in.value[i];
-                gr::Size_t outIdx = map_out.value[i];
-
-                _internalMappingInOut[inIdx].push_back(outIdx);
-                _internalMappingOutIn[outIdx].push_back(inIdx);
-
-                if (!duplicateSet.insert({inIdx, outIdx}).second) { // check for duplicates
-                    throw std::invalid_argument(std::format("Duplicate pair (in:{}, out:{}) at i={}", inIdx, outIdx, i));
-                }
-
-                if (inIdx >= n_inputs) { // range checks
-                    throw std::invalid_argument(std::format("map_in[{}] = {} is >= n_inputs ({})", i, inIdx, n_inputs));
-                }
-                if (outIdx >= n_outputs) {
-                    throw std::invalid_argument(std::format("map_out[{}] = {} is >= n_outputs ({})", i, outIdx, n_outputs));
-                }
-            }
-        }
+        _internalMappingInOut = std::move(mappingInOut);
+        _internalMappingOutIn = std::move(mappingOutIn);
+        return {};
     }
 
     template<gr::InputSpanLike TInSpan, gr::OutputSpanLike TOutSpan>

@@ -1,6 +1,7 @@
 #include <boost/ut.hpp>
 #include <gnuradio-4.0/fourier/STFT.hpp>
 #include <gnuradio-4.0/localisation/PhaseSlopeDelay.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/TensorSource.hpp>
@@ -136,12 +137,8 @@ const auto phaseSlopeDelayTests = [] {
         expect(estimator.msgOut.connect(errors).has_value());
         estimator.settings().init();
         std::ignore = estimator.settings().applyStagedParameters();
-        expect(estimator.settings().set({{"f_min", 500.f}, {"f_max", 3000.f}}).empty());
-        std::ignore = estimator.settings().activateContext();
-        std::ignore = estimator.settings().applyStagedParameters();
-        expect(estimator.settings().set({{"f_min", 4000.f}}).empty());
-        std::ignore = estimator.settings().activateContext();
-        std::ignore = estimator.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(estimator, {{"f_min", 500.f}, {"f_max", 3000.f}}).empty());
+        expect(gr::testing::applySettings(estimator, {{"f_min", 4000.f}}).empty());
         expect(eq(estimator.f_min.value, 500.f));
         expect(eq(estimator.f_max.value, 3000.f));
         expect(eq(errors.streamReader().available(), 1UZ));

@@ -561,8 +561,8 @@ struct BlockBase {
         }
     }
 
-    /// a value outside its `Limits<>` or of the wrong type leaves the setting as it was; the flow graph and the operator are told
     void reportRefusedSettings(const property_map& refused) noexcept;
+    void reportRefusedSettings(std::string_view reason) noexcept;
 
     /// the deferred settings notification and the heartbeat, each sent only to its subscribers
     void publishPendingNotifications();

@@ -12,6 +12,7 @@
 
 #include <expected>
 #include <string>
+#include <type_traits>
 
 // including windows.h sets a macro ERROR to 0.  This causes compile errors with
 // LIfeCycle.hpp.  If we undefine it, this builds properly.
@@ -131,8 +132,7 @@ enum class StorageType { ATOMIC, NON_ATOMIC };
  * - `pause()`  when transitioning from RUNNING to REQUESTED_PAUSE
  * - `resume()` when transitioning from PAUSED to RUNNING
  * - `reset()`  when transitioning from any state (typically ERROR or STOPPED) to INITIALISED.
- * If any of these methods throw an exception, the StateMachine transitions to the ERROR state, captures,
- * and forward the exception details.
+ * Each may return `std::expected<void, Error>`: an error, or an exception it throws, puts the StateMachine into ERROR and is returned by `changeStateTo`.
  *
  * To react to state changes, TDerived can implement the `stateChanged(State newState)` method.
  *
@@ -186,24 +186,34 @@ protected:
 
     template<typename TMethod>
     std::expected<void, Error> invokeLifecycleMethod(TMethod method, [[maybe_unused]] log::CallSite location) {
-#if __cpp_exceptions
-        try {
-            (static_cast<TDerived*>(this)->*method)();
+        const auto callMethod = [this, method]() -> std::expected<void, Error> {
+            if constexpr (std::is_void_v<std::invoke_result_t<TMethod, TDerived&>>) {
+                (static_cast<TDerived*>(this)->*method)();
+                return {};
+            } else if (std::expected<void, Error> done = (static_cast<TDerived*>(this)->*method)(); !done) {
+                return std::unexpected(Error{gr::format("Block '{}': {}", getBlockName(), done.error().message), done.error().callSite, done.error().errorTime});
+            }
             return {};
-        } catch (const gr::exception& e) {
-            setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), e.callSite, e.errorTime});
-        } catch (const std::exception& e) {
-            setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
-        } catch (...) {
-            setAndNotifyState(State::ERROR);
-            return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), "unknown unnamed error"), location});
-        }
+        };
+#if __cpp_exceptions
+        std::expected<void, Error> done = [&]() -> std::expected<void, Error> {
+            try {
+                return callMethod();
+            } catch (const gr::exception& e) {
+                return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), e.callSite, e.errorTime});
+            } catch (const std::exception& e) {
+                return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), e.what()), location});
+            } catch (...) {
+                return std::unexpected(Error{gr::format("Block '{}' throws: {}", getBlockName(), "unknown unnamed error"), location});
+            }
+        }();
 #else
-        (static_cast<TDerived*>(this)->*method)(); // -fno-exceptions: lifecycle methods of AOT-emitted blocks are noexcept
-        return {};
+        std::expected<void, Error> done = callMethod();
 #endif
+        if (!done) [[unlikely]] {
+            setAndNotifyState(State::ERROR);
+        }
+        return done;
     }
 
 public:

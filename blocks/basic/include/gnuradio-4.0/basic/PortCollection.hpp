@@ -4,12 +4,14 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -44,14 +46,14 @@ template<typename TPointer>
     return true;
 }
 
-/** a changed `n_ports` of a block whose ports are fixed, at compile time or once one is connected, is refused: the setting keeps the port count */
+/** a changed `n_ports` of a block whose ports are fixed, at compile time or once one is connected, refuses the change */
 template<std::size_t nPorts>
-void refuseNewPortCount(auto& block, const property_map& newSettings, const auto& ports) {
+[[nodiscard]] std::expected<void, gr::Error> checkFixedPortCount(const auto& block, const property_map& newSettings, const auto& ports) {
     const bool connected = std::ranges::any_of(ports, [](const auto& port) { return port.isConnected(); });
     if (newSettings.contains("n_ports") && (nPorts != 0UZ || connected) && block.n_ports.value != ports.size()) {
-        block.emitErrorMessage("settingsChanged()", std::format("n_ports is fixed at compile time or once connected: keeps {}", ports.size()));
-        block.n_ports = static_cast<gr::Size_t>(ports.size());
+        return std::unexpected(gr::Error(std::format("n_ports is fixed at compile time or once connected at {}", ports.size())));
     }
+    return {};
 }
 
 } // namespace gr::basic::detail

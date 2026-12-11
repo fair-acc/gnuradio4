@@ -15,6 +15,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/filter/MovingAverage.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/testing/StreamProbes.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -316,9 +317,7 @@ const auto definitions = [] {
     "a window too large to hold is refused, not allocated, and the previous one kept"_test = [] {
         gr::filter::MovingAverage<float> block({{"frame_size", 2U}, {"n_frames", 4U}});
         block.init(block.progress);
-        expect(block.settings().set({{"frame_size", 1U << 20U}, {"n_frames", 1U << 20U}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"frame_size", 1U << 20U}, {"n_frames", 1U << 20U}}).empty());
 
         expect(eq(block.frame_size.value, 2U));
         expect(eq(block.n_frames.value, 4U));

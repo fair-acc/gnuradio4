@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/trigger/MultiChannelRecorder.hpp>
@@ -590,9 +591,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         recorder.settings().init();
         std::ignore = recorder.settings().applyStagedParameters();
         expect(eq(std::string(recorder.rearm.value), std::string("manual"))) << fatal;
-        expect(recorder.settings().set({{"rearm", std::string("sometimes")}, {"reference", std::string("middle")}}).empty());
-        std::ignore = recorder.settings().activateContext();
-        std::ignore = recorder.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(recorder, {{"rearm", std::string("sometimes")}, {"reference", std::string("middle")}}).empty());
         expect(eq(std::string(recorder.rearm.value), std::string("manual")));
         expect(eq(std::string(recorder.reference.value), std::string("start")));
     };

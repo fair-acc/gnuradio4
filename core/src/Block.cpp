@@ -32,9 +32,12 @@ void BlockBase::reportRefusedSettings(const property_map& refused) noexcept {
     if (refused.empty()) [[likely]] {
         return;
     }
-    const std::string reason = gr::format("settings refused, previous values kept: {}", refused);
+    reportRefusedSettings(gr::format("settings refused, previous values kept: {}", refused));
+}
+
+void BlockBase::reportRefusedSettings(std::string_view reason) noexcept {
     gr::log::warning("{}: {}", cbName(), reason);
-    emitMessage("settings", property_map{{"error", reason}}); // a notice, not an Error: the block runs on, and an Error would stop the graph
+    emitMessage("settings", property_map{{"error", std::string(reason)}});
 }
 
 void BlockBase::publishPendingNotifications() {

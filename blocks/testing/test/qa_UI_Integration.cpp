@@ -151,7 +151,7 @@ const boost::ut::suite TagTests = [] {
             return;
         }
         std::clearerr(full);
-        constexpr gr::Size_t                  kTimingLines = 2000U; // about 120 KB, more than any stdio buffer: a `println` that no longer fits flushes, fails and throws
+        constexpr gr::Size_t                  kTimingLines = 2000U; // about 120 KB, more than any stdio buffer: a `println` that no longer fits flushes and fails
         testing::ImChartMonitor<float, false> monitor({{"timeout_ms", gr::Size_t{0U}}, {"plot_graph", false}, {"plot_timing", true}, {"n_tag_history", kTimingLines}});
         monitor.init(monitor.progress);
         for (std::size_t i = 0UZ; i < kTimingLines; ++i) {

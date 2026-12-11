@@ -21,6 +21,7 @@
 #include <gnuradio-4.0/basic/SignalGenerator.hpp>
 #include <gnuradio-4.0/basic/SpeechShapedNoise.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -697,9 +698,7 @@ const auto deviceSignalSourceTests = [] {
             const gr::on_scope_exit stopSource{[&] { source.stop(); }};
 
             for (gr::signal::SignalType type : magic_enum::enum_values<gr::signal::SignalType>()) {
-                expect(source.settings().set({{"signal_type", std::string(magic_enum::enum_name(type))}, {"frequency", 37.0}, {"sample_rate", 1000.f}, {"phase", 0.25f}, {"amplitude", 3.f}, {"offset", 1.f}, {"seed", std::uint64_t{42U}}}).empty());
-                std::ignore = source.settings().activateContext();
-                std::ignore = source.settings().applyStagedParameters();
+                expect(gr::testing::applySettings(source, {{"signal_type", std::string(magic_enum::enum_name(type))}, {"frequency", 37.0}, {"sample_rate", 1000.f}, {"phase", 0.25f}, {"amplitude", 3.f}, {"offset", 1.f}, {"seed", std::uint64_t{42U}}}).empty());
                 source._core.reset();
                 gr::signal::SignalGeneratorCore<T> reference;
                 reference.configure(type, 37.0, 1000.f, 0.25f, 3.f, 1.f, 42U);

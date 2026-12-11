@@ -60,8 +60,8 @@ For full syntax, conditionals, loops, and advanced features:
         }
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("expr_string")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
             initExpression();
         }
     }
@@ -134,8 +134,8 @@ For full syntax, conditionals, loops, and advanced features:
         }
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("expr_string")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
             initExpression();
         }
     }
@@ -216,8 +216,8 @@ For full syntax, conditionals, loops, and advanced features:
         }
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("expr_string")) {
+    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
             initExpression();
         }
     }

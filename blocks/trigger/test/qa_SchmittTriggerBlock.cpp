@@ -5,6 +5,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/ClockSource.hpp>
 #include <gnuradio-4.0/basic/FunctionGenerator.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/ImChartMonitor.hpp>
@@ -454,9 +455,7 @@ const suite<"SchmittTrigger events"> eventsSuite = [] {
         };
 
         feed(100UZ, 0UZ);
-        expect(trigger.settings().set({{"trigger_time", std::uint64_t{7'000'000'000U}}}).empty());
-        std::ignore = trigger.settings().activateContext();
-        std::ignore = trigger.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(trigger, {{"trigger_time", std::uint64_t{7'000'000'000U}}}).empty());
         feed(10UZ, 5UZ);
 
         auto received = edges.streamReader().get<gr::SpanReleasePolicy::ProcessAll>(edges.streamReader().available());

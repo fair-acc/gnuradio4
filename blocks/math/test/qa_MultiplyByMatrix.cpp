@@ -1,6 +1,7 @@
 #include <boost/ut.hpp>
 
 #include <gnuradio-4.0/math/MultiplyByMatrix.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/StreamProbes.hpp>
 
 namespace {
@@ -41,16 +42,10 @@ const auto multiplyByMatrixTests = [] {
         gr::MsgPortIn                             errors;
         expect(block.msgOut.connect(errors).has_value());
         block.settings().init();
-        expect(block.settings().set({{"matrix", gr::Tensor<float>({1UZ, 2UZ}, {1.f, 2.f})}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
-        expect(block.settings().set({{"matrix", gr::Tensor<float>(gr::data_from, {1.f, 2.f, 3.f})}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"matrix", gr::Tensor<float>({1UZ, 2UZ}, {1.f, 2.f})}}).empty());
+        expect(gr::testing::applySettings(block, {{"matrix", gr::Tensor<float>(gr::data_from, {1.f, 2.f, 3.f})}}).empty());
         expect(eq(block.matrix.value.rank(), 2UZ));
-        expect(block.settings().set({{"matrix", gr::Tensor<float>({2UZ, 0UZ})}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"matrix", gr::Tensor<float>({2UZ, 0UZ})}}).empty());
         expect(eq(block.matrix.value.size(), 2UZ));
         expect(eq(errors.streamReader().available(), 2UZ));
         expect(eq(block.in.size(), 2UZ) and eq(block.out.size(), 1UZ));
@@ -61,19 +56,13 @@ const auto multiplyByMatrixTests = [] {
         gr::MsgPortIn                             errors;
         expect(block.msgOut.connect(errors).has_value());
         block.settings().init();
-        expect(block.settings().set({{"matrix", gr::Tensor<float>({1UZ, 1UZ}, {2.f})}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"matrix", gr::Tensor<float>({1UZ, 1UZ}, {2.f})}}).empty());
         gr::PortIn<float> downstream;
         expect(block.out[0].connect(downstream).has_value());
-        expect(block.settings().set({{"matrix", gr::Tensor<float>({2UZ, 2UZ}, {1.f, 0.f, 0.f, 1.f})}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"matrix", gr::Tensor<float>({2UZ, 2UZ}, {1.f, 0.f, 0.f, 1.f})}}).empty());
         expect(eq(block.in.size(), 1UZ) and eq(block.out.size(), 1UZ));
         expect(eq(errors.streamReader().available(), 1UZ));
-        expect(block.settings().set({{"matrix", gr::Tensor<float>({1UZ, 1UZ}, {3.f})}}).empty());
-        std::ignore = block.settings().activateContext();
-        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"matrix", gr::Tensor<float>({1UZ, 1UZ}, {3.f})}}).empty());
         expect(eq(block.matrix.value[0UZ, 0UZ], 3.f)) << "a matrix of the same shape is taken";
     };
 };

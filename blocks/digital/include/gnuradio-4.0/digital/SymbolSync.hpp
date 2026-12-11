@@ -112,21 +112,17 @@ Each input tag moves to the first output symbol at or after it, with sample_rate
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& /*newSettings*/) {
         const bool validSamplesPerSymbol = std::isfinite(samples_per_symbol.value) && samples_per_symbol.value >= 2.f && samples_per_symbol.value <= kMaxSamplesPerSymbol;
         const bool validExcessBandwidth  = std::isfinite(excess_bandwidth.value) && excess_bandwidth.value > 0.f && excess_bandwidth.value <= 1.f;
         const bool validLoopBandwidth    = std::isfinite(loop_bandwidth.value) && loop_bandwidth.value > 0.f && loop_bandwidth.value <= kMaxLoopBandwidth;
         const bool validRateTolerance    = std::isfinite(rate_tolerance.value) && rate_tolerance.value >= 0.f && rate_tolerance.value <= kMaxRateTolerance;
         if (!validSamplesPerSymbol || !validExcessBandwidth || !validLoopBandwidth || !validRateTolerance) {
-            this->emitErrorMessage("settingsChanged()", std::format("samples_per_symbol {} must be within [2, {}], excess_bandwidth {} within (0, 1], loop_bandwidth {} within (0, {}] and rate_tolerance {} within [0, {}], keeping the previous settings", samples_per_symbol.value, kMaxSamplesPerSymbol, excess_bandwidth.value, loop_bandwidth.value, kMaxLoopBandwidth, rate_tolerance.value, kMaxRateTolerance));
-            samples_per_symbol = oldSettings.value_or<float>("samples_per_symbol", samples_per_symbol.value);
-            excess_bandwidth   = oldSettings.value_or<float>("excess_bandwidth", excess_bandwidth.value);
-            loop_bandwidth     = oldSettings.value_or<float>("loop_bandwidth", loop_bandwidth.value);
-            rate_tolerance     = oldSettings.value_or<float>("rate_tolerance", rate_tolerance.value);
-            return;
+            return std::unexpected(gr::Error(std::format("samples_per_symbol {} must be within [2, {}], excess_bandwidth {} within (0, 1], loop_bandwidth {} within (0, {}] and rate_tolerance {} within [0, {}]", samples_per_symbol.value, kMaxSamplesPerSymbol, excess_bandwidth.value, loop_bandwidth.value, kMaxLoopBandwidth, rate_tolerance.value, kMaxRateTolerance)));
         }
         _period *= static_cast<double>(samples_per_symbol.value) / static_cast<double>(oldSettings.value_or<float>("samples_per_symbol", samples_per_symbol.value));
         updateFromSettings();
+        return {};
     }
 
     void updateFromSettings() {

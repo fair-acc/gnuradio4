@@ -10,6 +10,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 
 #include <gnuradio-4.0/basic/Selector.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 using namespace std::string_literals;
@@ -335,6 +336,46 @@ const boost::ut::suite SelectorTest = [] {
             .nSamplesSelectorInput       = {0, 0, 0},
             .ignoreOrder                 = false});
     };
+
+    "a map_in/map_out pair that cannot route is refused and keeps the previous mapping"_test = [](const std::pair<std::vector<gr::Size_t>, std::vector<gr::Size_t>>& invalidMap) {
+        Selector<double> block;
+        gr::MsgPortIn    errors;
+        expect(block.msgOut.connect(errors).has_value());
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"n_inputs", gr::Size_t{2U}}, {"n_outputs", gr::Size_t{2U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{1U, 0U}}}).empty());
+        expect(eq(block._internalMappingInOut.size(), 2UZ)) << fatal;
+
+        expect(gr::testing::applySettings(block, {{"map_in", invalidMap.first}, {"map_out", invalidMap.second}}).empty());
+        expect(std::ranges::equal(block.map_in.value, std::vector<gr::Size_t>{0U, 1U}));
+        expect(std::ranges::equal(block.map_out.value, std::vector<gr::Size_t>{1U, 0U}));
+        expect(block._internalMappingInOut.at(0UZ) == std::vector<std::size_t>{1UZ}) << "input 0 still routes to output 1";
+        expect(block._internalMappingInOut.at(1UZ) == std::vector<std::size_t>{0UZ});
+        expect(eq(errors.streamReader().available(), 1UZ));
+    } | std::vector<std::pair<std::vector<gr::Size_t>, std::vector<gr::Size_t>>>{{{0U, 1U}, {0U}}, {{0U, 0U}, {1U, 1U}}, {{0U, 2U}, {0U, 1U}}, {{0U, 1U}, {0U, 2U}}};
+
+    "fewer inputs than the map routes are refused and keep ports and routing, a map that fits is taken"_test = [](const gr::property_map& shrink) {
+        Selector<double> block;
+        gr::MsgPortIn    errors;
+        expect(block.msgOut.connect(errors).has_value());
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"n_inputs", gr::Size_t{2U}}, {"n_outputs", gr::Size_t{2U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{1U, 0U}}}).empty());
+        expect(eq(block.inputs.size(), 2UZ)) << fatal;
+
+        expect(gr::testing::applySettings(block, shrink).empty());
+        expect(eq(block.n_inputs.value, gr::Size_t{2U}));
+        expect(eq(block.inputs.size(), 2UZ)) << "no input port was removed";
+        expect(std::ranges::equal(block.map_in.value, std::vector<gr::Size_t>{0U, 1U}));
+        expect(block._internalMappingInOut.at(1UZ) == std::vector<std::size_t>{0UZ}) << "input 1 still routes to output 0";
+        expect(eq(errors.streamReader().available(), 1UZ));
+
+        expect(gr::testing::applySettings(block, {{"n_inputs", gr::Size_t{1U}}, {"map_in", std::vector<gr::Size_t>{0U}}, {"map_out", std::vector<gr::Size_t>{1U}}}).empty());
+        expect(eq(block.inputs.size(), 1UZ));
+        expect(eq(block._internalMappingInOut.size(), 1UZ));
+        expect(block._internalMappingInOut.at(0UZ) == std::vector<std::size_t>{1UZ});
+        expect(eq(errors.streamReader().available(), 1UZ)) << "the fitting map raised no error";
+    } | std::vector<gr::property_map>{{{"n_inputs", gr::Size_t{1U}}}, {{"n_inputs", gr::Size_t{1U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{0U, 0U}}}};
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

@@ -3,6 +3,7 @@
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/basic/PortCollection.hpp>
 
 namespace gr::basic {
 
@@ -143,24 +144,27 @@ Note: We assume that desynchronization should not exceed the buffer size of the 
         std::size_t nPost; // number of post samples, sample with sync index is not included
     };
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (newSettings.contains("n_ports") && oldSettings.find_value("n_ports") != newSettings.find_value("n_ports")) {
-            // if one of the port is already connected and n_ports was changed then throw
-            bool inConnected  = std::any_of(inputs.begin(), inputs.end(), [](const auto& port) { return port.isConnected(); });
-            bool outConnected = std::any_of(outputs.begin(), outputs.end(), [](const auto& port) { return port.isConnected(); });
-            if (inConnected || outConnected) {
-                throw gr::exception("Number of input/output ports cannot be changed after Graph initialization.");
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (newSettings.contains("n_ports")) {
+            if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<0UZ>(*this, newSettings, inputs); !fixed) {
+                return fixed;
             }
-            std::print("{}: configuration changed: n_ports {} -> {}\n", this->name, oldSettings.value_or<gr::Size_t>("n_ports", gr::Size_t{0}), newSettings.value_or<gr::Size_t>("n_ports", gr::Size_t{0}));
-            inputs.resize(n_ports);
-            outputs.resize(n_ports);
-            _nDroppedSamples.resize(n_ports, 0UZ);
+            if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<0UZ>(*this, newSettings, outputs); !fixed) {
+                return fixed;
+            }
+            if (inputs.size() != n_ports.value) {
+                gr::log::info("{}: configuration changed: n_ports {} -> {}", this->name.value, oldSettings.value_or<gr::Size_t>("n_ports", gr::Size_t{0}), n_ports.value);
+                inputs.resize(n_ports);
+                outputs.resize(n_ports);
+                _nDroppedSamples.resize(n_ports, 0UZ);
+            }
         }
 
         if (newSettings.contains("max_history_size")) {
             // should be less than actual buffer size (better < 80%)
             // The logic has to be implemented when the new Port API is available
         }
+        return {};
     }
 
     template<InputSpanLike TInput, OutputSpanLike TOutput>

@@ -253,11 +253,11 @@ and asymmetry carry none, since no calibrated estimate exists.)"">;
         return buildOutput(inData, *result, heatmap, peaks, noise, inputSize, modelN);
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("model_path") || newSettings.contains("execution_provider") || newSettings.contains("intra_op_threads")) {
+    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "model_path") || gr::settings::changesValue(oldSettings, newSettings, "execution_provider") || gr::settings::changesValue(oldSettings, newSettings, "intra_op_threads")) {
             loadModel();
         }
-        if (newSettings.contains("normalise_mode") || newSettings.contains("normalise_expr") || newSettings.contains("clip_min") || newSettings.contains("clip_max") || newSettings.contains("resample_mode")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "normalise_mode") || gr::settings::changesValue(oldSettings, newSettings, "normalise_expr") || gr::settings::changesValue(oldSettings, newSettings, "clip_min") || gr::settings::changesValue(oldSettings, newSettings, "clip_max") || gr::settings::changesValue(oldSettings, newSettings, "resample_mode")) {
             configurePreprocess();
         }
     }

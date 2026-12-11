@@ -83,19 +83,17 @@ struct ClockSource : Block<ClockSource<T, ClockSourceType>>, BlockingSync<ClockS
         this->blockingSyncStop();
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         if (newSettings.contains("tag_times") && std::ranges::adjacent_find(tag_times.value, std::greater_equal()) != tag_times.value.end()) {
-            tag_times.value = oldSettings.value_or<Tensor<std::uint64_t>>("tag_times", Tensor<std::uint64_t>{});
-            this->emitErrorMessage("settingsChanged()", "tag_times must be strictly ascending; keeping the previous tag_times");
+            return std::unexpected(gr::Error("tag_times must be strictly ascending"));
         }
         if (newSettings.contains("sample_rate") && !(sample_rate > 0.f)) {
-            const float previous = oldSettings.value_or<float>("sample_rate", 1000.f);
-            this->emitErrorMessage("settingsChanged()", std::format("sample_rate {} cannot pace a clock; keeping {}", sample_rate.value, previous));
-            sample_rate = previous;
+            return std::unexpected(gr::Error(std::format("sample_rate {} cannot pace a clock", sample_rate.value)));
         }
-        if (newSettings.contains("start_time")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "start_time")) {
             _counterOriginNs = start_time != 0U ? start_time.value : hostNowNs() - elapsedNs(n_samples_produced);
         }
+        return {};
     }
 
     [[nodiscard]] std::string_view hostOnlyReason() const noexcept {
