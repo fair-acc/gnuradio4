@@ -2,14 +2,18 @@
 #include <array>
 #include <complex>
 #include <cstdio>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <boost/ut.hpp>
 
@@ -333,6 +337,25 @@ const boost::ut::suite WaitStrategiesTests = [] {
         TestStruct a;
         expect(a.test());
     };
+
+    "AtomicMutex keeps a shared count exact under contending threads, whether its waiters sleep or back off"_test = []<typename TSleep>() {
+        constexpr std::size_t   kThreads             = 4UZ;
+        constexpr std::size_t   kIncrementsPerThread = 100'000UZ;
+        gr::AtomicMutex<TSleep> mutex;
+        std::size_t             count = 0UZ;
+        {
+            std::vector<std::jthread> threads;
+            for (std::size_t i = 0UZ; i < kThreads; ++i) {
+                threads.emplace_back([&mutex, &count] {
+                    for (std::size_t n = 0UZ; n < kIncrementsPerThread; ++n) {
+                        std::lock_guard lock(mutex);
+                        ++count;
+                    }
+                });
+            }
+        }
+        expect(eq(count, kThreads * kIncrementsPerThread));
+    } | std::tuple<gr::DefaultMutexSleep, gr::BackoffSleep>{};
 };
 
 const boost::ut::suite UserApiExamples = [] {

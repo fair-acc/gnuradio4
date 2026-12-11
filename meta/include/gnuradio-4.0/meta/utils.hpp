@@ -10,6 +10,7 @@
 #include <new>
 #include <source_location>
 
+#include <cstdio>
 #include <gnuradio-4.0/meta/CacheLineSize.hpp>
 #include <numeric>
 #include <print>
@@ -99,7 +100,7 @@ struct print_types;
     } else {
         struct handle {
             [[noreturn]] static void failure(std::source_location const& loc) {
-                std::clog << "failed precondition in " << loc.file_name() << ':' << loc.line() << ':' << loc.column() << ": `" << loc.function_name() << "`\n";
+                std::fprintf(stderr, "failed precondition in %s:%u:%u: `%s`\n", loc.file_name(), static_cast<unsigned>(loc.line()), static_cast<unsigned>(loc.column()), loc.function_name());
                 __builtin_trap();
             }
         };
@@ -118,7 +119,7 @@ struct print_types;
     } else {
         struct handle {
             [[noreturn]] static void failure() {
-                std::println(stderr, "failed precondition");
+                std::fputs("failed precondition\n", stderr);
                 __builtin_trap();
             }
         };

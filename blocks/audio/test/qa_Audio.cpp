@@ -167,8 +167,8 @@ void expectSingleFormatTag(const std::vector<gr::testing::OwningTag>& tags, floa
     if (tags.empty()) {
         return;
     }
-    expect(eq(gr::test::get_value_or_fail<float>(tags[0].map.find_value(gr::tag::kSampleRate).value()), sampleRate)) << caseName;
-    expect(eq(gr::test::get_value_or_fail<gr::Size_t>(tags[0].map.find_value(gr::tag::kNumChannels).value()), numChannels)) << caseName;
+    expect(eq(gr::test::getValueOrFail<float>(tags[0].map.find_value(gr::tag::kSampleRate).value()), sampleRate)) << caseName;
+    expect(eq(gr::test::getValueOrFail<gr::Size_t>(tags[0].map.find_value(gr::tag::kNumChannels).value()), numChannels)) << caseName;
 }
 
 template<typename TSource, typename T, typename TSampleCheck>
@@ -1059,8 +1059,8 @@ void verifyCaptureFallback(ChannelPadding padding) {
             expect(eq(consumer._samples[index], reference[referenceIndex]));
         }
         expect(eq(consumer._tags.size(), 1UZ)) << fatal;
-        expect(eq(gr::test::get_value_or_fail<float>(consumer._tags[0].map.find_value(gr::tag::kSampleRate).value()), 48000.f));
-        expect(eq(gr::test::get_value_or_fail<gr::Size_t>(consumer._tags[0].map.find_value(gr::tag::kNumChannels).value()), mode == AudioPortMode::interleaved ? 2U : 1U));
+        expect(eq(gr::test::getValueOrFail<float>(consumer._tags[0].map.find_value(gr::tag::kSampleRate).value()), 48000.f));
+        expect(eq(gr::test::getValueOrFail<gr::Size_t>(consumer._tags[0].map.find_value(gr::tag::kNumChannels).value()), mode == AudioPortMode::interleaved ? 2U : 1U));
     }
 }
 
@@ -1122,8 +1122,8 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
         expect(consumer.processBulk(inputSpan) == gr::work::Status::OK);
         const auto timingTag = std::ranges::find_if(consumer._tags, [](const auto& candidate) { return candidate.map.contains(gr::tag::kTriggerTime); });
         expect(timingTag != consumer._tags.end()) << fatal;
-        expect(gt(gr::test::get_value_or_fail<float>(timingTag->map.find_value(gr::tag::kEstSampleRate).value()), 0.f));
-        expect(!gr::test::get_value_or_fail<gr::property_map>(timingTag->map.find_value(gr::tag::kTriggerMetaInfo).value()).contains("sample_rate"));
+        expect(gt(gr::test::getValueOrFail<float>(timingTag->map.find_value(gr::tag::kEstSampleRate).value()), 0.f));
+        expect(!gr::test::getValueOrFail<gr::property_map>(timingTag->map.find_value(gr::tag::kTriggerMetaInfo).value()).contains("sample_rate"));
     };
 
     "96 kHz capture fallback updates downstream settings to 48 kHz on every mono port"_test = [] {

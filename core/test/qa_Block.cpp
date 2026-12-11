@@ -1176,11 +1176,11 @@ const boost::ut::suite<"Annotations"> _drawableAnnotations = [] {
         };
         auto testBlock = gr::BlockWrapper<LocalTestBlock>();
         expect(testBlock.metaInformation().contains("Drawable")) << "drawable";
-        const auto& drawableConfigMap = gr::test::get_value_or_fail<gr::property_map>(testBlock.metaInformation().find_value("Drawable").value());
+        const auto& drawableConfigMap = gr::test::getValueOrFail<gr::property_map>(testBlock.metaInformation().find_value("Drawable").value());
         expect(drawableConfigMap.contains("Category"));
-        expect(eq(gr::test::get_value_or_fail<std::string>(drawableConfigMap.find_value("Category").value()), "Toolbar"s));
+        expect(eq(gr::test::getValueOrFail<std::string>(drawableConfigMap.find_value("Category").value()), "Toolbar"s));
         expect(drawableConfigMap.contains("Toolkit"));
-        expect(eq(gr::test::get_value_or_fail<std::string>(drawableConfigMap.find_value("Toolkit").value()), "console"s));
+        expect(eq(gr::test::getValueOrFail<std::string>(drawableConfigMap.find_value("Toolkit").value()), "console"s));
     };
 
     "ui_constraints"_test = [] {
@@ -1196,8 +1196,8 @@ const boost::ut::suite<"Annotations"> _drawableAnnotations = [] {
         expect(eq(testBlock.uiConstraints().size(), 2UZ));
         expect(testBlock.uiConstraints().contains("x-position"));
         expect(testBlock.uiConstraints().contains("y-position"));
-        expect(eq(gr::test::get_value_or_fail<float>(testBlock.uiConstraints().find_value("x-position").value()), 3.f));
-        expect(eq(gr::test::get_value_or_fail<float>(testBlock.uiConstraints().find_value("y-position").value()), 4.f));
+        expect(eq(gr::test::getValueOrFail<float>(testBlock.uiConstraints().find_value("x-position").value()), 3.f));
+        expect(eq(gr::test::getValueOrFail<float>(testBlock.uiConstraints().find_value("y-position").value()), 4.f));
     };
 };
 

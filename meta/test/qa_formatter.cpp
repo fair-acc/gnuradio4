@@ -5,6 +5,7 @@
 #include <expected>
 #include <list>
 #include <map>
+#include <sstream>
 #include <vector>
 
 #include <format>

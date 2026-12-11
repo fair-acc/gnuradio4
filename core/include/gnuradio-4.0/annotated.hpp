@@ -3,7 +3,7 @@
 
 #include <format>
 #include <memory_resource>
-#include <sstream>
+#include <ostream>
 #include <string_view>
 #include <type_traits>
 #include <utility>

@@ -428,7 +428,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(reply.data.has_value());
                 expect(!reply.data.value().empty());
                 expect(reply.data.value().contains("factor"));
-                expect(eq(1, gr::test::get_value_or_fail<int>(reply.data.value().find_value("factor").value())));
+                expect(eq(1, gr::test::getValueOrFail<int>(reply.data.value().find_value("factor").value())));
             };
 
             "get - StagedSettings"_test = [&] {
@@ -451,7 +451,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 property_map stagedSettings = unitTestBlock.settings().stagedParameters();
                 expect(stagedSettings.contains("factor"));
-                expect(eq(42, gr::test::get_value_or_fail<int>(stagedSettings.find_value("factor").value())));
+                expect(eq(42, gr::test::getValueOrFail<int>(stagedSettings.find_value("factor").value())));
 
                 // setting staged setting via staged setting (N.B. non-real-time <-> real-time setting decoupling
                 emit<Set>(toBlock, {{"factor", 43}}, {.endpoint = block::property::kSetting, .serviceName = ""});
@@ -460,7 +460,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 stagedSettings = unitTestBlock.settings().stagedParameters();
                 expect(stagedSettings.contains("factor"));
-                expect(eq(43, gr::test::get_value_or_fail<int>(stagedSettings.find_value("factor").value())));
+                expect(eq(43, gr::test::getValueOrFail<int>(stagedSettings.find_value("factor").value())));
             };
 
             "set - a broadcast ignores a key the block does not have"_test = [&] {
@@ -468,7 +468,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "no error reply for a key meant for other blocks";
-                expect(eq(44, gr::test::get_value_or_fail<int>(unitTestBlock.settings().stagedParameters().find_value("factor").value())));
+                expect(eq(44, gr::test::getValueOrFail<int>(unitTestBlock.settings().stagedParameters().find_value("factor").value())));
             };
 
             "set - a directed message with an unknown key is answered with an error"_test = [&] {
@@ -496,7 +496,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 property_map stagedSettings = unitTestBlock.settings().stagedParameters();
                 expect(stagedSettings.contains("ui_constraints"));
-                expect(eq(42.f, gr::test::get_value_or_fail<float>(gr::test::get_value_or_fail<gr::property_map>(stagedSettings.find_value("ui_constraints").value())["x"])));
+                expect(eq(42.f, gr::test::getValueOrFail<float>(gr::test::getValueOrFail<gr::property_map>(stagedSettings.find_value("ui_constraints").value())["x"])));
 
                 // setting staged setting via staged setting (N.B. non-real-time <-> real-time setting decoupling
                 emit<Set>(toBlock, {{"ui_constraints", makeUiConstraints(43, 7)}}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
@@ -505,10 +505,10 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << "should not receive a reply";
                 stagedSettings = unitTestBlock.settings().stagedParameters();
                 expect(stagedSettings.contains("ui_constraints"));
-                expect(eq(43.f, gr::test::get_value_or_fail<float>(gr::test::get_value_or_fail<gr::property_map>(stagedSettings.find_value("ui_constraints").value())["x"])));
+                expect(eq(43.f, gr::test::getValueOrFail<float>(gr::test::getValueOrFail<gr::property_map>(stagedSettings.find_value("ui_constraints").value())["x"])));
 
                 expect(unitTestBlock.settings().applyStagedParameters().forwardParameters.empty());
-                expect(eq(43.f, gr::test::get_value_or_fail<float>(unitTestBlock.ui_constraints["x"])));
+                expect(eq(43.f, gr::test::getValueOrFail<float>(unitTestBlock.ui_constraints["x"])));
             };
         };
 
@@ -554,7 +554,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
-                expect(eq(""s, gr::test::get_value_or_fail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
+                expect(eq(""s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
             };
 
             "create active test_context - w/o explicit serviceName"_test = [&] {
@@ -572,8 +572,8 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(reply.endpoint, std::string(block::property::kSettingsCtx)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("failed_to_set"));
-                auto failed_to_set = gr::test::get_value_or_fail<gr::property_map>(reply.data.value().find_value("failed_to_set").value());
-                expect(failed_to_set.empty());
+                auto failedToSet = gr::test::getValueOrFail<gr::property_map>(reply.data.value().find_value("failed_to_set").value());
+                expect(failedToSet.empty());
             };
 
             "create active new_context - w/o explicit serviceName"_test = [&] {
@@ -591,8 +591,8 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(reply.endpoint, std::string(block::property::kSettingsCtx)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("failed_to_set"));
-                auto failed_to_set = gr::test::get_value_or_fail<gr::property_map>(reply.data.value().find_value("failed_to_set").value());
-                expect(failed_to_set.empty());
+                auto failedToSet = gr::test::getValueOrFail<gr::property_map>(reply.data.value().find_value("failed_to_set").value());
+                expect(failedToSet.empty());
             };
 
             "activate new_context - w/o explicit serviceName"_test = [&] {
@@ -600,7 +600,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                std::string activeContext = gr::test::get_value_or_fail<std::string>(unitTestBlock.settings().activeContext().context);
+                std::string activeContext = gr::test::getValueOrFail<std::string>(unitTestBlock.settings().activeContext().context);
                 expect(eq("new_context"s, activeContext));
 
                 const Message reply = consumeFirstReply(fromBlock);
@@ -611,7 +611,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
                 expect(reply.data.value().contains(gr::tag::kContextTime.key()));
-                expect(eq("new_context"s, gr::test::get_value_or_fail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
+                expect(eq("new_context"s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
             };
 
             "get active new_context - w/o explicit serviceName"_test = [&] {
@@ -627,7 +627,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
                 expect(reply.data.value().contains(gr::tag::kContextTime.key()));
-                expect(eq("new_context"s, gr::test::get_value_or_fail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
+                expect(eq("new_context"s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
             };
 
             "get all contexts - w/o explicit serviceName"_test = [&] {
@@ -670,7 +670,7 @@ const boost::ut::suite MessagesTests = [] {
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
                 const Message reply         = consumeFirstReply(fromBlock);
-                std::string   activeContext = gr::test::get_value_or_fail<std::string>(unitTestBlock.settings().activeContext().context);
+                std::string   activeContext = gr::test::getValueOrFail<std::string>(unitTestBlock.settings().activeContext().context);
                 expect(eq(""s, activeContext));
             };
 
@@ -686,7 +686,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
-                expect(eq(""s, gr::test::get_value_or_fail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
+                expect(eq(""s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
             };
         };
     };
@@ -849,7 +849,7 @@ const boost::ut::suite MessagesTests = [] {
             emit<Set>(toBlock, {{gr::tag::kContext.shortKey(), "stored_ctx"}, {gr::tag::kContextTime.shortKey(), std::uint64_t{1}}, {"parameters", property_map{{"factor", 7}}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ));
-            expect(gr::test::get_value_or_fail<gr::property_map>(consumeFirstReply(fromBlock).data.value().find_value("failed_to_set").value()).empty());
+            expect(gr::test::getValueOrFail<gr::property_map>(consumeFirstReply(fromBlock).data.value().find_value("failed_to_set").value()).empty());
 
             Tensor<Value> keys;
             keys.push_back(Value(std::string("factor")));
@@ -859,9 +859,9 @@ const boost::ut::suite MessagesTests = [] {
             const Message reply = consumeFirstReply(fromBlock);
             expect(reply.data.has_value());
             if (reply.data) {
-                const auto parameters = gr::test::get_value_or_fail<gr::property_map>(reply.data.value().find_value("parameters").value());
+                const auto parameters = gr::test::getValueOrFail<gr::property_map>(reply.data.value().find_value("parameters").value());
                 expect(parameters.contains("factor"));
-                expect(eq(7, gr::test::get_value_or_fail<int>(parameters.find_value("factor").value())));
+                expect(eq(7, gr::test::getValueOrFail<int>(parameters.find_value("factor").value())));
             }
         };
 
@@ -872,7 +872,7 @@ const boost::ut::suite MessagesTests = [] {
             const Message reply = consumeFirstReply(fromBlock);
             expect(reply.data.has_value());
             if (reply.data) {
-                expect(eq("stored_ctx"s, gr::test::get_value_or_fail<std::string>(reply.data.value().find_value(std::string_view{gr::tag::kContext}).value())));
+                expect(eq("stored_ctx"s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(std::string_view{gr::tag::kContext}).value())));
             }
 
             emit<Get>(toBlock, {{std::string_view{gr::tag::kContext}, "stored_ctx"}, {std::string_view{gr::tag::kContextTime}, std::uint64_t{1}}}, {.endpoint = block::property::kSettingsCtx, .serviceName = ""});
@@ -1190,7 +1190,7 @@ const boost::ut::suite MessagesTests = [] {
             expect(msg.endpoint == block::property::kLifeCycleState);
             expect(msg.data.has_value());
             expect(msg.data.value().contains("state"));
-            const auto state = gr::test::get_value_or_fail<std::string>(msg.data.value().find_value("state").value());
+            const auto state = gr::test::getValueOrFail<std::string>(msg.data.value().find_value("state").value());
             receivedStates.push_back(state);
             lastSeen = std::chrono::steady_clock::now();
             if (state == magic_enum::enum_name(lifecycle::State::STOPPED)) {
@@ -1233,7 +1233,7 @@ const boost::ut::suite MessagesTests = [] {
                     if (msg.endpoint != block::property::kLifeCycleState || !msg.data.has_value()) {
                         continue;
                     }
-                    const std::string state = gr::test::get_value_or_fail<std::string>(msg.data.value().find_value("state").value());
+                    const std::string state = gr::test::getValueOrFail<std::string>(msg.data.value().find_value("state").value());
                     nRequestedStop += state == magic_enum::enum_name(REQUESTED_STOP);
                     nStopped += state == magic_enum::enum_name(STOPPED);
                 }
@@ -1313,22 +1313,22 @@ const boost::ut::suite MessagesTests = [] {
                     if (msg.serviceName == blockName && msg.endpoint == block::property::kStagedSetting) {
                         expect(msg.data.has_value());
                         expect(msg.data.value().contains("factor"));
-                        const auto factor = gr::test::get_value_or_fail<float>(msg.data.value().find_value("factor").value());
+                        const auto factor = gr::test::getValueOrFail<float>(msg.data.value().find_value("factor").value());
                         expect(eq(factor, 43.0f));
 
                         expect(msg.data.value().contains("name"));
-                        const auto name = gr::test::get_value_or_fail<std::string>(msg.data.value().find_value("name").value());
+                        const auto name = gr::test::getValueOrFail<std::string>(msg.data.value().find_value("name").value());
                         expect(eq(name, "My New Name"s));
 
                         expect(msg.data.value().contains("ui_constraints"));
-                        const auto uiConstraints = gr::test::get_value_or_fail<gr::property_map>(msg.data.value().find_value("ui_constraints").value());
+                        const auto uiConstraints = gr::test::getValueOrFail<gr::property_map>(msg.data.value().find_value("ui_constraints").value());
                         expect(uiConstraints == gr::property_map{{"x", 43.f}, {"y", 7.f}});
 
                         expect(testBlock.settings().applyStagedParameters().forwardParameters.empty());
-                        expect(eq(gr::test::get_value_or_fail<float>(testBlock.settings().get("factor").value()), 43.0f));
-                        expect(eq(gr::test::get_value_or_fail<std::string>(testBlock.settings().get("name"s).value()), "My New Name"s));
-                        expect(eq(gr::test::get_value_or_fail<float>(gr::test::get_value_or_fail<gr::property_map>(testBlock.settings().get("ui_constraints").value())["x"]), 43.f));
-                        expect(eq(gr::test::get_value_or_fail<float>(gr::test::get_value_or_fail<gr::property_map>(testBlock.settings().get("ui_constraints").value())["y"]), 7.f));
+                        expect(eq(gr::test::getValueOrFail<float>(testBlock.settings().get("factor").value()), 43.0f));
+                        expect(eq(gr::test::getValueOrFail<std::string>(testBlock.settings().get("name"s).value()), "My New Name"s));
+                        expect(eq(gr::test::getValueOrFail<float>(gr::test::getValueOrFail<gr::property_map>(testBlock.settings().get("ui_constraints").value())["x"]), 43.f));
+                        expect(eq(gr::test::getValueOrFail<float>(gr::test::getValueOrFail<gr::property_map>(testBlock.settings().get("ui_constraints").value())["y"]), 7.f));
 
                         seenUpdate = true;
                     }

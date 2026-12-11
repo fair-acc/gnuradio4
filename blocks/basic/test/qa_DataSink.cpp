@@ -162,7 +162,7 @@ std::vector<T> drain(Poller<T>& poller) {
 
 trigger::MatchResult isTrigger(std::string_view /* filterSpec */, const Tag& tag, const property_map& /* filter state */) {
     const auto v = tag.map.find_value(gr::tag::kTriggerName);
-    return (v && gr::test::get_value_or_fail<std::string>(*v) == "TRIGGER") ? trigger::MatchResult::Matching : trigger::MatchResult::Ignore;
+    return (v && gr::test::getValueOrFail<std::string>(*v) == "TRIGGER") ? trigger::MatchResult::Matching : trigger::MatchResult::Ignore;
 };
 
 struct DataSetTestParams {
@@ -201,12 +201,12 @@ void checkDataSet(const DataSet<float>& dataset, std::vector<float>& receivedDat
     const bool containsTriggerName = eventMap.contains(kTriggerName);
     expect(containsTriggerName) << locationStr;
     if (containsTriggerName) {
-        expect(eq(gr::test::get_value_or_fail<std::string>(eventMap.find_value(kTriggerName).value()), expectedParams.triggerName)) << locationStr;
+        expect(eq(gr::test::getValueOrFail<std::string>(eventMap.find_value(kTriggerName).value()), expectedParams.triggerName)) << locationStr;
     }
     const bool containsTriggerTime = eventMap.contains(kTriggerTime);
     expect(containsTriggerTime) << locationStr;
     if (containsTriggerTime) {
-        expect(lt(gr::test::get_value_or_fail<std::uint64_t>(eventMap.find_value(kTriggerTime).value()), static_cast<std::uint64_t>(expectedParams.triggerTimeMax))) << locationStr;
+        expect(lt(gr::test::getValueOrFail<std::uint64_t>(eventMap.find_value(kTriggerTime).value()), static_cast<std::uint64_t>(expectedParams.triggerTimeMax))) << locationStr;
     }
 
     receivedData.insert(receivedData.end(), dataset.signal_values.begin(), dataset.signal_values.end());
@@ -713,7 +713,7 @@ const boost::ut::suite DataSinkTests = [] {
                 if (const auto index = tag.map.find_value("index")) {
                     nTags++;
                     expect(eq(nReceived + tag.index, kTagSpacing * nTags));
-                    expect(eq(gr::test::get_value_or_fail<std::uint64_t>(*index), static_cast<std::uint64_t>(nTags)));
+                    expect(eq(gr::test::getValueOrFail<std::uint64_t>(*index), static_cast<std::uint64_t>(nTags)));
                 }
             }
             nReceived += data.size();

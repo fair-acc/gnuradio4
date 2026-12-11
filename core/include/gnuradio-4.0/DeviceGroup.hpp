@@ -229,21 +229,21 @@ class DeviceGroupWrapper : public GraphWrapper<DeviceGroup, gr::Graph>, public S
 public:
     explicit DeviceGroupWrapper(gr::property_map props = {}) : GraphWrapper<DeviceGroup, gr::Graph>(std::move(props)) {}
 
-    void            setGraph(gr::Graph&& graph) final { this->blockRef().setGraph(std::move(graph)); }
-    BlockModel*     asBlockModel() final { return static_cast<BlockModel*>(this); }
+    void            setGraph(gr::Graph&& graph) noexcept final { this->blockRef().setGraph(std::move(graph)); }
+    BlockModel*     asBlockModel() noexcept final { return static_cast<BlockModel*>(this); }
     SchedulerModel* asSchedulerModel() noexcept override { return this; }
 
-    void start() override { this->blockRef().startDispatch(); }
-    void stop() override { this->blockRef().stopDispatch(); }
+    void start() noexcept override { this->blockRef().startDispatch(); }
+    void stop() noexcept override { this->blockRef().stopDispatch(); }
 
     // members run on whichever thread calls work(), so quiescence is a flag rather than a wait
-    void requestWorkQuiescenceAll() override { this->blockRef().requestWorkQuiescence(); }
-    void releaseWorkQuiescenceAll() override { this->blockRef().releaseWorkQuiescence(); }
+    void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestWorkQuiescence(); }
+    void releaseWorkQuiescenceAll() noexcept override { this->blockRef().releaseWorkQuiescence(); }
 
-    void blockUntilWorking() override {}
+    void blockUntilWorking() noexcept override {}
 
     // contractually called only within quiescence
-    void removeBlocks(std::span<const std::shared_ptr<BlockModel>> blocksToRemove) final { this->blockRef().removeMembers(blocksToRemove); }
+    void removeBlocks(std::span<const std::shared_ptr<BlockModel>> blocksToRemove) noexcept final { this->blockRef().removeMembers(blocksToRemove); }
 };
 
 struct DeviceGroupHandle {

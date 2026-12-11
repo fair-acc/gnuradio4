@@ -1,9 +1,11 @@
 #ifndef GNURADIO_WAITSTRATEGY_HPP
 #define GNURADIO_WAITSTRATEGY_HPP
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <thread>
@@ -11,6 +13,7 @@
 
 #include "Logger.hpp"
 #include "Sequence.hpp"
+#include <gnuradio-4.0/meta/InlineHints.hpp>
 
 namespace gr {
 // clang-format off
@@ -129,6 +132,15 @@ struct NoWaitStrategy {
 };
 static_assert(WaitStrategyLike<NoWaitStrategy>);
 
+inline void relaxCpu() noexcept {
+#if defined(__aarch64__) || defined(__arm__) || defined(_M_ARM) || defined(_M_ARM64)
+    asm volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+    asm volatile("pause" ::: "memory");
+#else
+    std::this_thread::yield();
+#endif
+}
 
 /**
  *
@@ -156,12 +168,8 @@ class SpinWait {
 static inline void yieldProcessor() noexcept {
 #if defined(__EMSCRIPTEN__) || defined(__APPLE__)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-#elif defined(__aarch64__) || defined(__arm__) || defined(_M_ARM) || defined(_M_ARM64)
-    asm volatile("yield" ::: "memory");      // ARM/AArch64
-#elif defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-    asm volatile("pause" ::: "memory");      // x86/x64 (rep; nop)
 #else
-    std::this_thread::yield();               // generic fallback
+    relaxCpu();
 #endif
 }
 
@@ -253,30 +261,84 @@ struct SpinWaitWaitStrategy {
 };
 static_assert(WaitStrategyLike<SpinWaitWaitStrategy>);
 
-struct NO_SPIN_WAIT {};
+#if __cpp_lib_atomic_wait
+struct AtomicWaitSleep {
+    static void sleep(const std::atomic<std::uint32_t> &state, std::uint32_t lockedValue, std::size_t /*attempt*/) noexcept { state.wait(lockedValue, std::memory_order_relaxed); }
+    static void wake(std::atomic<std::uint32_t> &state) noexcept { state.notify_one(); }
+};
+#endif
 
-template<typename SPIN_WAIT = NO_SPIN_WAIT>
-class AtomicMutex {
-    std::atomic_flag _lock{};
-    SPIN_WAIT        _spin_wait;
+struct BackoffSleep {
+    static constexpr std::size_t kMaxBackoffShift = 10UZ;
 
-public:
-    AtomicMutex()                    = default;
-    AtomicMutex(const AtomicMutex &) = delete;
-    AtomicMutex &operator=(const AtomicMutex &) = delete;
-
-    //
-    void lock() {
-        while (_lock.test_and_set(std::memory_order_acquire)) {
-            if constexpr (requires { _spin_wait.spin_once(); }) {
-                _spin_wait.spin_once();
-            }
-        }
-        if constexpr (requires { _spin_wait.spin_once(); }) {
-            _spin_wait.reset();
+    static void sleep(const std::atomic<std::uint32_t> & /*state*/, std::uint32_t /*lockedValue*/, std::size_t attempt) noexcept {
+        const std::size_t iterations = 1UZ << std::min(attempt, kMaxBackoffShift);
+        for (std::size_t i = 0UZ; i < iterations; ++i) {
+            std::atomic_signal_fence(std::memory_order_seq_cst);
         }
     }
-    void unlock() { _lock.clear(std::memory_order::release); }
+};
+
+#if __cpp_lib_atomic_wait
+using DefaultMutexSleep = AtomicWaitSleep;
+#else
+using DefaultMutexSleep = BackoffSleep;
+#endif
+
+/**
+ * A mutex in one atomic word that needs no thread library (U. Drepper, "Futexes Are Tricky", 2011, mutex3, as in Rust's futex mutex).
+ * `TSleep::sleep(state, lockedValue, attempt)` returns after a while or once `state` is not `lockedValue`; the unlock calls `TSleep::wake(state)` if it exists.
+ */
+template<typename TSleep = DefaultMutexSleep>
+class AtomicMutex {
+    static constexpr std::uint32_t kUnlocked            = 0U;
+    static constexpr std::uint32_t kLocked              = 1U;
+    static constexpr std::uint32_t kLockedWithSleeper   = 2U;
+    static constexpr std::size_t   kSpinsBeforeSleeping = 100UZ;
+
+    std::atomic<std::uint32_t> _state{kUnlocked};
+
+    [[nodiscard]] std::uint32_t spinWhileLocked() const noexcept {
+        std::uint32_t state = _state.load(std::memory_order_relaxed);
+        for (std::size_t spin = 0UZ; state == kLocked && spin < kSpinsBeforeSleeping; ++spin) {
+            relaxCpu();
+            state = _state.load(std::memory_order_relaxed);
+        }
+        return state;
+    }
+
+    neverinline void lockContended() noexcept {
+        std::uint32_t state = spinWhileLocked();
+        if (state == kUnlocked && _state.compare_exchange_strong(state, kLocked, std::memory_order_acquire, std::memory_order_relaxed)) {
+            return;
+        }
+        for (std::size_t attempt = 0UZ; state == kLockedWithSleeper || _state.exchange(kLockedWithSleeper, std::memory_order_acquire) != kUnlocked; ++attempt) {
+            TSleep::sleep(_state, kLockedWithSleeper, attempt);
+            state = spinWhileLocked();
+        }
+    }
+
+public:
+    AtomicMutex()                               = default;
+    AtomicMutex(const AtomicMutex &)            = delete;
+    AtomicMutex &operator=(const AtomicMutex &) = delete;
+
+    void lock() noexcept {
+        std::uint32_t expected = kUnlocked;
+        if (!_state.compare_exchange_strong(expected, kLocked, std::memory_order_acquire, std::memory_order_relaxed)) [[unlikely]] {
+            lockContended();
+        }
+    }
+
+    void unlock() noexcept {
+        if constexpr (requires { TSleep::wake(_state); }) {
+            if (_state.exchange(kUnlocked, std::memory_order_release) == kLockedWithSleeper) [[unlikely]] {
+                TSleep::wake(_state);
+            }
+        } else {
+            _state.store(kUnlocked, std::memory_order_release);
+        }
+    }
 };
 
 // clang-format on

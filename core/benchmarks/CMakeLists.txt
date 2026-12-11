@@ -34,6 +34,7 @@ if(NOT EMSCRIPTEN OR GR_ENABLE_WEBGPU)
     add_gr_benchmark(bm_DeviceDspChain)
   endif()
 
+  add_gr_benchmark(bm_AtomicMutex)
   add_gr_benchmark(bm_Buffer)
   add_gr_benchmark(bm_CRC)
   add_gr_benchmark(bm_HistoryBuffer)

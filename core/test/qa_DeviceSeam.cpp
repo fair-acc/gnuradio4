@@ -80,7 +80,7 @@ int main() {
         if (sink._tags.size() == 1UZ) {
             expect(eq(sink._tags[0].index, 3UZ));
             expect(sink._tags[0].map.contains("kind"));
-            expect(eq(gr::test::get_value_or_fail<std::string>(sink._tags[0].map.find_value("kind").value()), std::string{"p1-device"}));
+            expect(eq(gr::test::getValueOrFail<std::string>(sink._tags[0].map.find_value("kind").value()), std::string{"p1-device"}));
         }
     };
 

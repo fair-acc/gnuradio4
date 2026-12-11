@@ -253,10 +253,11 @@ protected:
         }
     };
 
-    mutable std::once_flag _dynamicPortsInitFlag;
-    DynamicPortsLoader     _dynamicPortsLoader;
-    DynamicPorts           _dynamicInputPorts;
-    DynamicPorts           _dynamicOutputPorts;
+    mutable gr::AtomicMutex<> _dynamicPortsInitLock;
+    mutable bool              _dynamicPortsInitialised = false;
+    DynamicPortsLoader        _dynamicPortsLoader;
+    DynamicPorts              _dynamicInputPorts;
+    DynamicPorts              _dynamicOutputPorts;
 
     BlockModel() = default;
 
@@ -340,7 +341,13 @@ public:
     BlockModel(BlockModel&& other)            = delete;
     BlockModel& operator=(BlockModel&& other) = delete;
 
-    void initDynamicPorts() const { std::call_once(_dynamicPortsInitFlag, _dynamicPortsLoader); }
+    void initDynamicPorts() const {
+        std::lock_guard lock(_dynamicPortsInitLock);
+        if (!_dynamicPortsInitialised) {
+            _dynamicPortsLoader();
+            _dynamicPortsInitialised = true;
+        }
+    }
 
     MsgPortInBuiltin*  msgIn;
     MsgPortOutBuiltin* msgOut;
@@ -453,7 +460,7 @@ public:
     /**
      * @brief to be called by scheduler->graph to initialise block
      */
-    virtual void init(std::shared_ptr<gr::Sequence> progress, std::string_view ioThreadPool) = 0;
+    virtual void init(std::shared_ptr<gr::Sequence> progress, std::string_view ioThreadPool) noexcept = 0;
 
     /**
      * @brief returns scheduling hint that invoking the work(...) function may block on IO or system-calls
@@ -475,12 +482,12 @@ public:
     /**
      * @brief user defined name
      */
-    [[nodiscard]] virtual std::string_view name() const = 0;
+    [[nodiscard]] virtual std::string_view name() const noexcept = 0;
 
     /**
      * @brief the type of the node as a string
      */
-    [[nodiscard]] virtual std::string_view typeName() const = 0;
+    [[nodiscard]] virtual std::string_view typeName() const noexcept = 0;
 
     /**
      * @brief user-defined name
@@ -493,24 +500,24 @@ public:
      */
     [[nodiscard]] virtual property_map& metaInformation() noexcept = 0;
 
-    [[nodiscard]] virtual const property_map& metaInformation() const = 0;
+    [[nodiscard]] virtual const property_map& metaInformation() const noexcept = 0;
 
     /**
      * @brief used to store non-graph-processing information like UI block position etc.
      */
     [[nodiscard]] virtual property_map& uiConstraints() noexcept = 0;
 
-    [[nodiscard]] virtual const property_map& uiConstraints() const = 0;
+    [[nodiscard]] virtual const property_map& uiConstraints() const noexcept = 0;
 
     /**
      * @brief process-wide unique name
      * N.B. can be used to disambiguate in case user provided the same 'name()' for several blocks.
      */
-    [[nodiscard]] virtual std::string_view uniqueName() const = 0;
+    [[nodiscard]] virtual std::string_view uniqueName() const noexcept = 0;
 
-    [[nodiscard]] virtual SettingsBase& settings() = 0;
+    [[nodiscard]] virtual SettingsBase& settings() noexcept = 0;
 
-    [[nodiscard]] virtual const SettingsBase& settings() const = 0;
+    [[nodiscard]] virtual const SettingsBase& settings() const noexcept = 0;
 
     /// Where the scheduler parks the context it resolved for this block, so that handing it to every `work()` call
     /// costs a pointer read rather than a registry lookup. It stands for the whole run, and defaults to the host so
@@ -523,17 +530,17 @@ public:
     /// device state the scheduler decided for this block. It is passed rather than defaulted here on purpose: a
     /// default argument on a virtual is taken from the static type of the call, so a default here and a different
     /// one on the concrete block would let the same call select different backends through different references.
-    [[nodiscard]] virtual work::Result work(std::size_t requestedWork, device::DeviceContext& computeBackend) = 0;
+    [[nodiscard]] virtual work::Result work(std::size_t requestedWork, device::DeviceContext& computeBackend) noexcept = 0;
 
-    [[nodiscard]] virtual work::Status draw(const property_map& config = {}) = 0;
+    [[nodiscard]] virtual work::Status draw(const property_map& config = {}) noexcept = 0;
 
-    [[nodiscard]] virtual block::Category blockCategory() const { return block::Category::NormalBlock; }
+    [[nodiscard]] virtual block::Category blockCategory() const noexcept { return block::Category::NormalBlock; }
 
-    virtual void processScheduledMessages() = 0;
+    virtual void processScheduledMessages() noexcept = 0;
 
     virtual void houseKeeping(HouseKeepPolicy /*policy*/ = HouseKeepPolicy::Normal, HouseKeepDepth /*depth*/ = HouseKeepDepth::Deep) noexcept {}
 
-    [[nodiscard]] virtual UICategory uiCategory() const { return UICategory::None; }
+    [[nodiscard]] virtual UICategory uiCategory() const noexcept { return UICategory::None; }
 
     // port and sample information
     /**
@@ -589,14 +596,14 @@ public:
      */
     [[nodiscard]] virtual std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept = 0;
 
-    [[nodiscard]] virtual void* raw() = 0;
+    [[nodiscard]] virtual void* raw() noexcept = 0;
 
     // Common interface between managed and unmanaged graphs
-    [[nodiscard]] virtual gr::Graph*       graph()               = 0;
-    [[nodiscard]] virtual gr::property_map exportedInputPorts()  = 0;
-    [[nodiscard]] virtual gr::property_map exportedOutputPorts() = 0;
+    [[nodiscard]] virtual gr::Graph*       graph() noexcept               = 0;
+    [[nodiscard]] virtual gr::property_map exportedInputPorts() noexcept  = 0;
+    [[nodiscard]] virtual gr::property_map exportedOutputPorts() noexcept = 0;
 
-    [[nodiscard]] virtual std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) = 0;
+    [[nodiscard]] virtual std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) noexcept = 0;
 
     // New virtuals are appended at the end of the virtual list on purpose: mid-list insertion shifts every
     // downstream index and crashes shared-library callers (libgnuradio-blocklib-core) compiled against the
@@ -610,7 +617,7 @@ public:
     /// settings change to land on the same chunk for every member has to do it for all of them before any of them
     /// runs; a block applying its own at the top of its own `work()` puts the change on a different chunk per member.
     /// Appended after `explicitResources()` for the same vtable-ABI reason.
-    virtual void applyStagedSettings() = 0;
+    virtual void applyStagedSettings() noexcept = 0;
     /// Virtual because the block itself needs this before it starts, not merely before its first `work()`: starting
     /// is when residency is decided, so the wrapper records the choice for the call and passes it down as well.
     /// Appended last, per the vtable-ABI note above.
@@ -619,7 +626,7 @@ public:
     /// before any block has decided its residency. Appended last, per the vtable-ABI note above.
     [[nodiscard]] virtual bool offersDevicePath() const noexcept { return true; }
     /// Appended last, per the vtable-ABI note above.
-    virtual void isolateAfterError() { std::ignore = changeStateTo(lifecycle::State::REQUESTED_STOP); }
+    virtual void isolateAfterError() noexcept { std::ignore = changeStateTo(lifecycle::State::REQUESTED_STOP); }
 };
 
 namespace serialization_fields {
@@ -794,9 +801,12 @@ public:
     BlockWrapper& operator=(BlockWrapper&& other)      = delete;
     ~BlockWrapper() override                           = default;
 
-    void init(std::shared_ptr<gr::Sequence> progress, std::string_view ioThreadPool = gr::thread_pool::kDefaultIoPoolId) override {
+    void init(std::shared_ptr<gr::Sequence> progress, std::string_view ioThreadPool = gr::thread_pool::kDefaultIoPoolId) noexcept override {
         if constexpr (requires { blockRef().init(progress, ioThreadPool); }) {
-            return blockRef().init(progress, ioThreadPool);
+            if (auto initialised = blockRef().invokeCatchingExceptions([&] { blockRef().init(progress, ioThreadPool); }); !initialised) [[unlikely]] {
+                gr::log::error("Block '{}': init() failed: {}", uniqueName(), initialised.error().message);
+                std::ignore = blockRef().changeStateTo(lifecycle::State::ERROR);
+            }
         }
     }
 
@@ -823,18 +833,28 @@ public:
         }
     }
 
-    [[nodiscard]] constexpr work::Result work(std::size_t requestedWork, device::DeviceContext& computeBackend) override { return blockRef().work(requestedWork, computeBackend); }
+    [[nodiscard]] constexpr work::Result work(std::size_t requestedWork, device::DeviceContext& computeBackend) noexcept override {
+        if constexpr (noexcept(blockRef().work(requestedWork, computeBackend))) {
+            return blockRef().work(requestedWork, computeBackend);
+        } else {
+            work::Result result{.requested_work = requestedWork, .performed_work = 0UZ, .status = work::Status::ERROR};
+            blockRef().invokeUserProvidedFunction("work()", [&] { result = blockRef().work(requestedWork, computeBackend); });
+            return result;
+        }
+    }
 
-    constexpr work::Status draw(const property_map& config = {}) override {
+    constexpr work::Status draw(const property_map& config = {}) noexcept override {
         if constexpr (requires { blockRef().draw(config); }) {
-            return blockRef().draw(config);
+            work::Status status = work::Status::ERROR;
+            blockRef().invokeUserProvidedFunction("draw()", [&] { status = blockRef().draw(config); });
+            return status;
         }
         return work::Status::ERROR;
     }
 
-    [[nodiscard]] block::Category blockCategory() const override { return T::blockCategory; }
+    [[nodiscard]] block::Category blockCategory() const noexcept override { return T::blockCategory; }
 
-    [[nodiscard]] UICategory uiCategory() const override { return T::DrawableControl::kCategory; }
+    [[nodiscard]] UICategory uiCategory() const noexcept override { return T::DrawableControl::kCategory; }
 
     [[nodiscard]] gr::Ratio  resamplingRatio() const noexcept override { return {static_cast<std::int32_t>(blockRef().input_chunk_size), static_cast<std::int32_t>(blockRef().output_chunk_size)}; }
     [[nodiscard]] gr::Size_t stride() const noexcept override { return blockRef().stride; }
@@ -854,7 +874,9 @@ public:
 
     [[nodiscard]] std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept override { return blockRef().inputStreamCache.primePort(portIdx, nSamples, loc); }
 
-    void processScheduledMessages() override { return blockRef().processScheduledMessages(); }
+    void processScheduledMessages() noexcept override {
+        blockRef().invokeUserProvidedFunction("processScheduledMessages()", [this] { blockRef().processScheduledMessages(); });
+    }
 
     void houseKeeping(HouseKeepPolicy policy = HouseKeepPolicy::Normal, HouseKeepDepth depth = HouseKeepDepth::Deep) noexcept override { blockRef().houseKeeping(policy, depth); }
 
@@ -896,30 +918,30 @@ public:
 
     [[nodiscard]] std::expected<void, Error> changeStateTo(lifecycle::State newState) noexcept override { return blockRef().changeStateTo(newState); }
     [[nodiscard]] lifecycle::State           state() const noexcept override { return blockRef().state(); }
-    [[nodiscard]] std::string_view           name() const override { return blockRef().name; }
+    [[nodiscard]] std::string_view           name() const noexcept override { return blockRef().name; }
     void                                     setName(std::string name) noexcept override { blockRef().name = std::move(name); }
-    [[nodiscard]] std::string_view           typeName() const override { return _type_name; }
+    [[nodiscard]] std::string_view           typeName() const noexcept override { return _type_name; }
     [[nodiscard]] property_map&              metaInformation() noexcept override { return blockRef().meta_information; } // TODO: to be removed (read-only)
-    [[nodiscard]] const property_map&        metaInformation() const override { return blockRef().meta_information; }
+    [[nodiscard]] const property_map&        metaInformation() const noexcept override { return blockRef().meta_information; }
     [[nodiscard]] property_map&              uiConstraints() noexcept override { return blockRef().ui_constraints; }
-    [[nodiscard]] const property_map&        uiConstraints() const override { return blockRef().ui_constraints; }
-    [[nodiscard]] std::string_view           uniqueName() const override { return blockRef().unique_name; }
-    [[nodiscard]] SettingsBase&              settings() override { return blockRef().settings(); }
-    [[nodiscard]] const SettingsBase&        settings() const override { return blockRef().settings(); }
-    void                                     applyStagedSettings() override { blockRef().applyChangedSettings(); }
-    [[nodiscard]] void*                      raw() override { return std::addressof(blockRef()); }
+    [[nodiscard]] const property_map&        uiConstraints() const noexcept override { return blockRef().ui_constraints; }
+    [[nodiscard]] std::string_view           uniqueName() const noexcept override { return blockRef().unique_name; }
+    [[nodiscard]] SettingsBase&              settings() noexcept override { return blockRef().settings(); }
+    [[nodiscard]] const SettingsBase&        settings() const noexcept override { return blockRef().settings(); }
+    void                                     applyStagedSettings() noexcept override { blockRef().applyChangedSettings(); }
+    [[nodiscard]] void*                      raw() noexcept override { return std::addressof(blockRef()); }
 
     // Common interface between managed and unmanaged graphs
-    [[nodiscard]] gr::Graph*                 graph() override { return nullptr; }
-    [[nodiscard]] gr::property_map           exportedInputPorts() override { return gr::property_map{}; }
-    [[nodiscard]] gr::property_map           exportedOutputPorts() override { return gr::property_map{}; }
-    [[nodiscard]] std::expected<void, Error> exportPort(bool, std::string_view, PortDirection, std::string_view, std::string_view, log::CallSite = {}) override { return {}; }
+    [[nodiscard]] gr::Graph*                 graph() noexcept override { return nullptr; }
+    [[nodiscard]] gr::property_map           exportedInputPorts() noexcept override { return gr::property_map{}; }
+    [[nodiscard]] gr::property_map           exportedOutputPorts() noexcept override { return gr::property_map{}; }
+    [[nodiscard]] std::expected<void, Error> exportPort(bool, std::string_view, PortDirection, std::string_view, std::string_view, log::CallSite = {}) noexcept override { return {}; }
 
     [[nodiscard]] ResourceProfile resources() const noexcept override { return blockRef().resources(); }
     [[nodiscard]] ResourceProfile explicitResources() const noexcept override { return blockRef().explicitResources(); }
     [[nodiscard]] bool            offersDevicePath() const noexcept override { return std::remove_cvref_t<decltype(blockRef())>::offersDevicePath(); }
 
-    void isolateAfterError() override {
+    void isolateAfterError() noexcept override {
         blockRef().emitErrorMessage("isolateAfterError()", gr::Error(gr::format("{} stopped after its work() failed; its downstream branch ends", blockRef().name.value)));
         std::ignore = blockRef().changeStateTo(lifecycle::State::REQUESTED_STOP);
         blockRef().publishEoS();
@@ -1096,9 +1118,7 @@ struct std::formatter<gr::Edge> {
         if (it != ctx.end() && (*it == 's' || *it == 'l')) {
             formatSpecifier = *it++;
         } else if (it != ctx.end() && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format specifier for gr::Edge");
-#endif
+            gr::rejectFormatSpecifier("gr::Edge");
         }
         return it;
     }

@@ -9,6 +9,7 @@
 #include <format>
 #include <future>
 #include <ranges>
+#include <sstream>
 #include <utility>
 
 #include <gnuradio-4.0/LifeCycle.hpp>
@@ -198,7 +199,7 @@ template<typename TScheduler, typename TRuns>
 } // namespace thread_pool
 
 template<typename T>
-auto get_value_or_fail(const gr::Value& value, std::source_location sourceLocation = std::source_location::current()) {
+auto getValueOrFail(const gr::Value& value, std::source_location sourceLocation = std::source_location::current()) {
     if constexpr (std::is_same_v<T, std::string>) {
         auto str = value.value_or(std::string_view{});
         if (str.data() != nullptr) {
@@ -257,6 +258,15 @@ auto get_value_or_fail(const gr::Value& value, std::source_location sourceLocati
 
     expect(false) << std::format("Required type not stored in value {}:{}", sourceLocation.file_name(), sourceLocation.line()) << fatal;
     std::unreachable(); // a fatal expectation ends the test
+}
+
+template<typename T>
+auto getValueOrFail(const std::same_as<std::optional<gr::Value>> auto& value, std::source_location sourceLocation = std::source_location::current()) {
+    if (!value) {
+        expect(false) << std::format("Required value missing {}:{}", sourceLocation.file_name(), sourceLocation.line()) << fatal;
+        std::unreachable(); // a fatal expectation ends the test
+    }
+    return getValueOrFail<T>(*value, sourceLocation);
 }
 
 } // namespace gr::test

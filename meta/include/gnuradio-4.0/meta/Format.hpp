@@ -27,7 +27,7 @@
 namespace gr {
 
 // The formatting front of library code: `std::format` syntax, checked at compile time in every build.
-// Hosted builds forward to `std::vformat_to` and `std::print`; `EMBEDDED` builds render each `{…}` in order through
+// Hosted builds forward to `std::vformat_to`; `EMBEDDED` builds render each `{…}` in order through
 // `appendText`, ignore format specifiers, and so link neither the `std::format` machinery nor `std::locale`.
 // A custom type prints under `EMBEDDED` through `void appendText(std::string&, const T&)`, found by argument-dependent lookup.
 //   gr::formatTo(text, "{} of {}", count, name);
@@ -261,7 +261,6 @@ template<typename... Args>
     return out;
 }
 
-#if defined(EMBEDDED)
 namespace detail {
 inline void writeRendered(std::FILE* stream, std::string_view fmt, FormatArgs args, std::string_view lineEnd) {
     std::string text;
@@ -270,24 +269,15 @@ inline void writeRendered(std::FILE* stream, std::string_view fmt, FormatArgs ar
     std::fwrite(text.data(), 1UZ, text.size(), stream);
 }
 } // namespace detail
-#endif
 
 template<typename... Args>
 void print(std::FILE* stream, std::format_string<Args...> fmt, Args&&... args) {
-#if defined(EMBEDDED)
     detail::writeRendered(stream, fmt.get(), makeFormatArgs(args...), "");
-#else
-    std::print(stream, fmt, std::forward<Args>(args)...);
-#endif
 }
 
 template<typename... Args>
 void println(std::FILE* stream, std::format_string<Args...> fmt, Args&&... args) {
-#if defined(EMBEDDED)
     detail::writeRendered(stream, fmt.get(), makeFormatArgs(args...), "\n");
-#else
-    std::println(stream, fmt, std::forward<Args>(args)...);
-#endif
 }
 
 template<typename... Args>

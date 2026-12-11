@@ -103,7 +103,7 @@ const boost::ut::suite HttpBlocktests = [] {
         }
         sink.stopFunc = [&]() { expect(sched.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()); };
         expect(sched.runAndWait().has_value());
-        expect(eq(gr::test::get_value_or_fail<gr::Tensor<std::uint8_t>>(sink.value.find_value("raw-data").value()), byteTensor("Hello world!")));
+        expect(eq(gr::test::getValueOrFail<gr::Tensor<std::uint8_t>>(sink.value.find_value("raw-data").value()), byteTensor("Hello world!")));
 
 #ifndef __EMSCRIPTEN__
         server.stop();
@@ -225,7 +225,7 @@ const boost::ut::suite HttpBlocktests = [] {
         }
         sink.stopFunc = [&]() { expect(sched.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()); };
         expect(sched.runAndWait().has_value());
-        expect(eq(gr::test::get_value_or_fail<gr::Tensor<std::uint8_t>>(sink.value.find_value("raw-data").value()), byteTensor("event")));
+        expect(eq(gr::test::getValueOrFail<gr::Tensor<std::uint8_t>>(sink.value.find_value("raw-data").value()), byteTensor("event")));
 
 #ifndef __EMSCRIPTEN__
         shutdown = true;

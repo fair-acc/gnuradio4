@@ -91,7 +91,7 @@ const boost::ut::suite GraphMessageTests = [] {
 
         "Get available block types"_test = [&] {
             emit<Get>(toScheduler, {}, {.endpoint = graph::property::kRegistryBlockTypes, .serviceName = scheduler.graph().unique_name});
-            expect(nothrow([&] { scheduler.processScheduledMessages(); })) << "manually execute processing of messages";
+            scheduler.processScheduledMessages();
 
             expect(eq(getNReplyMessages(fromScheduler), 1UZ));
             const Message reply = consumeFirstReply(fromScheduler);
@@ -106,7 +106,7 @@ const boost::ut::suite GraphMessageTests = [] {
                         PluginLoader& loader             = context->loader;
                         auto          expectedBlockTypes = loader.availableBlocks();
                         std::ranges::sort(expectedBlockTypes);
-                        auto blockTypes = gr::test::get_value_or_fail<std::vector<std::string>>(typesEntry);
+                        auto blockTypes = gr::test::getValueOrFail<std::vector<std::string>>(typesEntry);
                         std::ranges::sort(blockTypes);
                         expect(eq(expectedBlockTypes, blockTypes));
                     } else {

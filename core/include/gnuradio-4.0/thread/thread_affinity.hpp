@@ -5,12 +5,11 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <expected>
 #include <format>
-#include <fstream>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -19,6 +18,7 @@
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
+#include <gnuradio-4.0/meta/utils.hpp>
 
 #if !defined(_WIN32) && (defined(__unix__) || defined(__unix) || (defined(__APPLE__) && defined(__MACH__))) || defined(__MINGW32__) // UNIX-style OS
 #include <unistd.h>
@@ -82,12 +82,17 @@ inline int getPid() { return 0; }
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 inline std::string getProcessName(const int pid = detail::getPid()) {
-    if (std::ifstream in(gr::format("/proc/{}/comm", pid), std::ios::in); in.is_open()) {
-        std::string fileContent;
-        std::getline(in, fileContent, '\n');
-        return fileContent;
+    std::FILE* const comm = std::fopen(gr::format("/proc/{}/comm", pid).c_str(), "r");
+    if (comm == nullptr) {
+        return "unknown_process";
     }
-    return "unknown_process";
+    const gr::on_scope_exit closeComm{[comm] { std::fclose(comm); }};
+    std::array<char, 64UZ>  name{};
+    if (std::fgets(name.data(), static_cast<int>(name.size()), comm) == nullptr) {
+        return "unknown_process";
+    }
+    const std::string_view line{name.data()};
+    return std::string(line.substr(0UZ, line.find('\n')));
 }
 #else
 inline std::string getProcessName(const int /*pid*/ = -1) { return "unknown_process"; }
@@ -101,12 +106,15 @@ inline std::string getThreadName(thread_type auto&... /*thread*/) { return "unkn
 
 #if defined(_POSIX_VERSION) && not defined(__EMSCRIPTEN__) && not defined(__APPLE__)
 [[nodiscard]] inline std::expected<void, Error> setProcessName(const std::string_view& processName, int pid = detail::getPid()) { // gr:ignore public API
-    std::ofstream out(gr::format("/proc/{}/comm", pid), std::ios::out);
-    if (!out.is_open()) {
+    std::FILE* const comm = std::fopen(gr::format("/proc/{}/comm", pid).c_str(), "w");
+    if (comm == nullptr) {
         return std::unexpected(Error(gr::format("setProcessName({},{})", processName, pid)));
     }
-    out << std::string{processName.cbegin(), std::min(15LU, processName.size())};
-    out.close();
+    const std::string_view name    = processName.substr(0UZ, 15UZ);
+    const bool             written = std::fwrite(name.data(), 1UZ, name.size(), comm) == name.size();
+    if (std::fclose(comm) != 0 || !written) {
+        return std::unexpected(Error(gr::format("setProcessName({},{}): the name was not written", processName, pid)));
+    }
     return {};
 }
 #else
@@ -372,6 +380,8 @@ inline Policy getEnumPolicy(const int policy) {
 [[nodiscard]] inline std::expected<void, Error> setThreadSchedulingParameter(Policy /*scheduler*/, int /*priority*/, thread_type auto&... /*thread*/) { return {}; }
 #endif
 
+inline constexpr std::size_t kThreadLimitFallback = 50'000UZ;
+
 /// retrieve getThreadLimit()
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 namespace detail {
@@ -380,18 +390,17 @@ inline std::size_t getUserProcessLimit() {
     if (getrlimit(RLIMIT_NPROC, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
         return rl.rlim_cur;
     }
-    return 50000UZ; // fallback
+    return kThreadLimitFallback;
 }
 
 inline std::size_t getKernelThreadLimit() {
-    std::ifstream file("/proc/sys/kernel/threads-max");
-    std::string   line;
-    if (file && std::getline(file, line)) {
-        std::size_t val = 0;
-        std::from_chars(line.data(), line.data() + line.size(), val);
-        return val;
+    std::FILE* const file = std::fopen("/proc/sys/kernel/threads-max", "r");
+    if (file == nullptr) {
+        return kThreadLimitFallback;
     }
-    return 50000UZ; // fallback
+    const gr::on_scope_exit closeFile{[file] { std::fclose(file); }};
+    std::size_t             val = 0UZ;
+    return std::fscanf(file, "%zu", &val) == 1 ? val : kThreadLimitFallback;
 }
 } // namespace detail
 #endif
@@ -400,7 +409,7 @@ inline std::size_t getThreadLimit() {
     static const std::size_t limit = []() -> std::size_t {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         // native Linux: use kernel/user process limits
-        return std::min({detail::getUserProcessLimit(), detail::getKernelThreadLimit(), 50000UZ});
+        return std::min({detail::getUserProcessLimit(), detail::getKernelThreadLimit(), kThreadLimitFallback});
 #elif defined(__EMSCRIPTEN__)
 #ifdef GR_MAX_WASM_THREAD_COUNT
         // WASM: use compile-time override if defined
@@ -410,8 +419,7 @@ inline std::size_t getThreadLimit() {
         return static_cast<std::size_t>(EM_ASM_INT({ return navigator.hardwareConcurrency || 2; }));
 #endif
 #elif defined(_WIN32) || defined(__APPLE__)
-        // Windows or macOS: use default 50k fallback
-        return 50000UZ;
+        return kThreadLimitFallback;
 #else
 #ifdef GR_MAX_WASM_THREAD_COUNT
         // Embedded/non-POSIX: use compile-time override

@@ -884,26 +884,31 @@ protected: // BlockBase function-pointer plumbing — not part of the user API
     static constexpr BlockBase::Accessors kAccessors{&cbSettingsImpl, &cbStateImpl, &cbChangeStateToImpl, &cbUniqueNameImpl, &cbNameImpl, &cbMetaInformationImpl, &cbUiConstraintsImpl, &cbMessageOutImpl, &cbMessageInImpl};
 
 public:
+    template<typename TFunction>
+    [[nodiscard]] static std::expected<void, Error> invokeCatchingExceptions(TFunction&& func, [[maybe_unused]] log::CallSite location = {}) noexcept {
+#if __cpp_exceptions
+        try {
+            std::forward<TFunction>(func)();
+            return {};
+        } catch (const gr::exception& e) {
+            return std::unexpected(gr::Error(std::move(e)));
+        } catch (const std::exception& e) {
+            return std::unexpected(gr::Error(e, location));
+        } catch (...) {
+            return std::unexpected(gr::Error("unknown error", location));
+        }
+#else
+        std::forward<TFunction>(func)();
+        return {};
+#endif
+    }
+
     template<typename TFunction, typename... Args>
     [[maybe_unused]] constexpr inline auto invokeUserProvidedFunction([[maybe_unused]] std::string_view callingSite, TFunction&& func, Args&&... args, [[maybe_unused]] log::CallSite location = {}) noexcept {
-        if constexpr (noexcept(func(std::forward<Args>(args)...))) { // function declared as 'noexcept' skip exception handling
+        if constexpr (noexcept(func(std::forward<Args>(args)...))) {
             return std::forward<TFunction>(func)(std::forward<Args>(args)...);
-        } else { // function not declared with 'noexcept' -> may throw
-#if __cpp_exceptions
-            try {
-                return std::forward<TFunction>(func)(std::forward<Args>(args)...);
-            } catch (const gr::exception& e) {
-                emitErrorMessageIfAny(callingSite, std::unexpected(gr::Error(std::move(e))));
-            } catch (const std::exception& e) {
-                emitErrorMessageIfAny(callingSite, std::unexpected(gr::Error(e, location)));
-            } catch (...) {
-                emitErrorMessageIfAny(callingSite, std::unexpected(gr::Error("unknown error", location)));
-            }
-#else
-            // -fno-exceptions: HasNoexceptProcessFunction<Derived> static_assert in BlockMerging.hpp /
-            // (future) StaticGraph guarantees this branch is unreachable for AOT-emitted user blocks.
-            return std::forward<TFunction>(func)(std::forward<Args>(args)...);
-#endif
+        } else {
+            emitErrorMessageIfAny(callingSite, invokeCatchingExceptions([&] { std::forward<TFunction>(func)(std::forward<Args>(args)...); }, location));
         }
     }
 
@@ -1642,11 +1647,11 @@ public:
             }
             ReaderSpanLike auto inSpan = inPort.streamReader().get(available);
             if constexpr (traits::block::can_processMessagesForPortReaderSpan<Derived, TPort>) {
-                self().processMessages(inPort, inSpan);
+                invokeUserProvidedFunction("processMessages()", [&] { self().processMessages(inPort, inSpan); });
                 // User could have consumed the span in the custom processMessages handler
                 std::ignore = inSpan.tryConsume(inSpan.size());
             } else if constexpr (traits::block::can_processMessagesForPortStdSpan<Derived, TPort>) {
-                self().processMessages(inPort, static_cast<std::span<const Message>>(inSpan));
+                invokeUserProvidedFunction("processMessages()", [&] { self().processMessages(inPort, static_cast<std::span<const Message>>(inSpan)); });
                 if (auto consumed = inSpan.tryConsume(inSpan.size()); !consumed) {
                     gr::log::fatal("Block {}::processScheduledMessages() could not consume the messages from the message port", unique_name);
                 }
@@ -3150,9 +3155,7 @@ struct std::formatter<gr::work::Result, char> {
     constexpr auto parse(std::format_parse_context& ctx) {
         auto it = ctx.begin();
         if (it != ctx.end() && *it != '}') {
-#if __cpp_exceptions
-            throw std::format_error("invalid format specifier for gr::work::Result");
-#endif
+            gr::rejectFormatSpecifier("gr::work::Result");
         }
         return it;
     }

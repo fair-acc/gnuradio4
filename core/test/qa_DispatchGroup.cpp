@@ -90,19 +90,19 @@ class DispatchWrapper : public GraphWrapper<TDispatch, gr::Graph>, public Schedu
 public:
     explicit DispatchWrapper(gr::property_map props = {}) : GraphWrapper<TDispatch, gr::Graph>(std::move(props)) {}
 
-    void            setGraph(gr::Graph&& graph) final { this->blockRef().setGraph(std::move(graph)); }
-    BlockModel*     asBlockModel() final { return static_cast<BlockModel*>(this); }
+    void            setGraph(gr::Graph&& graph) noexcept final { this->blockRef().setGraph(std::move(graph)); }
+    BlockModel*     asBlockModel() noexcept final { return static_cast<BlockModel*>(this); }
     SchedulerModel* asSchedulerModel() noexcept override { return this; }
 
-    void start() override { this->blockRef().startDispatch(); }
-    void stop() override { this->blockRef().stopDispatch(); }
+    void start() noexcept override { this->blockRef().startDispatch(); }
+    void stop() noexcept override { this->blockRef().stopDispatch(); }
 
     // no workers of its own: members run on whoever calls work(), so quiescence is a flag and there is nothing to
     // recurse into, nothing to wait for, and no adopted blocks to hand back
-    void requestWorkQuiescenceAll() override { this->blockRef().requestWorkQuiescence(); }
-    void releaseWorkQuiescenceAll() override { this->blockRef().releaseWorkQuiescence(); }
-    void blockUntilWorking() override {}
-    void removeBlocks(std::span<const std::shared_ptr<BlockModel>>) final {}
+    void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestWorkQuiescence(); }
+    void releaseWorkQuiescenceAll() noexcept override { this->blockRef().releaseWorkQuiescence(); }
+    void blockUntilWorking() noexcept override {}
+    void removeBlocks(std::span<const std::shared_ptr<BlockModel>>) noexcept final {}
 };
 
 using Dispatch = DispatchWrapper<PassthroughDispatchScheduler>;

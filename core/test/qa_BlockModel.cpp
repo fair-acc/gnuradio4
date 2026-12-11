@@ -9,7 +9,10 @@
 
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 
+#include <array>
 #include <format>
+#include <ranges>
+#include <stdexcept>
 #include <unordered_map>
 
 #include "message_utils.hpp"
@@ -79,6 +82,21 @@ struct DrawableBlock : Block<DrawableBlock, Drawable<UICategory::Toolbar, "conso
     float processOne() const { return 1.f; }
 };
 static_assert(BlockLike<DrawableBlock>);
+
+#if __cpp_exceptions
+struct ThrowingBlock : Block<ThrowingBlock, Drawable<UICategory::Toolbar, "console">> {
+    using Description = Doc<R""(@brief throws from its own init(), work(), draw() and message handler)"">;
+
+    PortOut<float> out{};
+
+    GR_MAKE_REFLECTABLE(ThrowingBlock, out);
+
+    void         init(std::shared_ptr<gr::Sequence> /*progress*/, std::string_view /*ioThreadPool*/) { throw std::runtime_error("init failed"); }
+    work::Result work(std::size_t /*requestedWork*/ = std::numeric_limits<std::size_t>::max(), device::DeviceContext& /*computeBackend*/ = device::hostBackend()) { throw std::runtime_error("work failed"); }
+    work::Status draw(const property_map& /*config*/ = {}) { throw std::runtime_error("draw failed"); }
+    void         processMessages(MsgPortInBuiltin& /*port*/, std::span<const Message> /*messages*/) { throw std::runtime_error("handler failed"); }
+};
+#endif
 
 template<typename T, std::size_t nInSync, std::size_t nInAsync, std::size_t nMsgIn, std::size_t nOutSync, std::size_t nOutAsync, std::size_t nMsgOut>
 requires(std::is_arithmetic_v<T>)
@@ -179,13 +197,13 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
 
         expect(!dynBlock.metaInformation().contains("answer"));
         dynBlock.metaInformation()["answer"] = 42;
-        expect(eq(gr::test::get_value_or_fail<int>(dynBlock.metaInformation().find_value("answer").value()), 42));
+        expect(eq(gr::test::getValueOrFail<int>(dynBlock.metaInformation().find_value("answer").value()), 42));
 
         expect(dynBlock.uiConstraints().empty());
         dynBlock.uiConstraints()["x-position"] = 3.0f;
         dynBlock.uiConstraints()["y-position"] = 4.0f;
-        expect(eq(gr::test::get_value_or_fail<float>(dynBlock.uiConstraints().find_value("x-position").value()), 3.0f));
-        expect(eq(gr::test::get_value_or_fail<float>(dynBlock.uiConstraints().find_value("y-position").value()), 4.0f));
+        expect(eq(gr::test::getValueOrFail<float>(dynBlock.uiConstraints().find_value("x-position").value()), 3.0f));
+        expect(eq(gr::test::getValueOrFail<float>(dynBlock.uiConstraints().find_value("y-position").value()), 4.0f));
 
         const property_map setReturn = dynBlock.settings().set({{"output_chunk_size", Size_t(5)}, {"input_chunk_size", Size_t(3)}});
         expect(setReturn.empty()) << std::format("set return not empty: {}", setReturn);
@@ -225,6 +243,35 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         expect(dynBlock.changeStateTo(STOPPED).has_value());
         expect(dynBlock.state() == STOPPED);
     };
+
+#if __cpp_exceptions
+    "a block's own work(), draw() or message handler that throws ends in one error message at the BlockModel boundary, not in std::terminate"_test = [] {
+        BlockWrapper<gr::test::ThrowingBlock> wrapper;
+        MsgPortOut                            toBlock;
+        MsgPortIn                             fromBlock;
+        expect(fatal(toBlock.connect(wrapper.blockRef().msgIn).has_value()));
+        expect(fatal(wrapper.blockRef().msgOut.connect(fromBlock).has_value()));
+
+        expect(wrapper.work(1UZ, device::hostBackend()).status == work::Status::ERROR);
+        expect(wrapper.draw() == work::Status::ERROR);
+        gr::emit<message::Command::Set>(toBlock, property_map{}, {.endpoint = "any"});
+        wrapper.processScheduledMessages();
+        wrapper.processScheduledMessages();
+
+        const std::vector<Message> errors = consumeAllReplyMessages(fromBlock);
+        expect(eq(errors.size(), 3UZ)) << "the message the handler threw on is consumed, not handled again" << fatal;
+        for (const auto& [error, endpoint, reason] : std::views::zip(errors, std::array{"work()"sv, "draw()"sv, "processMessages()"sv}, std::array{"work failed"sv, "draw failed"sv, "handler failed"sv})) {
+            expect(eq(error.endpoint, std::string(endpoint)));
+            expect(!error.data.has_value() && error.data.error().message.contains(reason)) << endpoint;
+        }
+    };
+
+    "a block's own init() that throws leaves the block in ERROR, not in std::terminate"_test = [] {
+        BlockWrapper<gr::test::ThrowingBlock> wrapper;
+        wrapper.init(std::make_shared<Sequence>(), gr::thread_pool::kDefaultIoPoolId);
+        expect(wrapper.state() == lifecycle::State::ERROR);
+    };
+#endif
 
     "work(), availableSamples()/requirements(), primeInputPort() with downstream verify"_test = [] { // NOSONAR (N.B. lambda size)
         Graph            processingGraph;

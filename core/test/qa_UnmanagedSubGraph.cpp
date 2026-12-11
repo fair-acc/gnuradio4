@@ -126,10 +126,10 @@ const boost::ut::suite ExportPortsTests_ = [] {
                     }
 
                     const auto& data     = reply.data.value();
-                    const auto& children = gr::test::get_value_or_fail<property_map>(data.find_value("children").value());
+                    const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
                     expect(eq(children.size(), 3UZ));
 
-                    const auto& edges = gr::test::get_value_or_fail<property_map>(data.find_value("edges").value());
+                    const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value("edges").value());
                     expect(eq(edges.size(), 2UZ));
 
                     std::size_t subGraphInConnections  = 0UZ;
@@ -138,11 +138,11 @@ const boost::ut::suite ExportPortsTests_ = [] {
                     // Check that the subgraph is connected properly
 
                     for (const auto& [index, edge_] : edges) {
-                        const auto& edge = gr::test::get_value_or_fail<property_map>(edge_);
-                        if (gr::test::get_value_or_fail<std::string>(edge.find_value("destination_block").value()) == demo.graphUniqueName) {
+                        const auto& edge = gr::test::getValueOrFail<property_map>(edge_);
+                        if (gr::test::getValueOrFail<std::string>(edge.find_value("destination_block").value()) == demo.graphUniqueName) {
                             subGraphInConnections++;
                         }
-                        if (gr::test::get_value_or_fail<std::string>(edge.find_value("source_block").value()) == demo.graphUniqueName) {
+                        if (gr::test::getValueOrFail<std::string>(edge.find_value("source_block").value()) == demo.graphUniqueName) {
                             subGraphOutConnections++;
                         }
                     }
@@ -150,10 +150,10 @@ const boost::ut::suite ExportPortsTests_ = [] {
                     expect(eq(subGraphOutConnections, 1UZ));
 
                     // Check subgraph topology
-                    const auto& subGraphData   = gr::test::get_value_or_fail<property_map>(children.find_value(convert_string_domain(demo.graphUniqueName)).value());
-                    const auto& subGraphGraph  = gr::test::get_value_or_fail<property_map>(subGraphData.find_value("graph").value());
-                    const auto& subGraphBlocks = gr::test::get_value_or_fail<Tensor<Value>>(subGraphGraph.find_value("blocks").value());
-                    const auto& subGraphConns  = gr::test::get_value_or_fail<Tensor<Value>>(subGraphGraph.find_value("connections").value());
+                    const auto& subGraphData   = gr::test::getValueOrFail<property_map>(children.find_value(convert_string_domain(demo.graphUniqueName)).value());
+                    const auto& subGraphGraph  = gr::test::getValueOrFail<property_map>(subGraphData.find_value("graph").value());
+                    const auto& subGraphBlocks = gr::test::getValueOrFail<Tensor<Value>>(subGraphGraph.find_value("blocks").value());
+                    const auto& subGraphConns  = gr::test::getValueOrFail<Tensor<Value>>(subGraphGraph.find_value("connections").value());
                     expect(eq(subGraphBlocks.size(), 2UZ));
                     expect(eq(subGraphConns.size(), 1UZ));
                     return true;
@@ -332,7 +332,7 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
                 const auto  yamlData = data.find("yamlData");
                 expect(yamlData != data.cend()) << "yamlData key must be present";
                 if (yamlData != data.cend()) {
-                    const auto yamlStr = gr::test::get_value_or_fail<std::string>(yamlData->second);
+                    const auto yamlStr = gr::test::getValueOrFail<std::string>(yamlData->second);
                     expect(!yamlStr.empty()) << "yamlData must not be empty";
                 }
                 return true;
@@ -379,14 +379,14 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
                     return false;
                 }
                 const auto& data     = reply.data.value();
-                const auto& children = gr::test::get_value_or_fail<property_map>(data.find_value("children").value());
+                const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
                 expect(eq(children.size(), 1UZ)) << "scheduler children should contain the graph";
 
-                const auto& graphData     = gr::test::get_value_or_fail<property_map>(children.find_value(graph.unique_name).value());
-                const auto& graphChildren = gr::test::get_value_or_fail<property_map>(graphData.find_value("children").value());
+                const auto& graphData     = gr::test::getValueOrFail<property_map>(children.find_value(graph.unique_name).value());
+                const auto& graphChildren = gr::test::getValueOrFail<property_map>(graphData.find_value("children").value());
                 expect(eq(graphChildren.size(), 3UZ)) << "graph has source, sink, subgraph";
 
-                const auto& graphEdges = gr::test::get_value_or_fail<property_map>(graphData.find_value("edges").value());
+                const auto& graphEdges = gr::test::getValueOrFail<property_map>(graphData.find_value("edges").value());
                 expect(eq(graphEdges.size(), 0UZ)) << "no edges (not connected in this test)";
                 return true;
             });
@@ -429,7 +429,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
                 const auto  yamlData = data.find("yamlData");
                 expect(yamlData != data.cend()) << "yamlData key must be present";
                 if (yamlData != data.cend()) {
-                    const auto yamlStr = gr::test::get_value_or_fail<std::string>(yamlData->second);
+                    const auto yamlStr = gr::test::getValueOrFail<std::string>(yamlData->second);
                     expect(!yamlStr.empty()) << "yamlData must not be empty";
                     expect(yamlStr.find("ui_constraints") != std::string::npos);
                 }
@@ -451,11 +451,11 @@ const boost::ut::suite SerializationTests_ = [] {
 
         auto serialized = gr::serializeBlock(gr::globalPluginLoader(), schedulerModel, BlockSerializationFlags::All);
         expect(serialized.contains("graph"));
-        auto schedulerMap = gr::test::get_value_or_fail<gr::property_map>(serialized.find_value("scheduler").value());
-        auto id           = gr::test::get_value_or_fail<std::string>(schedulerMap.find_value(gr::serialization_fields::BLOCK_ID).value());
-        auto settings     = gr::test::get_value_or_fail<gr::property_map>(schedulerMap.find_value(gr::serialization_fields::BLOCK_PARAMETERS).value());
+        auto schedulerMap = gr::test::getValueOrFail<gr::property_map>(serialized.find_value("scheduler").value());
+        auto id           = gr::test::getValueOrFail<std::string>(schedulerMap.find_value(gr::serialization_fields::BLOCK_ID).value());
+        auto settings     = gr::test::getValueOrFail<gr::property_map>(schedulerMap.find_value(gr::serialization_fields::BLOCK_PARAMETERS).value());
         expect(schedulerModel->typeName() == id);
-        gr::test::get_value_or_fail<std::string>(settings.find_value("compute_domain").value()); // settings are present, this is for example used by opendigitizer
+        gr::test::getValueOrFail<std::string>(settings.find_value("compute_domain").value()); // settings are present, this is for example used by opendigitizer
     };
 
     "unmanaged graph produces the \"scheduler\" with graph block settings"_test = [] {

@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <expected>
@@ -27,6 +28,7 @@
 #include "thread_affinity.hpp"
 
 #include <gnuradio-4.0/meta/formatter.hpp>
+#include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr::thread_pool {
 namespace detail {
@@ -722,17 +724,22 @@ inline std::size_t getTotalThreadCount() {
     return BasicThreadPool::_globalThreadCount.load(std::memory_order_relaxed);
 #endif
 #elif defined(__linux__)
-    std::ifstream status{"/proc/self/status"};
-    std::string   line;
-    while (std::getline(status, line)) {
-        if (line.starts_with("Threads:")) {
-            std::string_view count = std::string_view(line).substr(8UZ);
-            count.remove_prefix(std::min(count.find_first_not_of(" \t"), count.size()));
-            if (std::size_t val = 0UZ; std::from_chars(count.data(), count.data() + count.size(), val).ec == std::errc{}) {
-                return val;
+    if (std::FILE* const status = std::fopen("/proc/self/status", "r"); status != nullptr) {
+        char*                   lineBuffer   = nullptr;
+        std::size_t             lineCapacity = 0UZ;
+        const gr::on_scope_exit release{[&] {
+            std::free(lineBuffer);
+            std::fclose(status);
+        }};
+        while (::getline(&lineBuffer, &lineCapacity, status) > 0) {
+            if (const std::string_view line{lineBuffer}; line.starts_with("Threads:")) {
+                std::string_view count = line.substr(8UZ);
+                count.remove_prefix(std::min(count.find_first_not_of(" \t"), count.size()));
+                if (std::size_t val = 0UZ; std::from_chars(count.data(), count.data() + count.size(), val).ec == std::errc{}) {
+                    return val;
+                }
+                break;
             }
-            gr::log::fatal("could not get total thread count");
-            return 0UZ;
         }
     }
     gr::log::fatal("could not get total thread count");

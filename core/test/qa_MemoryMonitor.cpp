@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <string>
+#include <tuple>
 #include <vector>
 
 const boost::ut::suite<"MemoryMonitor"> memoryMonitorTests = [] {
@@ -42,7 +43,7 @@ const boost::ut::suite<"MemoryMonitor"> memoryMonitorTests = [] {
         expect(usageAfterAllocation.residentSize > usage.residentSize) << "RSS after touching 16 MiB should increase";
         expect(pad.front() == std::byte{1}); // keep pad live across getUsage
 #else
-        expect(nothrow([] { static_cast<void>(gr::memory::getUsage()); }));
+        std::ignore = gr::memory::getUsage();
 #endif
     };
 };
