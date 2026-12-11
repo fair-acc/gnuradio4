@@ -5,8 +5,11 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
+#include <cstdio>
+#include <filesystem>
 #include <format>
 #include <optional>
+#include <system_error>
 
 namespace {
 using namespace std::chrono_literals;
@@ -78,7 +81,9 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         expect(eq(source.count, nSamples)) << testCaseName;
         expect(eq(fileSink._totalBytesWritten / sizeof(DataType), nSamples)) << testCaseName;
 
-        std::vector<std::filesystem::path> files = gr::blocks::fileio::detail::getSortedFilesContaining(fileName);
+        const std::expected<std::vector<std::filesystem::path>, gr::Error> listed = gr::blocks::fileio::detail::getSortedFilesContaining(fileName);
+        expect(listed.has_value()) << testCaseName << fatal;
+        const std::vector<std::filesystem::path>& files = *listed;
         if (mode == gr::blocks::fileio::Mode::multi) {
             // greater-equal 'ge' because files can be legitimally zero-sized
             expect(ge(files.size(), (nSamples * sizeof(DataType)) / maxFileSize)) << testCaseName;
@@ -86,7 +91,7 @@ void runTest(const gr::blocks::fileio::Mode mode) {
             expect(eq(files.size(), 1U)) << testCaseName;
         }
         for (const auto& file : files) {
-            auto fileSize = gr::blocks::fileio::detail::getFileSize(file);
+            const std::uintmax_t fileSize = std::filesystem::file_size(file);
             if (mode == gr::blocks::fileio::Mode::multi) {
                 // less-equal 'le' because files can be legitimally zero-sized
                 expect(le(fileSize, maxFileSize)) << testCaseName;
@@ -143,7 +148,9 @@ void runTest(const gr::blocks::fileio::Mode mode) {
         }
         expect(!externalInterventionNeededRead->load(std::memory_order_relaxed)) << testCaseName;
 
-        auto nonEmptyFileCount = static_cast<gr::Size_t>(std::ranges::count_if(gr::blocks::fileio::detail::getSortedFilesContaining(fileName), [](const auto& file) { return std::filesystem::file_size(file) > 0; }));
+        const std::expected<std::vector<std::filesystem::path>, gr::Error> listed = gr::blocks::fileio::detail::getSortedFilesContaining(fileName);
+        expect(listed.has_value()) << testCaseName << fatal;
+        auto nonEmptyFileCount = static_cast<gr::Size_t>(std::ranges::count_if(*listed, [](const auto& file) { return std::filesystem::file_size(file) > 0; }));
         expect(eq(sink.count, nonEmptyFileCount * lengthSamples)) << testCaseName;
         expect(eq(fileSource._totalBytesRead, nonEmptyFileCount * lengthSamples * sizeof(DataType))) << testCaseName;
     };
@@ -166,6 +173,29 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
     "append mode"_test = []<typename T>(const T&) { runTest<T>(append); } | kArithmeticTypes;
 
     "create new mode"_test = []<typename T>(const T&) { runTest<T>(multi); } | kArithmeticTypes;
+
+    "a file that cannot be opened refuses the start and puts the block into ERROR"_test = [] {
+        using gr::lifecycle::State;
+        const std::string regularFile = "/tmp/gr4_file_sink_test/not_a_directory.bin";
+        std::error_code   ignored;
+        std::filesystem::create_directories("/tmp/gr4_file_sink_test", ignored);
+        if (std::FILE* file = std::fopen(regularFile.c_str(), "wb"); file != nullptr) {
+            std::fclose(file);
+        }
+
+        const auto startRefused = [](auto& block) {
+            block.settings().init();
+            std::ignore = block.settings().applyStagedParameters();
+            expect(block.changeStateTo(State::INITIALISED).has_value()) << fatal;
+            const std::expected<void, gr::Error> started = block.changeStateTo(State::RUNNING);
+            expect(!started.has_value());
+            expect(block.state() == State::ERROR);
+        };
+        gr::blocks::fileio::BasicFileSink<float> sink({{"file_name", regularFile + "/below_a_file.bin"}, {"mode", "overwrite"}});
+        startRefused(sink);
+        gr::blocks::fileio::BasicFileSource<float> noDirectory({{"file_name", std::string("/tmp/gr4_no_such_directory/missing.bin")}, {"mode", "overwrite"}});
+        startRefused(noDirectory);
+    };
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

@@ -1,6 +1,7 @@
 #ifndef DATASETMATH_HPP
 #define DATASETMATH_HPP
 
+#include <expected>
 #include <format>
 #include <limits>
 #include <random>
@@ -129,13 +130,13 @@ template<typename T>
 // WIP complete other convenience and missing math functions
 
 template<typename T>
-std::vector<T> computeDerivative(const DataSet<T>& ds, std::size_t signalIndex = 0UZ) {
-    auto signal = ds.signalValues(signalIndex);
-    if (signal.size() < 2) {
-        throw gr::exception("signal must contain at least two samples to compute derivative.");
+[[nodiscard]] std::vector<T> computeDerivative(const DataSet<T>& ds, std::size_t signalIndex = 0UZ) {
+    auto           signal = ds.signalValues(signalIndex);
+    std::vector<T> derivative;
+    if (signal.size() < 2UZ) {
+        return derivative;
     }
 
-    std::vector<T> derivative;
     derivative.reserve(signal.size() - 1UZ);
     for (std::size_t i = 1UZ; i < signal.size(); ++i) {
         derivative.push_back(signal[i] - signal[i - 1UZ]);
@@ -145,10 +146,6 @@ std::vector<T> computeDerivative(const DataSet<T>& ds, std::size_t signalIndex =
 
 template<ProcessMode mode = ProcessMode::Copy, typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
 DataSet<T> addNoise(const DataSet<T>& ds, TValue noiseLevel, std::size_t signalIndex = 0UZ, std::uint64_t seed = 0U) {
-    if (noiseLevel < TValue(0)) {
-        throw gr::exception(std::format("noiseLevel {} must be a positive number.", noiseLevel));
-    }
-
     DataSet<T> noisy;
     if constexpr (mode == ProcessMode::Copy) { // copy
         noisy = ds;
@@ -177,9 +174,9 @@ DataSet<T> addNoise(const DataSet<T>& ds, TValue noiseLevel, std::size_t signalI
 namespace filter {
 
 template<ProcessMode mode = ProcessMode::Copy, typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-DataSet<T> applyMovingAverage(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ) {
+[[nodiscard]] std::expected<DataSet<T>, gr::Error> applyMovingAverage(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     if (windowSize == 0 || !(windowSize & 1)) {
-        throw gr::exception("windowSize must be a positive odd number.");
+        return std::unexpected(gr::Error(std::format("windowSize: {} must be a positive odd number.", windowSize), location));
     }
 
     DataSet<T> smoothed;
@@ -203,9 +200,9 @@ DataSet<T> applyMovingAverage(const DataSet<T>& ds, std::size_t windowSize, std:
 }
 
 template<ProcessMode mode = ProcessMode::Copy, typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-constexpr DataSet<T> applyMedian(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr std::expected<DataSet<T>, gr::Error> applyMedian(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     if (windowSize == 0) {
-        throw gr::exception(std::format("windowSize: {} must be a positive number.", windowSize), location);
+        return std::unexpected(gr::Error(std::format("windowSize: {} must be a positive number.", windowSize), location));
     }
 
     DataSet<T> filtered;
@@ -244,9 +241,9 @@ constexpr DataSet<T> applyMedian(const DataSet<T>& ds, std::size_t windowSize, s
 }
 
 template<ProcessMode mode = ProcessMode::Copy, typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-constexpr DataSet<T> applyRms(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr std::expected<DataSet<T>, gr::Error> applyRms(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     if (windowSize == 0UZ) {
-        throw gr::exception(std::format("windowSize: {} must be a positive number.", windowSize), location);
+        return std::unexpected(gr::Error(std::format("windowSize: {} must be a positive number.", windowSize), location));
     }
 
     DataSet<T> filtered;
@@ -285,9 +282,9 @@ constexpr DataSet<T> applyRms(const DataSet<T>& ds, std::size_t windowSize, std:
 }
 
 template<ProcessMode mode = ProcessMode::Copy, typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-constexpr DataSet<T> applyPeakToPeak(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr std::expected<DataSet<T>, gr::Error> applyPeakToPeak(const DataSet<T>& ds, std::size_t windowSize, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     if (windowSize == 0UZ) {
-        throw gr::exception(std::format("windowSize: {} must be a positive number.", windowSize), location);
+        return std::unexpected(gr::Error(std::format("windowSize: {} must be a positive number.", windowSize), location));
     }
 
     DataSet<T> filtered;

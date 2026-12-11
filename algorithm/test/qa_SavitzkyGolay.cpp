@@ -534,7 +534,7 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
         chart.draw(xValues, sg11, "W=11");
         chart.draw(xValues, sg21, "W=21");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sg5Rms, noisyRms));
         expect(lt(sg11Rms, sg5Rms));
@@ -573,7 +573,7 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
         chart.draw(xValues, noisy, "sin(x)+noise");
         chart.draw(xValues, deriv, "d/dx SG");
         chart.draw(xValues, trueDeriv, "cos(x)");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(derivRms, 0.15)) << "derivative accuracy";
     };
@@ -614,7 +614,7 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
         chart.draw(xValues, single, "single");
         chart.draw(xValues, zeroPhase, "zero-phase");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(le(std::abs(static_cast<std::ptrdiff_t>(cleanIdx) - static_cast<std::ptrdiff_t>(zeroPhaseIdx)), 1)) << "zero-phase preserves peak position";
     };
@@ -646,13 +646,14 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
-        const std::size_t     sgWindowSize   = firCoeffs.b.size();
+        const std::size_t     sgWindowSize   = firCoeffs->b.size();
         const std::size_t     sgCentredDelay = (sgWindowSize - 1UZ) / 2UZ;
         constexpr std::size_t sgCausalDelay  = 0UZ;
 
-        Filter<double>              firFilter(firCoeffs);
+        Filter<double>              firFilter(*firCoeffs);
         SavitzkyGolayFilter<double> sgCentredFilter(sgWindowSize, 4UZ);
         SavitzkyGolayFilter<double> sgCausalFilter(sgWindowSize, 4UZ, {.alignment = Alignment::Causal});
         std::vector<double>         lpFiltered(N), sgCentredFiltered(N), sgCausalFiltered(N);
@@ -678,7 +679,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(xValues, sgCentredFiltered, "SG-centred");
         chart.draw(xValues, sgCausalFiltered, "SG-causal");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -703,13 +704,14 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
-        const std::size_t     sgWindowSize   = firCoeffs.b.size();
+        const std::size_t     sgWindowSize   = firCoeffs->b.size();
         const std::size_t     sgCentredDelay = (sgWindowSize - 1UZ) / 2UZ;
         constexpr std::size_t sgCausalDelay  = 0UZ;
 
-        Filter<double>              firFilter(firCoeffs);
+        Filter<double>              firFilter(*firCoeffs);
         SavitzkyGolayFilter<double> sgCentredFilter(sgWindowSize, 4UZ);
         SavitzkyGolayFilter<double> sgCausalFilter(sgWindowSize, 4UZ, {.alignment = Alignment::Causal});
         std::vector<double>         lpFiltered(N), sgCentredFiltered(N), sgCausalFiltered(N);
@@ -735,7 +737,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(xValues, sgCentredFiltered, "SG-centred");
         chart.draw(xValues, sgCausalFiltered, "SG-causal");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -760,13 +762,14 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         constexpr FilterParameters firParams{.order = 4UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
-        const std::size_t     sgWindowSize   = firCoeffs.b.size();
+        const std::size_t     sgWindowSize   = firCoeffs->b.size();
         const std::size_t     sgCentredDelay = (sgWindowSize - 1UZ) / 2UZ;
         constexpr std::size_t sgCausalDelay  = 0UZ;
 
-        Filter<double>              firFilter(firCoeffs);
+        Filter<double>              firFilter(*firCoeffs);
         SavitzkyGolayFilter<double> sgCentredFilter(sgWindowSize, 3UZ);
         SavitzkyGolayFilter<double> sgCausalFilter(sgWindowSize, 3UZ, {.alignment = Alignment::Causal});
         std::vector<double>         lpFiltered(N), sgCentredFiltered(N), sgCausalFiltered(N);
@@ -792,7 +795,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(xValues, sgCentredFiltered, "SG-centred");
         chart.draw(xValues, sgCausalFiltered, "SG-causal");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -815,13 +818,14 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
-        const std::size_t     sgWindowSize   = firCoeffs.b.size();
+        const std::size_t     sgWindowSize   = firCoeffs->b.size();
         const std::size_t     sgCentredDelay = (sgWindowSize - 1UZ) / 2UZ;
         constexpr std::size_t sgCausalDelay  = 0UZ;
 
-        Filter<double>              firFilter(firCoeffs);
+        Filter<double>              firFilter(*firCoeffs);
         SavitzkyGolayFilter<double> sgCentredFilter(sgWindowSize, 2UZ);
         SavitzkyGolayFilter<double> sgCausalFilter(sgWindowSize, 2UZ, {.alignment = Alignment::Causal});
         std::vector<double>         lpFiltered(N), sgCentredFiltered(N), sgCausalFiltered(N);
@@ -847,7 +851,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(xValues, sgCentredFiltered, "SG-centred");
         chart.draw(xValues, sgCausalFiltered, "SG-causal");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -887,10 +891,11 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         apply<double>(noisyDs.signal_values, sgCausalFiltered, sgCausalCoeffs, configCausal);
 
         auto maDs = gr::dataset::filter::applyMovingAverage(noisyDs, sgWindowSize);
+        expect(maDs.has_value()) << fatal;
 
         const auto            cleanSignal = cleanDs.signalValues(0UZ);
         const auto            noisySignal = noisyDs.signalValues(0UZ);
-        const auto            maSignal    = maDs.signalValues(0UZ);
+        const auto            maSignal    = maDs->signalValues(0UZ);
         constexpr std::size_t skipEdge    = 20UZ;
         double                noisyRms = 0.0, maRms = 0.0, sgCentredRms = 0.0, sgCausalRms = 0.0;
         std::size_t           count = 0UZ;
@@ -914,7 +919,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(cleanDs.axis_values[0], sgCentredFiltered, "SG-centred");
         chart.draw(cleanDs.axis_values[0], sgCausalFiltered, "SG-causal");
         chart.draw(cleanDs.axis_values[0], cleanSignal, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -938,13 +943,14 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
-        const std::size_t     sgWindowSize   = firCoeffs.b.size();
+        const std::size_t     sgWindowSize   = firCoeffs->b.size();
         const std::size_t     sgCentredDelay = (sgWindowSize - 1UZ) / 2UZ;
         constexpr std::size_t sgCausalDelay  = 0UZ;
 
-        Filter<double>              firFilter(firCoeffs);
+        Filter<double>              firFilter(*firCoeffs);
         SavitzkyGolayFilter<double> sgCentredFilter(sgWindowSize, 3UZ);
         SavitzkyGolayFilter<double> sgCausalFilter(sgWindowSize, 3UZ, {.alignment = Alignment::Causal});
         std::vector<double>         lpFiltered(N), sgCentredFiltered(N), sgCausalFiltered(N);
@@ -970,7 +976,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(xValues, sgCentredFiltered, "SG-centred");
         chart.draw(xValues, sgCausalFiltered, "SG-causal");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -1000,14 +1006,15 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
         const auto                 firCoeffs = fir::designFilter<double>(Type::LOWPASS, firParams);
-        const std::size_t          lpDelay   = (firCoeffs.b.size() - 1UZ) / 2UZ;
+        expect(firCoeffs.has_value()) << fatal;
+        const std::size_t lpDelay = (firCoeffs->b.size() - 1UZ) / 2UZ;
 
         constexpr std::size_t sgWindowSize   = 51UZ;
         const std::size_t     sgCentredDelay = (sgWindowSize - 1UZ) / 2UZ;
         constexpr std::size_t sgCausalDelay  = 0UZ;
-        std::println("FIR size: {}, SG size: {}", firCoeffs.b.size(), sgWindowSize);
+        std::println("FIR size: {}, SG size: {}", firCoeffs->b.size(), sgWindowSize);
 
-        Filter<double>              firFilter(firCoeffs);
+        Filter<double>              firFilter(*firCoeffs);
         SavitzkyGolayFilter<double> sgCentredFilter(sgWindowSize, 5UZ);
         SavitzkyGolayFilter<double> sgCausalFilter(sgWindowSize, 1UZ, {.alignment = Alignment::Causal});
         std::vector<double>         lpFiltered(N), sgCentredFiltered(N), sgCausalFiltered(N);
@@ -1033,7 +1040,7 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         chart.draw(xValues, sgCentredFiltered, "SG-centred");
         chart.draw(xValues, sgCausalFiltered, "SG-causal");
         chart.draw(xValues, clean, "clean");
-        expect(nothrow([&] { chart.draw(); }));
+        chart.draw();
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";

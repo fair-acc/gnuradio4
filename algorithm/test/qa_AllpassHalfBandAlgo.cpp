@@ -67,6 +67,8 @@ const boost::ut::suite<"AllpassHalfBand"> halfBandTests = [] {
         }
     };
 
+    "a prototype FilterTool cannot design gives no sections rather than a wrong filter"_test = [] { expect(HalfBand::designAllpass(6UZ, gr::filter::iir::Design::BESSEL).empty()) << "a Bessel prototype has at most ten poles, six sections need thirteen"; };
+
     "the two bands are power complementary"_test = [] {
         // |H_lp|^2 + |H_hp|^2 == 1 holds for ANY allpass pair: it tests the structure, not the design
         for (const double f : {0.05, 0.1, 0.15, 0.2, 0.3, 0.35, 0.4, 0.45}) {

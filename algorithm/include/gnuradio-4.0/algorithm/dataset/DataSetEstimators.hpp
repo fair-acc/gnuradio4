@@ -5,13 +5,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
+#include <expected>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <source_location>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,9 +34,9 @@ struct Point {
 };
 
 namespace estimators {
-template<typename T>
-[[nodiscard]] constexpr T computeCentreOfMass(const DataSet<T>& ds, std::size_t minIndex = 0UZ, std::size_t maxIndex = max_size, std::size_t signalIndex = 0, std::source_location location = std::source_location::current()) {
-    maxIndex = detail::checkIndexRange(ds, minIndex, maxIndex, signalIndex, location);
+template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
+[[nodiscard]] constexpr T computeCentreOfMass(const DataSet<T>& ds, std::size_t minIndex = 0UZ, std::size_t maxIndex = max_size, std::size_t signalIndex = 0) {
+    maxIndex = detail::indexRangeEnd(ds, minIndex, maxIndex, signalIndex);
     T com    = T(0);
     T mass   = T(0);
 
@@ -50,7 +49,7 @@ template<typename T>
         }
     }
     if (gr::value(mass) == gr::value(T(0))) {
-        return std::numeric_limits<T>::quiet_NaN();
+        return std::numeric_limits<TValue>::quiet_NaN();
     }
     return com / mass;
 }
@@ -77,13 +76,10 @@ template<std::ranges::random_access_range T, typename TValue = typename T::value
 }
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type>
-[[nodiscard]] constexpr std::optional<Point<T>> getMaximum(D&& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr std::optional<Point<T>> getMaximum(D&& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     using TValue                  = gr::meta::fundamental_base_value_type_t<T>;
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
-    indexMax                      = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
-    if (indexMin == indexMax) {
-        return Point<T>{indexMin, gr::dataset::getIndexValue(dataSet, dim::Y, indexMin, signalIndex)};
-    }
+    indexMax                      = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
     int locMax = -1;
     T   maxVal = std::numeric_limits<TValue>::lowest();
@@ -103,13 +99,10 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
 }
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type>
-[[nodiscard]] constexpr std::optional<Point<T>> getMinimum(D&& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr std::optional<Point<T>> getMinimum(D&& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     using TValue                  = gr::meta::fundamental_base_value_type_t<T>;
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
-    indexMax                      = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
-    if (indexMin == indexMax) {
-        return Point<T>{indexMin, gr::dataset::getIndexValue(dataSet, dim::Y, indexMin, signalIndex)};
-    }
+    indexMax                      = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
     T   minVal = +std::numeric_limits<TValue>::max();
     int locMin = -1;
@@ -129,8 +122,11 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getMean(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+[[nodiscard]] constexpr T getMean(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (indexMin >= indexMax) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
 
     auto signalRange  = dataSet.signalValues(signalIndex) | std::views::drop(indexMin) | std::views::take(indexMax - indexMin);
     auto finiteValues = signalRange | std::views::filter(gr::math::isfinite<T>);
@@ -146,8 +142,11 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getMedian(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+[[nodiscard]] constexpr T getMedian(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (indexMin >= indexMax) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
 
     std::span<const T> values = dataSet.signalValues(signalIndex).subspan(indexMin, indexMax - indexMin);
 
@@ -168,24 +167,30 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
     return static_cast<T>(*mid); // odd-sized data, return the middle element
 }
 
-template<typename T>
-[[nodiscard]] constexpr T getRange(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
+[[nodiscard]] constexpr T getRange(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (indexMin >= indexMax) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
 
     auto signalRange  = dataSet.signalValues(signalIndex) | std::views::drop(indexMin) | std::views::take(indexMax - indexMin);
     auto finiteValues = signalRange | std::views::filter(gr::math::isfinite<T>);
 
     auto [minIt, maxIt] = std::ranges::minmax_element(finiteValues);
     if (minIt == finiteValues.end() || maxIt == finiteValues.end()) {
-        return std::numeric_limits<T>::quiet_NaN();
+        return std::numeric_limits<TValue>::quiet_NaN();
     }
 
     return *maxIt - *minIt;
 }
 
-template<typename T>
-[[nodiscard]] constexpr T getRms(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
+[[nodiscard]] constexpr T getRms(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (indexMin >= indexMax) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
 
     auto signalRange  = dataSet.signalValues(signalIndex) | std::views::drop(indexMin) | std::views::take(indexMax - indexMin);
     auto finiteValues = signalRange | std::views::filter(gr::math::isfinite<T>);
@@ -208,19 +213,14 @@ template<typename T>
     return gr::math::sqrt(squaredDeviations / count);
 }
 
-template<typename T>
-[[nodiscard]] constexpr T getIntegral(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
-
-    // sign if reversed
-    const T           sign_ = detail::sign(T(1), int(indexMax) - int(indexMin));
-    const std::size_t start = std::min(indexMin, indexMax);
-    const std::size_t stop  = std::max(indexMin, indexMax);
-    if (stop <= start + 1UZ) {
+template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
+[[nodiscard]] constexpr T getIntegral(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (indexMax <= indexMin + 1UZ) {
         return T(0);
     }
 
-    auto idxRange = std::views::iota(start, stop - 1);
+    auto idxRange = std::views::iota(indexMin, indexMax - 1UZ);
     T    integral = std::transform_reduce(std::ranges::begin(idxRange), std::ranges::end(idxRange), T(0), std::plus<>{}, //
            [&](std::size_t i) -> T {
             T x0 = getIndexValue(dataSet, dim::X, i, signalIndex);
@@ -232,15 +232,20 @@ template<typename T>
             return gr::math::isfinite(area) ? area : T(0);
         });
 
-    return static_cast<T>(sign_ * integral);
+    return integral;
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getEdgeDetect(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+[[nodiscard]] constexpr T getEdgeDetect(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
-    T minVal = getMinimum(dataSet, indexMin, indexMax, signalIndex).value().value;
-    T maxVal = getMaximum(dataSet, indexMin, indexMax, signalIndex).value().value;
+    const std::optional<Point<T>> minimum = getMinimum(dataSet, indexMin, indexMax, signalIndex);
+    const std::optional<Point<T>> maximum = getMaximum(dataSet, indexMin, indexMax, signalIndex);
+    if (!minimum || !maximum) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
+    T minVal = minimum->value;
+    T maxVal = maximum->value;
     T range  = maxVal > minVal ? maxVal - minVal : minVal - maxVal; // abs
     if (!gr::math::isfinite(range) || range == TValue(0)) {
         return std::numeric_limits<TValue>::quiet_NaN();
@@ -266,11 +271,16 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getDutyCycle(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+[[nodiscard]] constexpr T getDutyCycle(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
-    T minVal = getMinimum(dataSet, indexMin, indexMax, signalIndex).value().value;
-    T maxVal = getMaximum(dataSet, indexMin, indexMax, signalIndex).value().value;
+    const std::optional<Point<T>> minimum = getMinimum(dataSet, indexMin, indexMax, signalIndex);
+    const std::optional<Point<T>> maximum = getMaximum(dataSet, indexMin, indexMax, signalIndex);
+    if (!minimum || !maximum) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
+    T minVal = minimum->value;
+    T maxVal = maximum->value;
 
     if (!gr::math::isfinite(minVal) || !gr::math::isfinite(maxVal) || minVal == maxVal) {
         return std::numeric_limits<TValue>::quiet_NaN();
@@ -296,12 +306,17 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getFrequencyEstimate(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr T getFrequencyEstimate(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     // getFrequencyEstimate => naive/simple approach counting edges
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
-    T minVal = getMinimum(dataSet, indexMin, indexMax, signalIndex).value().value;
-    T maxVal = getMaximum(dataSet, indexMin, indexMax, signalIndex).value().value;
+    const std::optional<Point<T>> minimum = getMinimum(dataSet, indexMin, indexMax, signalIndex);
+    const std::optional<Point<T>> maximum = getMaximum(dataSet, indexMin, indexMax, signalIndex);
+    if (!minimum || !maximum) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
+    T minVal = minimum->value;
+    T maxVal = maximum->value;
     if (!gr::math::isfinite(minVal) || !gr::math::isfinite(maxVal) || maxVal == minVal) {
         return std::numeric_limits<TValue>::quiet_NaN();
     }
@@ -384,15 +399,15 @@ template<std::ranges::random_access_range T, typename TValue = typename T::value
 }
 
 template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getLocationMaximumGaussInterpolated(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr T getLocationMaximumGaussInterpolated(const DataSet<T>& dataSet, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     // getFrequencyEstimate => naive/simple approach counting edges
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
     const auto locMax_ = getMaximum(dataSet, indexMin, indexMax, signalIndex);
     if (!locMax_.has_value()) {
         return std::numeric_limits<TValue>::quiet_NaN();
     }
-    const std::size_t locMax = locMax_.value().index;
+    const std::size_t locMax = locMax_->index;
 
     T refinedIndex = interpolateGaussian(dataSet.signalValues(signalIndex), locMax);
     T x0           = getIndexValue(dataSet, dim::X, locMax, signalIndex);
@@ -408,9 +423,9 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
 }
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr T getZeroCrossing(D&& dataSet, TValue threshold, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr T getZeroCrossing(D&& dataSet, TValue threshold, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0) {
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
-    indexMax                      = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+    indexMax                      = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
 
     T    initial  = getIndexValue(dataSet, dim::Y, 0UZ, signalIndex);
     int  index    = -1;
@@ -471,36 +486,40 @@ struct StepStartDetectionResult {
 };
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-std::optional<StepStartDetectionResult<T>> detectStepStart(D& ds, TValue threshold = TValue(0.5), std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+std::optional<StepStartDetectionResult<T>> detectStepStart(D& ds, TValue threshold = TValue(0.5), std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
 
-    std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds, "", location);
-    if (!dsCheck.has_value()) {
-        throw gr::exception(std::format("Invalid DataSet for step/pulse start detection: {}", dsCheck.error()), location);
+    if (!gr::dataset::checkConsistency(ds)) {
+        return std::nullopt;
     }
-    indexMax = detail::checkIndexRange(ds, indexMin, indexMax, signalIndex, location);
+    indexMax = detail::indexRangeEnd(ds, indexMin, indexMax, signalIndex);
+    if (indexMin >= indexMax) {
+        return std::nullopt;
+    }
 
     auto signal = ds.signalValues(signalIndex);
-    if (signal.empty()) {
-        throw gr::exception("Signal is empty.");
-    }
 
+    const std::optional<Point<T>> maximum = estimators::getMaximum(ds, indexMin, indexMax, signalIndex);
+    const std::optional<Point<T>> minimum = estimators::getMinimum(ds, indexMin, indexMax, signalIndex);
+    if (!minimum || !maximum) {
+        return std::nullopt;
+    }
     T initial = signal.front();
-    T max_val = estimators::getMaximum(ds, indexMin, indexMax, signalIndex).value().value;
-    T min_val = estimators::getMinimum(ds, indexMin, indexMax, signalIndex).value().value;
+    T maxVal  = maximum->value;
+    T minVal  = minimum->value;
     if constexpr (!isConstDataSet && mode == MetaInfo::Apply) {
-        ds.meta_information[signalIndex].insert_or_assign(std::string_view{"gr:minimum"}, gr::value(min_val));
-        ds.meta_information[signalIndex].insert_or_assign(std::string_view{"gr:maximum"}, gr::value(max_val));
+        ds.meta_information[signalIndex].insert_or_assign(std::string_view{"gr:minimum"}, gr::value(minVal));
+        ds.meta_information[signalIndex].insert_or_assign(std::string_view{"gr:maximum"}, gr::value(maxVal));
     }
 
-    bool isRising  = initial < max_val;
-    bool isFalling = initial > min_val;
+    bool isRising  = initial < maxVal;
+    bool isFalling = initial > minVal;
 
     if (!isRising && !isFalling) {
         return std::nullopt; // no clear step detected
     }
 
-    T thresholdCrossing = isRising ? initial + threshold * (max_val - initial) : initial - threshold * (initial - min_val);
+    T thresholdCrossing = isRising ? initial + threshold * (maxVal - initial) : initial - threshold * (initial - minVal);
     T triggerTime       = estimators::getZeroCrossing<MetaInfo::None>(ds, thresholdCrossing, indexMin, indexMax, signalIndex);
     if (std::isnan(gr::value(triggerTime))) {
         return std::nullopt; // failed to compute trigger time
@@ -529,20 +548,23 @@ std::optional<StepStartDetectionResult<T>> detectStepStart(D& ds, TValue thresho
                               {gr::tag::kContext.key(), context}};
         ds.timing_events[signalIndex].push_back({index, std::move(data)});
     }
-    return StepStartDetectionResult<T>{.index = index, .initialValue = initial, .minValue = min_val, .maxValue = max_val, .isRising = isRising};
+    return StepStartDetectionResult<T>{.index = index, .initialValue = initial, .minValue = minVal, .maxValue = maxVal, .isRising = isRising};
 }
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
-[[nodiscard]] constexpr std::optional<Point<T>> getSettingTime(D&& dataSet, std::size_t windowSize, TValue tolerance = TValue(0), std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] constexpr std::optional<Point<T>> getSettingTime(D&& dataSet, std::size_t windowSize, TValue tolerance = TValue(0), std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
-    indexMax                      = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex, location);
+    indexMax                      = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
     if (windowSize == 0UZ || (indexMax - indexMin) < windowSize) {
         return std::nullopt;
     }
     if (tolerance == TValue(0)) {
-        T minVal  = getMinimum(dataSet, indexMin, indexMax, signalIndex).value().value;
-        T maxVal  = getMaximum(dataSet, indexMin, indexMax, signalIndex).value().value;
-        tolerance = TValue(0.02) * gr::value(gr::math::abs(maxVal - minVal));
+        const std::optional<Point<T>> minimum = getMinimum(dataSet, indexMin, indexMax, signalIndex);
+        const std::optional<Point<T>> maximum = getMaximum(dataSet, indexMin, indexMax, signalIndex);
+        if (!minimum || !maximum) {
+            return std::nullopt;
+        }
+        tolerance = TValue(0.02) * gr::value(gr::math::abs(maximum->value - minimum->value));
     }
 
     // estimate settling time by shifting RMS window until the RMS is below the required threshold
@@ -607,22 +629,24 @@ struct StepPulseResponseMetrics {
 };
 
 template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename std::remove_cvref_t<D>::value_type>
-StepPulseResponseMetrics<T> analyzeStepPulseResponse(D&& ds, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<StepPulseResponseMetrics<T>, gr::Error> analyzeStepPulseResponse(D&& ds, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
     using TValue                  = gr::meta::fundamental_base_value_type_t<T>;
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
-    indexMax                      = detail::checkIndexRange(ds, indexMin, indexMax, signalIndex, location);
+    indexMax                      = detail::indexRangeEnd(ds, indexMin, indexMax, signalIndex);
     if (indexMax - indexMin < 2UZ) {
-        throw gr::exception("Not enough data points for step/pulse analysis.");
+        return std::unexpected(gr::Error("not enough data points for step/pulse analysis", location));
     }
 
     // Step 1: detect initial rough edge
-    auto firstRoughEdgeOpt = estimators::detectStepStart<MetaInfo::None>(ds, TValue(0.5), indexMin, indexMax, signalIndex);
-    if (!firstRoughEdgeOpt.has_value()) {
-        throw gr::exception("no step detected in the signal.");
+    const std::optional<StepStartDetectionResult<T>> firstRoughEdgeOpt    = estimators::detectStepStart<MetaInfo::None>(ds, TValue(0.5), indexMin, indexMax, signalIndex);
+    const std::optional<StepStartDetectionResult<T>> firstRoughLevel20Opt = estimators::detectStepStart<MetaInfo::None>(ds, TValue(0.2), indexMin, indexMax, signalIndex);
+    const std::optional<StepStartDetectionResult<T>> firstRoughLevel80Opt = estimators::detectStepStart<MetaInfo::None>(ds, TValue(0.8), indexMin, indexMax, signalIndex);
+    if (!firstRoughEdgeOpt || !firstRoughLevel20Opt || !firstRoughLevel80Opt) {
+        return std::unexpected(gr::Error("no step detected in the signal", location));
     }
-    const StepStartDetectionResult<T>& firstRoughEdge    = firstRoughEdgeOpt.value();
-    const StepStartDetectionResult<T>  firstRoughLevel20 = estimators::detectStepStart<MetaInfo::None>(ds, TValue(0.2), indexMin, indexMax, signalIndex).value();
-    const StepStartDetectionResult<T>  firstRoughLevel80 = estimators::detectStepStart<MetaInfo::None>(ds, TValue(0.8), indexMin, indexMax, signalIndex).value();
+    const StepStartDetectionResult<T>& firstRoughEdge    = *firstRoughEdgeOpt;
+    const StepStartDetectionResult<T>& firstRoughLevel20 = *firstRoughLevel20Opt;
+    const StepStartDetectionResult<T>& firstRoughLevel80 = *firstRoughLevel80Opt;
     const std::size_t                  roughRiseTime     = firstRoughLevel80.index - firstRoughLevel20.index;
     const TValue                       roughMinThreshold = gr::value(TValue(0.02) * (firstRoughEdge.maxValue - firstRoughEdge.minValue));
 
@@ -649,14 +673,14 @@ StepPulseResponseMetrics<T> analyzeStepPulseResponse(D&& ds, std::size_t indexMi
         metrics.peakAmplitude = std::numeric_limits<TValue>::quiet_NaN();
         metrics.peakTime      = std::numeric_limits<TValue>::quiet_NaN();
     } else {
-        metrics.peakAmplitude = ds.signalValues(signalIndex)[peakIndex.value().index] - metrics.V1;
-        metrics.peakTime      = ds.axisValues(dim::X)[peakIndex.value().index];
+        metrics.peakAmplitude = ds.signalValues(signalIndex)[peakIndex->index] - metrics.V1;
+        metrics.peakTime      = ds.axisValues(dim::X)[peakIndex->index];
 
-        auto settlingTimeOpt = getSettingTime(ds, 4UZ * roughRiseTime, roughMinThreshold, peakIndex.value().index, indexMax, signalIndex);
+        auto settlingTimeOpt = getSettingTime(ds, 4UZ * roughRiseTime, roughMinThreshold, peakIndex->index, indexMax, signalIndex);
         if (settlingTimeOpt.has_value()) {
             metrics.isEstimate   = false;
-            metrics.settlingTime = gr::cast<T>(settlingTimeOpt.value().index);
-            metrics.V2           = gr::cast<T>(settlingTimeOpt.value().value);
+            metrics.settlingTime = gr::cast<T>(settlingTimeOpt->index);
+            metrics.V2           = gr::cast<T>(settlingTimeOpt->value);
         } else {
             metrics.settlingTime = std::numeric_limits<TValue>::quiet_NaN();
             metrics.V2           = firstRoughEdge.maxValue;

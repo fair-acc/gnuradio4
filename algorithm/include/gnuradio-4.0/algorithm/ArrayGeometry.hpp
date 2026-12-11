@@ -129,21 +129,20 @@ template<std::floating_point T>
 
 /**
  * a change of `block.element_positions` that places no array, or another element count than the frames already seen
- * (`inputElements`, 0 before the first), is refused: an error message, and the previous positions are kept
+ * (`inputElements`, 0 before the first), is refused
  */
 template<typename TBlock>
-void refuseGeometry(TBlock& block, const property_map& oldSettings, const property_map& newSettings, std::size_t inputElements) {
+[[nodiscard]] std::expected<void, gr::Error> checkGeometry(const TBlock& block, const property_map& newSettings, std::size_t inputElements) {
     constexpr std::string_view kKey = std::remove_cvref_t<decltype(block.element_positions)>::description();
     if (!newSettings.contains(kKey)) {
-        return;
+        return {};
     }
     const auto elements = placedElements(block.element_positions.value);
     if (elements && (inputElements == 0UZ || *elements == inputElements)) {
-        return;
+        return {};
     }
     const std::string reason = elements ? std::format("it places {} elements, the input has {}", *elements, inputElements) : elements.error();
-    block.emitErrorMessage("settingsChanged()", std::format("array geometry refused, the previous one kept: {}", reason));
-    block.element_positions = oldSettings.value_or<Tensor<double>>(kKey, Tensor<double>{});
+    return std::unexpected(gr::Error(std::format("array geometry refused: {}", reason)));
 }
 
 /** element layouts as `element_positions` [M,3], centred at the origin; the line along x, planar arrays in the x-y plane facing +z */

@@ -2,12 +2,12 @@
 #define FREQUENCY_ESTIMATOR_HPP
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <execution>
 #include <numbers>
 #include <numeric>
 #include <ranges>
-#include <stdexcept>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -66,32 +66,38 @@ searching for one.
     // shifts every slot it holds
     HistoryBuffer<T> _outputHistory{32UZ};
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("n_periods") || newSettings.contains("sample_rate") || newSettings.contains("f_expected") || newSettings.contains("f_min") || newSettings.contains("f_max")) {
-            if (f_min < 0.f || f_max >= sample_rate / 2.f || f_expected < 0.f || f_expected >= sample_rate / 2.f) {
-                throw gr::exception(std::format("Ill-formed block parameters: f_min: {} < f_expected: {} < f_max: {} < sample_rate/2: {} (Nyquist limit, N.B. f_max < 0 -> disable low-pass)", f_min, f_expected, f_max, sample_rate / 2.f));
-            }
-            initialiseFilter();
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "n_periods") || gr::settings::changesValue(oldSettings, newSettings, "sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "f_expected") || gr::settings::changesValue(oldSettings, newSettings, "f_min") || gr::settings::changesValue(oldSettings, newSettings, "f_max")) {
+            return initialiseFilter();
         }
+        return {};
     }
 
-    void initialiseFilter() {
-        // Calculate filter coefficients
+    [[nodiscard]] std::expected<void, gr::Error> initialiseFilter() {
+        if (f_min < 0.f || f_max >= sample_rate / 2.f || f_expected < 0.f || f_expected >= sample_rate / 2.f) {
+            return std::unexpected(gr::Error(std::format("Ill-formed block parameters: f_min: {} < f_expected: {} < f_max: {} < sample_rate/2: {} (Nyquist limit, N.B. f_max < 0 -> disable low-pass)", f_min, f_expected, f_max, sample_rate / 2.f)));
+        }
         // * IIR over FIR: reduced numerical complexity and minimizes group delay
         // * BESSEL: optimizes phase linearity in the pass-band and in turn frequency accuracy
-        _n_period_estimate = n_periods * static_cast<gr::Size_t>(f_min > 0.f ? sample_rate / std::min(f_min.value, f_expected.value) : sample_rate / f_expected.value);
         using namespace gr::filter::iir;
-        _singleFilterSection        = iir::designFilter<T, 0UZ>(Type::LOWPASS, FilterParameters{.order = 2UZ, .fLow = static_cast<double>(f_max), .fs = static_cast<double>(sample_rate)}, Design::BESSEL);
+        std::expected<FilterCoefficients<T>, gr::Error> designed = iir::designFilter<T, 0UZ>(Type::LOWPASS, FilterParameters{.order = 2UZ, .fLow = static_cast<double>(f_max), .fs = static_cast<double>(sample_rate)}, Design::BESSEL);
+        if (!designed) {
+            return std::unexpected(std::move(designed.error()));
+        }
+        _singleFilterSection        = std::move(*designed);
+        _n_period_estimate          = n_periods * static_cast<gr::Size_t>(f_min > 0.f ? sample_rate / std::min(f_min.value, f_expected.value) : sample_rate / f_expected.value);
         const std::size_t nFeedback = _singleFilterSection.a.empty() ? 0UZ : _singleFilterSection.a.size() - 1UZ;
         const std::size_t nState    = Recursion::stateSize(_singleFilterSection.b.size(), nFeedback) / Recursion::kHistories;
         _feedforwardHistory.assign(nState, T(0));
         _feedbackHistory.assign(nState, T(0));
         _outputHistory = HistoryBuffer<T>(std::bit_ceil(std::max(_singleFilterSection.a.size(), std::size_t(_n_period_estimate))));
+        return {};
     }
 
     void reset() {
-        _prevFrequency = static_cast<T>(f_expected);
-        initialiseFilter();
+        _prevFrequency                                                    = static_cast<T>(f_expected);
+        [[maybe_unused]] const std::expected<void, gr::Error> initialised = initialiseFilter();
+        assert(initialised.has_value() && "the settings in use designed before");
     }
 
     [[nodiscard]] constexpr T processOne(T input) noexcept
@@ -223,13 +229,14 @@ tracks a known carrier rather than searching for one.
     std::vector<std::complex<T>>           _outData;
     std::vector<T>                         _magnitudeSpectrum;
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("sample_rate") || newSettings.contains("f_expected") || newSettings.contains("f_min") || newSettings.contains("f_max") || newSettings.contains("min_fft_size")) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "f_expected") || gr::settings::changesValue(oldSettings, newSettings, "f_min") || gr::settings::changesValue(oldSettings, newSettings, "f_max") || gr::settings::changesValue(oldSettings, newSettings, "min_fft_size")) {
             if (f_min < 0.f || f_max >= sample_rate / 2.f || f_expected < 0.f || f_expected >= sample_rate / 2.f) {
-                throw gr::exception(std::format("Ill-formed block parameters: f_min: {} < f_expected: {} < f_max: {} < sample_rate/2: {} (Nyquist limit)", f_min, f_expected, f_max, sample_rate / 2.f));
+                return std::unexpected(gr::Error(std::format("Ill-formed block parameters: f_min: {} < f_expected: {} < f_max: {} < sample_rate/2: {} (Nyquist limit)", f_min, f_expected, f_max, sample_rate / 2.f)));
             }
             initialiseFFT();
         }
+        return {};
     }
 
     void initialiseFFT() {
@@ -417,18 +424,19 @@ from a derivative of the reference rather than a stored 90-degree copy.)"">;
     std::size_t    _derivative_delay{};
     T              _derivative_gain_factor{T(2)}; // DC gain: |H(ω)|/sin(ω) as ω→0
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         if constexpr (DerivativeControl::kIsConst) {
-            if (newSettings.contains("derivative_method")) {
-                throw gr::exception("derivative_method is compile-time fixed and cannot be changed at runtime");
+            if (newSettings.contains("derivative_method") && derivative_method.value != DerivativeControl::kMethod) {
+                return std::unexpected(gr::Error(std::format("derivative_method is compile-time fixed to {}", gr::meta::enumName(DerivativeControl::kMethod).value_or("?"))));
             }
         }
-        if (newSettings.contains("sample_rate") || newSettings.contains("f_high_pass") || newSettings.contains("f_low_pass") || newSettings.contains("derivative_method")) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "f_high_pass") || gr::settings::changesValue(oldSettings, newSettings, "f_low_pass") || gr::settings::changesValue(oldSettings, newSettings, "derivative_method")) {
             if (f_high_pass <= 0.f || f_low_pass <= 0.f || f_high_pass >= f_low_pass || f_low_pass >= sample_rate / 2.f) {
-                throw gr::exception(std::format("invalid filter frequencies: 0 < f_hp({}) < f_lp({}) < fs/2({})", f_high_pass.value, f_low_pass.value, sample_rate / 2.f));
+                return std::unexpected(gr::Error(std::format("invalid filter frequencies: 0 < f_hp({}) < f_lp({}) < fs/2({})", f_high_pass.value, f_low_pass.value, sample_rate / 2.f)));
             }
             initialiseFilters();
         }
+        return {};
     }
 
     void initialiseFilters() {

@@ -1,6 +1,7 @@
 #ifndef DATASETHELPER_HPP
 #define DATASETHELPER_HPP
 
+#include <cassert>
 #include <expected>
 
 namespace gr::dataset {
@@ -25,18 +26,10 @@ enum class MetaInfo : std::uint8_t {
 namespace detail {
 
 template<typename T>
-std::size_t checkIndexRange(const DataSet<T>& ds, std::size_t minIndex = 0UZ, std::size_t maxIndex = 0UZ, std::size_t signalIndex = 0UZ, std::source_location location = std::source_location::current()) {
-    const std::size_t maxDataSetIndex = ds.axisValues(dim::X).size();
-    if (maxIndex == max_size) { // renormalise default range
-        maxIndex = maxDataSetIndex;
-    }
-    if (minIndex > maxIndex || minIndex >= maxDataSetIndex || maxIndex > maxDataSetIndex || signalIndex >= ds.size()) {
-        throw gr::exception(std::format("DataSet<{}> ({}/{}: \"{}\") indices [{}, {}] out of range [0, {}]",                                    //
-                                gr::meta::type_name<T>(), signalIndex, ds.size(), signalIndex < ds.size() ? ds.signalName(signalIndex) : "???", //
-                                minIndex, maxIndex, maxDataSetIndex),
-            location);
-    }
-    return maxIndex;
+[[nodiscard]] constexpr std::size_t indexRangeEnd(const DataSet<T>& ds, std::size_t minIndex, std::size_t maxIndex, std::size_t signalIndex) noexcept {
+    const bool        hasSignal = signalIndex < ds.size() && ds.axisCount() > 0UZ;
+    const std::size_t nSamples  = hasSignal ? std::min(ds.axisValues(dim::X).size(), ds.signalValues(signalIndex).size()) : 0UZ;
+    return std::max(minIndex, std::min(maxIndex, nSamples));
 }
 
 template<typename T, typename U>
@@ -45,11 +38,6 @@ template<typename T, typename U>
         return U(x0);
     }
     return x0 + (y - y0) * (x1 - x0) / (y1 - y0);
-}
-
-template<typename T>
-[[nodiscard]] constexpr T sign(T positiveFactor, int val) noexcept {
-    return (val >= 0) ? positiveFactor : -positiveFactor;
 }
 
 } // namespace detail
@@ -74,21 +62,19 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
         return static_cast<T>(vals[sampleIndex]);
     }
 
-    throw gr::exception(std::format("axis dimIndex {} is out of range [0, {}] and", dimIndex, dataSet.axisCount()));
+    return std::numeric_limits<TValue>::quiet_NaN();
 }
 
-template<typename T>
-T getDistance(const DataSet<T>& dataSet, std::size_t dimIndex, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
+template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T>>
+[[nodiscard]] T getDistance(const DataSet<T>& dataSet, std::size_t dimIndex, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0UZ) {
     if (indexMax == max_size) { // renormalise default range
         indexMax = dataSet.axisValues(dim::X).size() - 1UZ;
     }
-    indexMax = detail::checkIndexRange(dataSet, indexMin, indexMax, signalIndex);
-
-    if (dimIndex == dim::X || dimIndex == dim::Y) {
-        return getIndexValue(dataSet, dimIndex, indexMax, signalIndex) - getIndexValue(dataSet, dimIndex, indexMin, signalIndex);
+    indexMax = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (dimIndex != dim::X && dimIndex != dim::Y) {
+        return std::numeric_limits<TValue>::quiet_NaN();
     }
-
-    throw gr::exception(std::format("axis dimIndex {} is out of range [0, {}] and", dimIndex, dataSet.axisCount()));
+    return getIndexValue(dataSet, dimIndex, indexMax, signalIndex) - getIndexValue(dataSet, dimIndex, indexMin, signalIndex);
 }
 
 /*!
@@ -145,15 +131,15 @@ template<typename T, typename TValue = gr::meta::fundamental_base_value_type_t<T
         return yLow + t * (yHigh - yLow);
     }
 
-    throw gr::exception(std::format("axis dimIndex {} is out of range [0, {}] and", dimIndex, dataSet.axisCount()));
+    return std::numeric_limits<TValue>::quiet_NaN();
 }
 
 template<typename T>
-std::vector<T> getSubArrayCopy(const DataSet<T>& ds, std::size_t indexMin, std::size_t indexMax, std::size_t signalIndex = 0) {
+[[nodiscard]] std::vector<T> getSubArrayCopy(const DataSet<T>& ds, std::size_t indexMin, std::size_t indexMax, std::size_t signalIndex = 0) {
+    indexMax = detail::indexRangeEnd(ds, indexMin, indexMax, signalIndex);
     if (indexMax <= indexMin) {
         return {};
     }
-    indexMax                  = detail::checkIndexRange(ds, indexMin, indexMax, signalIndex);
     std::span<const T> values = ds.signalValues(signalIndex);
     return std::vector<T>(values.begin() + static_cast<std::ptrdiff_t>(indexMin), values.begin() + static_cast<std::ptrdiff_t>(indexMax));
 }

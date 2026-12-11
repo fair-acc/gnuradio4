@@ -28,8 +28,9 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
     constexpr static std::size_t nSamples = 201UZ;
 
     "triangular DataSet"_test = []<typename T = double> {
-        gr::DataSet<T> ds = generate::from<T>("generic DataSet", std::vector{0, 1, 1, 2, 3, 5, 8, 13});
-        gr::dataset::draw(ds);
+        const auto ds = generate::from<T>("generic DataSet", std::vector{0, 1, 1, 2, 3, 5, 8, 13});
+        expect(ds.has_value()) << fatal;
+        gr::dataset::draw(*ds);
     };
 
     "triangular DataSet"_test = []<typename T = double> {
@@ -62,10 +63,11 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
         constexpr T sigma         = T(nSamples) / T(10);
         const T     normalisation = sigma * gr::math::sqrt(T(2) * std::numbers::pi_v<T>);
 
-        gr::DataSet<T>                 ds      = generate::gaussFunction<T>("gaussFunction", nSamples, mean, sigma, T(0), normalisation);
-        std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
+        const auto ds = generate::gaussFunction<T>("gaussFunction", nSamples, mean, sigma, T(0), normalisation);
+        expect(ds.has_value()) << fatal;
+        std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(*ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
-        gr::dataset::draw(ds);
+        gr::dataset::draw(*ds);
     };
 
     "ramp + gauss DataSet"_test = []<typename T = double> {
@@ -75,8 +77,9 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
         const T     normalisation = sigma * gr::math::sqrt(T(2) * std::numbers::pi_v<T>);
 
         gr::DataSet<T> ds1 = generate::ramp<T>("ramp", nSamples, value_t(0), value_t(0.2));
-        gr::DataSet<T> ds2 = generate::gaussFunction<T>("gaussFunction", nSamples, mean, sigma, T(0), normalisation);
-        gr::DataSet<T> ds  = addFunction(ds1, ds2);
+        const auto     ds2 = generate::gaussFunction<T>("gaussFunction", nSamples, mean, sigma, T(0), normalisation);
+        expect(ds2.has_value()) << fatal;
+        gr::DataSet<T> ds = addFunction(ds1, *ds2);
 
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
@@ -84,10 +87,11 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
     };
 
     "randomStepFunction DataSet"_test = []<typename T = double> {
-        gr::DataSet<T>                 ds      = generate::randomStepFunction<T>("randomStepFunction", nSamples);
-        std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
+        const auto ds = generate::randomStepFunction<T>("randomStepFunction", nSamples);
+        expect(ds.has_value()) << fatal;
+        std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(*ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
-        gr::dataset::draw(ds);
+        gr::dataset::draw(*ds);
     };
 };
 
@@ -115,7 +119,7 @@ const boost::ut::suite<"DataSet<T> element-wise accessor"> _dataSetAccessors = [
         expect(!gr::math::isfinite(getIndexValue(ds, dim::X, 3))) << std::format("element is not NaN: {}", getIndexValue(ds, dim::X, 3));
         expect(!gr::math::isfinite(getIndexValue(ds, dim::Y, 3))) << std::format("element is not NaN: {}", getIndexValue(ds, dim::Y, 3));
 
-        expect(throws([&] { std::ignore = getIndexValue(ds, dim::Z, 0); }));
+        expect(std::isnan(gr::value(getIndexValue(ds, dim::Z, 0)))) << "an unknown axis gives NaN";
 
         expect(approx(getDistance(ds, dim::X, 0UZ, 2UZ), value_t(2), value_t(1e-3f)));
         expect(approx(getDistance(ds, dim::X), value_t(2), value_t(1e-3f)));
@@ -323,6 +327,44 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
             expect(neq(gr::uncertainty(estimators::getZeroCrossing(ds, value_t(0.5))), value_t(0)));
         }
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
+
+    "a distance along an unknown axis gives NaN, also for uncertain values"_test = []<typename T> {
+        const auto ds = generate::triangular<T>("triag", nSamples);
+        expect(std::isnan(gr::value(getDistance(ds, dim::Z))));
+    } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
+
+    "a range past the last sample or an empty DataSet gives NaN or an empty copy instead of reading past the end"_test = []<typename T> {
+        const auto        ds = generate::triangular<T>("triag", nSamples);
+        gr::DataSet<T>    empty;
+        const std::size_t beyond = nSamples + 10UZ;
+        expect(std::isnan(gr::value(estimators::getMedian(ds, beyond, beyond + 5UZ))));
+        expect(std::isnan(gr::value(estimators::getMean(ds, beyond))));
+        expect(eq(getSubArrayCopy(ds, nSamples - 2UZ, beyond).size(), 2UZ)) << "the range is clamped to the samples present";
+        expect(std::isnan(gr::value(estimators::getMedian(empty))));
+        expect(std::isnan(gr::value(estimators::getMean(empty))));
+        expect(std::isnan(gr::value(estimators::getRms(empty))));
+        expect(getSubArrayCopy(empty, 0UZ, 1UZ).empty());
+        expect(!estimators::getMaximum(empty).has_value());
+        expect(!estimators::getMinimum(empty).has_value());
+        expect(!estimators::getMaximum(ds, beyond).has_value());
+        expect(!estimators::getMinimum(ds, 3UZ, 3UZ).has_value()) << "an empty index range";
+        expect(std::isnan(gr::value(estimators::getLocationMaximumGaussInterpolated(empty))));
+        expect(std::isnan(gr::value(estimators::getLocationMaximumGaussInterpolated(ds, beyond))));
+    } | std::tuple<float, double>{};
+
+    "a range without mass or samples gives NaN, an empty copy or an error"_test = []<typename T> {
+        using value_t   = gr::meta::fundamental_base_value_type_t<T>;
+        const auto ds   = generate::triangular<T>("triag", nSamples);
+        const auto flat = generate::ramp<T>("flat", nSamples, value_t(0), value_t(0));
+
+        expect(std::isnan(gr::value(estimators::computeCentreOfMass(flat)))) << "a signal of zeros has no centre of mass";
+        expect(getSubArrayCopy(ds, 3UZ, 3UZ).empty()) << "an empty index range";
+        const auto single = generate::from<T>("single", std::vector{value_t(1)});
+        expect(single.has_value()) << "single-sample DataSet" << fatal;
+        expect(computeDerivative(*single).empty()) << "one sample has no derivative";
+        expect(!estimators::analyzeStepPulseResponse(ds, 0UZ, 1UZ).has_value()) << "a single sample is no step";
+        expect(!merge(ds, generate::triangular<T>("shorter", nSamples - 1UZ)).has_value()) << "DataSets on different axes do not merge";
+    } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 };
 
 const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
@@ -420,12 +462,13 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         };
 
         "step"_test = [] {
-            auto ds_step         = generate::randomStepFunction<T>("step", 6, 3); // [0, 0, 0, 1, 1, 1]
-            auto derivative_step = computeDerivative(ds_step);
+            auto dsStep = generate::randomStepFunction<T>("step", 6, 3); // [0, 0, 0, 1, 1, 1]
+            expect(dsStep.has_value()) << fatal;
+            auto derivativeStep = computeDerivative(*dsStep);
 
             std::vector<T> expected_step = {0.0, 0.0, 1.0, 0.0, 0.0};
             for (std::size_t i = 0; i < expected_step.size(); ++i) {
-                T val = derivative_step[i];
+                T val = derivativeStep[i];
                 expect(approx(val, expected_step[i], T(1e-3))) << std::format("Step Derivative at index {}: expected {}, got {}", i, expected_step[i], val);
             }
         };
@@ -433,11 +476,13 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
 
     "filter DataSet"_test = []<typename T = double> {
         using value_t             = gr::meta::fundamental_base_value_type_t<T>;
-        auto ds_step              = generate::stepFunction<T>("step", 200, 25);
+        auto dsStep               = generate::stepFunction<T>("step", 200, 25);
         auto responseCoefficients = gr::filter::iir::designResonatorPhysical(value_t(1), value_t(0.1), value_t(0.5));
-        auto filtered             = gr::dataset::filter::applyFilter(ds_step, responseCoefficients);
+        expect(dsStep.has_value()) << fatal;
+        expect(responseCoefficients.has_value()) << fatal;
+        auto filtered = gr::dataset::filter::applyFilter(*dsStep, *responseCoefficients);
         if constexpr (std::is_same_v<T, float>) {
-            gr::dataset::draw(ds_step, DefaultChartConfig{});
+            gr::dataset::draw(*dsStep, DefaultChartConfig{});
             gr::dataset::draw(filtered, DefaultChartConfig{.reset_view = gr::graphs::ResetChartView::RESET});
         }
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
@@ -445,8 +490,9 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
     "detectStepStart"_test = []<typename T = double> {
         using value_t = gr::meta::fundamental_base_value_type_t<T>;
         // Create a step signal with a clear step at index 3
-        auto ds_step         = generate::stepFunction<T>("step", 6, 3); // [0, 0, 0, 1, 1, 1]
-        auto detectionResult = estimators::detectStepStart(ds_step);
+        auto dsStep = generate::stepFunction<T>("step", 6, 3); // [0, 0, 0, 1, 1, 1]
+        expect(dsStep.has_value()) << fatal;
+        auto detectionResult = estimators::detectStepStart(*dsStep);
 
         expect(detectionResult.has_value()) << "step should be detected.";
         if (detectionResult.has_value()) {
@@ -459,9 +505,10 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         }
 
         auto ds_noisy_step = generate::randomStepFunction<T>("noisy_step", 6, 3); // [0, 0, 0, 1, 1, 1]
-        ds_noisy_step.signal_values[3] += value_t(0.1);                           // slight overshoot
+        expect(ds_noisy_step.has_value()) << fatal;
+        ds_noisy_step->signal_values[3] += value_t(0.1);
 
-        auto detectionNoisyStep = estimators::detectStepStart(ds_noisy_step);
+        auto detectionNoisyStep = estimators::detectStepStart(*ds_noisy_step);
         expect(detectionNoisyStep.has_value()) << "noisy step should still be detected.";
         if (detectionNoisyStep.has_value()) {
             const auto& result = detectionNoisyStep.value();
@@ -473,10 +520,11 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         }
 
         auto ds_falling_step = generate::randomStepFunction<T>("falling_step", 6, 3); // [0, 0, 0, 1, 1, 1]
-        for (auto& val : ds_falling_step.signal_values) {
+        expect(ds_falling_step.has_value()) << fatal;
+        for (auto& val : ds_falling_step->signal_values) {
             val = value_t(1.0) - val;
         }
-        auto detectionFallingStep = estimators::detectStepStart(ds_falling_step);
+        auto detectionFallingStep = estimators::detectStepStart(*ds_falling_step);
         expect(detectionFallingStep.has_value()) << "falling step should be detected.";
         if (detectionFallingStep.has_value()) {
             const auto& result = detectionFallingStep.value();
@@ -489,28 +537,32 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
     "analyzeStepPulseResponse - Step"_test = []<typename T = double> {
-        using value_t = gr::meta::fundamental_base_value_type_t<T>;
-        auto response = gr::filter::iir::designResonatorPhysical(value_t(1), value_t(0.1), value_t(0.5));
-        auto ds_step  = gr::dataset::filter::applyFilter(generate::stepFunction<T>("step", 100, 20), response);
-        auto metrics  = estimators::analyzeStepPulseResponse(ds_step);
+        using value_t       = gr::meta::fundamental_base_value_type_t<T>;
+        auto       response = gr::filter::iir::designResonatorPhysical(value_t(1), value_t(0.1), value_t(0.5));
+        const auto step     = generate::stepFunction<T>("step", 100, 20);
+        expect(response.has_value()) << fatal;
+        expect(step.has_value()) << fatal;
+        auto dsStep  = gr::dataset::filter::applyFilter(*step, *response);
+        auto metrics = estimators::analyzeStepPulseResponse(dsStep);
+        expect(metrics.has_value()) << fatal;
 
         if constexpr (std::is_same_v<T, float>) {
-            gr::dataset::draw(ds_step, DefaultChartConfig{});
+            gr::dataset::draw(dsStep, DefaultChartConfig{});
         }
 
         "basic metrics"_test = [&] {
-            expect(!metrics.isPulse);
-            expect(approx(metrics.V1, T(0.0), T(1e-1))) << "V1 initial level";
-            expect(approx(metrics.V2, T(1.0), T(1e-1))) << "V2 flat-top level";
-            expect(approx(metrics.triggerTime, T(20.4), T(1e-1)));
+            expect(!metrics->isPulse);
+            expect(approx(metrics->V1, T(0.0), T(1e-1))) << "V1 initial level";
+            expect(approx(metrics->V2, T(1.0), T(1e-1))) << "V2 flat-top level";
+            expect(approx(metrics->triggerTime, T(20.4), T(1e-1)));
         };
 
         "rising-edge metrics"_test = [&] {
-            expect(approx(metrics.riseTime, T(2.1), T(1e-1)));
-            expect(approx(metrics.peakAmplitude, T(1.21), T(1e-2)));
-            expect(approx(metrics.peakTime, T(23.0), T(2)));
-            expect(approx(metrics.overshoot, T(123.0), T(1)));
-            expect(approx(metrics.settlingTime, T(31.0), T(1e-1)));
+            expect(approx(metrics->riseTime, T(2.1), T(1e-1)));
+            expect(approx(metrics->peakAmplitude, T(1.21), T(1e-2)));
+            expect(approx(metrics->peakTime, T(23.0), T(2)));
+            expect(approx(metrics->overshoot, T(123.0), T(1)));
+            expect(approx(metrics->settlingTime, T(31.0), T(1e-1)));
         };
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
@@ -518,34 +570,37 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         using value_t = gr::meta::fundamental_base_value_type_t<T>;
 
         auto ds_pulse_proto = generate::stepFunction<T>("pulse", 100, 20);
+        expect(ds_pulse_proto.has_value()) << fatal;
         for (std::size_t i = 50; i < 70; ++i) {
-            ds_pulse_proto.signal_values[i] = value_t(1.0) - value_t(0.01) * value_t(i - 50); // gradual decrease at end-of-flat top
+            ds_pulse_proto->signal_values[i] = value_t(1.0) - value_t(0.01) * value_t(i - 50); // gradual decrease at end-of-flat top
         }
         for (std::size_t i = 70; i < 100; ++i) {
-            ds_pulse_proto.signal_values[i] = 0.0; // final level
+            ds_pulse_proto->signal_values[i] = 0.0;
         }
 
         auto response = gr::filter::iir::designResonatorPhysical(value_t(1), value_t(0.1), value_t(0.5));
-        auto ds_pulse = gr::dataset::filter::applyFilter(ds_pulse_proto, response);
-        auto metrics  = estimators::analyzeStepPulseResponse(ds_pulse);
+        expect(response.has_value()) << fatal;
+        auto dsPulse = gr::dataset::filter::applyFilter(*ds_pulse_proto, *response);
+        auto metrics = estimators::analyzeStepPulseResponse(dsPulse);
+        expect(metrics.has_value()) << fatal;
 
         if constexpr (std::is_same_v<T, float>) {
-            gr::dataset::draw(ds_pulse, DefaultChartConfig{});
+            gr::dataset::draw(dsPulse, DefaultChartConfig{});
         }
 
         "basic metrics"_test = [&] {
-            expect(metrics.isPulse);
-            expect(approx(metrics.V1, T(0.0), T(1e-1))) << "V1 initial level";
-            expect(approx(metrics.V2, T(1.0), T(1e-1))) << "V2 flat-top level";
-            expect(approx(metrics.triggerTime, T(20.4), T(1e-1)));
+            expect(metrics->isPulse);
+            expect(approx(metrics->V1, T(0.0), T(1e-1))) << "V1 initial level";
+            expect(approx(metrics->V2, T(1.0), T(1e-1))) << "V2 flat-top level";
+            expect(approx(metrics->triggerTime, T(20.4), T(1e-1)));
         };
 
         "rising-edge metrics"_test = [&] {
-            expect(approx(metrics.riseTime, T(2.1), T(1e-1)));
-            expect(approx(metrics.peakAmplitude, T(1.21), T(1e-2)));
-            expect(approx(metrics.peakTime, T(23.0), T(2)));
-            expect(approx(metrics.overshoot, T(123.0), T(1)));
-            expect(approx(metrics.settlingTime, T(31.0), T(1e-1)));
+            expect(approx(metrics->riseTime, T(2.1), T(1e-1)));
+            expect(approx(metrics->peakAmplitude, T(1.21), T(1e-2)));
+            expect(approx(metrics->peakTime, T(23.0), T(2)));
+            expect(approx(metrics->overshoot, T(123.0), T(1)));
+            expect(approx(metrics->settlingTime, T(31.0), T(1e-1)));
         };
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
@@ -554,33 +609,37 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         constexpr value_t noiseLevel = value_t(0.05);
 
         auto response = gr::filter::iir::designFilter<T, 0UZ>(gr::filter::Type::LOWPASS, {.order = 1UZ, .fLow = 0.05, .fs = 1.0});
-        auto val      = gr::dataset::filter::applyFilter<ProcessMode::InPlace>(generate::stepFunction<T>("damped step", 100, 20), response);
-        auto ds_step  = gr::dataset::addNoise<ProcessMode::InPlace>(val, noiseLevel, 0UZ, 42U);
-        auto metrics  = estimators::analyzeStepPulseResponse(ds_step);
+        auto step     = generate::stepFunction<T>("damped step", 100, 20);
+        expect(response.has_value()) << fatal;
+        expect(step.has_value()) << fatal;
+        auto val     = gr::dataset::filter::applyFilter<ProcessMode::InPlace>(std::move(*step), *response);
+        auto dsStep  = gr::dataset::addNoise<ProcessMode::InPlace>(val, noiseLevel, 0UZ, 42U);
+        auto metrics = estimators::analyzeStepPulseResponse(dsStep);
+        expect(metrics.has_value()) << fatal;
 
         if constexpr (std::is_same_v<T, float>) {
-            gr::dataset::draw(ds_step, DefaultChartConfig{});
+            gr::dataset::draw(dsStep, DefaultChartConfig{});
         }
 
         "basic metrics"_test = [&] {
-            expect(!metrics.isPulse);
-            expect(approx(metrics.V1, T(0.0), T(noiseLevel))) << "V1 initial level";
-            expect(approx(metrics.V2, T(1.0), T(noiseLevel))) << "V2 flat-top level";
-            expect(approx(metrics.triggerTime, T(21.5), T(0.5)));
+            expect(!metrics->isPulse);
+            expect(approx(metrics->V1, T(0.0), T(noiseLevel))) << "V1 initial level";
+            expect(approx(metrics->V2, T(1.0), T(noiseLevel))) << "V2 flat-top level";
+            expect(approx(metrics->triggerTime, T(21.5), T(0.5)));
         };
 
         "rising-edge metrics"_test = [&] {
-            expect(approx(metrics.riseTime, T(7), T(1)));
-            expect(approx(metrics.peakAmplitude, T(1.0), T(2 * noiseLevel)));
-            expect(approx(metrics.overshoot, T(100.0), T(2 * noiseLevel * 100)));
+            expect(approx(metrics->riseTime, T(7), T(1)));
+            expect(approx(metrics->peakAmplitude, T(1.0), T(2 * noiseLevel)));
+            expect(approx(metrics->overshoot, T(100.0), T(2 * noiseLevel * 100)));
 
             // A first-order response is monotonic, so its maximum is wherever the noise happens to peak -- pinning
             // it to a sample index asserts the shape of the noise, not of the response. The same reason leaves no
             // settling band be pinned to a sample index either; both are asserted by what they must be, not by where.
-            expect(gt(metrics.peakTime, metrics.triggerTime)) << "the peak must follow the trigger";
-            expect(lt(metrics.peakTime, T(ds_step.signal_values.size()))) << "the peak must lie inside the record";
-            expect(gr::math::isfinite(metrics.settlingTime)) << "the response settles inside the record, so a settling time must be reported";
-            expect(gt(metrics.settlingTime, metrics.triggerTime)) << "a settling time must follow the trigger";
+            expect(gt(metrics->peakTime, metrics->triggerTime)) << "the peak must follow the trigger";
+            expect(lt(metrics->peakTime, T(dsStep.signal_values.size()))) << "the peak must lie inside the record";
+            expect(gr::math::isfinite(metrics->settlingTime)) << "the response settles inside the record, so a settling time must be reported";
+            expect(gt(metrics->settlingTime, metrics->triggerTime)) << "a settling time must follow the trigger";
         };
     } | std::tuple<float /*, double, gr::UncertainValue<float>, gr::UncertainValue<double>*/>{};
 
@@ -597,54 +656,68 @@ const boost::ut::suite<"DataSet<T> filter"> _dataSetFilter = [] {
         gr::DataSet<T> ds = generate::ramp<T>("ramp", 5, value_t(0), value_t(1)); // [0, 0.2, 0.4, 0.6, 0.8]
 
         auto smoothed = filter::applyMovingAverage(ds, 3UZ);
+        expect(smoothed.has_value()) << fatal;
 
         std::vector<T> expected = {value_t(0.1), value_t(0.2), value_t(0.4), value_t(0.6), value_t(0.7)};
         for (std::size_t i = 0; i < expected.size(); ++i) {
-            T val = smoothed.signal_values[i];
+            T val = smoothed->signal_values[i];
             expect(approx(val, expected[i], T(1e-3))) << std::format("smoothed value at index {}: expected {}, got {}", i, expected[i], val);
         }
 
-        expect(throws([&]() { filter::applyMovingAverage(ds, 4); }));
+        expect(!filter::applyMovingAverage(ds, 4).has_value()) << "an even window size is refused";
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
     "applyMedian"_test = []<typename T>() {
         using value_t = gr::meta::fundamental_base_value_type_t<T>;
 
-        auto ds1 = filter::applyMedian<ProcessMode::Copy>(generate::from<T>("median_test", std::vector<value_t>{1, 5, 3, 2, 0, 8}), 3UZ);
-        expect(eq(ds1.signal_values[1], T(3))); // median of {1,5,3} is 3
-        expect(eq(ds1.signal_values[2], T(3))); // median of {5,3,2} is 3
+        const auto input1 = generate::from<T>("median_test", std::vector<value_t>{1, 5, 3, 2, 0, 8});
+        expect(input1.has_value()) << fatal;
+        auto ds1 = filter::applyMedian<ProcessMode::Copy>(*input1, 3UZ);
+        expect(ds1.has_value()) << fatal;
+        expect(eq(ds1->signal_values[1], T(3))); // median of {1,5,3} is 3
+        expect(eq(ds1->signal_values[2], T(3))); // median of {5,3,2} is 3
 
-        auto ds2 = filter::applyMedian<ProcessMode::InPlace>(generate::from<T>("median_test", std::vector<value_t>{3, 3, 4, 3, 3, 4, 3, 3}), 3UZ);
-        for (std::size_t i = 0UZ; i < ds2.signal_values.size(); ++i) {
-            expect(eq(ds2.signal_values[i], T(3))) << "filter outlier around 3";
+        const auto input2 = generate::from<T>("median_test", std::vector<value_t>{3, 3, 4, 3, 3, 4, 3, 3});
+        expect(input2.has_value()) << fatal;
+        auto ds2 = filter::applyMedian<ProcessMode::InPlace>(*input2, 3UZ);
+        expect(ds2.has_value()) << fatal;
+        for (std::size_t i = 0UZ; i < ds2->signal_values.size(); ++i) {
+            expect(eq(ds2->signal_values[i], T(3))) << "filter outlier around 3";
         }
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
     "applyRms"_test = []<typename T>() {
-        using value_t            = gr::meta::fundamental_base_value_type_t<T>;
-        auto           ds        = generate::from<T>("rms_test", std::vector<value_t>{0, 10, 10, 10, 0});
-        gr::DataSet<T> ds_median = filter::applyRms<ProcessMode::Copy>(ds, 3UZ);
-        expect(eq(ds_median.signal_values[2], T(0))) << "RMS with identical points => 0 stdev (around mean).";
-        expect(eq(ds_median.signal_values[2], estimators::getRms(ds, 1UZ, 3UZ))) << "RMS with identical points => 0 stdev (around mean).";
+        using value_t = gr::meta::fundamental_base_value_type_t<T>;
+        auto ds       = generate::from<T>("rms_test", std::vector<value_t>{0, 10, 10, 10, 0});
+        expect(ds.has_value()) << fatal;
+        auto dsMedian = filter::applyRms<ProcessMode::Copy>(*ds, 3UZ);
+        expect(dsMedian.has_value()) << fatal;
+        expect(eq(dsMedian->signal_values[2], T(0))) << "RMS with identical points => 0 stdev (around mean).";
+        expect(eq(dsMedian->signal_values[2], estimators::getRms(*ds, 1UZ, 3UZ))) << "RMS with identical points => 0 stdev (around mean).";
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
     "getRms and applyRms keep the deviation of values far from zero"_test = []<typename T>() {
-        using value_t       = gr::meta::fundamental_base_value_type_t<T>;
-        const auto ds       = generate::from<T>("offset_test", std::vector<value_t>{10'001, 10'002, 10'003, 10'004});
-        const auto filtered = filter::applyRms<ProcessMode::Copy>(ds, 3UZ);
-        expect(approx(gr::value(estimators::getRms(ds)), std::sqrt(value_t(1.25)), value_t(1e-6))) << "sum(x*x) is near 4e8, where a float resolves only 32";
-        expect(approx(gr::value(filtered.signal_values[1]), std::sqrt(value_t(2) / value_t(3)), value_t(1e-6))) << "the window {10'001, 10'002, 10'003}";
+        using value_t = gr::meta::fundamental_base_value_type_t<T>;
+        const auto ds = generate::from<T>("offset_test", std::vector<value_t>{10'001, 10'002, 10'003, 10'004});
+        expect(ds.has_value()) << fatal;
+        const auto filtered = filter::applyRms<ProcessMode::Copy>(*ds, 3UZ);
+        expect(filtered.has_value()) << fatal;
+        expect(approx(gr::value(estimators::getRms(*ds)), std::sqrt(value_t(1.25)), value_t(1e-6))) << "sum(x*x) is near 4e8, where a float resolves only 32";
+        expect(approx(gr::value(filtered->signal_values[1]), std::sqrt(value_t(2) / value_t(3)), value_t(1e-6))) << "the window {10'001, 10'002, 10'003}";
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
     "applyPeakToPeak"_test = []<typename T>() {
-        auto ds = filter::applyPeakToPeak(generate::from<T>("p2p_test", std::vector<T>{1, 2, 3, 5, 5, 0}), 3UZ);
+        const auto input = generate::from<T>("p2p_test", std::vector<T>{1, 2, 3, 5, 5, 0});
+        expect(input.has_value()) << fatal;
+        auto ds = filter::applyPeakToPeak(*input, 3UZ);
+        expect(ds.has_value()) << fatal;
 
-        expect(eq(ds.signal_values[0], T(1))); // window is {1, 2}    min=1, max=2 => range = 1
-        expect(eq(ds.signal_values[1], T(2))); // window is {1, 2, 3} min=1, max=3 => range = 2
-        expect(eq(ds.signal_values[2], T(3))); // window is {2, 3, 5} min=2, max=5 => range = 3
-        expect(eq(ds.signal_values[3], T(2)));
-        expect(eq(ds.signal_values[4], T(5)));
-        expect(eq(ds.signal_values[5], T(5))); // window is {5, 0}    min=0, max=5 => ramge = 5
+        expect(eq(ds->signal_values[0], T(1))); // window is {1, 2}    min=1, max=2 => range = 1
+        expect(eq(ds->signal_values[1], T(2))); // window is {1, 2, 3} min=1, max=3 => range = 2
+        expect(eq(ds->signal_values[2], T(3))); // window is {2, 3, 5} min=2, max=5 => range = 3
+        expect(eq(ds->signal_values[3], T(2)));
+        expect(eq(ds->signal_values[4], T(5)));
+        expect(eq(ds->signal_values[5], T(5))); // window is {5, 0}    min=0, max=5 => ramge = 5
     } | std::tuple<float, double>{};
 };
 

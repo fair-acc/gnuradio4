@@ -10,9 +10,9 @@
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 
+#include <cstdio>
 #include <format>
 #include <gnuradio-4.0/meta/formatter.hpp>
-#include <system_error>
 
 namespace gr::testing {
 
@@ -88,13 +88,13 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
     }
 
     void start() {
-        std::println("started sink {} aka. '{}'", this->unique_name, this->name);
+        gr::println("started sink {} aka. '{}'", this->unique_name, this->name);
         if constexpr (drawAsynchronously && std::is_arithmetic_v<T>) {
             in.max_samples = std::max(1UZ, static_cast<std::size_t>(2.f * sample_rate * static_cast<float>(timeout_ms) / 1000.f));
         }
     }
 
-    void stop() { std::println("stopped sink {} aka. '{}'", this->unique_name, this->name); }
+    void stop() { gr::println("stopped sink {} aka. '{}'", this->unique_name, this->name); }
 
     [[nodiscard]] work::Status processBulk(InputSpanLike auto& inData) noexcept {
         if (inData.empty()) {
@@ -173,17 +173,20 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
         }
 
         const bool shouldResetView = config.contains("reset_view");
-        try { // std::print throws on a failed write (a full or closed stdout), which costs this frame, not the process
+        const auto plot            = [&] {
             if (plot_graph) {
                 plotGraph(shouldResetView);
             }
             if (plot_timing) {
                 plotTiming();
             }
-        } catch (const std::system_error& error) {
+        };
+        plot();
+        if (std::ferror(stdout) != 0) {
+            std::clearerr(stdout);
             if (!_writeFailureReported) {
                 _writeFailureReported = true;
-                gr::log::warning("{}: a chart could not be written to stdout ({}); later failures go unreported", this->unique_name, error.what());
+                gr::log::warning("{}: a chart could not be written to stdout; later failures go unreported", this->unique_name);
             }
         }
 
@@ -201,7 +204,7 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
             if (shouldResetView) {
                 gr::graphs::resetView();
             }
-            std::println("\nPlot Graph for '{}' - #samples total: {}", signal_name, _n_samples_total);
+            gr::println("\nPlot Graph for '{}' - #samples total: {}", signal_name, _n_samples_total);
 
             auto adjustRange = [](T min, T max) {
                 min            = std::min(min, T(0));
@@ -247,14 +250,14 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
     }
 
     void plotTiming() {
-        std::println("\nPast Timing Events for '{}'", signal_name);
+        gr::println("\nPast Timing Events for '{}'", signal_name);
         for (auto const& tag : _historyTags) {
             auto isoTime = [](TimePoint time) noexcept {
                 return std::format("{}", time); // ms-precision ISO time-format
             };
             std::uint64_t nsSinceEpoch = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(tag.timestamp.time_since_epoch()).count());
 
-            std::println("{:10} {:1} {:24} {} {}", tag.index, tag.merged ? 'M' : 'T', isoTime(tag.timestamp), nsSinceEpoch, tag.map);
+            gr::println("{:10} {:1} {:24} {} {}", tag.index, tag.merged ? 'M' : 'T', isoTime(tag.timestamp), nsSinceEpoch, tag.map);
         }
     }
 };

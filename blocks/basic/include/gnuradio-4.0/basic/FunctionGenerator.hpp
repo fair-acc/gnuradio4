@@ -38,16 +38,6 @@ requires std::is_same_v<EnumType, SignalType> || std::is_same_v<EnumType, Parame
 }
 
 template<typename T>
-requires std::is_same_v<T, SignalType> || std::is_same_v<T, ParameterType>
-constexpr T parse(std::string_view name) {
-    auto type = magic_enum::enum_cast<T>(name, magic_enum::case_insensitive);
-    if (!type.has_value()) {
-        throw std::invalid_argument(std::format("parser error, unknown function_generator::{} - '{}'", meta::type_name<T>(), name));
-    }
-    return type.value();
-}
-
-template<typename T>
 [[nodiscard]] property_map createConstPropertyMap(std::string_view triggerName, T startValue) {
     return property_map{createPropertyMapEntry(signal_trigger, std::string(triggerName)), //
         createPropertyMapEntry(signal_type, Const),                                       //

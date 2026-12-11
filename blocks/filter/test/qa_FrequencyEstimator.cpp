@@ -9,6 +9,7 @@
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/filter/FrequencyEstimator.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 
 namespace {
 auto generateTestSignal = [](float trueFreq, float fs, float noise, std::size_t numSamples) {
@@ -196,6 +197,19 @@ const boost::ut::suite<"FrequencyEstimatorTests"> FrequencyEstimatorTests = [] {
 
         testFrequencyEstimator(estimator, processFunc, testFrequencies, sample_rate, numSamples, noiseAmp, tolerance);
     };
+
+    "frequencies beyond Nyquist are refused and keep the previous ones"_test = [] {
+        FrequencyEstimatorTimeDomain<float> estimator;
+        gr::MsgPortIn                       errors;
+        expect(estimator.msgOut.connect(errors).has_value());
+        estimator.settings().init();
+        std::ignore = estimator.settings().applyStagedParameters();
+
+        expect(gr::testing::applySettings(estimator, {{"f_max", 600.f}}).empty()) << "above sample_rate/2 = 500 Hz";
+        expect(eq(estimator.f_max.value, 60.f));
+        expect(eq(estimator.sample_rate.value, 1000.f));
+        expect(eq(errors.streamReader().available(), 1UZ));
+    };
 };
 
 template<typename T = float>
@@ -364,7 +378,7 @@ const boost::ut::suite<"IQDemodulator"> iqDemodulatorTests = [] {
         property_map oldSettings, newSettings;
         newSettings["f_low_pass"] = 5000.f;
         demod.f_low_pass          = 5000.f;
-        demod.settingsChanged(oldSettings, newSettings);
+        expect(demod.settingsChanged(oldSettings, newSettings).has_value());
 
         // process again - filter states should have been reset
         std::vector<float> amp2(numChunks), phase2(numChunks), freq2(numChunks);
@@ -726,10 +740,8 @@ const boost::ut::suite<"IQDemodulator"> iqDemodulatorTests = [] {
         const float ampMean = std::accumulate(ampOut.begin() + 30, ampOut.end(), 0.f) / static_cast<float>(numChunks - 30);
         expect(approx(ampMean, 0.8f, 0.05f)) << "fixed derivative amplitude:" << ampMean;
 
-        // verify that changing derivative_method at runtime throws
-        property_map oldSettings, newSettings;
-        newSettings["derivative_method"] = static_cast<int>(DerivativeMethod::SymmetricDifference);
-        expect(throws([&] { demod.settingsChanged(oldSettings, newSettings); })) << "changing fixed derivative_method should throw";
+        expect(gr::testing::applySettings(demod, {{"derivative_method", std::string("SymmetricDifference")}}).empty());
+        expect(demod.derivative_method == DerivativeMethod::SavitzkyGolay5) << "a derivative_method fixed at compile time is refused at runtime and keeps SG5";
     };
 };
 

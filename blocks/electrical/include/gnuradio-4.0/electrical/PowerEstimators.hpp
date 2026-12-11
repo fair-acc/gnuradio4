@@ -60,39 +60,36 @@ applies low-pass filters to calculate average values, and outputs decimated resu
     std::array<FilterImpl, nPhases> _lpCurrentSquared;
     std::array<FilterImpl, nPhases> _lpActivePower;
 
-    void initFilters() {
+    [[nodiscard]] std::expected<void, gr::Error> initFilters() {
         using namespace gr::filter;
         using ValueType = meta::fundamental_base_value_type_t<T>;
+        using Sections  = std::vector<FilterCoefficients<ValueType>>;
 
-        const auto hp_filter_init = [&](auto) { //
-            if (high_pass > 0.f) {
-                return FilterImpl(iir::designFilter<ValueType>(Type::HIGHPASS,                                                       //
-                    FilterParameters{.order = 2UZ, .fHigh = static_cast<double>(high_pass), .fs = static_cast<double>(sample_rate)}, //
-                    iir::Design::BUTTERWORTH));
-            }
-            return FilterImpl();
-        };
-        constexpr auto indices = std::views::iota(0UZ, nPhases);
-        std::ranges::transform(indices, _hpVoltage.begin(), hp_filter_init);
-        std::ranges::transform(indices, _hpCurrent.begin(), hp_filter_init);
+        const double                             cutoffFrequency = std::min(0.5 * (static_cast<double>(sample_rate) / static_cast<double>(decimation)), static_cast<double>(low_pass.value));
+        const std::expected<Sections, gr::Error> lowPass         = iir::designFilter<ValueType>(Type::LOWPASS, FilterParameters{.order = 2UZ, .fLow = cutoffFrequency, .fs = static_cast<double>(sample_rate)}, iir::Design::BUTTERWORTH);
+        const std::expected<Sections, gr::Error> highPass        = high_pass > 0.f ? iir::designFilter<ValueType>(Type::HIGHPASS, FilterParameters{.order = 2UZ, .fHigh = static_cast<double>(high_pass), .fs = static_cast<double>(sample_rate)}, iir::Design::BUTTERWORTH) : Sections{};
+        if (!lowPass || !highPass) {
+            return std::unexpected((lowPass ? highPass : lowPass).error());
+        }
+
+        const auto     hpFilterInit = [&](auto) { return highPass->empty() ? FilterImpl() : FilterImpl(*highPass); };
+        constexpr auto indices      = std::views::iota(0UZ, nPhases);
+        std::ranges::transform(indices, _hpVoltage.begin(), hpFilterInit);
+        std::ranges::transform(indices, _hpCurrent.begin(), hpFilterInit);
 
         if constexpr (not TParent::ResamplingControl::kIsConst) {
             this->input_chunk_size = decimation;
         }
 
-        const double cutoffFrequency = std::min(0.5 * (static_cast<double>(sample_rate) / static_cast<double>(decimation)), static_cast<double>(low_pass.value));
-        const auto   lpFilterInit    = [&, cutoffFrequency](auto) {                                                   //
-            return FilterImpl(iir::designFilter<ValueType>(Type::LOWPASS,                                        //
-                     FilterParameters{.order = 2UZ, .fLow = cutoffFrequency, .fs = static_cast<double>(sample_rate)}, //
-                     iir::Design::BUTTERWORTH));
-        };
+        const auto lpFilterInit = [&](auto) { return FilterImpl(*lowPass); };
 
         std::ranges::transform(indices, _lpVoltageSquared.begin(), lpFilterInit);
         std::ranges::transform(indices, _lpCurrentSquared.begin(), lpFilterInit);
         std::ranges::transform(indices, _lpActivePower.begin(), lpFilterInit);
+        return {};
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { initFilters(); }
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { return initFilters(); }
 
     template<typename TInputSpanType, typename TOutputSpanType>
     constexpr work::Status processBulk(std::span<TInputSpanType>& voltage, std::span<TInputSpanType>& current,                         // inputs

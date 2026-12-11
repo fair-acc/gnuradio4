@@ -110,43 +110,56 @@ One band at a time: for many adjacent bands at once a polyphase channelizer cost
         return _nCoefficients >= Convolution::kFrequencyDomainFromTaps;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+    std::expected<void, gr::Error> start() { return designFilter(); }
+
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         // a bare retune changes only where the NCO sits: the taps are unchanged and the cascade state must
         // survive, or every retune would ring. `_windowPhase` itself always carries, so the translation stays
         // phase-continuous across the change.
-        const bool designUnaffected = !_b.empty() && std::ranges::none_of(std::array{"cutoff", "filter_order", "filter_type", "filter_domain", "sample_rate"}, [&newSettings](std::string_view key) { return newSettings.contains(std::string(key)); });
+        const bool designUnaffected = !_b.empty() && std::ranges::none_of(std::array{"cutoff", "filter_order", "filter_type", "filter_domain", "sample_rate", "compute_domain"}, [&](std::string_view key) { return gr::settings::changesValue(oldSettings, newSettings, key); });
         if (designUnaffected) {
             declareChunks();
-            return;
+            return {};
         }
+        return designFilter();
+    }
 
+    [[nodiscard]] std::expected<void, gr::Error> designFilter() {
         FilterParameters params;
         params.order = static_cast<std::size_t>(filter_order);
         params.fLow  = static_cast<double>(cutoff);
         params.fs    = static_cast<double>(sample_rate);
 
-        _isFir = filter_type == gr::algorithm::filter::FilterType::FIR;
-
+        const bool isFir = filter_type == gr::algorithm::filter::FilterType::FIR;
         if (filter_domain == gr::algorithm::filter::ConvolutionDomain::Frequency) {
-            if (!_isFir) {
-                this->emitErrorMessage("FrequencyXlatingFilter::settingsChanged()", gr::Error("an overlap-save frame has nowhere to put feedback: filter_domain 'Frequency' is FIR only"));
-            } else if (gr::ComputeDomain::parse(this->compute_domain.value).isDevice()) {
-                this->emitErrorMessage("FrequencyXlatingFilter::settingsChanged()", gr::Error(std::format("filter_domain 'Frequency' keeps its tap spectrum on the host, so it cannot run on '{}'", this->compute_domain.value)));
+            if (!isFir) {
+                return std::unexpected(gr::Error("an overlap-save frame has nowhere to put feedback: filter_domain 'Frequency' is FIR only"));
+            }
+            if (gr::ComputeDomain::parse(this->compute_domain.value).isDevice()) {
+                return std::unexpected(gr::Error(std::format("filter_domain 'Frequency' keeps its tap spectrum on the host, so it cannot run on '{}'", this->compute_domain.value)));
             }
         }
 
         std::vector<std::vector<Real>> sectionsB;
         std::vector<std::vector<Real>> sectionsA;
-        if (_isFir) {
+        if (isFir) {
             const auto taps = fir::designFilter<Real>(Type::LOWPASS, params);
-            sectionsB.emplace_back(taps.b.begin(), taps.b.end());
-            sectionsA.emplace_back(taps.a.begin(), taps.a.end());
+            if (!taps) {
+                return std::unexpected(taps.error());
+            }
+            sectionsB.emplace_back(taps->b.begin(), taps->b.end());
+            sectionsA.emplace_back(taps->a.begin(), taps->a.end());
         } else {
-            for (const auto& section : iir::designFilter<Real>(Type::LOWPASS, params)) {
+            const auto sections = iir::designFilter<Real>(Type::LOWPASS, params);
+            if (!sections) {
+                return std::unexpected(sections.error());
+            }
+            for (const auto& section : *sections) {
                 sectionsB.emplace_back(section.b.begin(), section.b.end());
                 sectionsA.emplace_back(section.a.begin(), section.a.end());
             }
         }
+        _isFir = isFir;
 
         _nCoefficients = 0UZ;
         for (const auto& section : sectionsB) {
@@ -170,6 +183,7 @@ One band at a time: for many adjacent bands at once a polyphase channelizer cost
         _stateImag.assign(_stateReal.size(), Real{});
         _tapSpectrum.clear();
         declareChunks();
+        return {};
     }
 
     /// an FIR window carries its own lead-in and the windows overlap; a recursion's must not, or the cascade

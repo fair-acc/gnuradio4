@@ -6,6 +6,7 @@
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
 
+#include <expected>
 #include <format>
 #include <limits>
 #include <optional>
@@ -96,23 +97,25 @@ Internally this uses FileIo.
         return config;
     }
 
-    void openReader() {
+    [[nodiscard]] std::expected<void, gr::Error> openReader() {
         auto readerExp = fileio::readAsync(url.value, readerConfig());
         if (!readerExp.has_value()) {
-            throw gr::exception(readerExp.error().message, readerExp.error().callSite);
+            return std::unexpected(std::move(readerExp.error()));
         }
-        _reader = std::move(readerExp.value());
+        _reader.cancel();
+        _reader = std::move(*readerExp);
+        return {};
     }
 
-    void start() { openReader(); }
+    std::expected<void, gr::Error> start() { return openReader(); }
 
     void stop() { _reader.cancel(); }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (lifecycle::isActive(this->state()) && (newSettings.contains("url") || newSettings.contains("type") || newSettings.contains("chunk_bytes") || newSettings.contains("compression") || newSettings.contains("max_decompressed_bytes"))) {
-            _reader.cancel();
-            openReader();
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (lifecycle::isActive(this->state()) && (gr::settings::changesValue(oldSettings, newSettings, "url") || gr::settings::changesValue(oldSettings, newSettings, "type") || gr::settings::changesValue(oldSettings, newSettings, "chunk_bytes") || gr::settings::changesValue(oldSettings, newSettings, "compression") || gr::settings::changesValue(oldSettings, newSettings, "max_decompressed_bytes"))) {
+            return openReader();
         }
+        return {};
     }
 
     [[nodiscard]] work::Status processBulk(OutputSpanLike auto& outSpan) {
@@ -142,7 +145,9 @@ Internally this uses FileIo.
             std::numeric_limits<std::size_t>::max(), false);
 
         if (error.has_value()) {
-            throw gr::exception(error->message, error->callSite);
+            outSpan.publish(0UZ);
+            this->emitErrorMessage("processBulk()", std::move(*error));
+            return work::Status::ERROR;
         }
         if (result.has_value()) {
             outSpan[0] = std::move(*result);
@@ -220,16 +225,18 @@ Internally this uses FileIo.
             auto writeResultExp = _writer->result();
             _writer.reset();
             if (!writeResultExp.has_value()) {
-                throw gr::exception(writeResultExp.error().message, writeResultExp.error().callSite);
+                this->emitErrorMessage("processBulk()", std::move(writeResultExp.error()));
+                return work::Status::ERROR;
             }
         }
 
         auto bytes     = std::span<const std::uint8_t>(inSpan.data(), inSpan.size());
         auto writerExp = fileio::writeAsync(url.value, bytes, writerConfig());
         if (!writerExp.has_value()) {
-            throw gr::exception(writerExp.error().message, writerExp.error().callSite);
+            this->emitErrorMessage("processBulk()", std::move(writerExp.error()));
+            return work::Status::ERROR;
         }
-        _writer = std::move(writerExp.value());
+        _writer = std::move(*writerExp);
 
         return work::Status::OK;
     }

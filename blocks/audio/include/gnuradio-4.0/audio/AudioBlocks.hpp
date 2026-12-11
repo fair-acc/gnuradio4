@@ -215,7 +215,7 @@ struct AudioSource : gr::Block<AudioSource<T, portMode>> {
         this->publishEoS();
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         if (std::ranges::none_of(outputPorts(), [](const AudioPort& port) { return port.isConnected(); })) {
             if (newSettings.contains("num_channels") && !newSettings.contains("n_outputs") && detail::validChannelCount(num_channels.value) != 0U) {
                 n_outputs = num_channels.value;
@@ -227,18 +227,18 @@ struct AudioSource : gr::Block<AudioSource<T, portMode>> {
             if constexpr (portMode == AudioPortMode::multiplexed) {
                 out.resize(_logicalChannels);
             }
-        } else if (newSettings.contains("n_outputs")) {
-            this->emitErrorMessage("AudioSource::settingsChanged", gr::Error("n_outputs cannot change once an output is connected"));
-            n_outputs = oldSettings.value_or<gr::Size_t>("n_outputs", n_outputs.value);
+        } else if (gr::settings::changesValue(oldSettings, newSettings, "n_outputs")) {
+            return std::unexpected(gr::Error(std::format("n_outputs {} cannot change once an output is connected", n_outputs.value)));
         }
         num_channels = static_cast<gr::Size_t>(_logicalChannels);
         _backendImpl.state().channelPadding.store(channel_padding.value, std::memory_order_release);
         _driftCompensator.mode = drift_correction.value;
-        if (_ioTask.isRunning() && (newSettings.contains("req_sample_rate") || newSettings.contains("device") || newSettings.contains("io_buffer_size"))) {
+        if (_ioTask.isRunning() && (gr::settings::changesValue(oldSettings, newSettings, "req_sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "device") || gr::settings::changesValue(oldSettings, newSettings, "io_buffer_size"))) {
             _restartPending = true;
         }
         sample_rate = static_cast<float>(_activeFormat.sampleRate);
         _diagnostics.update([this](property_map& snapshot) { snapshot.insert_or_assign("req_sample_rate", req_sample_rate.value); });
+        return {};
     }
 
     void applyNegotiatedFormat(detail::AudioStreamFormat format) {
@@ -579,7 +579,7 @@ struct AudioSink : gr::Block<AudioSink<T, portMode>> {
         _diagnostics.markStopped();
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         const bool inputConnected = [this] {
             if constexpr (portMode == AudioPortMode::interleaved) {
                 return in.isConnected();
@@ -598,17 +598,17 @@ struct AudioSink : gr::Block<AudioSink<T, portMode>> {
             if constexpr (portMode == AudioPortMode::multiplexed) {
                 in.resize(_logicalChannels);
             }
-        } else if (newSettings.contains("n_inputs")) {
-            this->emitErrorMessage("AudioSink::settingsChanged", gr::Error("n_inputs cannot change once an input is connected"));
-            n_inputs = oldSettings.value_or<gr::Size_t>("n_inputs", n_inputs.value);
+        } else if (gr::settings::changesValue(oldSettings, newSettings, "n_inputs")) {
+            return std::unexpected(gr::Error(std::format("n_inputs {} cannot change once an input is connected", n_inputs.value)));
         }
         num_channels    = static_cast<gr::Size_t>(_logicalChannels);
         sample_rate     = static_cast<float>(_activeConfig.sampleRate);
         est_sample_rate = _measuredSampleRate.load(std::memory_order_relaxed);
-        if ((_ioTask.isRunning() || _deviceOpenFailed) && (newSettings.contains("req_sample_rate") || newSettings.contains("device") || newSettings.contains("io_buffer_size"))) {
+        if ((_ioTask.isRunning() || _deviceOpenFailed) && (gr::settings::changesValue(oldSettings, newSettings, "req_sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "device") || gr::settings::changesValue(oldSettings, newSettings, "io_buffer_size"))) {
             _restartPending = true;
         }
         _diagnostics.update([this](property_map& snapshot) { snapshot.insert_or_assign("req_sample_rate", req_sample_rate.value); });
+        return {};
     }
 
     void refreshDiagnostics() {

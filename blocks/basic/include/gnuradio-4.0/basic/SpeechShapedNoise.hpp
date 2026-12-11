@@ -2,6 +2,7 @@
 #define GNURADIO_BASIC_SPEECH_SHAPED_NOISE_HPP
 
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -85,10 +86,10 @@ section corners after T. Renz, P. Leistner and A. Liebl, J. Acoust. Soc. Am., vo
         return generated ? work::Status::OK : work::Status::ERROR;
     }
 
-    void settingsChanged(const property_map&, const property_map& newSettings) {
-        if (newSettings.contains("sample_rate") || newSettings.contains("seed")) {
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "sample_rate") || gr::settings::changesValue(oldSettings, newSettings, "seed")) {
             configureSpectrum();
-        } else if (newSettings.contains("amplitude")) {
+        } else if (gr::settings::changesValue(oldSettings, newSettings, "amplitude")) {
             _state.gain = outputGain();
         }
     }
@@ -108,9 +109,10 @@ private:
             const gr::filter::FilterParameters parameters{.order = 2UZ, .fLow = kCutoffs[section], .fHigh = kCutoffs[section], .fs = static_cast<double>(sample_rate.value)};
             const auto                         response = section == 0UZ ? gr::filter::Type::HIGHPASS : gr::filter::Type::LOWPASS;
             const auto                         sections = gr::filter::iir::designFilter<double, 2UZ>(response, parameters, gr::filter::iir::Design::BUTTERWORTH);
-            const auto                         offset   = static_cast<std::ptrdiff_t>(kCoefficientsPerSection * section);
-            std::ranges::copy(sections.front().b, _state.b.begin() + offset);
-            std::ranges::copy(sections.front().a, _state.a.begin() + offset);
+            assert(sections.has_value() && "an order-2 Butterworth section below the Nyquist frequency designs");
+            const auto offset = static_cast<std::ptrdiff_t>(kCoefficientsPerSection * section);
+            std::ranges::copy(sections->front().b, _state.b.begin() + offset);
+            std::ranges::copy(sections->front().a, _state.a.begin() + offset);
         }
         _state.gain = outputGain();
     }

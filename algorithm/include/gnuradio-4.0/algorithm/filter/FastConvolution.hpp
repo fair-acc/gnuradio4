@@ -5,7 +5,7 @@
 #include <bit>
 #include <cassert>
 #include <cstddef>
-#include <optional>
+#include <expected>
 #include <span>
 #include <vector>
 
@@ -67,12 +67,12 @@ struct FastConvolution {
     using RealFft = gr::algorithm::SimdFFT<Real, gr::algorithm::Transform::Real>;
     using Aligned = std::vector<Real, gr::allocator::Aligned<Real, 64UZ>>;
 
-    std::optional<RealFft> _transform;
-    std::vector<Complex>   _tapNatural;
-    Aligned                _tapPacked;
-    Aligned                _frameSamples;
-    Aligned                _spectrum;
-    Aligned                _cyclic;
+    RealFft              _transform;
+    std::vector<Complex> _tapNatural;
+    Aligned              _tapPacked;
+    Aligned              _frameSamples;
+    Aligned              _spectrum;
+    Aligned              _cyclic;
 
     /// the taps in the layout `convolveFrame` multiplies in, transformed once per design.
     ///
@@ -91,7 +91,8 @@ struct FastConvolution {
             std::fill(_frameSamples.begin(), _frameSamples.end(), T{});
             std::copy_n(taps.begin(), taps.size(), _frameSamples.begin());
             _tapPacked.assign(frameSize, T{});
-            _transform->template transform<gr::algorithm::Direction::Forward, gr::algorithm::Order::Unordered>(_frameSamples, _tapPacked);
+            [[maybe_unused]] const std::expected<void, gr::Error> transformed = _transform.template transform<gr::algorithm::Direction::Forward, gr::algorithm::Order::Unordered>(_frameSamples, _tapPacked);
+            assert(transformed && "resizeFor() planned this frame size and sized the aligned buffers for it");
         }
     }
 
@@ -118,7 +119,8 @@ struct FastConvolution {
             std::copy_n(frame.begin(), nGiven, _frameSamples.begin());
             std::fill(_frameSamples.begin() + static_cast<std::ptrdiff_t>(nGiven), _frameSamples.end(), T{}); // a short frame pads with silence
 
-            _transform->template transform<gr::algorithm::Direction::Forward, gr::algorithm::Order::Unordered>(_frameSamples, _spectrum);
+            [[maybe_unused]] const std::expected<void, gr::Error> forward = _transform.template transform<gr::algorithm::Direction::Forward, gr::algorithm::Order::Unordered>(_frameSamples, _spectrum);
+            assert(forward && "prepareTaps() packed taps only for a frame size the real transform plans");
 
             // the unordered layout runs in blocks of 2L floats holding [Re(k..k+L-1), Im(k..k+L-1)], so a bin's halves
             // sit L apart, not side by side. Which bin lands where does not matter -- both sides share the permutation.
@@ -143,7 +145,8 @@ struct FastConvolution {
                 }
             }
 
-            _transform->template transform<gr::algorithm::Direction::Backward, gr::algorithm::Order::Unordered>(_spectrum, _cyclic);
+            [[maybe_unused]] const std::expected<void, gr::Error> backward = _transform.template transform<gr::algorithm::Direction::Backward, gr::algorithm::Order::Unordered>(_spectrum, _cyclic);
+            assert(backward && "prepareTaps() packed taps only for a frame size the real transform plans");
 
             const Real        scale   = Real{1} / static_cast<Real>(frameSize);
             const std::size_t discard = frameSize - output.size();
@@ -158,7 +161,8 @@ private:
         if (_frameSamples.size() == frameSize) {
             return;
         }
-        _transform.emplace(frameSize);
+        [[maybe_unused]] const std::expected<void, gr::Error> planned = _transform.resize(frameSize);
+        assert(planned && "prepareTaps() checked canProcessSize() for this frame size");
         _frameSamples.assign(frameSize, Real{});
         _spectrum.assign(frameSize, Real{});
         _cyclic.assign(frameSize, Real{});

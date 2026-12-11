@@ -14,6 +14,7 @@
 #include <gnuradio-4.0/filter/DriftResampler.hpp>
 #include <gnuradio-4.0/filter/FrequencyXlatingFilter.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 namespace {
@@ -119,6 +120,67 @@ void hostCases() {
         std::ignore = block.settings().applyStagedParameters();
         expect(eq(static_cast<std::size_t>(block.input_chunk_size), static_cast<std::size_t>(block.stride))) << "an IIR window must not overlap";
         expect(eq(static_cast<std::size_t>(block.input_chunk_size), 256UZ));
+    };
+
+    "a change the design refuses is put back as a whole and the filter in use is kept"_test = [] {
+        using namespace std::string_literals;
+        gr::filter::FrequencyXlatingFilter<C> block({{"filter_type", "IIR"s}, {"filter_order", gr::Size_t(4)}, {"cutoff", 100.f}});
+        gr::MsgPortIn                         errors;
+        expect(block.msgOut.connect(errors).has_value());
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        const std::vector<float> designedB(block._b.begin(), block._b.end());
+        expect(eq(errors.streamReader().available(), 0UZ)) << "a designable filter raises nothing" << fatal;
+
+        expect(gr::testing::applySettings(block, {{"cutoff", std::numeric_limits<float>::quiet_NaN()}, {"filter_order", gr::Size_t(6)}}).empty());
+        expect(eq(block.cutoff.value, 100.f)) << "the cutoff is put back";
+        expect(eq(block.filter_order.value, gr::Size_t(4))) << "a setting changed alongside is put back too";
+        expect(std::ranges::equal(block._b, designedB)) << "the filter in use is kept";
+        expect(eq(errors.streamReader().available(), 1UZ)) << "one refusal";
+    };
+
+    "a frequency domain the filter cannot run in is refused, not silently replaced by the time domain"_test = [] {
+        using namespace std::string_literals;
+        gr::filter::FrequencyXlatingFilter<C> block({{"filter_domain", "Frequency"s}, {"filter_order", gr::Size_t(4)}});
+        gr::MsgPortIn                         errors;
+        expect(block.msgOut.connect(errors).has_value());
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block._isTransform) << "an FIR on the host takes the transform" << fatal;
+
+        expect(gr::testing::applySettings(block, {{"filter_type", "IIR"s}}).empty());
+        expect(block.filter_type.value == gr::algorithm::filter::FilterType::FIR) << "the filter type is put back";
+        expect(block._isTransform) << "the transform in use is kept";
+
+        expect(gr::testing::applySettings(block, {{"gr:compute_domain", "gpu:sycl"s}}).empty());
+        expect(!gr::ComputeDomain::parse(block.compute_domain.value).isDevice()) << "a device has no host tap spectrum, so the domain is put back";
+        expect(eq(errors.streamReader().available(), 2UZ)) << "one refusal per change";
+    };
+
+    "a bare retune keeps the cascade state even when the design settings were staged before"_test = [] {
+        using namespace std::string_literals;
+        gr::filter::FrequencyXlatingFilter<C> block({{"filter_type", "IIR"s}, {"cutoff", 150.f}});
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(!block._stateReal.empty()) << "an IIR cascade has accumulators" << fatal;
+        std::ranges::fill(block._stateReal, 1.f);
+
+        expect(gr::testing::applySettings(block, {{"frequency", 3.0}}).empty());
+        expect(std::ranges::all_of(block._stateReal, [](float x) { return x == 1.f; })) << "the re-staged, unchanged cutoff did not redesign";
+
+        expect(gr::testing::applySettings(block, {{"cutoff", 120.f}}).empty());
+        expect(std::ranges::all_of(block._stateReal, [](float x) { return x == 0.f; })) << "a new cutoff redesigns and clears the cascade";
+    };
+
+    "a first design the block cannot run falls back to the default settings, designed once started"_test = [] {
+        using namespace std::string_literals;
+        gr::filter::FrequencyXlatingFilter<C> block({{"filter_domain", "Frequency"s}, {"filter_type", "IIR"s}});
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block.filter_type.value != gr::algorithm::filter::FilterType::IIR || block.filter_domain.value != gr::algorithm::filter::ConvolutionDomain::Frequency) << "the refused pair is not kept";
+        expect(block._b.empty()) << "the refusal designed nothing" << fatal;
+        expect(block.start().has_value()) << fatal;
+        expect(!block._b.empty()) << "a designed filter runs once started, not a pass-through";
     };
 
     "the window lead-in carries, so a split run matches a whole one"_test = [] {

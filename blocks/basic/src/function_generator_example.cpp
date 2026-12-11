@@ -1,3 +1,5 @@
+#include <print>
+
 #include <gnuradio-4.0/basic/function_generator.hpp>
 
 int main() {
@@ -8,31 +10,31 @@ int main() {
     // For Constant Function
     generator.setMode(FunctionMode::Constant, 0.5, 0.5, 0.1);
     for (int i = 0; i < 100; i++) {
-        std::cout << generator.getNextSample() << std::endl;
+        std::println("{}", generator.getNextSample());
     }
 
     // For Linear Ramp
     generator.setMode(FunctionMode::LinearRamp, 0, 1, 0.1);
     for (int i = 0; i < 100; i++) {
-        std::cout << generator.getNextSample() << std::endl;
+        std::println("{}", generator.getNextSample());
     }
 
     // For Parabolic Ramp
     generator.setMode(FunctionMode::ParabolicRamp, 0, 1, 0.1, 0.02);
     for (int i = 0; i < 100; i++) {
-        std::cout << generator.getNextSample() << std::endl;
+        std::println("{}", generator.getNextSample());
     }
 
     // For Cubic Spline
     generator.setMode(FunctionMode::CubicSpline, 0, 1, 0.1);
     for (int i = 0; i < 100; i++) {
-        std::cout << generator.getNextSample() << std::endl;
+        std::println("{}", generator.getNextSample());
     }
 
     // For Impulse Response
     generator.setMode(FunctionMode::ImpulseResponse, 0, 1, 0.1, 0, 0.02, 0.06);
     for (int i = 0; i < 100; i++) {
-        std::cout << generator.getNextSample() << std::endl;
+        std::println("{}", generator.getNextSample());
     }
 
     return 0;

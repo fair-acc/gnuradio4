@@ -11,9 +11,9 @@
 #include <cstdlib>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <optional>
-#include <print>
 #include <ranges>
 #include <source_location>
 #include <span>
@@ -25,6 +25,8 @@
 #include <vector>
 
 #include <format>
+
+#include <gnuradio-4.0/meta/Format.hpp>
 #ifdef __GNUC__
 #pragma GCC diagnostic push // ignore warning of external libraries that from this lib-context we do not have any control over
 #ifndef __clang__
@@ -42,7 +44,6 @@
 #include "gnuradio-4.0/meta/reflection.hpp"
 #include "gnuradio-4.0/meta/utils.hpp"
 #include <bitset>
-#include <iostream>
 
 namespace gr::graphs {
 
@@ -94,8 +95,8 @@ struct LinearAxisTransform {
 struct LogAxisTransform {
     template<typename T>
     [[nodiscard]] static constexpr T normalise(T value, T axisMin, T axisMax) {
-        if (value <= 0 || axisMin <= 0 || axisMax <= axisMin) {
-            throw std::invalid_argument(std::format("{} not defined for non-positive value {} in [{}, {}].", gr::meta::type_name<LogAxisTransform>(), value, axisMin, axisMax));
+        if (!(value > 0 && axisMin > 0 && axisMax > axisMin)) {
+            return std::numeric_limits<T>::quiet_NaN();
         }
 
         const T logMin = std::log10(axisMin);
@@ -104,13 +105,17 @@ struct LogAxisTransform {
 
     template<typename T>
     [[nodiscard]] static constexpr std::size_t toScreen(T value, T axisMin, T axisMax, std::size_t screenOffset, std::size_t screenSize) {
-        return screenOffset + static_cast<std::size_t>(normalise(value, axisMin, axisMax) * static_cast<T>(screenSize - screenOffset - 1UZ));
+        const T proportion = normalise(value, axisMin, axisMax);
+        if (std::isnan(proportion)) {
+            return screenSize;
+        }
+        return screenOffset + static_cast<std::size_t>(proportion * static_cast<T>(screenSize - screenOffset - 1UZ));
     }
 
     template<std::floating_point T>
     [[nodiscard]] static constexpr T fromScreen(std::size_t screenCoordinate, T axisMin, T axisMax, std::size_t screenOffset, std::size_t screenSize) {
-        if (axisMin <= 0UZ || axisMax <= axisMin) {
-            throw std::invalid_argument(std::format("{} not defined for non-positive ranges [{}, {}].", gr::meta::type_name<LogAxisTransform>(), axisMin, axisMax));
+        if (!(axisMin > 0 && axisMax > axisMin)) {
+            return std::numeric_limits<T>::quiet_NaN();
         }
 
         const T proportion = static_cast<T>(screenCoordinate - screenOffset) / (static_cast<T>(screenSize - screenOffset - 1UZ)); // convert screen coordinates back to a proportion of the axis
@@ -404,7 +409,11 @@ public:
             }
 
             const auto brailleColIndex = horAxisTransform::toScreen(x, ValueType(axis_min_x), ValueType(axis_max_x), horOffset, arrayWidth);
-            const auto brailleRowIndex = arrayHeight - verAxisTransform::toScreen(y, ValueType(axis_min_y), ValueType(axis_max_y), 0UZ, arrayHeight);
+            const auto rowFromBottom   = verAxisTransform::toScreen(y, ValueType(axis_min_y), ValueType(axis_max_y), 0UZ, arrayHeight);
+            if (rowFromBottom >= arrayHeight) {
+                continue;
+            }
+            const auto brailleRowIndex = arrayHeight - rowFromBottom;
             if (brailleRowIndex >= (arrayHeight - 1UZ) || brailleColIndex >= arrayWidth || (style == Style::Bars && brailleRowIndex >= horAxisPosY)) {
                 continue;
             }
@@ -565,8 +574,13 @@ public:
             if (!std::isfinite(x) || !std::isfinite(y) || x < axis_min_x || x > axis_max_x || y < axis_min_y || y > axis_max_y) {
                 continue;
             }
-            const std::size_t column = area.left + heatmapSampleIndex(horAxisTransform::normalise(x, axis_min_x, axis_max_x), area.width);
-            const std::size_t row    = area.top + area.height - 1UZ - heatmapSampleIndex(verAxisTransform::normalise(y, axis_min_y, axis_max_y), area.height);
+            const double xPosition = horAxisTransform::normalise(x, axis_min_x, axis_max_x);
+            const double yPosition = verAxisTransform::normalise(y, axis_min_y, axis_max_y);
+            if (std::isnan(xPosition) || std::isnan(yPosition)) {
+                continue;
+            }
+            const std::size_t column = area.left + heatmapSampleIndex(xPosition, area.width);
+            const std::size_t row    = area.top + area.height - 1UZ - heatmapSampleIndex(yPosition, area.height);
             const std::string label  = marker < 9UZ ? std::to_string(marker + 1UZ) : "+";
             _screen[row][column]     = style == HeatmapStyle::monochrome ? label : "\x1b[1;30;107m" + label + std::string(utf8::color::kAnsiReset);
         }
@@ -578,7 +592,7 @@ public:
         for (std::size_t step = 0UZ; step < kColourSteps; ++step) {
             scale += renderCell(static_cast<double>(step) / static_cast<double>(kColourSteps - 1UZ));
         }
-        std::println(output, "linear dot-density scale: {:+.4g} {} {:+.4g}", minimum, scale, maximum);
+        gr::println(output, "linear dot-density scale: {:+.4g} {} {:+.4g}", minimum, scale, maximum);
         return {};
     }
 

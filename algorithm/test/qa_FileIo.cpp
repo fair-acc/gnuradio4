@@ -30,12 +30,13 @@ struct FileIoSource : gr::Block<FileIoSource> {
 
     GR_MAKE_REFLECTABLE(FileIoSource, out, uri);
 
-    void start() {
+    std::expected<void, gr::Error> start() {
         auto readerExp = gr::algorithm::fileio::readAsync(uri, {});
         if (!readerExp.has_value()) {
-            throw gr::exception(readerExp.error().message);
+            return std::unexpected(std::move(readerExp.error()));
         }
-        _reader = std::move(readerExp.value());
+        _reader = std::move(*readerExp);
+        return {};
     }
 
     void stop() { _reader.cancel(); }
@@ -79,7 +80,8 @@ struct FileIoSink : gr::Block<FileIoSink> {
             auto spanBytes      = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(inSpan.data()), inSpan.size());
             auto writeResultExp = gr::algorithm::fileio::write(uri, spanBytes, gr::algorithm::fileio::WriterConfig{.mode = mode});
             if (!writeResultExp.has_value()) {
-                throw gr::exception(writeResultExp.error().message, writeResultExp.error().callSite);
+                this->emitErrorMessage("processBulk()", std::move(writeResultExp.error()));
+                return gr::work::Status::ERROR;
             }
         }
         return gr::work::Status::OK;

@@ -178,9 +178,12 @@ sound source localization with scalable spatial sampling," IEEE Signal Process. 
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        gr::algorithm::refuseGeometry(*this, oldSettings, newSettings, _inputElements);
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> geometry = gr::algorithm::checkGeometry(*this, newSettings, _inputElements); !geometry) {
+            return geometry;
+        }
         _pairs = 0UZ;
+        return {};
     }
 
     /** the grid and each cell's pair lags for P pairs; an error names what the settings cannot give */
@@ -588,7 +591,7 @@ IEEE Trans. Acoust., Speech, Signal Process., vol. 35, no. 12, pp. 1661-1669, 19
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) { gr::algorithm::refuseGeometry(*this, oldSettings, newSettings, _inputElements); }
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) { return gr::algorithm::checkGeometry(*this, newSettings, _inputElements); }
 };
 
 } // namespace gr::localisation

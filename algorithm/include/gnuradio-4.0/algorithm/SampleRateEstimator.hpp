@@ -2,6 +2,7 @@
 #define GNURADIO_SAMPLE_RATE_ESTIMATOR_HPP
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <span>
 #include <type_traits>
@@ -99,9 +100,10 @@ struct SampleRateEstimator {
 
     void rebuildFilter() {
         if (_updateRate > 0.0 && filter_cutoff_hz > 0.f) {
-            double cutoff = std::min(static_cast<double>(filter_cutoff_hz), _updateRate * 0.4);
-            auto   coeffs = ::gr::filter::iir::designFilter<double>(::gr::filter::Type::LOWPASS, ::gr::filter::FilterParameters{.order = filter_order, .fLow = cutoff, .fs = _updateRate}, ::gr::filter::iir::Design::BUTTERWORTH);
-            _lpFilter     = ::gr::filter::Filter<double>(coeffs);
+            const double cutoff = std::min(static_cast<double>(filter_cutoff_hz), _updateRate * 0.4);
+            auto         coeffs = ::gr::filter::iir::designFilter<double>(::gr::filter::Type::LOWPASS, ::gr::filter::FilterParameters{.order = filter_order, .fLow = cutoff, .fs = _updateRate}, ::gr::filter::iir::Design::BUTTERWORTH);
+            assert(coeffs.has_value() && "a Butterworth low-pass of filter_order below 0.4 of the update rate designs");
+            _lpFilter = ::gr::filter::Filter<double>(*coeffs);
             _lpFilter.reset(_periodEst);
         }
     }

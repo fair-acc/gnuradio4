@@ -78,8 +78,11 @@ template<std::ranges::input_range TContainerIn, std::ranges::output_range<typena
 requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>)
 auto computeMagnitudeSpectrum(const TContainerIn& fftIn, TContainerOut&& magOut = {}, ConfigMagnitude config = {}) {
     const std::size_t N = fftIn.size();
-    if (N == 0) {
-        throw std::invalid_argument("fftIn cannot be empty.");
+    if (N == 0UZ) {
+        if constexpr (requires { magOut.clear(); }) {
+            magOut.clear();
+        }
+        return magOut;
     }
 
     const std::size_t magSize = config.computeHalfSpectrum ? (N / 2UZ + (config.includeNyquist ? 1UZ : 0UZ)) : N;
@@ -185,8 +188,11 @@ template<std::ranges::input_range TContainerIn, std::ranges::output_range<typena
 requires(std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>>)
 auto computePhaseSpectrum(const TContainerIn& fftIn, TContainerOut&& phaseOut = {}, ConfigPhase config = {}) {
     const std::size_t N = fftIn.size();
-    if (N == 0) {
-        throw std::invalid_argument("fftIn cannot be empty.");
+    if (N == 0UZ) {
+        if constexpr (requires { phaseOut.clear(); }) {
+            phaseOut.clear();
+        }
+        return phaseOut;
     }
 
     std::size_t phaseSize = config.computeHalfSpectrum ? (N / 2 + (config.includeNyquist ? 1UZ : 0UZ)) : N;
