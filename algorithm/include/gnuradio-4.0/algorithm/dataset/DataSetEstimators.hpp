@@ -426,6 +426,9 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
 [[nodiscard]] constexpr T getZeroCrossing(D&& dataSet, TValue threshold, std::size_t indexMin = 0UZ, std::size_t indexMax = max_size, std::size_t signalIndex = 0) {
     constexpr bool isConstDataSet = std::is_const_v<std::remove_reference_t<D>>;
     indexMax                      = detail::indexRangeEnd(dataSet, indexMin, indexMax, signalIndex);
+    if (indexMin >= indexMax) {
+        return std::numeric_limits<TValue>::quiet_NaN();
+    }
 
     T    initial  = getIndexValue(dataSet, dim::Y, 0UZ, signalIndex);
     int  index    = -1;
@@ -457,8 +460,7 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
         }
     }
     if (index < 0) {
-        index = static_cast<int>(indexMax); // chose end-of-range
-        value = getIndexValue(dataSet, dim::Y, indexMax - 1UZ, signalIndex);
+        return std::numeric_limits<TValue>::quiet_NaN();
     }
 
     if constexpr (!isConstDataSet && mode == MetaInfo::Apply) {
@@ -664,7 +666,9 @@ template<MetaInfo mode = MetaInfo::Apply, DataSetLike D, typename T = typename s
     const TValue      meanEstimate = gr::value(estimators::getMean(ds, V1Start, V1End, signalIndex));
     const T           rampStart    = estimators::getZeroCrossing<MetaInfo::None>(ds, meanEstimate + TValue(2.5) * (isRising ? +rmsEstimate : -rmsEstimate), V1Start, firstRoughEdge.index, signalIndex);
 
-    metrics.V1 = estimators::getMean(ds, V1Start, std::min(static_cast<std::size_t>(gr::value(rampStart)), firstRoughEdge.index), signalIndex); // should be bias-free from over- and under-shoot
+    const TValue      rampStartValue = gr::value(rampStart); // NaN: no ramp start found, so V1 averages up to the rough edge
+    const std::size_t V1Stop         = std::isnan(rampStartValue) ? firstRoughEdge.index : static_cast<std::size_t>(std::clamp(rampStartValue, TValue(0), static_cast<TValue>(firstRoughEdge.index)));
+    metrics.V1                       = estimators::getMean(ds, V1Start, V1Stop, signalIndex); // should be bias-free from over- and under-shoot
 
     // Step 3: detect peak position
     const std::size_t peakMaxIndex = std::min(firstRoughEdge.index + 2UZ * roughRiseTime, indexMax);

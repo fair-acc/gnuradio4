@@ -2,7 +2,7 @@ add_ut_test(qa_filter)
 target_link_libraries(qa_filter PRIVATE gr-filter gr-testing)
 
 add_ut_test(qa_FrequencyEstimator)
-target_link_libraries(qa_FrequencyEstimator PRIVATE gr-filter)
+target_link_libraries(qa_FrequencyEstimator PRIVATE gr-filter gr-testing)
 
 add_ut_test(qa_SvdDenoiser)
 target_link_libraries(qa_SvdDenoiser PRIVATE gr-filter)

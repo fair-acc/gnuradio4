@@ -100,6 +100,11 @@ searching for one.
         assert(initialised.has_value() && "the settings in use designed before");
     }
 
+    std::expected<void, gr::Error> start() {
+        _prevFrequency = static_cast<T>(f_expected);
+        return initialiseFilter();
+    }
+
     [[nodiscard]] constexpr T processOne(T input) noexcept
     requires(TParent::ResamplingControl::kIsConst)
     {
@@ -253,6 +258,11 @@ tracks a known carrier rather than searching for one.
     }
 
     void reset() {
+        _prevFrequency = static_cast<T>(f_expected);
+        initialiseFFT();
+    }
+
+    void start() {
         _prevFrequency = static_cast<T>(f_expected);
         initialiseFFT();
     }

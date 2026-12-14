@@ -108,6 +108,11 @@ emits one windowed magnitude/phase `DataSet` per transform instead of the raw bi
         return {};
     }
 
+    void start() {
+        this->input_chunk_size  = fft_size;
+        this->output_chunk_size = fft_size;
+    }
+
     [[nodiscard]] bool windows() const noexcept { return !inverse && window != gr::algorithm::window::Type::None; }
 
     gr::work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
