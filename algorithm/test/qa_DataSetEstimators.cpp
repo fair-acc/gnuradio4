@@ -365,6 +365,32 @@ const boost::ut::suite<"DataSet<T> estimator"> _qaDataSetEstimators = [] {
         expect(!estimators::analyzeStepPulseResponse(ds, 0UZ, 1UZ).has_value()) << "a single sample is no step";
         expect(!merge(ds, generate::triangular<T>("shorter", nSamples - 1UZ)).has_value()) << "DataSets on different axes do not merge";
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
+
+    "a zero crossing over no range, no signal or no crossing is NaN and records no timing event"_test = []<typename T> {
+        using value_t     = gr::meta::fundamental_base_value_type_t<T>;
+        auto           ds = generate::triangular<T>("triag", nSamples);
+        gr::DataSet<T> empty;
+
+        expect(std::isnan(gr::value(estimators::getZeroCrossing(empty, value_t(0.5))))) << "an empty DataSet";
+        expect(empty.timing_events.empty());
+        expect(std::isnan(gr::value(estimators::getZeroCrossing(ds, value_t(0.5), 0UZ, gr::max_size, 5UZ)))) << "an invalid signal index";
+        expect(std::isnan(gr::value(estimators::getZeroCrossing(ds, value_t(0.5), 3UZ, 3UZ)))) << "an empty index range";
+        expect(std::isnan(gr::value(estimators::getZeroCrossing(ds, value_t(0.5), 5UZ, 3UZ)))) << "an inverted index range";
+        expect(std::isnan(gr::value(estimators::getZeroCrossing(ds, value_t(100))))) << "a threshold the signal never reaches";
+        expect(eq(ds.timing_events.size(), 1UZ));
+        expect(ds.timing_events[0].empty()) << "no event for a result that is not a time";
+    } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
+
+    "a zero crossing between two samples is their linear interpolation and records one timing event"_test = []<typename T> {
+        using value_t = gr::meta::fundamental_base_value_type_t<T>;
+        // samples (x, y) = (0, 0), (1, 0), (2, 4), (3, 8); threshold 3 lies in [1, 2] at x = 1 + (3 - 0) * (2 - 1) / (4 - 0) = 1.75
+        auto ds = generate::from<T>("steps", std::vector<value_t>{0, 0, 4, 8});
+        expect(ds.has_value()) << fatal;
+
+        expect(approx(gr::value(estimators::getZeroCrossing(*ds, value_t(3))), value_t(1.75), value_t(1e-6)));
+        expect(eq(ds->timing_events[0].size(), 1UZ));
+        expect(eq(ds->timing_events[0][0].first, std::ptrdiff_t{2})) << "the event sits at the first sample at or above the threshold";
+    } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 };
 
 const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {

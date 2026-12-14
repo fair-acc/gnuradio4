@@ -10,6 +10,7 @@
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/filter/FrequencyEstimator.hpp>
 #include <gnuradio-4.0/test/ApplySettings.hpp>
+#include <gnuradio-4.0/testing/StreamProbes.hpp>
 
 namespace {
 auto generateTestSignal = [](float trueFreq, float fs, float noise, std::size_t numSamples) {
@@ -210,6 +211,25 @@ const boost::ut::suite<"FrequencyEstimatorTests"> FrequencyEstimatorTests = [] {
         expect(eq(estimator.sample_rate.value, 1000.f));
         expect(eq(errors.streamReader().available(), 1UZ));
     };
+
+    const auto expectsToneFromDefaults = []<typename TEstimator>() {
+        constexpr float        kTone         = 45.f;
+        constexpr float        kSampleRate   = 1000.f;
+        constexpr std::size_t  kNSamples     = 4096UZ;
+        constexpr float        kToleranceHz  = std::is_same_v<TEstimator, FrequencyEstimatorTimeDomain<float>> ? 0.03f : 1.0f;
+        const auto             tone          = generateTestSignal(kTone, kSampleRate, 0.f, kNSamples);
+        const gr::property_map defaultValues = {{"sample_rate", kSampleRate}, {"f_min", 40.f}, {"f_expected", 50.f}, {"f_max", 60.f}};
+
+        for (const auto& [label, settings] : {std::pair{"every watched setting equal to its default", defaultValues}, std::pair{"no setting supplied", gr::property_map{}}}) {
+            gr::testing::ProbedChain<TEstimator> chain(tone, settings);
+            const std::vector<float>             estimates = chain.run();
+            expect(eq(estimates.size(), kNSamples)) << label;
+            expect(!estimates.empty() && approx(estimates.back(), kTone, kToleranceHz)) << label << ": estimate " << (estimates.empty() ? 0.f : estimates.back()) << " Hz vs tone " << kTone << " Hz";
+        }
+    };
+
+    "the time-domain estimator in a graph designs itself from defaults, whether or not the settings are supplied"_test      = [&] { expectsToneFromDefaults.template operator()<FrequencyEstimatorTimeDomain<float>>(); };
+    "the frequency-domain estimator in a graph designs itself from defaults, whether or not the settings are supplied"_test = [&] { expectsToneFromDefaults.template operator()<FrequencyEstimatorFrequencyDomain<float>>(); };
 };
 
 template<typename T = float>

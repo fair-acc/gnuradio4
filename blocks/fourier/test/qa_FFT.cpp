@@ -599,6 +599,19 @@ const auto fftStrideTests = [] {
     using namespace boost::ut;
     using gr::testing::operator""_domain_test;
 
+    "an FFT with its default size, supplied or not, transforms whole windows"_test = [] {
+        constexpr gr::Size_t kDefaultFftSize = 4096U;
+        constexpr gr::Size_t kN              = 2U * kDefaultFftSize;
+
+        gr::testing::GraphFixture unsuppliedFixture;
+        const auto                unsupplied = runStreamFft(unsuppliedFixture, "", {}, kN);
+        expect(eq(unsupplied.size(), static_cast<std::size_t>(kN))) << "no setting supplied: two windows of the default size";
+
+        gr::testing::GraphFixture suppliedFixture;
+        const auto                supplied = runStreamFft(suppliedFixture, "", {{"fft_size", kDefaultFftSize}}, kN);
+        expect(eq(supplied.size(), static_cast<std::size_t>(kN))) << "fft_size supplied equal to its default: two windows of the default size";
+    };
+
     "a strided FFT re-reads its overlap: one full frame out per stride consumed, on every served domain"_domain_test = [](auto& fixture, std::string_view domain) {
         constexpr gr::Size_t kFftSize = 16U;
         constexpr gr::Size_t kStride  = 4U;
