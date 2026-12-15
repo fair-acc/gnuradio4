@@ -38,7 +38,7 @@ namespace {
 
 constexpr std::array                                                kBlocks{gr::module::instanceEntry<lifetime::Probe>()};
 constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits{std::span<const gr::module::InstanceEntry>{kBlocks}};
-constexpr gr::module::Tables                                        kTables{kUnits, {}};
+constexpr gr::module::Tables                                        kTables{kUnits, {}, {}};
 constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("lifetime", LIFETIME_VERSION, "LGPL-3.0-or-later", kTables);
 
 #ifdef LIFETIME_REGISTERS_PROVIDER

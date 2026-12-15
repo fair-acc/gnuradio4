@@ -119,9 +119,10 @@ BlockRegistry::Snapshot::Found BlockRegistry::Snapshot::find(std::string_view na
         }
         const module::Tables&        tables   = tablesOf(slot);
         const module::InstanceEntry* inRecord = nullptr;
-        if (kind == EntryKind::scheduler) {
-            const auto it = std::ranges::find_if(tables.schedulers, matches);
-            inRecord      = it != tables.schedulers.end() ? &*it : nullptr;
+        if (kind != EntryKind::block) {
+            const std::span<const module::InstanceEntry> flat = kind == EntryKind::scheduler ? tables.schedulers : tables.subgraphs;
+            const auto                                   it   = std::ranges::find_if(flat, matches);
+            inRecord                                          = it != flat.end() ? &*it : nullptr;
         } else {
             for (const std::span<const module::InstanceEntry> unit : tables.units) {
                 if (const auto it = std::ranges::find_if(unit, matches); it != unit.end()) {
@@ -232,6 +233,7 @@ std::expected<void, Error> BlockRegistry::attach(ModuleRef moduleRef, ModuleOrig
             countProvidedElsewhere(unit, EntryKind::block);
         }
         countProvidedElsewhere(tables.schedulers, EntryKind::scheduler);
+        countProvidedElsewhere(tables.subgraphs, EntryKind::subgraph);
         if (nDuplicates > 0UZ) [[unlikely]] {
             log::warning("module '{}' registers {} name(s) already provided by module '{}', the first being '{}'; the earliest attached is used", name, nDuplicates, firstProvider, firstName);
         }
@@ -284,6 +286,8 @@ bool BlockRegistry::contains(std::string_view nameOrTypeName) const noexcept { r
 
 bool BlockRegistry::containsScheduler(std::string_view nameOrTypeName) const noexcept { return Snapshot(*this).find(nameOrTypeName, EntryKind::scheduler).entry != nullptr; }
 
+bool BlockRegistry::containsSubGraph(std::string_view nameOrTypeName) const noexcept { return Snapshot(*this).find(nameOrTypeName, EntryKind::subgraph).entry != nullptr; }
+
 std::expected<std::shared_ptr<BlockModel>, Error> BlockRegistry::createEntry(std::string_view nameOrTypeName, EntryKind kind, const property_map& parameters) const noexcept {
     ModuleRef                    moduleRef;
     const module::InstanceEntry* entry = nullptr;
@@ -309,6 +313,8 @@ std::expected<std::shared_ptr<BlockModel>, Error> BlockRegistry::createEntry(std
 }
 
 std::expected<std::shared_ptr<BlockModel>, Error> BlockRegistry::create(std::string_view nameOrTypeName, const property_map& parameters) const noexcept { return createEntry(nameOrTypeName, EntryKind::block, parameters); }
+
+std::expected<std::shared_ptr<BlockModel>, Error> BlockRegistry::createSubGraph(std::string_view nameOrTypeName, const property_map& parameters) const noexcept { return createEntry(nameOrTypeName, EntryKind::subgraph, parameters); }
 
 std::expected<std::shared_ptr<SchedulerModel>, Error> BlockRegistry::createScheduler(std::string_view nameOrTypeName, const property_map& parameters) const noexcept {
     std::expected<std::shared_ptr<BlockModel>, Error> created = createEntry(nameOrTypeName, EntryKind::scheduler, parameters);

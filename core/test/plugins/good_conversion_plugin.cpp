@@ -24,7 +24,7 @@ namespace {
 
 constexpr std::array                                                kBlocks{gr::module::instanceEntry<good::convert<double, float>>(), gr::module::instanceEntry<good::convert<float, double>>()};
 constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits{std::span<const gr::module::InstanceEntry>{kBlocks}};
-constexpr gr::module::Tables                                        kTables{kUnits, {}};
+constexpr gr::module::Tables                                        kTables{kUnits, {}, {}};
 constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("gr-test-good-conversion", "1.0.0", "LGPL-3.0-or-later", kTables);
 
 } // namespace

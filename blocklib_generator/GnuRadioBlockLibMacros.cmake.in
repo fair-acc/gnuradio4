@@ -132,6 +132,13 @@ constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compre
   set(DECLARATIONS "")
   set(UNIT_SPANS "")
   set(METADATA_INCLUDES "")
+  set(FLAT_TABLE_INCLUDES "")
+  set(scheduler_ENTRIES "")
+  set(scheduler_CHECKS "")
+  set(scheduler_FAMILIES "")
+  set(subgraph_ENTRIES "")
+  set(subgraph_CHECKS "")
+  set(subgraph_FAMILIES "")
   set(UNIT_COUNT 0)
 
   foreach(HDR IN LISTS CBL_HEADERS)
@@ -208,6 +215,26 @@ constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compre
       string(APPEND UNIT_SPANS "    ${UNIT_SPAN}")
       math(EXPR UNIT_COUNT "${UNIT_COUNT} + 1")
     endforeach()
+
+    set(HAS_FLAT_FRAGMENTS FALSE)
+    foreach(KIND scheduler subgraph)
+      file(GLOB ENTRIES_FILES "${GEN_DIR}/${BASENAME}_*_${KIND}_entries.hpp.in")
+      foreach(ENTRIES_FILE IN LISTS ENTRIES_FILES)
+        string(REPLACE "_entries.hpp.in" "_checks.hpp.in" CHECKS_FILE "${ENTRIES_FILE}")
+        string(REPLACE "_entries.hpp.in" "_names.hpp.in" NAMES_FILE "${ENTRIES_FILE}")
+        file(READ "${ENTRIES_FILE}" KIND_ENTRIES)
+        file(READ "${CHECKS_FILE}" KIND_CHECKS)
+        file(READ "${NAMES_FILE}" KIND_FAMILIES)
+        string(APPEND ${KIND}_ENTRIES "${KIND_ENTRIES}")
+        string(APPEND ${KIND}_CHECKS "${KIND_CHECKS}")
+        string(APPEND ${KIND}_FAMILIES "${KIND_FAMILIES}")
+        set(HAS_FLAT_FRAGMENTS TRUE)
+      endforeach()
+    endforeach()
+    if(HAS_FLAT_FRAGMENTS)
+      string(APPEND FLAT_TABLE_INCLUDES "#include \"${ABS_HDR}\"\n")
+      string(APPEND METADATA_INCLUDES "#include \"${ABS_HDR}\"\n")
+    endif()
   endforeach()
 
   # a header dropped from HEADERS leaves its units behind, which the merged tables would then declare without a definition
@@ -231,6 +258,18 @@ constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compre
     endif()
   endforeach()
 
+  set(FLAT_TABLES "")
+  set(SCHEDULERS_REF "{}")
+  set(SUBGRAPHS_REF "{}")
+  if(NOT "${scheduler_ENTRIES}" STREQUAL "")
+    set(FLAT_TABLES "constexpr std::array kSchedulers{\n${scheduler_ENTRIES}};\n")
+    set(SCHEDULERS_REF kSchedulers)
+  endif()
+  if(NOT "${subgraph_ENTRIES}" STREQUAL "")
+    string(APPEND FLAT_TABLES "constexpr std::array kSubgraphs{\n${subgraph_ENTRIES}};\n")
+    set(SUBGRAPHS_REF kSubgraphs)
+  endif()
+
   file(
     GENERATE
     OUTPUT "${GEN_DIR}/tables.cpp"
@@ -240,14 +279,14 @@ constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compre
 #include <span>
 
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
-
-${DECLARATIONS}
+${FLAT_TABLE_INCLUDES}
+${DECLARATIONS}${scheduler_CHECKS}${subgraph_CHECKS}
 namespace {
 constexpr std::array<std::span<const gr::module::InstanceEntry>, ${UNIT_COUNT}> kUnits{
 ${UNIT_SPANS}};
-} // namespace
+${FLAT_TABLES}} // namespace
 
-[[gnu::visibility(\"hidden\")]] extern constinit const gr::module::Tables gr_module_${MODULE_CID}_tables{kUnits, {}};
+[[gnu::visibility(\"hidden\")]] extern constinit const gr::module::Tables gr_module_${MODULE_CID}_tables{kUnits, ${SCHEDULERS_REF}, ${SUBGRAPHS_REF}};
 ")
 
   set(GIT_SHA unknown)
@@ -371,7 +410,9 @@ constexpr std::string metadataYaml() {
     out += \"\\nlicense: ${CBL_LICENSE}\\nabi: \\\"\";
     out += gr::module::kAbiFingerprint.view();
     out += GR4_ABI_HEADERS_FIELD;
-    out += \"\\\"\\nblocks:\\n\";
+    out += \"\\\"\\nschedulers:\\n\";
+${scheduler_FAMILIES}    out += \"subgraphs:\\n\";
+${subgraph_FAMILIES}    out += \"blocks:\\n\";
     return out;
 }
 constexpr std::size_t kMetadataYamlSize = metadataYaml().size();

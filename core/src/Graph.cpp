@@ -15,13 +15,16 @@ Graph::Graph(property_map settings) : gr::Block<Graph>(std::move(settings)) {
 }
 
 std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(std::string_view type, const property_map& initialSettings, const BlockRegistry& registry) {
-    if (type.starts_with("gr::Graph")) {
-        auto subGraphModel = std::unique_ptr<BlockModel>(std::make_unique<GraphWrapper<Graph>>().release());
-        return addBlock(std::move(subGraphModel));
-    }
     auto block = registry.create(type, initialSettings);
     if (block) {
         return addBlock(std::move(*block));
+    }
+    if (registry.containsSubGraph(type)) {
+        auto subGraph = registry.createSubGraph(type, initialSettings);
+        if (!subGraph) {
+            return std::unexpected(std::move(subGraph).error());
+        }
+        return addBlock(std::move(*subGraph));
     }
     auto scheduler = registry.createScheduler(type, initialSettings);
     if (scheduler) {
@@ -137,10 +140,16 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
         }
     }
 
+    constexpr std::string_view  kPlainSubGraphType = "gr::Graph";
+    const std::string_view      containerType      = schedulerTypename.empty() ? kPlainSubGraphType : schedulerTypename;
     std::shared_ptr<BlockModel> subGraphModel;
-    if (schedulerTypename.starts_with("gr::Graph")) {
-        subGraphModel = std::make_shared<GraphWrapper<Graph>>();
-    } else if (auto scheduler = registry.createScheduler(schedulerTypename, {})) {
+    if (containerType == kPlainSubGraphType || registry.containsSubGraph(containerType)) {
+        auto subGraph = registry.createSubGraph(containerType, {});
+        if (!subGraph) {
+            return std::unexpected(std::move(subGraph).error());
+        }
+        subGraphModel = std::move(*subGraph);
+    } else if (auto scheduler = registry.createScheduler(containerType, {})) {
         subGraphModel = SchedulerModel::asBlockModelPtr(std::move(*scheduler));
     } else {
         return std::unexpected(std::move(scheduler).error());

@@ -287,9 +287,11 @@ const boost::ut::suite<"module metadata"> tests = [] {
     };
 
     "a module without any block lists no blocks"_test = [] {
-        const gr::property_map document = parseDocument("module: empty\nblocks:\n");
+        const gr::property_map document = parseDocument("module: empty\nblocks:\nschedulers:\nsubgraphs:\n");
         expect(eq(textOf(document, "module"), "empty"s));
         expect(eq(elementsOf(fieldOf(document, "blocks")).size(), 0UZ));
+        expect(eq(elementsOf(fieldOf(document, "schedulers")).size(), 0UZ));
+        expect(eq(elementsOf(fieldOf(document, "subgraphs")).size(), 0UZ));
     };
 
     "a frame is the magic, the little endian payload size and the payload"_test = [] {
@@ -316,6 +318,8 @@ const boost::ut::suite<"module metadata"> tests = [] {
         expect(eq(textOf(document, "license"), "LGPL-3.0-or-later"s));
         expect(eq(textOf(document, "description"), "blocks the plugin tests load: a \"quoted\" word and a colon: here"s));
         expect(instancesOf(document) == std::vector<std::string>(kGoodBaseInstances.begin(), kGoodBaseInstances.end()));
+        expect(document.find("schedulers") != document.cend() && document.find("subgraphs") != document.cend()) << "the frame always carries the three lists";
+        expect(eq(elementsOf(fieldOf(document, "schedulers")).size() + elementsOf(fieldOf(document, "subgraphs")).size(), 0UZ));
         expect(dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD) == nullptr) << "reading the metadata did not load the file";
 
         gr::BlockRegistry registry;

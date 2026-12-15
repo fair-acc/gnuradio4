@@ -27,6 +27,8 @@ TestContext* context = new TestContext(paths{}, // plugin files
     gr::blocklib::initGrBasicBlocks,            //
     gr::blocklib::initGrTestingBlocks);
 
+const auto plainSubGraphInserted = context->registry.insert<gr::Graph>();
+
 template<gr::scheduler::ExecutionPolicy policy = gr::scheduler::ExecutionPolicy::singleThreaded>
 class TestScheduler {
     using TScheduler = gr::scheduler::Simple<policy>;
@@ -112,6 +114,7 @@ bool jobListsContain(const auto& scheduler, std::string_view blockUniqueName) {
 
 std::string registeredSimpleSchedulerType(gr::BlockRegistry& registry) {
     boost::ut::expect(registry.insert<gr::scheduler::Simple<>>().has_value());
+    boost::ut::expect(registry.insert<gr::Graph>().has_value());
     return std::string(gr::meta::type_name<gr::scheduler::Simple<>>());
 }
 
@@ -293,8 +296,42 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(subGraphIt != blocks.end()) << fatal << "grouping spawned a sub-graph block";
         expect(eq((*subGraphIt)->blocks().size(), 1UZ)) << "sub-graph contains the grouped block";
         expect(eq(scheduler.graph().edges().size(), 2UZ)) << "boundary edges are re-wired to the sub-graph";
+        expect((*subGraphIt)->asSchedulerModel() == nullptr) << "gr::Graph is unmanaged";
 
         expect(jobListsContain(scheduler.scheduler(), copy.unique_name.value())) << "an unmanaged sub-graph does not run its children itself: the block must stay in the scheduler's job lists";
+    };
+
+    constexpr static auto groupBlockWithoutTypeIntoUnmanagedSubgraph = []<ExecutionPolicy policy>(bool withEmptyType) {
+        Graph flow;
+        auto& source = flow.emplaceBlock<SlowSource<float>>();
+        auto& copy   = flow.emplaceBlock<Copy<float>>();
+        auto& sink   = flow.emplaceBlock<CountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, copy).has_value());
+        expect(flow.connect<"out", "in">(copy, sink).has_value());
+
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false);
+        expect(eq(scheduler.graph().blocks().size(), 3UZ));
+
+        Tensor<Value> uniqueNames;
+        uniqueNames.push_back(Value(std::string(copy.unique_name.value())));
+        property_map request{{"uniqueNames", uniqueNames}};
+        if (withEmptyType) {
+            request.insert_or_assign("type", ""s);
+        }
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
+            std::move(request), ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
+
+        const auto blocks     = scheduler.graph().blocks();
+        const auto subGraphIt = std::ranges::find_if(blocks, [](const auto& block) { return block->blockCategory() == gr::block::Category::TransparentBlockGroup; });
+        expect(eq(blocks.size(), 3UZ)) << "source, sink and the spawned sub-graph";
+        expect(subGraphIt != blocks.end()) << fatal << "grouping spawned a sub-graph block";
+        expect((*subGraphIt)->asSchedulerModel() == nullptr) << "without a scheduler name, the sub-graph is unmanaged";
+        expect(eq((*subGraphIt)->blocks().size(), 1UZ)) << "sub-graph contains the grouped block";
+    };
+
+    "a kGroupBlocks request without a type groups into an unmanaged sub-graph"_test = [] {
+        groupBlockWithoutTypeIntoUnmanagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(false);
+        groupBlockWithoutTypeIntoUnmanagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(true);
     };
 
     "Group block into unmanaged subgraph, singlethreaded"_test         = [] { groupBlockInUnmanagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(); };
@@ -376,6 +413,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         const auto subGraphIt = std::ranges::find_if(blocks, [](const auto& block) { return block->blockCategory() == gr::block::Category::ScheduledBlockGroup; });
         expect(eq(blocks.size(), 3UZ)) << "outer graph contains 3 blocks: the source, sink, and the new subgraph";
         expect(subGraphIt != blocks.end()) << fatal << "the subgraph should be present in the 3 blocks in the graph";
+        expect((*subGraphIt)->asSchedulerModel() != nullptr) << "a scheduler name groups into a managed sub-graph";
         expect(eq((*subGraphIt)->blocks().size(), 1UZ)) << "the subgraph contains the grouped block";
         expect(eq(scheduler.graph().edges().size(), 2UZ)) << "crossing edges are moved into the subgraph";
 

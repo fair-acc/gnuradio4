@@ -14,7 +14,7 @@ template<typename TBlock, meta::fixed_string Name, meta::fixed_string Id, meta::
 struct SingleBlockModule {
     static constexpr std::array<module::InstanceEntry, 1>                  kEntries{module::instanceEntry<TBlock, Name>()};
     static constexpr std::array<std::span<const module::InstanceEntry>, 1> kUnits{std::span<const module::InstanceEntry>{kEntries}};
-    static constexpr module::Tables                                        kTables{kUnits, {}};
+    static constexpr module::Tables                                        kTables{kUnits, {}, {}};
     static constexpr module::Descriptor                                    kDescriptor = module::makeDescriptor(Id.c_str(), Version.c_str(), "LGPL-3.0-or-later", kTables);
 };
 

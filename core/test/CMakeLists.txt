@@ -265,6 +265,8 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
   gr_generate_block_instantiations(qa_grc MODULE gr-test-grc HEADERS CollectionTestBlocks.hpp)
   target_link_libraries(qa_grc PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared
                                       gnuradio4::GrFilterBlocksShared)
+  add_dependencies(qa_grc GrCoreBlocksPlugin)
+  target_compile_definitions(qa_grc PRIVATE GR4_CORE_PLUGIN_FILE="$<TARGET_FILE:GrCoreBlocksPlugin>")
 
   add_ut_test(qa_GraphMessages)
   target_link_libraries(qa_GraphMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
@@ -277,7 +279,7 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
   target_link_libraries(qa_plugins_test PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
 
   add_app_test(qa_plugin_schedulers_test)
-  target_link_libraries(qa_plugin_schedulers_test PUBLIC gnuradio4::GrBasicBlocksShared
+  target_link_libraries(qa_plugin_schedulers_test PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrCoreBlocksShared
                                                          gnuradio4::GrTestingBlocksShared)
 
   add_ut_test(qa_ModuleSources)

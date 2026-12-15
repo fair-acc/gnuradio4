@@ -1748,12 +1748,7 @@ protected:
 
         message.endpoint = scheduler::property::kBlocksGrouped;
 
-        const std::string typeCopy(messageData.value_or<std::string_view>("type", std::string_view{}));
-        if (typeCopy.empty()) {
-            message.data = std::unexpected(Error{"No type specified"});
-            return message;
-        }
-
+        const std::string        typeCopy(messageData.value_or<std::string_view>("type", std::string_view{}));
         std::vector<std::string> uniqueNames;
         if (auto it = messageData.find("uniqueNames"); it != messageData.end()) {
             const Value entry = (*it).second;

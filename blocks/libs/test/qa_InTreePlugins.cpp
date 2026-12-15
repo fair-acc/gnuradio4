@@ -74,10 +74,15 @@ const boost::ut::suite<"in-tree plugins"> tests = [] {
             std::vector<std::string> registered;
             const auto               addName = [&registered](const gr::module::InstanceEntry& entry) { registered.emplace_back(entry.name); };
             std::ranges::for_each(snapshot.blocks(), addName);
+            std::ranges::for_each(snapshot.schedulers(), addName);
+            std::ranges::for_each(snapshot.subgraphs(), addName);
 
             std::vector<std::string>                                   announced;
             std::map<std::pair<std::string, std::string>, std::size_t> nFamilyItems;
-            std::vector<gr::property_map>                              blocks = itemsOf(*document, "blocks");
+            std::vector<gr::property_map>                              blocks;
+            for (const std::string_view list : {"blocks", "schedulers", "subgraphs"}) {
+                std::ranges::move(itemsOf(*document, list), std::back_inserter(blocks));
+            }
             for (const gr::property_map& item : blocks) {
                 if (item.contains("family")) {
                     ++nFamilyItems[{textOf(item, "family"), textOf(item, "first")}];
