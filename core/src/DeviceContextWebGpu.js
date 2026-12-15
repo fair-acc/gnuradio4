@@ -260,6 +260,7 @@ addToLibrary({
     // bytes of stack per work item, or -1 when the binary carries no pipeline for this kernel, with the reason
     gr4WebGpuKernelStackBytes__deps : [ "$gr4WebGpu" ],
     gr4WebGpuKernelStackBytes__proxy : "sync",
+    gr4WebGpuKernelStackBytes__sig : "iiii",
     gr4WebGpuKernelStackBytes : (table, refusalPtr, refusalBytes) => {
         const kernel = gr4WebGpu.kernels.get(table);
         if (kernel && !kernel.refused) {

@@ -684,6 +684,12 @@ It **must** appear inside the namespace, immediately **before** the block's `tem
 declaration. It does not generate code itself — the build tool scans for it and
 generates the required template instantiations and registry entries.
 
+Schedulers and sub-graph types are registered with `GR_REGISTER_SCHEDULER` and `GR_REGISTER_SUBGRAPH`,
+which take the same arguments as `GR_REGISTER_BLOCK`.
+A type under the wrong marker does not compile; the error names the right one.
+Example: [`CoreRegistrations.hpp`](../blocks/core/include/gnuradio-4.0/core/CoreRegistrations.hpp).
+Modules, registries and plugin files are described in [`USER_API_Block_Modules.md`](USER_API_Block_Modules.md).
+
 ### Syntax
 
 ```
@@ -723,6 +729,74 @@ GR_REGISTER_BLOCK("gr::blocks::math::AddConst", gr::blocks::math::ConstOp,
 | `"custom::name"`        | optional custom registered name (default: deduced from type) |
 
 Reference: [`CommonBlocks.hpp`](../blocks/basic/include/gnuradio-4.0/basic/CommonBlocks.hpp), [`Math.hpp`](../blocks/math/include/gnuradio-4.0/math/Math.hpp), [`PowerEstimators.hpp`](../blocks/electrical/include/gnuradio-4.0/electrical/PowerEstimators.hpp), [`Soapy.hpp`](../blocks/soapy/include/gnuradio-4.0/soapy/Soapy.hpp)
+
+## Default icon and shape
+
+A block may declare how a graph editor draws it by default: a glyph, and an outline that is either a common shape or the block's own SVG.
+
+```cpp
+#include <gnuradio-4.0/BlockGlyphs.hpp>
+
+using Icon = gr::BlockIcon<gr::glyph::kSum, gr::BlockShape::circle>; // a glyph in a common outline
+using Icon = gr::BlockIcon<gr::glyph::kFourier>;                     // a glyph; the outline stays a rectangle
+using Icon = gr::BlockIcon<"", gr::BlockShape::trapezoid>;            // an outline only
+using Icon = gr::BlockIcon<kMyGlyph, kMyOutline>;                     // both as the block's own SVG
+```
+
+Both parameters are optional: the glyph defaults to empty and the outline to `rectangle`; a block without `Icon` has neither.
+A glyph or outline SVG is one `<svg>` element without text, scripts, event handlers or links, checked at compile time by `gr::isInertSvg` ([`annotated.hpp`](../core/include/gnuradio-4.0/annotated.hpp)): GR4 ships no fonts, so letters are drawn as strokes.
+
+| `gr::BlockShape` | meant for                                                                  |
+| ---------------- | -------------------------------------------------------------------------- |
+| `rectangle`      | the default                                                                |
+| `circle`         | arithmetic junctions, oscillators                                          |
+| `triangle`       | gain, amplifier; the apex on the output side                               |
+| `trapezoid`      | `Mux`, `Demux`, `Selector`; the wide side towards the side with more ports |
+| `pill`           | a source or sink: ports on one side only                                   |
+| `cylinder`       | storage                                                                    |
+| `diamond`        | a decision; one port per corner                                            |
+
+The declaration is read when a plugin's metadata is generated and stored with the family as `glyph:` and either `shape:` or `outline:` (an empty glyph and a `rectangle` write no line).
+GR4 ships no drawing code; the application draws the common shapes and renders the SVGs.
+The declaration of a family is that of its first registered instance, so a trait may choose it from a template argument (`ReduceOp` in [`Math.hpp`](../blocks/math/include/gnuradio-4.0/math/Math.hpp)):
+
+```cpp
+template<typename TOp>
+struct ReduceIcon {
+    using type = gr::BlockIcon<>;
+};
+template<typename T>
+struct ReduceIcon<std::plus<T>> {
+    using type = gr::BlockIcon<gr::glyph::kSum, gr::BlockShape::circle>;
+};
+
+template<typename T, typename op>
+struct ReduceOp : Block<ReduceOp<T, op>> {
+    using Icon = typename ReduceIcon<op>::type;
+    // ...
+};
+```
+
+### Drawing a glyph or an outline
+
+The glyphs of [`BlockGlyphs.hpp`](../core/include/gnuradio-4.0/BlockGlyphs.hpp) share one style: a single 2.4-unit stroke with round caps in `currentColor`, in the 48 × 48 frame of the common outlines, written as `gr::glyph::strokedPath<viewBox, path>`.
+The viewBox is the stroke's bounding box: the application centres the glyph unscaled in the outline's symbol box and shrinks it only if it does not fit.
+A block's own outline SVG places its glyph and ports with a hidden layout layer:
+
+```xml
+<g id="gr-layout" visibility="hidden">
+  <rect id="gr-symbol" x="16" y="15" width="18" height="18"/>
+  <path id="gr-left"   d="M13 10 V38"/>
+  <path id="gr-right"  d="M36 18 V30"/>
+  <path id="gr-top"    d="M16 7 L33 12"/>
+  <path id="gr-bottom" d="M16 41 L33 36"/>
+</g>
+```
+
+`gr-symbol` is the box of the glyph.
+N ports on a side sit at the fractions (i+½)/N, i = 0…N-1, of the arc length of that side's path (`gr-left`, `gr-right`, `gr-top`, `gr-bottom`).
+Without this layer the application places inputs on the left and outputs on the right.
+The compile-time check covers only blocks built against these headers: an application that renders the SVGs of a plugin file it did not build sanitises them first.
 
 ## Dos and don'ts
 
@@ -836,6 +910,7 @@ Reference: [`Block.hpp`](../core/include/gnuradio-4.0/Block.hpp) (`work()` imple
 - [`USER_API_Tensor_Value.md`](USER_API_Tensor_Value.md) — `pmt::Value` and `Tensor<T>`
 - [`USER_API_handling_blocking_blocks.md`](USER_API_handling_blocking_blocks.md) — `BlockingSync<T>` pattern
 - [`USER_API_Drawable_UI.md`](USER_API_Drawable_UI.md) — `Drawable<>` UI blocks
+- [`USER_API_Block_Modules.md`](USER_API_Block_Modules.md) — block modules, registries and plugin files
 - [`Block.hpp`](../core/include/gnuradio-4.0/Block.hpp) — `Block<Derived>` base class
 - [`Port.hpp`](../core/include/gnuradio-4.0/Port.hpp) — port types and concepts
 - [`annotated.hpp`](../core/include/gnuradio-4.0/annotated.hpp) — `Annotated<T>`, `Limits`, `Doc`, `Unit`, `Visible`
