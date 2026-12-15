@@ -2,6 +2,7 @@
 #define GNURADIO_MODULE_DESCRIPTOR_HPP
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -18,13 +19,19 @@
 #include <emscripten/version.h>
 #endif
 
+namespace gr {
+struct BlockRegistry;
+} // namespace gr
+
 /// The fingerprint constants are namespace-scope, not inline: each describes the translation unit it is compiled into.
 namespace gr::module {
 
-constexpr std::uint32_t kDescriptorMagic         = 0x4d345247U; // "GR4M"
-constexpr std::uint32_t kDescriptorLayoutVersion = 1U;
+struct CreateContext;
 
-using CreateBlockFn = std::expected<BlockModel*, Error> (*)(const property_map&) noexcept;
+constexpr std::uint32_t kDescriptorMagic         = 0x4d345247U; // "GR4M"
+constexpr std::uint32_t kDescriptorLayoutVersion = 2U;
+
+using CreateBlockFn = std::expected<BlockModel*, Error> (*)(const CreateContext&, const property_map&) noexcept;
 
 struct InstanceEntry {
     std::string_view name;     // the registered (alias) name: portable form, or an override name
@@ -34,6 +41,7 @@ struct InstanceEntry {
 
 struct Tables {
     std::span<const std::span<const InstanceEntry>> units;
+    std::span<const InstanceEntry>                  schedulers; // `create` makes a SchedulerWrapper, returned as BlockModel*
 };
 
 /// the name a registry holds for `alias`: empty stays empty, a leading '=' is taken verbatim without it, else the portable form of `alias[<aliasParameters>]`
@@ -51,8 +59,31 @@ struct Tables {
 }
 
 template<typename TBlock>
-std::expected<BlockModel*, Error> createBlock(const property_map& parameters) noexcept {
+std::expected<BlockModel*, Error> createBlock(const CreateContext&, const property_map& parameters) noexcept {
     return new BlockWrapper<TBlock>(parameters);
+}
+
+template<typename T>
+concept SchedulerLike = BlockLike<T> && requires(T& scheduler, const T& constScheduler) {
+    scheduler.requestWorkQuiescenceAll();
+    scheduler.releaseWorkQuiescenceAll();
+    scheduler.blockUntilWorking();
+    constScheduler.isProcessing();
+    constScheduler.progressHandle();
+};
+
+} // namespace gr::module
+
+namespace gr {
+template<BlockLike TScheduler>
+class SchedulerWrapper; // SchedulerModel.hpp, which a scheduler's translation unit includes
+} // namespace gr
+
+namespace gr::module {
+
+template<SchedulerLike TScheduler>
+std::expected<BlockModel*, Error> createScheduler(const CreateContext&, const property_map& parameters) noexcept {
+    return new SchedulerWrapper<TScheduler>(parameters);
 }
 
 namespace detail {
@@ -83,7 +114,11 @@ template<typename TBlock, gr::meta::fixed_string OverrideName = "">
 
 template<typename TBlock, gr::meta::fixed_string OverrideName = "">
 constexpr InstanceEntry instanceEntry() noexcept {
-    return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createBlock<TBlock>};
+    if constexpr (SchedulerLike<TBlock>) {
+        return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createScheduler<TBlock>};
+    } else {
+        return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createBlock<TBlock>};
+    }
 }
 
 struct Descriptor {
@@ -98,6 +133,38 @@ struct Descriptor {
 };
 
 static_assert(std::is_standard_layout_v<Descriptor> && std::is_trivially_copyable_v<Descriptor>);
+
+/// what `InstanceEntry::create` is called for: the registry creating, the module attached there and the entry of that module
+struct CreateContext {
+    const BlockRegistry& registry;
+    const Descriptor&    module;
+    const InstanceEntry& entry;
+};
+
+} // namespace gr::module
+
+namespace gr {
+
+enum class ModuleOrigin : std::uint8_t { builtin, file };
+
+/// a module as listed by `BlockRegistry::Snapshot::modules()`; `descriptor` is valid while that snapshot lives
+struct ModuleRecord {
+    const module::Descriptor* descriptor     = nullptr;
+    std::uint32_t             attachSequence = 0U;
+    ModuleOrigin              origin         = ModuleOrigin::builtin;
+    bool                      pinned         = false;
+    std::string_view          sourceUri; // empty if the attach named none; valid as long as `descriptor`
+};
+
+#if defined(EMBEDDED)
+inline constexpr std::size_t kMaxModules = 16UZ;
+#else
+inline constexpr std::size_t kMaxModules = 256UZ;
+#endif
+
+} // namespace gr
+
+namespace gr::module {
 
 namespace detail {
 
@@ -168,7 +235,7 @@ consteval auto layoutOf() {
     return (sizeAndAlign<T>() + ... + (',' + sizeAndAlign<Ts>()));
 }
 
-constexpr auto kLayout = layoutOf<BlockModel, Tag, property_map, pmt::Value, Error, Message, PortMetaInfo, DynamicPort, Edge, work::Result, Sequence, Tables, InstanceEntry>();
+constexpr auto kLayout = layoutOf<BlockModel, Tag, property_map, pmt::Value, Error, Message, PortMetaInfo, DynamicPort, Edge, work::Result, Sequence, Tables, InstanceEntry, CreateContext, ModuleRecord>();
 
 #if defined(__EMSCRIPTEN__)
 #if defined(__WASM_EXCEPTIONS__)
@@ -181,7 +248,7 @@ constexpr auto kEmscriptenFields = fixed_string{";emscripten="} + fixed_string_f
 constexpr auto kEmscriptenFields = fixed_string<0>{};
 #endif
 
-constexpr auto kLayoutPart    = fixed_string{";descriptor="} + fixed_string_from_number<kDescriptorLayoutVersion> + ";layout=" + kLayout;
+constexpr auto kLayoutPart    = fixed_string{";descriptor="} + fixed_string_from_number<kDescriptorLayoutVersion> + ";modules=" + fixed_string_from_number<kMaxModules> + ";layout=" + kLayout;
 constexpr auto kVersionPart   = fixed_string{"gr4="} + fixed_string{GR4_ABI_VERSION};
 constexpr auto kToolchainPart = fixed_string{";compiler="} + kCompiler + ";stdlib=" + kStdlib;
 constexpr auto kTargetPart    = fixed_string{";target="} + kPlatformBase + ";embedded=" + kEmbedded + ";glibcxx-debug=" + kGlibcxxDebug;
@@ -191,10 +258,29 @@ constexpr auto kPlatformKey = detail::kPlatformBase + detail::kIsaSuffix;
 
 constexpr auto kAbiFingerprint = detail::kVersionPart + detail::kToolchainPart + detail::kTargetPart + detail::kLayoutPart + detail::kEmscriptenFields;
 
+/// a descriptor with this build's magic, layout and fingerprint; `tables` must have static storage duration
+[[nodiscard]] constexpr Descriptor makeDescriptor(const char* moduleId, const char* version, const char* spdxLicense, const Tables& tables) noexcept { return Descriptor{kDescriptorMagic, kDescriptorLayoutVersion, kAbiFingerprint.c_str(), moduleId, version, spdxLicense, nullptr, &tables}; }
+
+namespace detail {
+// the module of BlockRegistry::insert<T, Name>(): one entry, empty module id, so it is never shadowed
+template<typename T, gr::meta::fixed_string Name>
+struct SingleEntryModule {
+    static constexpr std::array<InstanceEntry, 1>                  kEntries{instanceEntry<T, Name>()};
+    static constexpr std::array<std::span<const InstanceEntry>, 1> kUnits{std::span<const InstanceEntry>{kEntries}};
+    static constexpr Tables                                        kTables     = SchedulerLike<T> ? Tables{{}, kEntries} : Tables{kUnits, {}};
+    static constexpr Descriptor                                    kDescriptor = makeDescriptor("", "0", "", kTables);
+};
+} // namespace detail
+
 /// kAbiFingerprint as compiled into gnuradio-core, plus its `;headers=` field (a hash of the public headers) unless that is empty
 [[nodiscard]] std::string_view hostAbiFingerprint() noexcept;
 
-/// refuses a wrong magic or layoutVersion before reading `abiFingerprint`, then names the first fingerprint field that differs
+/// semantic-versioning 2.0.0 precedence (§11) of `a` against `b`, ignoring build metadata and a leading 'v';
+/// a pre-release identifier of letters and digits compares its letters in ASCII, then its digits numerically: 4.0.0-RC3 < 4.0.0-RC10 < 4.0.0
+[[nodiscard]] std::strong_ordering compareVersions(std::string_view a, std::string_view b) noexcept;
+
+/// refuses a wrong magic or layoutVersion before reading `abiFingerprint`, then names the first fingerprint field that differs;
+/// a fingerprint equal to `hostAbi` is accepted without allocating
 [[nodiscard]] std::expected<void, Error> checkAbi(const Descriptor& module, std::string_view hostAbi = hostAbiFingerprint()) noexcept;
 
 } // namespace gr::module

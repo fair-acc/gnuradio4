@@ -1270,11 +1270,10 @@ connections:
   - [test_block, 0, sink, 0]
 )";
         BlockRegistry              registry;
-        SchedulerRegistry          schedulerRegistry;
-        gr::registerBlock<Source, double>(registry);
-        gr::registerBlock<SettingsChangeRecorder, double>(registry);
-        gr::registerBlock<Sink, double>(registry);
-        PluginLoader loader(registry, schedulerRegistry, {});
+        expect(registry.insert<Source<double>>().has_value());
+        expect(registry.insert<SettingsChangeRecorder<double>>().has_value());
+        expect(registry.insert<Sink<double>>().has_value());
+        PluginLoader loader(registry, {});
         auto         graph = loadGrc(loader, std::string(grc));
         expect(graph.has_value()) << [&] { return std::format("GRC loading failed: {}", graph.error()); } << fatal;
         gr::scheduler::Simple<> sched;

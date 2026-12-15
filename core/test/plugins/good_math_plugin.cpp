@@ -1,12 +1,13 @@
+#include <array>
 #include <charconv>
+#include <span>
 #include <string_view>
 #include <vector>
 
-#include <gnuradio-4.0/Plugin.hpp>
+#include <gnuradio-4.0/Export.hpp>
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/SchedulerModel.hpp>
-
-GR_PLUGIN("Good Math Plugin", "Unknown", "LGPL-3.0-or-later", "v1")
 
 namespace good {
 
@@ -71,8 +72,6 @@ public:
 
 namespace bts = gr::traits::block;
 
-auto registerMultiply = gr::registerBlock<good::multiply, float, double>(static_cast<gr::BlockRegistry&>(grPluginInstance()));
-
 static_assert(bts::all_input_ports<good::multiply<float>>::size == 1);
 static_assert(std::is_same_v<bts::all_input_port_types<good::multiply<float>>, gr::meta::typelist<float>>);
 static_assert(bts::stream_input_ports<good::multiply<float>>::size == 1);
@@ -81,8 +80,6 @@ static_assert(bts::all_output_ports<good::multiply<float>>::size == 1);
 static_assert(std::is_same_v<bts::all_output_port_types<good::multiply<float>>, gr::meta::typelist<float>>);
 static_assert(bts::stream_output_ports<good::multiply<float>>::size == 1);
 static_assert(std::is_same_v<bts::stream_output_port_types<good::multiply<float>>, gr::meta::typelist<float>>);
-
-auto registerDivide = gr::registerBlock<good::divide, float, double>(static_cast<gr::BlockRegistry&>(grPluginInstance()));
 
 namespace good {
 
@@ -93,7 +90,14 @@ public:
 
 } // namespace good
 
-auto registerGoodMathScheduler = [](auto& registry) {
-    registry.template insert<good::GoodMathScheduler>();
-    return true;
-}(static_cast<gr::SchedulerRegistry&>(grPluginInstance()));
+namespace {
+
+constexpr std::array                                                kBlocks{gr::module::instanceEntry<good::multiply<float>>(), gr::module::instanceEntry<good::multiply<double>>(), gr::module::instanceEntry<good::divide<float>>(), gr::module::instanceEntry<good::divide<double>>()};
+constexpr std::array                                                kSchedulers{gr::module::instanceEntry<good::GoodMathScheduler>()};
+constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits{std::span<const gr::module::InstanceEntry>{kBlocks}};
+constexpr gr::module::Tables                                        kTables{kUnits, kSchedulers};
+constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("gr-test-good-math", "1.0.0", "LGPL-3.0-or-later", kTables);
+
+} // namespace
+
+extern "C" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_descriptor_v1() noexcept { return &kDescriptor; }

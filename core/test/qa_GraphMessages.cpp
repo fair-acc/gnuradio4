@@ -70,10 +70,10 @@ const boost::ut::suite GraphMessageTests = [] {
     using namespace gr::test;
     using enum gr::message::Command;
 
-    expect(fatal(gt(context->registry.keys().size(), 0UZ))) << "didn't register any blocks";
+    expect(fatal(gt(std::ranges::distance(context->registry.snapshot().blocks()), 0))) << "didn't register any blocks";
     std::println("registered blocks:");
-    for (const auto& blockName : context->registry.keys()) {
-        std::println("    block: {}", blockName);
+    for (const gr::module::InstanceEntry& entry : context->registry.snapshot().blocks()) {
+        std::println("    block: {} ({})", entry.name, entry.typeName);
     }
 
     "BlockRegistry tests"_test = [] {

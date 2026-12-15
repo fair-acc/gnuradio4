@@ -81,7 +81,7 @@ property_map serializeBlockImpl(gr::PluginLoader& pluginLoader, const std::share
     using namespace std::string_literals;
 
     property_map result;
-    result.emplace(serialization_fields::BLOCK_ID, pluginLoader.registry().typeName(block));
+    result.emplace(serialization_fields::BLOCK_ID, std::string(pluginLoader.registry().registeredName(block->typeName())));
     result.emplace(serialization_fields::BLOCK_UNIQUE_NAME, std::string(block->uniqueName()));
     result.emplace(serialization_fields::BLOCK_NAME, std::string(block->name()));
     result.emplace(serialization_fields::BLOCK_CATEGORY, std::string(gr::meta::enumName(block->blockCategory()).value_or("")));
@@ -151,8 +151,9 @@ property_map serializeBlock(PluginLoader& pluginLoader, const std::shared_ptr<Bl
         }
 
         if (const auto* schedulerModel = gr::scheduler::detail::asSchedulerModel(*block); schedulerModel != nullptr) {
-            property_map schedulerMap;
-            schedulerMap.insert_or_assign(std::string_view{serialization_fields::BLOCK_ID}, std::string{pluginLoader.schedulerRegistry().typeName(block)});
+            property_map           schedulerMap;
+            const std::string_view typeName = block->typeName();
+            schedulerMap.insert_or_assign(std::string_view{serialization_fields::BLOCK_ID}, std::string{pluginLoader.registry().registeredName(typeName)});
             if (flags & BlockSerializationFlags::Settings) {
                 serializeBlockSettings(schedulerMap, *block);
             }

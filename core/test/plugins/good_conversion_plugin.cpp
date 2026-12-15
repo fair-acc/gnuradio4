@@ -1,9 +1,9 @@
-#include <gnuradio-4.0/Plugin.hpp>
+#include <array>
+#include <span>
 
-#include <charconv>
-#include <vector>
-
-GR_PLUGIN("Good Conversion Plugin", "Unknown", "LGPL-3.0-or-later", "v1")
+#include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/Export.hpp>
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
 
 namespace good {
 
@@ -20,7 +20,13 @@ public:
 
 } // namespace good
 
-// Another is to use the same macro for both single-parametrised
-// and mulciple-parametrised nodes, just to have the parameter
-// packs wrapped in some special type like this:
-auto registerConvert = gr::registerBlock<good::convert, gr::BlockParameters<double, float>, gr::BlockParameters<float, double>>(static_cast<gr::BlockRegistry&>(grPluginInstance()));
+namespace {
+
+constexpr std::array                                                kBlocks{gr::module::instanceEntry<good::convert<double, float>>(), gr::module::instanceEntry<good::convert<float, double>>()};
+constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits{std::span<const gr::module::InstanceEntry>{kBlocks}};
+constexpr gr::module::Tables                                        kTables{kUnits, {}};
+constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("gr-test-good-conversion", "1.0.0", "LGPL-3.0-or-later", kTables);
+
+} // namespace
+
+extern "C" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_descriptor_v1() noexcept { return &kDescriptor; }

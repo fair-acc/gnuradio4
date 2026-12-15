@@ -25,7 +25,7 @@ struct CollectSink : gr::Block<CollectSink<T>> {
 namespace {
 struct LoadedModule : gr::testing::SequentialLoad {
     LoadedModule() {
-        gr::registerBlock<test::CollectSink<double>, "=test::CollectSink<float64>">(registry);
+        boost::ut::expect(registry.insert<test::CollectSink<double>, "=test::CollectSink<float64>">().has_value());
         loadSequentially({gr::testing::pluginPath("GoodBasePlugin")});
     }
 };
@@ -39,7 +39,7 @@ const boost::ut::suite<"module loading"> tests = [] {
         expect(fatal(module.waitForCompletion())) << "the module did not attach within the deadline";
         expect(fatal(module.loader.failedPlugins().empty()));
         expect(fatal(eq(module.loader.plugins().size(), 1UZ)));
-        expect(eq(module.loader.plugins().front()->metadata.plugin_name, std::string("gr-test-goodbase")));
+        expect(eq(std::string_view(module.loader.plugins().front().descriptor()->moduleId), std::string_view("gr-test-goodbase")));
 
         expect(module.registry.contains("good::fixed_source<float64>"));
         const std::shared_ptr<gr::BlockModel> source = module.loader.instantiate("good::fixed_source<float64>");
@@ -49,7 +49,7 @@ const boost::ut::suite<"module loading"> tests = [] {
 #ifndef __EMSCRIPTEN__
         gr::SharedLibrary library;
         expect(fatal(library.load(gr::testing::pluginPath("GoodBasePlugin")).has_value()));
-        expect(library.resolve<void(gr_plugin_base**)>("gr_plugin_make").has_value() == false) << "the file offers only the descriptor entry point";
+        expect(library.resolve<void(void**)>("gr_plugin_make").has_value() == false) << "the file offers only the descriptor entry point";
         expect(library.resolve<const gr::module::Descriptor*() noexcept>("gr_module_descriptor_v1").has_value());
 #endif
     };

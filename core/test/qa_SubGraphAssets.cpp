@@ -35,21 +35,19 @@ const std::string kCacheDir   = gr::detail::YamlDefinitionsLoader::assetsCacheDi
 const bool        kSkipRemote = std::getenv("GR_TEST_DISABLE_REMOTE") != nullptr;
 
 gr::PluginLoader makeLoader(const std::vector<std::string>& paths) {
-    static gr::BlockRegistry     registry;
-    static gr::SchedulerRegistry schedulerRegistry;
-    return gr::PluginLoader(registry, schedulerRegistry, paths);
+    static gr::BlockRegistry registry;
+    return gr::PluginLoader(registry, paths);
 }
 
 [[maybe_unused]]
 gr::PluginLoader makeLoaderWithPlugins(const std::vector<std::string>& assetPaths) {
-    static gr::BlockRegistry     registry;
-    static gr::SchedulerRegistry schedulerRegistry;
+    static gr::BlockRegistry registry;
 
     std::vector<std::string> allPaths;
     const char*              pluginDir = std::getenv("GNURADIO4_PLUGIN_DIRECTORIES");
     allPaths.emplace_back(pluginDir != nullptr ? pluginDir : "plugins");
     allPaths.insert(allPaths.end(), assetPaths.begin(), assetPaths.end());
-    return gr::PluginLoader(registry, schedulerRegistry, allPaths);
+    return gr::PluginLoader(registry, allPaths);
 }
 
 /**

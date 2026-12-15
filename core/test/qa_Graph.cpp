@@ -1147,22 +1147,20 @@ const boost::ut::suite<"edge PMR resource precedence"> _edgePmrPrecedence = [] {
 namespace group_blocks_test {
 
 std::string registeredSimpleSchedulerType() {
-    std::ignore = gr::globalSchedulerRegistry().insert<gr::scheduler::Simple<>>();
+    std::ignore = gr::globalBlockRegistry().insert<gr::scheduler::Simple<>>();
     return std::string(gr::meta::type_name<gr::scheduler::Simple<>>());
 }
 
 /**
  * Whether a scheduler can be spawned by name.
  *
- * Grouping into a *managed* sub-graph asks the registry to build a scheduler from its type name, and the registry
- * only records anything when the block registry is compiled in. Elsewhere `insert` is a stub, so these tests say
- * so once and skip rather than failing on a build option.
+ * Grouping into a *managed* sub-graph asks the registry to build a scheduler from its type name;
+ * these tests say so once and skip when none is registered.
  */
 [[nodiscard]] bool managedSchedulerAvailable() {
     static const bool available = [] {
-        const std::string              type  = registeredSimpleSchedulerType();
-        const std::vector<std::string> known = gr::globalSchedulerRegistry().keys();
-        const bool                     found = std::ranges::find(known, type) != known.end();
+        const std::string type  = registeredSimpleSchedulerType();
+        const bool        found = gr::globalBlockRegistry().containsScheduler(type);
         if (!found) {
             std::println(stderr, "qa_Graph: no scheduler can be spawned by name -- skipping the managed sub-graph tests. Build with GR_ENABLE_BLOCK_REGISTRY to run them.");
         }

@@ -1,11 +1,10 @@
 #ifndef GR_EXAMPLE_GOOD_PLUGIN_HPP
 #define GR_EXAMPLE_GOOD_PLUGIN_HPP
 
+#include <limits>
 #include <print>
 
-#include <gnuradio-4.0/Plugin.hpp>
-
-gr::plugin<>& grPluginInstance();
+#include <gnuradio-4.0/Block.hpp>
 
 namespace good {
 

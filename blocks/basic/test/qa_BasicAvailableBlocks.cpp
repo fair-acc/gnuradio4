@@ -17,7 +17,11 @@ const boost::ut::suite AvailableBlockTests = [] {
     gr::blocklib::initGrBasicBlocks(gr::globalBlockRegistry());
 
     "Registered"_test = [] {
-        auto known = gr::globalBlockRegistry().keys();
+        std::vector<std::string> known;
+        for (const gr::module::InstanceEntry& entry : gr::globalBlockRegistry().snapshot().blocks()) {
+            known.emplace_back(entry.name);
+            known.emplace_back(entry.typeName);
+        }
         std::ranges::sort(known);
         std::vector<std::string> desired{
             //
@@ -56,7 +60,7 @@ blocks:
       contexts: [RAMP, FLATTOP]
 connections: []
 )";
-        gr::PluginLoader           loader(gr::globalBlockRegistry(), gr::globalSchedulerRegistry(), {});
+        gr::PluginLoader           loader(gr::globalBlockRegistry(), {});
 
         auto loaded = gr::loadGrc(loader, kGrc);
         expect(loaded.has_value()) << fatal << (loaded ? std::string{} : loaded.error().message);
@@ -93,19 +97,19 @@ connections: []
         };
         for (const auto& [name, blockType] : converters) {
             auto block = gr::globalBlockRegistry().create(name, {});
-            expect(fatal(block != nullptr)) << name;
-            expect(block->typeName().contains(blockType)) << name << " created " << block->typeName();
+            expect(fatal(block.has_value())) << name;
+            expect((*block)->typeName().contains(blockType)) << name << " created " << (*block)->typeName();
         }
-        const auto conjugates = std::ranges::count_if(gr::globalBlockRegistry().keys(), [](const std::string& key) { return key.starts_with("gr::blocks::type::converter::Conjugate<"); });
+        const auto conjugates = std::ranges::count_if(gr::globalBlockRegistry().snapshot().blocks(), [](const gr::module::InstanceEntry& entry) { return entry.typeName.starts_with("gr::blocks::type::converter::Conjugate<"); });
         expect(eq(conjugates, 4)) << "Conjugate for std::complex and gr::complex, float and double";
         expect(!gr::globalBlockRegistry().contains("gr::blocks::type::converter::ToRealImag<float32>")) << "a real stream has no imaginary part to split off";
     };
 
     "DataSetSink - registry name"_test = [] {
         for (const auto& name : {"gr::basic::DataSetSink<float32>"s, "gr::basic::DataSetSink<float64>"s}) {
-            std::shared_ptr<gr::BlockModel> block = gr::globalBlockRegistry().create(name, {});
-            expect(fatal(block != nullptr)) << name;
-            expect(eq(gr::globalBlockRegistry().typeName(block), name)) << "a saved graph keeps the name it was loaded with";
+            auto block = gr::globalBlockRegistry().create(name, {});
+            expect(fatal(block.has_value())) << name;
+            expect(eq(gr::globalBlockRegistry().snapshot().registeredName((*block)->typeName()), std::string_view{name})) << "a saved graph keeps the name it was loaded with";
         }
     };
 };

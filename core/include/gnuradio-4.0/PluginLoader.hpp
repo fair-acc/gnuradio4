@@ -2,12 +2,14 @@
 #define GNURADIO_PLUGIN_LOADER_HPP
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -29,7 +31,6 @@
 #include <gnuradio-4.0/YamlPmt.hpp>
 
 #ifdef INTERNAL_ENABLE_BLOCK_PLUGINS
-#include "Plugin.hpp"
 #include <gnuradio-4.0/SharedLibrary.hpp>
 #endif
 
@@ -232,89 +233,42 @@ std::expected<std::shared_ptr<gr::BlockModel>, gr::Error> instantiateBlockFromYa
 
 #ifdef INTERNAL_ENABLE_BLOCK_PLUGINS
 
-using plugin_create_function_t  = void (*)(gr_plugin_base**);
-using plugin_destroy_function_t = void (*)(gr_plugin_base*);
+/// a loaded plugin file: owns the library and, once attached, the attachment of its module descriptor
+namespace detail {
+/// owns `library` until the process exits: a plain block library attaches itself to the global registry when loaded, and closing it would leave that registry pointing into unmapped memory
+void keepLoadedUntilExit(SharedLibrary&& library);
+} // namespace detail
 
 class PluginHandler {
 private:
     SharedLibrary             _library;
-    plugin_create_function_t  _create_fn  = nullptr;
-    plugin_destroy_function_t _destroy_fn = nullptr;
-    gr_plugin_base*           _instance   = nullptr;
+    const module::Descriptor* _descriptor = nullptr;
+    BlockRegistry*            _attachedTo = nullptr;
+    std::string               _status;
 
-    const module::Descriptor*       _descriptor = nullptr;
-    std::unique_ptr<gr_plugin_base> _descriptorInfo; // metadata of a descriptor module; owns no blocks, they live in the loader's registry
-
-    std::string _status;
-
-    void releaseInstance() {
-        if (_descriptorInfo) {
-            _instance   = nullptr;
-            _descriptor = nullptr;
-            _descriptorInfo.reset();
+    [[nodiscard]] bool bindDescriptor() {
+        const auto descriptorFn = _library.resolve<const module::Descriptor*() noexcept>("gr_module_descriptor_v1");
+        if (!descriptorFn) {
+            _status = "the plugin file does not export gr_module_descriptor_v1";
+            detail::keepLoadedUntilExit(std::move(_library));
+            return false;
         }
-        if (_instance && _destroy_fn) {
-            _destroy_fn(_instance);
-            _instance = nullptr;
-        }
-        _create_fn  = nullptr;
-        _destroy_fn = nullptr;
-    }
-
-    [[nodiscard]] bool bindDescriptor(const module::Descriptor* descriptor) {
-        if (descriptor == nullptr) {
+        _descriptor = (*descriptorFn)();
+        if (_descriptor == nullptr) {
             _status     = "gr_module_descriptor_v1 returned no descriptor";
             std::ignore = _library.unload();
             return false;
         }
-        auto info                     = std::make_unique<gr::plugin<>>();
-        info->metadata.plugin_name    = descriptor->moduleId != nullptr ? descriptor->moduleId : "";
-        info->metadata.plugin_version = descriptor->version != nullptr ? descriptor->version : "";
-        info->metadata.plugin_license = descriptor->spdxLicense != nullptr ? descriptor->spdxLicense : "";
-        _descriptor                   = descriptor;
-        _instance                     = info.get();
-        _descriptorInfo               = std::move(info);
         return true;
     }
 
-    [[nodiscard]] bool bindFactories() {
-        if (auto descriptorFn = _library.resolve<const module::Descriptor*() noexcept>("gr_module_descriptor_v1")) {
-            return bindDescriptor((*descriptorFn)());
+    void release() {
+        if (_attachedTo != nullptr) {
+            std::ignore = _attachedTo->detach(*_descriptor);
         }
-        // Prefer a single aggregate export in a future ABI revision; for now resolve two C symbols.
-        auto create = _library.resolve<void(gr_plugin_base**)>("gr_plugin_make");
-        if (!create) {
-            _status = "Failed to load symbol gr_plugin_make";
-            releaseInstance();
-            std::ignore = _library.unload();
-            return false;
-        }
-        _create_fn = *create;
-
-        auto destroy = _library.resolve<void(gr_plugin_base*)>("gr_plugin_free");
-        if (!destroy) {
-            _status = "Failed to load symbol gr_plugin_free";
-            releaseInstance();
-            std::ignore = _library.unload();
-            return false;
-        }
-        _destroy_fn = *destroy;
-
-        _create_fn(&_instance);
-        if (!_instance) {
-            _status = "Failed to create an instance of the plugin";
-            releaseInstance();
-            std::ignore = _library.unload();
-            return false;
-        }
-
-        if (_instance->abiVersion() != GR_PLUGIN_CURRENT_ABI_VERSION) {
-            _status = "Wrong ABI version";
-            releaseInstance();
-            std::ignore = _library.unload();
-            return false;
-        }
-        return true;
+        _attachedTo = nullptr;
+        _descriptor = nullptr;
+        std::ignore = _library.unload();
     }
 
 public:
@@ -327,47 +281,35 @@ public:
             _status = open.error().message.empty() ? "Failed to load the plugin file" : open.error().message;
             return;
         }
-        if (!bindFactories()) {
-            return;
-        }
+        std::ignore = bindDescriptor();
     }
 
     PluginHandler(const PluginHandler&)            = delete;
     PluginHandler& operator=(const PluginHandler&) = delete;
 
-    PluginHandler(PluginHandler&& other) noexcept : _library(std::move(other._library)), _create_fn(std::exchange(other._create_fn, nullptr)), _destroy_fn(std::exchange(other._destroy_fn, nullptr)), _instance(std::exchange(other._instance, nullptr)), _descriptor(std::exchange(other._descriptor, nullptr)), _descriptorInfo(std::move(other._descriptorInfo)), _status(std::move(other._status)) {}
+    PluginHandler(PluginHandler&& other) noexcept : _library(std::move(other._library)), _descriptor(std::exchange(other._descriptor, nullptr)), _attachedTo(std::exchange(other._attachedTo, nullptr)), _status(std::move(other._status)) {}
 
     PluginHandler& operator=(PluginHandler&& other) noexcept {
         if (this == &other) {
             return *this;
         }
-        releaseInstance();
-        std::ignore     = _library.unload();
-        _library        = std::move(other._library);
-        _create_fn      = std::exchange(other._create_fn, nullptr);
-        _destroy_fn     = std::exchange(other._destroy_fn, nullptr);
-        _instance       = std::exchange(other._instance, nullptr);
-        _descriptor     = std::exchange(other._descriptor, nullptr);
-        _descriptorInfo = std::move(other._descriptorInfo);
-        _status         = std::move(other._status);
+        release();
+        _library    = std::move(other._library);
+        _descriptor = std::exchange(other._descriptor, nullptr);
+        _attachedTo = std::exchange(other._attachedTo, nullptr);
+        _status     = std::move(other._status);
         return *this;
     }
 
-    ~PluginHandler() {
-        releaseInstance();
-        std::ignore = _library.unload();
-    }
+    ~PluginHandler() { release(); }
 
-    /// Completes when the library is open and factories are bound.
+    /// Completes when the library is open and its descriptor is resolved.
     /// On native platforms done runs before loadAsync returns.
     void loadAsync(const std::string& plugin_file, std::function<void(std::expected<void, Error>)> done) {
         if (!done) {
             return;
         }
-        releaseInstance();
-        if (_library.isLoaded()) {
-            std::ignore = _library.unload();
-        }
+        release();
 
         _library.loadAsync(plugin_file, [this, done = std::move(done)](std::expected<void, Error> open) mutable {
             if (!open) {
@@ -375,7 +317,7 @@ public:
                 done(std::unexpected(Error{_status}));
                 return;
             }
-            if (!bindFactories()) {
+            if (!bindDescriptor()) {
                 done(std::unexpected(Error{_status}));
                 return;
             }
@@ -383,53 +325,43 @@ public:
         });
     }
 
-    explicit operator bool() const { return _instance != nullptr; }
+    /// attaches the descriptor as a file module; the handler detaches it again when it is destroyed
+    [[nodiscard]] std::expected<void, Error> attachTo(BlockRegistry& registry) {
+        auto attached = registry.attach(*_descriptor, ModuleOrigin::file);
+        if (attached) {
+            _attachedTo = &registry;
+        }
+        return attached;
+    }
+
+    explicit operator bool() const { return _descriptor != nullptr; }
 
     [[nodiscard]] const std::string& status() const { return _status; }
 
     [[nodiscard]] const module::Descriptor* descriptor() const { return _descriptor; }
-
-    auto* operator->() const { return _instance; }
 };
+
+#endif // INTERNAL_ENABLE_BLOCK_PLUGINS
 
 class PluginLoader {
 private:
-    detail::YamlDefinitionsLoader                _yamlRegistry;
+    detail::YamlDefinitionsLoader _yamlRegistry;
+    BlockRegistry*                _registry;
+
+#ifdef INTERNAL_ENABLE_BLOCK_PLUGINS
     std::vector<PluginHandler>                   _pluginHandlers;
     std::unordered_map<std::string, std::string> _failedPlugins;
     std::unordered_set<std::string>              _loadedPluginFiles;
     std::vector<std::string>                     _pluginSearchPaths;
-
-    std::unordered_map<std::string, gr_plugin_base*> _pluginForBlockName;
-    std::unordered_map<std::string, gr_plugin_base*> _pluginForSchedulerName;
-
-    BlockRegistry*     _registry;
-    SchedulerRegistry* _schedulerRegistry;
-
-    gr_plugin_base* pluginForBlockName(std::string_view name) const { //
-        return detail::optionalMapAt<gr_plugin_base*>(_pluginForBlockName, name, nullptr);
-    }
-
-    gr_plugin_base* pluginForSchedulerName(std::string_view name) const { //
-        return detail::optionalMapAt<gr_plugin_base*>(_pluginForSchedulerName, name, nullptr);
-    }
 
     std::expected<void, Error> registerHandler(PluginHandler&& handler, const std::string& fileString) {
         if (!handler) {
             _failedPlugins[fileString] = handler.status();
             return std::unexpected(Error{handler.status()});
         }
-        if (const module::Descriptor* descriptor = handler.descriptor()) {
-            if (auto attached = _registry->attach(*descriptor); !attached) {
-                _failedPlugins[fileString] = attached.error().message;
-                return attached;
-            }
-        }
-        for (std::string_view blockName : handler->availableBlocks()) {
-            _pluginForBlockName.emplace(std::string(blockName), handler.operator->());
-        }
-        for (std::string_view schedulerName : handler->availableSchedulers()) {
-            _pluginForSchedulerName.emplace(std::string(schedulerName), handler.operator->());
+        if (auto attached = handler.attachTo(*_registry); !attached) {
+            _failedPlugins[fileString] = attached.error().message;
+            return attached;
         }
         _pluginHandlers.push_back(std::move(handler));
         return {};
@@ -443,11 +375,19 @@ private:
         _loadedPluginFiles.insert(fileString);
         std::ignore = registerHandler(PluginHandler(fileString), fileString);
     }
+#endif
 
 public:
-    PluginLoader(BlockRegistry& registry, SchedulerRegistry& scheduler_registry, std::span<const std::string> paths) : _yamlRegistry(paths), _pluginSearchPaths(paths.begin(), paths.end()), _registry(&registry), _schedulerRegistry(&scheduler_registry) {
-#if !defined(__EMSCRIPTEN__)
+    PluginLoader(BlockRegistry& registry, std::span<const std::string> paths)
+        : _yamlRegistry(paths), _registry(&registry)
+#ifdef INTERNAL_ENABLE_BLOCK_PLUGINS
+          ,
+          _pluginSearchPaths(paths.begin(), paths.end())
+#endif
+    {
+#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
         // Native: directory scan + synchronous open (loadAsync completes inline).
+        // Emscripten: open is asynchronous; use loadPluginAsync / loadPluginsAsync before expecting plugin block types.
         for (const auto& pathStr : _pluginSearchPaths) {
             const std::filesystem::path directory(pathStr);
             if (!std::filesystem::is_directory(directory)) {
@@ -459,16 +399,12 @@ public:
                 }
             }
         }
-#else
-        // Emscripten: open is asynchronous; use loadPluginAsync / loadPluginsAsync before
-        // expecting plugin block types. YAML definitions from paths still load in the constructor.
-        (void)0;
 #endif
     }
 
-    BlockRegistry&     registry() { return *_registry; }
-    SchedulerRegistry& schedulerRegistry() { return *_schedulerRegistry; }
+    BlockRegistry& registry() { return *_registry; }
 
+#ifdef INTERNAL_ENABLE_BLOCK_PLUGINS
     const auto& plugins() const { return _pluginHandlers; }
 
     const auto& failedPlugins() const { return _failedPlugins; }
@@ -607,37 +543,25 @@ public:
         }
     }
 
+#endif // INTERNAL_ENABLE_BLOCK_PLUGINS
+
     std::vector<std::string> availableBlocks() const {
-        auto properBlocks     = _pluginForBlockName | std::views::keys;
-        auto blockDefinitions = _yamlRegistry._definitionForBlockName | std::views::keys;
-
         std::vector<std::string> result;
-        result.reserve(std::ranges::size(properBlocks) + std::ranges::size(blockDefinitions));
-        result.insert(result.end(), properBlocks.begin(), properBlocks.end());
-        result.insert(result.end(), blockDefinitions.begin(), blockDefinitions.end());
-
-#ifndef NDEBUG
-        std::println("availableBlocks in {} are {}", static_cast<const void*>(this), result);
-#endif
-
-        const auto& builtin = _registry->keys();
-        result.insert(result.end(), builtin.begin(), builtin.end());
-
-        // remove duplicates
+        for (const module::InstanceEntry& entry : _registry->blocks()) {
+            if (!entry.name.empty()) {
+                result.emplace_back(entry.name);
+            }
+            result.emplace_back(entry.typeName);
+        }
+        std::ranges::copy(_yamlRegistry._definitionForBlockName | std::views::keys, std::back_inserter(result));
         std::ranges::sort(result);
-        auto newEnd = std::ranges::unique(result).begin();
-        result.erase(newEnd, result.end());
+        result.erase(std::ranges::unique(result).begin(), result.end());
         return result;
     }
 
     std::shared_ptr<gr::BlockModel> instantiate(std::string_view name, const property_map& params = property_map{}) {
-        // Try to create a node from the global registry
         if (auto result = _registry->create(name, params)) {
-            return result;
-        }
-
-        if (auto* plugin = pluginForBlockName(name); plugin != nullptr) {
-            return plugin->createBlock(name, params);
+            return std::move(*result);
         }
 
         if (const auto def = _yamlRegistry.definitionForBlockName(name)) {
@@ -649,123 +573,40 @@ public:
             return *result;
         }
 
-#ifndef NDEBUG
-        std::print("Available blocks in the registry\n");
-        for (const auto& block : _registry->keys()) {
-            std::print("    {}\n", block);
-        }
-        std::print("]\n");
-
-        std::print("Available blocks from plugins [\n");
-        for (const auto& [blockName, _] : _pluginForBlockName) {
-            std::print("    {}\n", blockName);
-        }
-        std::print("]\n");
-
-        std::print("Available YAML definitions[\n");
-        for (const auto& [blockName, _] : _yamlRegistry._definitionForBlockName) {
-            std::print("    {}\n", blockName);
-        }
-        std::print("]\n");
-#endif
-        std::print("Error: Plugin not found for '{}', returning nullptr.\n", name);
+        gr::log::warning("block '{}' is neither in the registry nor a YAML definition", name);
         return {};
     }
 
     std::shared_ptr<gr::SchedulerModel> instantiateScheduler(std::string_view name, const property_map& params = property_map{}) {
-        if (auto result = _schedulerRegistry->create(name, params)) {
-            return std::shared_ptr<gr::SchedulerModel>(result.release());
-        }
-
-        auto* plugin = pluginForSchedulerName(name);
-
-        if (plugin == nullptr) {
-#ifndef NDEBUG
-            std::println("Could not find scheduler {}. Available schedulers in the registry", name);
-            for (const auto& scheduler : _schedulerRegistry->keys()) {
-                std::print("    {}\n", scheduler);
-            }
-            std::print("]\n");
-
-            std::print("Available schedulers from plugins [\n");
-            for (const auto& [schedulerName, _] : _pluginForSchedulerName) {
-                std::print("    {}\n", schedulerName);
-            }
-            std::print("]\n");
-#endif
-            std::print("Error: Scheduler plugin not found for '{}', returning nullptr.\n", name);
+        if (!_registry->containsScheduler(name)) {
+            gr::log::warning("scheduler '{}' is not in the registry", name);
             return {};
         }
-
-        auto result = plugin->createScheduler(name, params);
-        return std::shared_ptr<gr::SchedulerModel>(result.release());
+        auto result = _registry->createScheduler(name, params);
+        if (!result) {
+            gr::log::error("scheduler '{}' failed to instantiate: {}", name, result.error().message);
+            return {};
+        }
+        return std::move(*result);
     }
 
     std::vector<std::string> availableSchedulers() const {
-        auto                     keysView = _pluginForSchedulerName | std::views::keys;
-        std::vector<std::string> result(keysView.begin(), keysView.end());
-
-        const auto& builtin = _schedulerRegistry->keys();
-        result.insert(result.end(), builtin.begin(), builtin.end());
-
-        // remove duplicates
+        std::vector<std::string> result;
+        for (const module::InstanceEntry& entry : _registry->schedulers()) {
+            result.emplace_back(entry.name.empty() ? entry.typeName : entry.name);
+            result.emplace_back(entry.typeName);
+        }
         std::ranges::sort(result);
-        auto newEnd = std::ranges::unique(result).begin();
-        result.erase(newEnd, result.end());
+        result.erase(std::ranges::unique(result).begin(), result.end());
         return result;
     }
 
-    bool isBlockAvailable(std::string_view block) const { return _registry->contains(block) || pluginForBlockName(block) != nullptr; }
-
-    bool isSchedulerAvailable(std::string_view scheduler) const { return _schedulerRegistry->contains(scheduler) || pluginForSchedulerName(scheduler) != nullptr; }
-
-    const auto& definitionForBlockName() const { return _yamlRegistry._definitionForBlockName; }
-};
-#else
-// Plugin system disabled (GR_ENABLE_BLOCK_REGISTRY / INTERNAL_ENABLE_BLOCK_PLUGINS off)
-class PluginLoader {
-private:
-    detail::YamlDefinitionsLoader _yamlRegistry;
-    BlockRegistry*                _registry;
-    SchedulerRegistry*            _schedulerRegistry;
-
-public:
-    PluginLoader(BlockRegistry& registry, SchedulerRegistry& scheduler_registry, std::span<const std::string> paths) : _yamlRegistry(paths), _registry(&registry), _schedulerRegistry(&scheduler_registry) {}
-
-    BlockRegistry&     registry() { return *_registry; }
-    SchedulerRegistry& schedulerRegistry() { return *_schedulerRegistry; }
-
-    auto availableBlocks() const { return _registry->keys(); }
-    auto availableSchedulers() const { return _schedulerRegistry->keys(); }
-
-    std::shared_ptr<gr::BlockModel> instantiate(std::string_view name, const property_map& params = {}) {
-        if (auto result = _registry->create(name, params)) {
-            return result;
-        }
-
-        if (const auto def = _yamlRegistry.definitionForBlockName(name)) {
-            auto result = detail::instantiateBlockFromYamlDefinition(*this, *def);
-            if (!result) {
-                gr::log::error("YAML block instantiation failed for '{}': {} ({})", name, result.error().message, result.error().location());
-                return nullptr;
-            }
-            return *result;
-        }
-
-        return nullptr;
-    }
-
-    std::shared_ptr<gr::SchedulerModel> instantiateScheduler(std::string_view name, const property_map& params = {}) {
-        auto result = _schedulerRegistry->create(name, params);
-        return result ? std::shared_ptr<gr::SchedulerModel>((result.release())) : nullptr;
-    }
-
     bool isBlockAvailable(std::string_view block) const { return _registry->contains(block); }
-    bool isSchedulerAvailable(std::string_view scheduler) const { return _schedulerRegistry->contains(scheduler); }
+
+    bool isSchedulerAvailable(std::string_view scheduler) const { return _registry->containsScheduler(scheduler); }
 
     const auto& definitionForBlockName() const { return _yamlRegistry._definitionForBlockName; }
 };
-#endif
 
 PluginLoader& globalPluginLoader();
 

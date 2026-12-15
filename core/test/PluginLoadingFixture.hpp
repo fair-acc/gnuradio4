@@ -27,8 +27,7 @@ inline std::string pluginPath(std::string_view name) { return std::format("{}/pl
 
 struct SequentialLoad {
     gr::BlockRegistry                           registry;
-    gr::SchedulerRegistry                       schedulerRegistry;
-    gr::PluginLoader                            loader{registry, schedulerRegistry, {}};
+    gr::PluginLoader                            loader{registry, {}};
     std::vector<std::expected<void, gr::Error>> completions;
     std::atomic<bool>                           finished{false};
 

@@ -3,7 +3,9 @@
 #include <gnuradio-4.0/AbiHeadersHash.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <compare>
 #include <format>
 #include <ranges>
 #include <string>
@@ -35,7 +37,73 @@ std::unexpected<Error> refuse(std::format_string<Args...> format, Args&&... args
     return std::unexpected(Error{std::format(format, std::forward<Args>(args)...)});
 }
 
+struct VersionParts {
+    std::array<std::uint64_t, 3> core{};
+    std::string_view             preRelease;
+};
+
+VersionParts parseVersion(std::string_view version) {
+    version                       = version.substr(0, version.find('+'));
+    version                       = version.starts_with('v') ? version.substr(1) : version;
+    const std::size_t      dash   = version.find('-');
+    const std::string_view number = version.substr(0, dash);
+    VersionParts           parts{.preRelease = dash == std::string_view::npos ? std::string_view{} : version.substr(dash + 1)};
+    std::size_t            index = 0;
+    for (const auto field : number | std::views::split('.') | std::views::take(parts.core.size())) {
+        const std::string_view text{field.begin(), field.end()};
+        std::from_chars(text.data(), text.data() + text.size(), parts.core[index++]);
+    }
+    return parts;
+}
+
+bool isDigit(char c) { return c >= '0' && c <= '9'; }
+
+// runs of digits compare numerically, runs of anything else in ASCII: RC3 < RC10, RC2 < dev
+std::strong_ordering compareIdentifiers(std::string_view a, std::string_view b) {
+    const bool numericA = std::ranges::all_of(a, isDigit);
+    const bool numericB = std::ranges::all_of(b, isDigit);
+    if (numericA != numericB) { // a numeric identifier ranks below an alphanumeric one
+        return numericA ? std::strong_ordering::less : std::strong_ordering::greater;
+    }
+    while (!a.empty() && !b.empty()) {
+        const bool digits = isDigit(a.front()) && isDigit(b.front());
+        const auto runEnd = [digits](std::string_view text) { return std::ranges::find_if(text, [digits](char c) { return isDigit(c) != digits; }) - text.begin(); };
+        const auto runA   = a.substr(0, static_cast<std::size_t>(runEnd(a)));
+        const auto runB   = b.substr(0, static_cast<std::size_t>(runEnd(b)));
+        a.remove_prefix(runA.size());
+        b.remove_prefix(runB.size());
+        std::strong_ordering order = std::strong_ordering::equal;
+        if (digits) { // compared as numbers of any length: without leading zeros, the longer run is the larger
+            const auto withoutLeadingZeros = [](std::string_view run) { return run.substr(std::min(run.find_first_not_of('0'), run.size())); };
+            const auto numberA             = withoutLeadingZeros(runA);
+            const auto numberB             = withoutLeadingZeros(runB);
+            order                          = numberA.size() != numberB.size() ? numberA.size() <=> numberB.size() : numberA.compare(numberB) <=> 0;
+        } else {
+            order = runA.compare(runB) <=> 0;
+        }
+        if (order != 0) {
+            return order;
+        }
+    }
+    return a.size() <=> b.size();
+}
+
 } // namespace
+
+std::strong_ordering compareVersions(std::string_view a, std::string_view b) noexcept {
+    const VersionParts partsA = parseVersion(a);
+    const VersionParts partsB = parseVersion(b);
+    if (const auto order = partsA.core <=> partsB.core; order != 0) {
+        return order;
+    }
+    if (partsA.preRelease.empty() || partsB.preRelease.empty()) {
+        return partsA.preRelease.empty() <=> partsB.preRelease.empty(); // a release ranks above its pre-releases
+    }
+    const auto identifiersOf = [](std::string_view preRelease) { return preRelease | std::views::split('.') | std::views::transform([](const auto& token) { return std::string_view{token.begin(), token.end()}; }); };
+    auto       identifiersA  = identifiersOf(partsA.preRelease);
+    auto       identifiersB  = identifiersOf(partsB.preRelease);
+    return std::lexicographical_compare_three_way(identifiersA.begin(), identifiersA.end(), identifiersB.begin(), identifiersB.end(), compareIdentifiers);
+}
 
 namespace {
 constexpr auto kHostAbiFingerprint = kAbiFingerprint + gr::meta::fixed_string{GR4_ABI_HEADERS_FIELD};
@@ -54,11 +122,14 @@ std::expected<void, Error> checkAbi(const Descriptor& module, std::string_view h
     if (module.abiFingerprint == nullptr) {
         return refuse("module '{}' has no ABI fingerprint", name);
     }
+    if (std::string_view{module.abiFingerprint} == hostAbi) {
+        return {};
+    }
 
     const std::vector<Field> moduleFields     = splitFields(module.abiFingerprint);
     std::vector<Field>       hostFields       = splitFields(hostAbi);
     const bool               moduleHasHeaders = std::ranges::any_of(moduleFields, [](const Field& field) { return field.key == "headers"; });
-    if (!moduleHasHeaders) {
+    if (!moduleHasHeaders) { // makeDescriptor() and insert<T>() descriptors carry no header hash
         std::erase_if(hostFields, [](const Field& field) { return field.key == "headers"; });
     }
     const auto [moduleField, hostField] = std::ranges::mismatch(moduleFields, hostFields);

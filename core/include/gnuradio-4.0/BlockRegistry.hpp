@@ -1,10 +1,17 @@
 #ifndef GNURADIO_BLOCK_REGISTRY_HPP
 #define GNURADIO_BLOCK_REGISTRY_HPP
 
+#include <array>
+#include <atomic>
+#include <bitset>
+#include <cstdint>
 #include <expected>
 #include <memory>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gnuradio-4.0/config.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
@@ -42,131 +49,142 @@ namespace gr {
 using namespace std::string_literals;
 using namespace std::string_view_literals;
 
-template<typename TModel, template<typename...> typename TWrapper>
-class GeneralRegistry {
-    using this_t  = GeneralRegistry<TModel, TWrapper>;
-    using Factory = std::expected<TModel*, Error> (*)(const property_map&) noexcept;
+/// a module's descriptor with the owner that keeps its code and tables alive; builtin modules have an empty owner
+using ModuleRef = std::shared_ptr<const module::Descriptor>;
 
-    template<typename TBlock>
-    static std::expected<TModel*, Error> defaultFactory(const property_map& params) noexcept {
-        return new TWrapper<TBlock>(params);
-    }
+/**
+ * The block and scheduler types of the attached module descriptors, looked up by `InstanceEntry::name` or `typeName`.
+ * Per module id one record is visible: the pinned one, else the highest version (module::compareVersions),
+ * a tie going to `ModuleOrigin::builtin`, then to the earlier attach; the others are shadowed.
+ * Records with an empty module id (`insert<T, Name>()`) are never shadowed; of equal names in different modules the earliest attached wins.
+ * Lock-free: every read is safe against concurrent attach, detach and pin from any thread; attaching the same descriptor concurrently is the caller's to serialise.
+ * A snapshot holds the modules of one moment: it pins again while an attach, detach or pin finishes during its pass.
+ * A created block keeps its module attached until it is destroyed; a detached module's slot is free at once.
+ * Modules receive registries and never own one.
+ */
+struct GNURADIO_EXPORT BlockRegistry {
+private:
+    enum class EntryKind : std::uint8_t { block, scheduler };
 
-    struct TTypeHandler {
-        std::string alias;
-        Factory     createFunction = nullptr;
+    /// `state`: phase in 2 bits (free, claimed, live, retired), reader pins in the upper 30.
+    /// attach: free -> claimed (fields written, no reader) -> live; readers pin a live slot, read its fields, unpin;
+    /// detach: live -> retired; the unpin that leaves a retired slot unpinned makes it claimed, releases `module`, then frees it.
+    struct Slot {
+        std::atomic<std::uint32_t> state{0U};
+        ModuleRef                  module;
+        std::uint32_t              attachSequence = 0U;
+        ModuleOrigin               origin         = ModuleOrigin::builtin;
+        std::atomic<std::uint32_t> pinDecision{0U}; // `pinSequence << 1 | pinned` of the latest pin of this module id that reached the slot
+        std::string_view           sourceUri;
     };
 
-    std::map<std::string, TTypeHandler, std::less<>> _blockTypeHandlers;
-
 public:
-    GeneralRegistry()                               = default;
-    GeneralRegistry(const this_t& other)            = delete;
-    GeneralRegistry& operator=(const this_t& other) = delete;
+    /// pins every module attached when it is reached, so views, names and descriptors stay valid until it ends; never keep a view past it
+    struct GNURADIO_EXPORT Snapshot {
+    private:
+        friend struct BlockRegistry;
 
-    GeneralRegistry(this_t&& other) noexcept : _blockTypeHandlers(std::exchange(other._blockTypeHandlers, {})) {}
-    GeneralRegistry& operator=(this_t&& other) noexcept {
-        auto tmp = std::move(other);
-        std::swap(_blockTypeHandlers, tmp._blockTypeHandlers);
-        return *this;
-    }
-    ~GeneralRegistry() = default;
+        struct Found {
+            const module::InstanceEntry* entry = nullptr;
+            const Slot*                  slot  = nullptr;
+        };
 
-    template<BlockLike TBlock>
-    requires std::is_constructible_v<TBlock, property_map>
-    bool insert(std::string_view alias = "", std::string_view aliasParameters = "") {
-        return insert(gr::meta::type_name<TBlock>(), module::registeredName(alias, aliasParameters), &defaultFactory<TBlock>);
-    }
+        const BlockRegistry&     _registry;
+        std::bitset<kMaxModules> _held;
 
-#ifdef GR_ENABLE_BLOCK_REGISTRY
-    bool insert(std::string_view typeName, std::string_view alias, Factory factory) {
-        auto handler = TTypeHandler{.alias = std::string(alias), .createFunction = factory};
+        [[nodiscard]] static const module::Tables& tablesOf(const Slot& slot) noexcept;
+        [[nodiscard]] auto                         heldSlots() const noexcept;
+        [[nodiscard]] auto                         visibleSlots() const noexcept;
+        [[nodiscard]] const Slot*                  visibleSlotOf(std::string_view moduleId) const noexcept;
+        [[nodiscard]] bool                         isVisible(const Slot& slot) const noexcept;
+        [[nodiscard]] Found                        find(std::string_view nameOrTypeName, EntryKind kind) const noexcept;
 
-        auto resName = _blockTypeHandlers.insert_or_assign(std::string(typeName), handler);
+        /// the inline views below reach a slot only through these two, so module code compiled against this header reads no `Slot` field
+        [[nodiscard]] const module::Tables* visibleTablesAt(std::size_t slotIndex) const noexcept;
+        [[nodiscard]] ModuleRecord          recordAt(std::size_t slotIndex) const noexcept;
+        void                                pinLiveSlots() noexcept;
+        void                                unpinHeld() noexcept;
 
-        bool aliasInserted = false;
-        if (!alias.empty()) {
-            handler.alias.clear();
-            _blockTypeHandlers[std::string(alias)] = handler;
-            auto resAlias                          = _blockTypeHandlers.insert_or_assign(std::string(alias), handler);
-            aliasInserted                          = resAlias.second;
+        [[nodiscard]] auto heldIndices() const noexcept {
+            constexpr int kEnd = static_cast<int>(kMaxModules); // iota over int: its difference type is long, not __int128
+            return std::views::iota(0, kEnd) | std::views::transform([](int i) { return static_cast<std::size_t>(i); }) | std::views::filter([this](std::size_t i) { return _held.test(i); });
+        }
+        [[nodiscard]] auto visibleTables() const noexcept {
+            return heldIndices() | std::views::transform([this](std::size_t i) { return visibleTablesAt(i); }) | std::views::filter([](const module::Tables* tables) { return tables != nullptr; });
         }
 
-        return resName.second || aliasInserted;
-    }
-#else
-    bool insert([[maybe_unused]] std::string_view typeName, [[maybe_unused]] std::string_view alias, [[maybe_unused]] Factory factory) {
-        return false;
-        // disables plugin system in favour of faster compile-times and when runtime or Python wrapping APIs are not requrired
-        // e.g. for compile-time only flow-graphs or for CI runners
-    }
-#endif
+    public:
+        explicit Snapshot(const BlockRegistry& registry) noexcept;
+        ~Snapshot();
+        Snapshot(const Snapshot&)            = delete;
+        Snapshot& operator=(const Snapshot&) = delete;
+        Snapshot(Snapshot&&)                 = delete;
+        Snapshot& operator=(Snapshot&&)      = delete;
 
-    [[nodiscard]] std::unique_ptr<TModel> create(std::string_view blockName, property_map blockParams) const {
-        if (auto blockIt = _blockTypeHandlers.find(blockName); blockIt != _blockTypeHandlers.end()) {
-            auto created = blockIt->second.createFunction(blockParams);
-            return created ? std::unique_ptr<TModel>(*created) : nullptr;
+        [[nodiscard]] auto blocks() const noexcept {
+            return visibleTables() | std::views::transform([](const module::Tables* tables) { return tables->units; }) | std::views::join | std::views::join;
+        }
+        [[nodiscard]] auto schedulers() const noexcept {
+            return visibleTables() | std::views::transform([](const module::Tables* tables) { return tables->schedulers; }) | std::views::join;
+        }
+        [[nodiscard]] auto modules() const noexcept {
+            return heldIndices() | std::views::transform([this](std::size_t i) { return recordAt(i); });
         }
 
-        return nullptr;
+        /// the registered name of the block or scheduler of C++ type `typeName`, else `typeName`
+        [[nodiscard]] std::string_view registeredName(std::string_view typeName) const noexcept;
+    };
+    static_assert(sizeof(Snapshot) == sizeof(const BlockRegistry*) + sizeof(std::bitset<kMaxModules>), "the fingerprint's `modules` field covers the snapshot's size only while it holds exactly these two members");
+
+    BlockRegistry()                                = default;
+    BlockRegistry(const BlockRegistry&)            = delete;
+    BlockRegistry& operator=(const BlockRegistry&) = delete;
+    BlockRegistry(BlockRegistry&&)                 = delete;
+    BlockRegistry& operator=(BlockRegistry&&)      = delete;
+
+    [[nodiscard]] Snapshot snapshot() const noexcept { return Snapshot{*this}; }
+
+    /// the same descriptor again is a no-op; a refused ABI or malformed descriptor adds nothing; `moduleRef` is released when detached and no block created from it is left
+    /// `sourceUri`: where the module came from (empty if unknown); the view must stay valid as long as `moduleRef` does, normally because that owner holds the text
+    [[nodiscard]] std::expected<void, Error> attach(ModuleRef moduleRef, ModuleOrigin origin, std::string_view sourceUri = {}) noexcept;
+    /// `descriptor` and its tables must have static storage duration
+    [[nodiscard]] std::expected<void, Error> attach(const module::Descriptor& descriptor, ModuleOrigin origin = ModuleOrigin::builtin) noexcept { return attach(ModuleRef(std::shared_ptr<void>{}, &descriptor), origin); }
+    /// compares addresses only: `descriptor` may already be freed
+    [[nodiscard]] std::expected<void, Error> detach(const module::Descriptor& descriptor) noexcept;
+    /// makes the attached record of `moduleId` and `version` the visible one, and unpins the other records of that id; of concurrent pins the later started wins
+    [[nodiscard]] std::expected<void, Error> pin(std::string_view moduleId, std::string_view version) noexcept;
+    /// bumped after every attach, detach and pin: an equal count before and after a sequence of reads means no module changed in between
+    [[nodiscard]] std::uint32_t changeCount() const noexcept;
+
+    /// attaches a one-entry module of an empty id: a block, or a scheduler for a SchedulerLike `T`; `Name` as in module::instanceEntry
+    template<typename T, gr::meta::fixed_string Name = "">
+    [[nodiscard]] std::expected<void, Error> insert() noexcept {
+        return attach(module::detail::SingleEntryModule<T, Name>::kDescriptor);
     }
 
-    [[nodiscard]] std::vector<std::string> keys() const {
-        auto view = _blockTypeHandlers | std::views::keys;
-        return {view.begin(), view.end()};
-    }
+    /// the block keeps its module alive until it is destroyed
+    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error>     create(std::string_view nameOrTypeName, const property_map& parameters) const noexcept;
+    [[nodiscard]] std::expected<std::shared_ptr<SchedulerModel>, Error> createScheduler(std::string_view nameOrTypeName, const property_map& parameters) const noexcept;
+    /// the module whose block entry `create` uses for `nameOrTypeName`; empty if none
+    [[nodiscard]] ModuleRef moduleOf(std::string_view nameOrTypeName) const noexcept;
+    [[nodiscard]] bool      contains(std::string_view nameOrTypeName) const noexcept;
+    [[nodiscard]] bool      containsScheduler(std::string_view nameOrTypeName) const noexcept;
 
-    [[nodiscard]] bool contains(std::string_view blockName) const { return _blockTypeHandlers.contains(blockName); }
+private:
+    mutable std::array<Slot, kMaxModules> _slots{};
+    std::atomic<std::uint32_t>            _nextAttachSequence{1U};
+    std::atomic<std::uint32_t>            _nextPinSequence{1U};
+    std::atomic<std::uint32_t>            _changeCount{0U};
 
-    std::string typeName(const std::shared_ptr<BlockModel>& block) {
-        auto name = block->typeName();
-        auto it   = _blockTypeHandlers.find(name);
-        if (it != _blockTypeHandlers.end() && !it->second.alias.empty()) {
-            return it->second.alias;
-        }
-        return std::string(name);
-    }
-
-    void merge(this_t& anotherRegistry) {
-        if (this == std::addressof(anotherRegistry)) {
-            return;
-        }
-
-        _blockTypeHandlers.insert(anotherRegistry._blockTypeHandlers.cbegin(), anotherRegistry._blockTypeHandlers.cend());
-    }
-};
-
-class BlockRegistry : public GeneralRegistry<BlockModel, BlockWrapper> {
-public:
-    /// inserts every entry of every unit of `descriptor`; a refused ABI adds nothing and returns the checkAbi error unchanged
-    [[nodiscard]] std::expected<void, Error> attach(const module::Descriptor& descriptor) noexcept {
-        if (auto abi = module::checkAbi(descriptor); !abi) {
-            return abi;
-        }
-        for (const std::span<const module::InstanceEntry> unit : static_cast<const module::Tables*>(descriptor.tables)->units) {
-            for (const module::InstanceEntry& entry : unit) {
-                insert(entry.typeName, entry.name, entry.create);
-            }
-        }
-        return {};
-    }
-
-    friend BlockRegistry& globalBlockRegistry(std::source_location location);
-};
-
-class SchedulerRegistry : public GeneralRegistry<SchedulerModel, SchedulerWrapper> {
-    friend SchedulerRegistry& globalSchedulerRegistry(std::source_location location);
+    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> createEntry(std::string_view nameOrTypeName, EntryKind kind, const property_map& parameters) const noexcept;
+    void                                                            unpin(Slot& slot) const noexcept;
 };
 
 GNURADIO_EXPORT
 BlockRegistry& globalBlockRegistry(std::source_location location = std::source_location::current());
 
-GNURADIO_EXPORT
-SchedulerRegistry& globalSchedulerRegistry(std::source_location location = std::source_location::current());
-
 namespace module {
 
-/// attaches `descriptor` to `registry` and logs a refusal, naming the module id and the error
 inline bool attachLogged(BlockRegistry& registry, const Descriptor& descriptor) noexcept {
     const std::expected<void, Error> attached = registry.attach(descriptor);
     if (!attached) [[unlikely]] {
@@ -179,7 +197,7 @@ inline bool attachLogged(BlockRegistry& registry, const Descriptor& descriptor) 
 
 } // namespace gr
 
-/// registers the module of `descriptorFn` (a `const gr::module::Descriptor*()` function) into `gr::globalBlockRegistry()` at load time
+/// `descriptorFn`: a `const gr::module::Descriptor*()` function; a refusal is logged, not thrown
 #if defined(EMBEDDED)
 #define GR_AUTO_REGISTER_MODULE(descriptorFn) static_assert(false, "GR_AUTO_REGISTER_MODULE is not available under EMBEDDED: list the module in GR4_BUILTIN_MODULES")
 #else
@@ -189,9 +207,6 @@ inline bool attachLogged(BlockRegistry& registry, const Descriptor& descriptor) 
 extern "C" {
 GNURADIO_EXPORT
 gr::BlockRegistry* grGlobalBlockRegistry(std::source_location location = std::source_location::current());
-
-GNURADIO_EXPORT
-gr::SchedulerRegistry* grGlobalSchedulerRegistry(std::source_location location = std::source_location::current());
 }
 
 #endif // GNURADIO_BLOCK_REGISTRY_HPP

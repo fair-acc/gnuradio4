@@ -18,6 +18,13 @@ std::expected<std::string, ParseError> readUriToString(std::string_view uri) {
     }
     return std::string(bytesExp->begin(), bytesExp->end());
 }
+
+#ifdef INTERNAL_ENABLE_BLOCK_PLUGINS
+void keepLoadedUntilExit(SharedLibrary&& library) {
+    static std::vector<SharedLibrary> plainLibraries;
+    plainLibraries.push_back(std::move(library));
+}
+#endif
 } // namespace detail
 
 PluginLoader& globalPluginLoader() {
@@ -51,7 +58,7 @@ PluginLoader& globalPluginLoader() {
         return result;
     };
 
-    static PluginLoader instance(gr::globalBlockRegistry(), gr::globalSchedulerRegistry(), {pluginPaths()});
+    static PluginLoader instance(gr::globalBlockRegistry(), {pluginPaths()});
     return instance;
 }
 

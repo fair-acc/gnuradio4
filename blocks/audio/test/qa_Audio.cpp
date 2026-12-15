@@ -1352,15 +1352,15 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
 #ifdef GR_ENABLE_BLOCK_REGISTRY
     "legacy and multiplexed registry aliases create the expected port topology"_test = [] {
         gr::BlockRegistry registry;
-        expect(eq(gr::registerBlock<gr::audio::AudioSource<float>, "gr::audio::AudioSource<float>">(registry), 0));
-        expect(eq(gr::registerBlock<gr::audio::AudioSink<float>, "gr::audio::AudioSink<float>">(registry), 0));
-        expect(eq(gr::registerBlock<gr::audio::AudioSourceMultiplexed<float>, "gr::audio::AudioSourceMultiplexed<float>">(registry), 0));
-        expect(eq(gr::registerBlock<gr::audio::AudioSinkMultiplexed<float>, "gr::audio::AudioSinkMultiplexed<float>">(registry), 0));
+        expect(registry.insert<gr::audio::AudioSource<float>, "gr::audio::AudioSource<float>">().has_value());
+        expect(registry.insert<gr::audio::AudioSink<float>, "gr::audio::AudioSink<float>">().has_value());
+        expect(registry.insert<gr::audio::AudioSourceMultiplexed<float>, "gr::audio::AudioSourceMultiplexed<float>">().has_value());
+        expect(registry.insert<gr::audio::AudioSinkMultiplexed<float>, "gr::audio::AudioSinkMultiplexed<float>">().has_value());
         gr::Graph   graph;
-        const auto& source            = graph.addBlock(registry.create("gr::audio::AudioSource<float32>", {{"num_channels", gr::Size_t{2U}}}));
-        const auto& sink              = graph.addBlock(registry.create("gr::audio::AudioSink<float32>", {{"num_channels", gr::Size_t{2U}}}));
-        const auto& multiplexedSource = graph.addBlock(registry.create("gr::audio::AudioSourceMultiplexed<float32>", {{"n_outputs", gr::Size_t{8U}}}));
-        const auto& multiplexedSink   = graph.addBlock(registry.create("gr::audio::AudioSinkMultiplexed<float32>", {{"n_inputs", gr::Size_t{8U}}}));
+        const auto& source            = graph.addBlock(std::move(*registry.create("gr::audio::AudioSource<float32>", {{"num_channels", gr::Size_t{2U}}})));
+        const auto& sink              = graph.addBlock(std::move(*registry.create("gr::audio::AudioSink<float32>", {{"num_channels", gr::Size_t{2U}}})));
+        const auto& multiplexedSource = graph.addBlock(std::move(*registry.create("gr::audio::AudioSourceMultiplexed<float32>", {{"n_outputs", gr::Size_t{8U}}})));
+        const auto& multiplexedSink   = graph.addBlock(std::move(*registry.create("gr::audio::AudioSinkMultiplexed<float32>", {{"n_inputs", gr::Size_t{8U}}})));
         expect(source != nullptr && sink != nullptr && multiplexedSource != nullptr && multiplexedSink != nullptr) << fatal;
         expect(eq(source->dynamicOutputPortsSize(), 1UZ));
         expect(eq(sink->dynamicInputPortsSize(), 1UZ));
@@ -1369,11 +1369,10 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
     };
 
     "a saved multiplexed graph reloads with its port collections and connections"_test = [] {
-        gr::BlockRegistry     registry;
-        gr::SchedulerRegistry schedulers;
-        expect(eq(gr::registerBlock<gr::audio::AudioSourceMultiplexed<float>, "gr::audio::AudioSourceMultiplexed<float>">(registry), 0));
-        expect(eq(gr::registerBlock<gr::audio::AudioSinkMultiplexed<float>, "gr::audio::AudioSinkMultiplexed<float>">(registry), 0));
-        gr::PluginLoader           loader(registry, schedulers, {});
+        gr::BlockRegistry registry;
+        expect(registry.insert<gr::audio::AudioSourceMultiplexed<float>, "gr::audio::AudioSourceMultiplexed<float>">().has_value());
+        expect(registry.insert<gr::audio::AudioSinkMultiplexed<float>, "gr::audio::AudioSinkMultiplexed<float>">().has_value());
+        gr::PluginLoader           loader(registry, {});
         constexpr std::string_view stereoLoopback    = R"(blocks:
   - id: gr::audio::AudioSourceMultiplexed<float32>
     parameters:

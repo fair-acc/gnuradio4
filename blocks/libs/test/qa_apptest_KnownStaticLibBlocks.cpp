@@ -11,7 +11,11 @@ using namespace std::string_literals;
 int main() {
     gr::blocklib::initGrBasicBlocks(gr::globalBlockRegistry());
 
-    auto known = gr::globalBlockRegistry().keys();
+    std::vector<std::string> known;
+    for (const gr::module::InstanceEntry& entry : gr::globalBlockRegistry().snapshot().blocks()) {
+        known.emplace_back(entry.name);
+        known.emplace_back(entry.typeName);
+    }
     std::ranges::sort(known);
     std::vector<std::string> desired{
         "gr::basic::DataSink<float32>"s,          //
