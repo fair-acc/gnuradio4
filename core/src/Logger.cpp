@@ -360,11 +360,6 @@ Backend& compiledDefaultBackend() noexcept {
 #endif
 }
 
-Backend*& activeBackendStorage() noexcept {
-    static Backend* backend = &compiledDefaultBackend();
-    return backend;
-}
-
 } // namespace
 
 namespace detail {

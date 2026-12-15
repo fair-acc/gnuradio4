@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <limits>
 #include <map>
@@ -19,6 +20,7 @@
 
 #include <gnuradio-4.0/BlockTraits.hpp>
 #include <gnuradio-4.0/ComputeDomain.hpp>
+#include <gnuradio-4.0/Export.hpp>
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
@@ -599,6 +601,12 @@ enum class Category {
 };
 }
 
+/// the shared counter of every block's `unique_id`, one per process whichever module the block comes from
+GNURADIO_EXPORT inline std::size_t nextUniqueId() noexcept {
+    static std::atomic<std::size_t> counter{0UZ};
+    return counter.fetch_add(1UZ, std::memory_order_relaxed);
+}
+
 /// tags waiting for a delayed output sample, each with the output index it belongs to (Block::forwardDelayedTags)
 using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
 
@@ -727,7 +735,6 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  */
 template<typename Derived, typename... Arguments>
 class Block : public lifecycle::StateMachine<Derived>, public BlockBase {
-    static inline std::size_t _uniqueIdCounter{0UZ};
     template<typename T, gr::meta::fixed_string description = "", typename... Args>
     using A = Annotated<T, description, Args...>;
 
@@ -785,7 +792,7 @@ public:
 
     gr::Size_t strideCounter = 0UL; // leftover stride from previous calls
 
-    gr::meta::immutable<std::size_t>      unique_id   = gr::atomic_ref(_uniqueIdCounter).fetch_add(1UZ);
+    gr::meta::immutable<std::size_t>      unique_id   = nextUniqueId();
     gr::meta::immutable<std::pmr::string> unique_name = [this] {
         std::pmr::string result(std::pmr::polymorphic_allocator<char>(_resources.mechanicsResource()));
         gr::formatTo(result, "{}#{}", gr::meta::type_name<Derived>(), unique_id.value());

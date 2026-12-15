@@ -31,9 +31,12 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(std::strin
 }
 
 std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> Graph::replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties, const BlockRegistry& registry) {
-    auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
+    const auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
     if (it == _blocks.end()) {
         return std::unexpected(Error(gr::format("Block {} was not found in {}", uniqueName, this->unique_name)));
+    }
+    if (auto unexported = expectNoExportedPort(uniqueName); !unexported.has_value()) {
+        return std::unexpected(unexported.error());
     }
 
     auto created = registry.create(type, properties);
@@ -41,21 +44,24 @@ std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>
         return std::unexpected(std::move(created).error());
     }
     std::shared_ptr<BlockModel> newBlock = std::move(*created);
+    std::shared_ptr<BlockModel> oldBlock = *it;
 
-    addBlock(newBlock);
-
-    for (auto& edge : _edges) {
-        if (edge._sourceBlock == *it) {
+    const auto        touchesOldBlock = [&oldBlock](const Edge& edge) { return edge._sourceBlock == oldBlock || edge._destinationBlock == oldBlock; };
+    std::vector<Edge> inheritedEdges  = _edges | std::views::filter(touchesOldBlock) | std::ranges::to<std::vector>();
+    eraseEdgesOf(oldBlock);
+    for (Edge& edge : inheritedEdges) {
+        if (edge._sourceBlock == oldBlock) {
             edge._sourceBlock = newBlock;
         }
-
-        if (edge._destinationBlock == *it) {
+        if (edge._destinationBlock == oldBlock) {
             edge._destinationBlock = newBlock;
         }
+        edge._state = Edge::EdgeState::WaitingToBeConnected;
+        _edges.push_back(std::move(edge));
     }
 
-    std::shared_ptr<BlockModel> oldBlock = std::move(*it);
     _blocks.erase(it);
+    addBlock(newBlock);
 
     return std::pair{std::move(oldBlock), newBlock};
 }
@@ -278,6 +284,7 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
         }
     }
 
+    subGraph->_edges.clear(); // moved into this graph, still connected
     subGraph->clear();
     std::erase_if(_blocks, [&subgraphBlock](const std::shared_ptr<BlockModel>& block) { return block == subgraphBlock; });
     return {};

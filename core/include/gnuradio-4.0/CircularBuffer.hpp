@@ -61,6 +61,7 @@ static constexpr bool has_posix_mmap_interface = false;
 #include "MemoryAllocators.hpp"
 #include "Sequence.hpp"
 #include "WaitStrategy.hpp"
+#include <gnuradio-4.0/Export.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
@@ -172,7 +173,7 @@ class double_mapped_memory_resource : public std::pmr::memory_resource {
     [[nodiscard]] bool do_is_equal(const memory_resource& other) const noexcept override { return this == &other; }
 
 public:
-    static inline double_mapped_memory_resource* defaultAllocator() {
+    GNURADIO_EXPORT static inline double_mapped_memory_resource* defaultAllocator() {
         static auto instance = double_mapped_memory_resource();
         return &instance;
     }

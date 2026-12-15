@@ -16,6 +16,7 @@
 #include <type_traits>
 #include <utility>
 
+#include <gnuradio-4.0/Export.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -111,9 +112,16 @@ private:
 
 namespace detail {
 
-[[nodiscard]] Backend&    defaultBackend() noexcept;
-Backend*                  setBackend(Backend* backend) noexcept;
-[[nodiscard]] Backend&    activeBackend() noexcept;
+[[nodiscard]] Backend& defaultBackend() noexcept;
+Backend*               setBackend(Backend* backend) noexcept;
+[[nodiscard]] Backend& activeBackend() noexcept;
+
+// the one process-wide slot, shared by every module that links the core statically; its default is the exporting module's `defaultBackend()`
+GNURADIO_EXPORT inline Backend*& activeBackendStorage() noexcept {
+    static Backend* backend = &defaultBackend();
+    return backend;
+}
+
 void                      publish(Level level, std::string_view message, CallSite loc = {}) noexcept;
 [[nodiscard]] std::size_t drain(RecordConsumer consumer, void* user = nullptr) noexcept;
 [[nodiscard]] std::size_t flush() noexcept;

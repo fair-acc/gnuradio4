@@ -41,8 +41,7 @@ std::string commandName() noexcept {
     return std::string(gr::meta::enumName(command).value_or(""));
 }
 
-inline static const std::string defaultBlockProtocol  = "MDPW03";
-inline static const std::string defaultClientProtocol = "MDPC03";
+inline constexpr std::string_view kDefaultBlockProtocol = "MDPW03";
 
 } // namespace message
 
@@ -55,8 +54,8 @@ struct Message {
     using enum gr::message::Command;
     using Error = gr::Error;
 
-    std::string                        protocol = message::defaultBlockProtocol; ///< unique protocol name including version (e.g. 'MDPC03' or 'MDPW03')
-    message::Command                   cmd      = Notify;                        ///< command type (GET, SET, SUBSCRIBE, UNSUBSCRIBE, PARTIAL, FINAL, NOTIFY, READY, DISCONNECT, HEARTBEAT)
+    std::string                        protocol{message::kDefaultBlockProtocol}; ///< unique protocol name including version (e.g. 'MDPC03' or 'MDPW03')
+    message::Command                   cmd = Notify;                             ///< command type (GET, SET, SUBSCRIBE, UNSUBSCRIBE, PARTIAL, FINAL, NOTIFY, READY, DISCONNECT, HEARTBEAT)
     std::string                        serviceName;                              ///< service/block name (normally the URI path only), or client source ID (for broker/scheduler <-> worker messages) N.B empty string is wildcard
     std::string                        clientRequestID = "";                     ///< stateful: worker mirrors clientRequestID; stateless: worker generates unique increasing IDs (to detect packet loss)
     std::string                        endpoint;                                 ///< URI containing at least <path> and optionally <query> parameters (e.g. property name)

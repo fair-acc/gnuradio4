@@ -292,12 +292,14 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
     qa_ModuleLifetime
     lifetime_plugin_v1
     lifetime_plugin_v2
+    lifetime_plugin_provider
     bad_plugin
     gnuradio4::GrBasicBlocksShared)
   target_compile_definitions(
     qa_ModuleLifetime
     PRIVATE LIFETIME_PLUGIN_V1_PATH="$<TARGET_FILE:lifetime_plugin_v1>"
             LIFETIME_PLUGIN_V2_PATH="$<TARGET_FILE:lifetime_plugin_v2>"
+            LIFETIME_PLUGIN_PROVIDER_PATH="$<TARGET_FILE:lifetime_plugin_provider>"
             PLAIN_BLOCKLIB_PATH="$<TARGET_FILE:gnuradio4::GrBasicBlocksShared>")
 
   # a module reads the registry through exported accessors only: its object code names no `BlockRegistry::Slot`

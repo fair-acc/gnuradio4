@@ -1,5 +1,9 @@
 #include <gnuradio-4.0/SharedLibrary.hpp>
 
+#if !defined(EMBEDDED)
+#include <gnuradio-4.0/config.hpp>
+#endif
+
 #include <memory>
 #include <string>
 #include <unordered_map>

@@ -355,9 +355,7 @@ const boost::ut::suite<"merge-API zero global-heap (qa-local ::operator new sent
         expect(eq(results[63], 136));
     };
 
-    // PortMetaInfo::auto_update routes ~20 tree nodes through std::pmr::get_default_resource();
-    // installing the arena before construction keeps ::operator new untouched.
-    "default-constructed Port allocates nothing globally (arena-as-default)"_test = [] {
+    "default-constructed Port allocates nothing, neither globally nor from the default resource"_test = [] {
         gr::pmr::OwnedStaticArenaResource<8192UZ> arena;
         gr::allocator::pmr::ScopedDefaultResource scoped(&arena);
         GlobalNewSentinel                         sentinel;
@@ -366,7 +364,7 @@ const boost::ut::suite<"merge-API zero global-heap (qa-local ::operator new sent
         expect(eq(in.bufferSize(), 0UZ));
         expect(eq(out.bufferSize(), 0UZ));
         expect(eq(sentinel.delta(), 0UZ)) << "zero-capacity Port default ctor must not touch global new";
-        expect(gt(arena.used(), 0UZ)) << "auto_update's tree nodes must have landed on the arena";
+        expect(eq(arena.used(), 0UZ)) << "zero-capacity Port must not allocate its placeholder rings from the default resource";
     };
 
     // construction + steady-state under an arena default: zero global new (pmr-backed strings/settings/type-names).

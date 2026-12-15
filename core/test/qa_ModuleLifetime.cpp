@@ -1,4 +1,5 @@
 #include "PluginLoadingFixture.hpp"
+#include "plugins/lifetime_process_objects.hpp"
 
 #include <atomic>
 #include <format>
@@ -6,6 +7,10 @@
 #include <dlfcn.h>
 
 #include <boost/ut.hpp>
+
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/SchedulerModel.hpp>
 
 #if defined(__SANITIZE_ADDRESS__)
 inline constexpr bool kAddressSanitizer = true; // interposes dlclose itself
@@ -83,8 +88,52 @@ void expectStillMapped(std::string_view path, int before) {
     return version ? version->value_or(std::string("<not a string>")) : std::string("<missing>");
 }
 
-const std::string kV1 = LIFETIME_PLUGIN_V1_PATH;
-const std::string kV2 = LIFETIME_PLUGIN_V2_PATH;
+struct CoreSink : gr::Block<CoreSink> {
+    gr::PortIn<float> in;
+    GR_MAKE_REFLECTABLE(CoreSink, in);
+    void processOne(float) noexcept {}
+};
+
+struct CoreSource : gr::Block<CoreSource> {
+    gr::PortOut<float> out;
+    GR_MAKE_REFLECTABLE(CoreSource, out);
+    [[nodiscard]] float processOne() noexcept { return 0.f; }
+};
+
+void wire(gr::Graph& graph, const std::shared_ptr<gr::BlockModel>& source, const std::shared_ptr<gr::BlockModel>& sink, std::string_view sinkPort, std::string_view sourcePort = "out") {
+    using namespace boost::ut;
+    expect(fatal(graph.connect(source, gr::PortDefinition(std::string(sourcePort)), sink, gr::PortDefinition(std::string(sinkPort))).has_value()));
+    expect(fatal(graph.connectPendingEdges()));
+}
+
+template<typename TFunction>
+auto callInMappedPlugin(std::string_view path, const char* symbol, auto&&... args) {
+    using namespace boost::ut;
+    void* const handle = dlopen(std::string(path).c_str(), RTLD_NOW | RTLD_NOLOAD);
+    expect(fatal(handle != nullptr)) << path << " is not mapped";
+    const auto function = reinterpret_cast<TFunction*>(dlsym(handle, symbol));
+    expect(fatal(function != nullptr)) << symbol;
+    const gr::on_scope_exit closeHandle{[handle] { realDlclose()(handle); }};
+    return function(args...);
+}
+
+[[nodiscard]] std::array<const void*, lifetime::kProcessObjectCount> processObjectsOfPlugin(std::string_view path) {
+    std::array<const void*, lifetime::kProcessObjectCount> objects{};
+    callInMappedPlugin<void(const void**)>(path, "gr_lifetime_process_objects", objects.data());
+    return objects;
+}
+
+struct CapturingBackend : gr::log::Backend {
+    std::vector<std::string> texts;
+    bool                     publish(const gr::log::LogRecord& record) noexcept override {
+        texts.emplace_back(record.text, record.textLength);
+        return true;
+    }
+};
+
+const std::string kV1       = LIFETIME_PLUGIN_V1_PATH;
+const std::string kV2       = LIFETIME_PLUGIN_V2_PATH;
+const std::string kProvider = LIFETIME_PLUGIN_PROVIDER_PATH;
 
 } // namespace
 
@@ -169,6 +218,64 @@ const boost::ut::suite<"module lifetime"> tests = [] {
         }
     };
 
+    "the host and two plugin files see one pool manager, watchdog, ring allocator, device registries and log backend"_test = [] {
+        gr::BlockRegistry registry;
+        const auto*       first  = attach(registry, kV1);
+        const auto*       second = attach(registry, kV2);
+
+        const auto hostObjects = lifetime::processObjects();
+        expect(std::ranges::equal(processObjectsOfPlugin(kV1), hostObjects)) << "version 1 shares the host's objects";
+        expect(std::ranges::equal(processObjectsOfPlugin(kV2), hostObjects)) << "version 2 shares the host's objects";
+
+        expect(registry.detach(*first).has_value());
+        expect(registry.detach(*second).has_value());
+    };
+
+    "a compute provider registered by a plugin is found by the host's registry"_test = [] {
+        gr::BlockRegistry registry;
+        const auto*       descriptor = attach(registry, kProvider);
+
+        expect(gr::ComputeRegistry::instance().tryResolve(gr::ComputeDomain::parse("host:lifetime")) == std::pmr::new_delete_resource());
+        expect(registry.detach(*descriptor).has_value());
+    };
+
+    "a log backend installed by the host receives a line logged from plugin code"_test = [] {
+        gr::BlockRegistry       registry;
+        const auto*             descriptor = attach(registry, kV1);
+        CapturingBackend        backend;
+        gr::log::Backend* const previous = gr::log::setBackend(&backend);
+
+        callInMappedPlugin<void()>(kV1, "gr_lifetime_log_line");
+        std::ignore = gr::log::setBackend(previous);
+
+        expect(eq(backend.texts.size(), 1UZ));
+        expect(!backend.texts.empty() && backend.texts.front() == "a line logged from plugin code");
+        expect(registry.detach(*descriptor).has_value());
+    };
+
+    "a graph and a block of a plugin get unique names and ids distinct from the host's"_test = [] {
+        gr::BlockRegistry registry;
+        const auto*       descriptor = attach(registry, kV1);
+        gr::Graph         hostGraph;
+        const auto        hostSink = *gr::graph::findBlock(hostGraph, hostGraph.emplaceBlock<CoreSink>());
+        auto              probe    = createProbe(registry);
+        const std::string probeName(probe->uniqueName());
+        hostGraph.addBlock(probe);
+
+        const std::size_t pluginGraphId = callInMappedPlugin<std::size_t()>(kV1, "gr_lifetime_new_graph_unique_id");
+        expect(pluginGraphId != hostGraph.unique_id.value()) << "the plugin's graph has its own id";
+
+        expect(hostSink->uniqueName() != probeName);
+        expect(probeName != hostGraph.unique_name.value());
+        const auto found = gr::graph::findBlock(hostGraph, probeName);
+        expect(fatal(found.has_value()));
+        expect(found->get() == probe.get()) << "the plugin's name finds the plugin's block";
+        expect(registry.detach(*descriptor).has_value());
+
+        expect(hostGraph.removeBlockByName(probeName).has_value());
+        expect(gr::graph::findBlock(hostGraph, hostSink->uniqueName())->get() == hostSink.get()) << "the host block is left";
+    };
+
     "a plain block library is never closed"_test = [] {
         const int before = gCloseCalls.load();
         {
@@ -201,6 +308,27 @@ const boost::ut::suite<"module lifetime"> tests = [] {
         expectStillMapped(kV1, before);
         expect(error.location().contains("lifetime_plugin.cpp")) << error.location();
         expect(error.message.contains("started a lifetime probe")) << "the message is the Error's own string";
+    };
+
+    "an exported output that also feeds a block inside the sub-graph is unexported once the parent edge is gone"_test = [] {
+        gr::Graph         parent;
+        auto              inner     = std::make_shared<gr::GraphWrapper<gr::Graph>>();
+        const auto        source    = *gr::graph::findBlock(*inner->graph(), inner->graph()->emplaceBlock<CoreSource>());
+        const auto        innerSink = *gr::graph::findBlock(*inner->graph(), inner->graph()->emplaceBlock<CoreSink>());
+        const std::string name(source->uniqueName());
+        wire(*inner->graph(), source, innerSink, "in");
+        expect(fatal(inner->exportPort(true, name, gr::PortDirection::OUTPUT, "out", "outExp").has_value()));
+        expect(inner->exportPort(false, name, gr::PortDirection::OUTPUT, "out", {}).has_value()) << "no parent edge yet";
+        expect(fatal(inner->exportPort(true, name, gr::PortDirection::OUTPUT, "out", "outExp").has_value()));
+        parent.addBlock(inner);
+        const auto outerSink = *gr::graph::findBlock(parent, parent.emplaceBlock<CoreSink>());
+        wire(parent, inner, outerSink, "in", "outExp");
+
+        expect(!inner->exportPort(false, name, gr::PortDirection::OUTPUT, "out", {}).has_value());
+        expect(parent.removeEdgeBySourceAndDestinationPorts(inner->uniqueName(), "outExp", outerSink->uniqueName(), "in").has_value());
+        expect(inner->exportPort(false, name, gr::PortDirection::OUTPUT, "out", {}).has_value());
+        expect(innerSink->dynamicInputPort(gr::PortDefinition("in")).value()->isConnected());
+        expect(inner->graph()->removeBlockByName(name).has_value());
     };
 };
 

@@ -305,7 +305,7 @@ std::expected<void, gr::Error> loadGraphFromMap(gr::Graph& resultGraph, const gr
         }
 
         if (connection.size() == 4) {
-            if (auto r = resultGraph.connect(src->blockIt->second, src->portDefinition, dst->blockIt->second, dst->portDefinition, EdgeParameters{.minBufferSize = undefined_size, .weight = graph::defaultWeight, .name = graph::defaultEdgeName}, location); !r.has_value()) {
+            if (auto r = resultGraph.connect(src->blockIt->second, src->portDefinition, dst->blockIt->second, dst->portDefinition, EdgeParameters{.minBufferSize = undefined_size, .weight = graph::defaultWeight}, location); !r.has_value()) {
                 return std::unexpected(gr::Error(std::format("connection failed: {}", r.error().message)));
             }
         } else {
@@ -320,7 +320,7 @@ std::expected<void, gr::Error> loadGraphFromMap(gr::Graph& resultGraph, const gr
                 }
             }).visit(connection[4]);
 
-            if (auto r = resultGraph.connect(src->blockIt->second, src->portDefinition, dst->blockIt->second, dst->portDefinition, EdgeParameters{.minBufferSize = minBufferSize, .weight = graph::defaultWeight, .name = graph::defaultEdgeName}, location); !r.has_value()) {
+            if (auto r = resultGraph.connect(src->blockIt->second, src->portDefinition, dst->blockIt->second, dst->portDefinition, EdgeParameters{.minBufferSize = minBufferSize, .weight = graph::defaultWeight}, location); !r.has_value()) {
                 return std::unexpected(gr::Error(std::format("connection failed: {}", r.error().message)));
             }
         }

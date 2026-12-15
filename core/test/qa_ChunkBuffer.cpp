@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory_resource>
 #include <ranges>
 #include <string>
 #include <thread>
@@ -31,6 +32,18 @@ struct TestRecord {
 
 static_assert(std::is_trivially_copyable_v<TestRecord>);
 static_assert(gr::BufferLike<gr::ChunkBuffer<TestRecord, gr::ProducerType::Single>>);
+
+struct CountingDefaultResource : std::pmr::memory_resource {
+    std::pmr::memory_resource* upstream   = std::pmr::new_delete_resource();
+    std::size_t                nAllocated = 0UZ;
+
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+        ++nAllocated;
+        return upstream->allocate(bytes, alignment);
+    }
+    void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { upstream->deallocate(p, bytes, alignment); }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
+};
 
 // distinct small packed map per tag (each blob ~300 B with the default 8-entry reservation)
 [[nodiscard]] ValueMap makeMap(int i) {
@@ -603,6 +616,36 @@ const boost::ut::suite<"ChunkBuffer threads"> _chunkBufferThreads = [] {
         expect(eq(nextB, kSecondProducer + kEventsPerProducer)) << "every event of producer B arrives before the deadline";
         expect(eq(refusedConsumes, 0UZ));
         expect(eq(mismatches, 0UZ)) << "an event decoded out of its producer's order or not at all, so a chunk was recycled while unread";
+    };
+};
+
+const boost::ut::suite<"ChunkBuffer zero capacity"> _chunkBufferZeroCapacity = [] {
+    "a zero-capacity buffer allocates nothing and has no readers, writers or content"_test = [] {
+        CountingDefaultResource          counting;
+        std::pmr::memory_resource* const previous = std::pmr::set_default_resource(&counting);
+        {
+            gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buffer(0UZ);
+            auto                                               writer = buffer.new_writer();
+            auto                                               reader = buffer.new_reader();
+            expect(eq(buffer.size(), 0UZ));
+            expect(eq(buffer.n_writers(), 0UZ));
+            expect(eq(buffer.n_readers(), 0UZ));
+            expect(writer.bufferIdentity() == nullptr);
+            expect(reader.bufferIdentity() == nullptr);
+            buffer.houseKeeping(gr::HouseKeepDepth::Deep);
+        }
+        std::pmr::set_default_resource(previous);
+        expect(eq(counting.nAllocated, 0UZ)) << "allocations from the default resource";
+    };
+
+    "a span reserved from a zero-capacity writer is empty and answers its blob queries"_test = [] {
+        gr::ChunkBuffer<gr::Tag, gr::ProducerType::Single> buffer(0UZ);
+        auto                                               writer = buffer.new_writer();
+        auto                                               span   = writer.tryReserve(1UZ);
+        expect(eq(span.size(), 0UZ));
+        expect(span.blobsHostAddressable());
+        expect(eq(span.storeBlob(0UZ, {}, gr::pmt::kBlobAlignment).size(), 0UZ));
+        expect(eq(span.slotArea().count, 0UZ));
     };
 };
 

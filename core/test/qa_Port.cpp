@@ -16,6 +16,18 @@
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
+struct CountingDefaultResource : std::pmr::memory_resource {
+    std::pmr::memory_resource* upstream   = std::pmr::new_delete_resource();
+    std::size_t                nAllocated = 0UZ;
+
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+        ++nAllocated;
+        return upstream->allocate(bytes, alignment);
+    }
+    void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { upstream->deallocate(p, bytes, alignment); }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
+};
+
 /**
  * std::ranges::equal does not work correctly in gcc < 14.2 because InputSpan::tags() contains references to the tag property maps, while in the expected vector we have values
  */
@@ -970,16 +982,21 @@ struct TrackingResource : std::pmr::memory_resource {
     std::pmr::memory_resource* _upstream;
     std::atomic<std::size_t>   _allocCount{0};
     std::atomic<std::size_t>   _bytesAllocated{0};
+    std::atomic<std::size_t>   _bytesOutstanding{0};
 
     explicit TrackingResource(std::pmr::memory_resource* upstream = std::pmr::get_default_resource()) : _upstream(upstream) {}
 
     void* do_allocate(std::size_t bytes, std::size_t alignment) override {
         ++_allocCount;
         _bytesAllocated += bytes;
+        _bytesOutstanding += bytes;
         return _upstream->allocate(bytes, alignment);
     }
 
-    void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override { _upstream->deallocate(p, bytes, alignment); }
+    void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override {
+        _bytesOutstanding -= bytes;
+        _upstream->deallocate(p, bytes, alignment);
+    }
 
     bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
 };
@@ -1022,6 +1039,25 @@ const boost::ut::suite<"PMR resource forwarding"> _pmr = [] { // NOSONAR (N.B. l
 
         expect(out.resizeBuffer(sizeBefore * 2, nullptr, nullptr).has_value());
         expect(eq(out.buffer().streamBuffer.size(), sizeBefore * 2));
+    };
+
+    "disconnect() of an input whose writer already left reports it and frees the ring"_test = [] {
+        TrackingResource resource;
+        {
+            PortOut<float> out;
+            PortIn<float>  in;
+            expect(out.resizeBuffer(4096UZ, &resource, &resource).has_value());
+            expect(out.connect(in).has_value());
+            expect(gt(resource._bytesOutstanding.load(), 0UZ));
+
+            expect(out.disconnect().has_value());
+            expect(!in.isConnected()) << "no writer is left";
+            expect(gt(resource._bytesOutstanding.load(), 0UZ)) << "the input still holds the ring";
+
+            expect(!in.disconnect().has_value()) << "the input was not connected any more";
+            expect(eq(resource._bytesOutstanding.load(), 0UZ)) << "the ring is freed although `in` and `out` live";
+        }
+        expect(eq(resource._bytesOutstanding.load(), 0UZ));
     };
 
     "DynamicPort resizeBuffer forwards PMR resources"_test = [] {
@@ -1395,6 +1431,23 @@ const boost::ut::suite<"TensorEmit"> _tensorEmit = [] {
         expect(block.stopRequested);
         expect(block.errorMessages.front() == std::format("output item {} refused: beyondReservation", span.size())) << block.errorMessages.front();
         span.publish(0UZ);
+    };
+};
+
+const boost::ut::suite<"Port without buffers"> _portWithoutBuffers = [] {
+    using namespace boost::ut;
+
+    "constructing and disconnecting ports allocates nothing from the default resource"_test = [] {
+        CountingDefaultResource          counting;
+        std::pmr::memory_resource* const previous = std::pmr::set_default_resource(&counting);
+        {
+            gr::PortIn<float>  in;
+            gr::PortOut<float> out;
+            expect(!in.disconnect().has_value());
+            expect(!out.disconnect().has_value());
+        }
+        std::pmr::set_default_resource(previous);
+        expect(eq(counting.nAllocated, 0UZ)) << "allocations from the default resource";
     };
 };
 

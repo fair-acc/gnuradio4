@@ -153,12 +153,12 @@ private:
 
 public:
     explicit ChunkBuffer(std::size_t descriptorCapacity, std::size_t keepResidentChunks = 0UZ, std::size_t chunkBytes = kDefaultChunkBytes, std::size_t maxChunks = std::numeric_limits<std::size_t>::max()) //
-        : _state(makeState(DescAllocator{}.resource(), descriptorCapacity, keepResidentChunks, chunkBytes, maxChunks)) {}
+        : _state(descriptorCapacity == 0UZ ? nullptr : makeState(DescAllocator{}.resource(), descriptorCapacity, keepResidentChunks, chunkBytes, maxChunks)) {}
 
     // drop-in parity with the (minSize, polymorphic_allocator) construction site in Port; the allocator backs the
     // descriptor ring slots AND the owned blob pool's upstream — so blobs draw from the injected resource.
     ChunkBuffer(std::size_t descriptorCapacity, DescAllocator alloc, std::size_t keepResidentChunks = 0UZ, std::size_t chunkBytes = kDefaultChunkBytes, std::size_t maxChunks = std::numeric_limits<std::size_t>::max()) //
-        : _state(makeState(alloc.resource(), descriptorCapacity, keepResidentChunks, chunkBytes, maxChunks)) {}
+        : _state(descriptorCapacity == 0UZ ? nullptr : makeState(alloc.resource(), descriptorCapacity, keepResidentChunks, chunkBytes, maxChunks)) {}
 
     ChunkBuffer(const ChunkBuffer&)                = default; // shares state (the connect round-trip relies on this)
     ChunkBuffer(ChunkBuffer&&) noexcept            = default;
@@ -191,9 +191,9 @@ public:
         operator std::span<T>() noexcept { return asSpan(); }
 
         [[nodiscard]] std::span<std::byte> reserveBlob(std::size_t i, std::size_t bytes, std::size_t alignment) noexcept { return reserveBytes(*_state, bytes, alignment, _base + i); }
-        [[nodiscard]] bool                 blobsHostAddressable() const noexcept { return _state->blobsHostAddressable; }
+        [[nodiscard]] bool                 blobsHostAddressable() const noexcept { return !_state || _state->blobsHostAddressable; }
         [[nodiscard]] std::span<std::byte> storeBlob(std::size_t i, std::span<const std::byte> blob, std::size_t alignment) noexcept {
-            if (!_state->blobsHostAddressable) {
+            if (!_state || !_state->blobsHostAddressable) {
                 return {};
             }
             const std::span<std::byte> stored = reserveBlob(i, blob.size(), alignment);
@@ -211,6 +211,9 @@ public:
             std::size_t count     = 0UZ;
         };
         [[nodiscard]] SlotArea slotArea() const noexcept {
+            if (!_state) {
+                return SlotArea{};
+            }
             const std::size_t capacity = _state->descriptors.size();
             return _state->slots.empty() ? SlotArea{} : SlotArea{_state->slots.data(), kDeviceEventSlotBytes, _base % capacity, capacity};
         }
@@ -258,7 +261,7 @@ public:
         [[nodiscard]] std::size_t                bufferCapacity() const noexcept { return _w.bufferCapacity(); }
         [[nodiscard]] const void*                bufferIdentity() const noexcept { return static_cast<const void*>(_state.get()); }
         [[nodiscard]] std::pmr::memory_resource* resource() const noexcept { return _w.resource(); }
-        [[nodiscard]] bool                       blobsHostAddressable() const noexcept { return _state->blobsHostAddressable; }
+        [[nodiscard]] bool                       blobsHostAddressable() const noexcept { return !_state || _state->blobsHostAddressable; }
         [[nodiscard]] ChunkBuffer                buffer() const noexcept { return ChunkBuffer(_state); }
     };
 
@@ -284,15 +287,18 @@ public:
         [[nodiscard]] ChunkBuffer buffer() const noexcept { return ChunkBuffer(_state); }
     };
 
-    [[nodiscard]] Writer           new_writer() { return Writer(_state->descriptors.new_writer(), _state); } // gr:ignore the buffer API's spelling, as CircularBuffer's
-    [[nodiscard]] Reader           new_reader() { return Reader(_state->descriptors.new_reader(), _state); } // gr:ignore the buffer API's spelling, as CircularBuffer's
-    [[nodiscard]] std::size_t      size() const noexcept { return _state->descriptors.size(); }
-    [[nodiscard]] std::size_t      n_writers() const { return _state->descriptors.n_writers(); } // gr:ignore the buffer API's spelling, as CircularBuffer's
-    [[nodiscard]] std::size_t      n_readers() const { return _state->descriptors.n_readers(); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] Writer           new_writer() { return _state ? Writer(_state->descriptors.new_writer(), _state) : Writer(InnerWriterType(nullptr), nullptr); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] Reader           new_reader() { return _state ? Reader(_state->descriptors.new_reader(), _state) : Reader(InnerReaderType(nullptr), nullptr); } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] std::size_t      size() const noexcept { return _state ? _state->descriptors.size() : 0UZ; }
+    [[nodiscard]] std::size_t      n_writers() const { return _state ? _state->descriptors.n_writers() : 0UZ; } // gr:ignore the buffer API's spelling, as CircularBuffer's
+    [[nodiscard]] std::size_t      n_readers() const { return _state ? _state->descriptors.n_readers() : 0UZ; } // gr:ignore the buffer API's spelling, as CircularBuffer's
     [[nodiscard]] const ChunkPool& pool() const noexcept { return _state->pool; }
 
     // reclaim driven by the scheduler housekeeping pass, also while a block publishes from its own I/O thread
     void houseKeeping(HouseKeepDepth depth) noexcept {
+        if (!_state) {
+            return;
+        }
         State& s = *_state;
         if (s._guard.test_and_set(std::memory_order_acquire)) {
             return;
