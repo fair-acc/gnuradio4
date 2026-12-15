@@ -92,7 +92,7 @@ struct YamlBundle : Descriptor {
     std::vector<property_map>                     definitions; // parallel to `blockTypes` and `entries`
     std::vector<InstanceEntry>                    entries;
     std::array<std::span<const InstanceEntry>, 1> units;
-    Tables                                        tables;
+    Tables                                        ownTables;
 };
 
 #if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
@@ -676,8 +676,8 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
         bundle->entries.push_back(InstanceEntry{blockType, blockType, &createYamlBundleBlock});
     }
     bundle->units                     = {std::span<const InstanceEntry>{bundle->entries}};
-    bundle->tables                    = Tables{bundle->units, {}};
-    static_cast<Descriptor&>(*bundle) = makeDescriptor(bundle->moduleIdText.c_str(), bundle->versionText.c_str(), bundle->licenseText.c_str(), bundle->tables);
+    bundle->ownTables                 = Tables{bundle->units, {}, {}};
+    static_cast<Descriptor&>(*bundle) = makeDescriptor(bundle->moduleIdText.c_str(), bundle->versionText.c_str(), bundle->licenseText.c_str(), bundle->ownTables);
 
     const ModuleRef module = bundle;
     if (const std::expected<void, Error> attached = registry.attach(module, ModuleOrigin::yamlBundle); !attached) {

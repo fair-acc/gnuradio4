@@ -228,7 +228,7 @@ constexpr void appendSetting(std::string& out) {
 
 /**
  * the `blocks:` item of a registration macro: its family name, `first` (the name of its first instance), description, icon, shape, ports and settings, all of `TFirst`, that first instance;
- * written once per registration macro, by the unit that compiles its first instance, so one family name may have several items
+ * a scheduler or sub-graph family carries its name only; written once per registration macro, by the unit that compiles its first instance, so one family name may have several items
  * (`family` plus `first` identify one and are the key of its `instances_of` items)
  */
 template<typename TFirst>
@@ -238,39 +238,41 @@ constexpr void appendFamilyFacts(std::string& out, std::string_view firstRegiste
     out += "\n    first: ";
     appendYamlString(out, detail::instanceOf(firstRegisteredName));
     out += '\n';
-    if constexpr (requires { typename TFirst::Description; }) {
-        out += "    description: ";
-        appendYamlString(out, TFirst::Description::value.view());
+    if constexpr (!SchedulerLike<TFirst> && !SubGraphLike<TFirst>) {
+        if constexpr (requires { typename TFirst::Description; }) {
+            out += "    description: ";
+            appendYamlString(out, TFirst::Description::value.view());
+            out += '\n';
+        }
+        if constexpr (requires { typename TFirst::Icon; }) {
+            using TIcon = typename TFirst::Icon;
+            if constexpr (!TIcon::kGlyph.view().empty()) {
+                out += "    glyph: ";
+                appendYamlString(out, TIcon::kGlyph.view());
+                out += '\n';
+            }
+            if constexpr (!std::same_as<std::remove_cvref_t<decltype(TIcon::kOutline)>, BlockShape>) {
+                out += "    outline: ";
+                appendYamlString(out, TIcon::kOutline.view());
+                out += '\n';
+            } else if constexpr (TIcon::kOutline != BlockShape::rectangle) {
+                out += "    shape: ";
+                out += meta::enumName(TIcon::kOutline).value_or("");
+                out += '\n';
+            }
+        }
+        out += "    inputs: ";
+        detail::appendPortNames(out, traits::block::all_input_ports<TFirst>{});
+        out += "\n    outputs: ";
+        detail::appendPortNames(out, traits::block::all_output_ports<TFirst>{});
         out += '\n';
+        bool hasSettings = false;
+        detail::forEachOwnSetting<TFirst>([&](auto kIdx) {
+            out += hasSettings ? "" : "    settings:\n";
+            hasSettings = true;
+            detail::appendSetting<TFirst, decltype(kIdx)::value>(out);
+        });
     }
-    if constexpr (requires { typename TFirst::Icon; }) {
-        using TIcon = typename TFirst::Icon;
-        if constexpr (!TIcon::kGlyph.view().empty()) {
-            out += "    glyph: ";
-            appendYamlString(out, TIcon::kGlyph.view());
-            out += '\n';
-        }
-        if constexpr (!std::same_as<std::remove_cvref_t<decltype(TIcon::kOutline)>, BlockShape>) {
-            out += "    outline: ";
-            appendYamlString(out, TIcon::kOutline.view());
-            out += '\n';
-        } else if constexpr (TIcon::kOutline != BlockShape::rectangle) {
-            out += "    shape: ";
-            out += meta::enumName(TIcon::kOutline).value_or("");
-            out += '\n';
-        }
-    }
-    out += "    inputs: ";
-    detail::appendPortNames(out, traits::block::all_input_ports<TFirst>{});
-    out += "\n    outputs: ";
-    detail::appendPortNames(out, traits::block::all_output_ports<TFirst>{});
-    out += '\n';
-    bool hasSettings = false;
-    detail::forEachOwnSetting<TFirst>([&](auto kIdx) {
-        out += hasSettings ? "" : "    settings:\n";
-        hasSettings = true;
-        detail::appendSetting<TFirst, decltype(kIdx)::value>(out);
-    });
 }
 
 /**
@@ -294,21 +296,23 @@ constexpr void appendInstanceFacts(std::string& out, std::span<const std::string
             out += "      - name: ";
             appendYamlString(out, detail::instanceOf(name));
             out += '\n';
-            out += "        signature: ";
-            detail::appendSignature<TInstances>(out);
-            out += '\n';
-            bool hasTypes = false;
-            detail::forEachOwnSetting<TFamilyFirst>([&](auto kIdx) {
-                constexpr std::size_t kI = decltype(kIdx)::value;
-                if constexpr (!std::is_same_v<detail::SettingType<TInstances, kI>, detail::SettingType<TFamilyFirst, kI>> && !std::is_enum_v<detail::SettingType<TInstances, kI>>) {
-                    out += hasTypes ? ", " : "        types: {";
-                    hasTypes = true;
-                    out += CtxSettings<TFamilyFirst>::template kPublished<kI>.name;
-                    out += ": ";
-                    appendYamlString(out, detail::portableName<detail::SettingType<TInstances, kI>>());
-                }
-            });
-            out += hasTypes ? "}\n" : "";
+            if constexpr (!SchedulerLike<TInstances> && !SubGraphLike<TInstances>) {
+                out += "        signature: ";
+                detail::appendSignature<TInstances>(out);
+                out += '\n';
+                bool hasTypes = false;
+                detail::forEachOwnSetting<TFamilyFirst>([&](auto kIdx) {
+                    constexpr std::size_t kI = decltype(kIdx)::value;
+                    if constexpr (!std::is_same_v<detail::SettingType<TInstances, kI>, detail::SettingType<TFamilyFirst, kI>> && !std::is_enum_v<detail::SettingType<TInstances, kI>>) {
+                        out += hasTypes ? ", " : "        types: {";
+                        hasTypes = true;
+                        out += CtxSettings<TFamilyFirst>::template kPublished<kI>.name;
+                        out += ": ";
+                        appendYamlString(out, detail::portableName<detail::SettingType<TInstances, kI>>());
+                    }
+                });
+                out += hasTypes ? "}\n" : "";
+            }
         }(),
         ...);
 }

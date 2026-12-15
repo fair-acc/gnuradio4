@@ -1183,6 +1183,7 @@ namespace group_blocks_test {
 
 std::string registeredSimpleSchedulerType() {
     std::ignore = gr::globalBlockRegistry().insert<gr::scheduler::Simple<>>();
+    std::ignore = gr::globalBlockRegistry().insert<gr::Graph>();
     return std::string(gr::meta::type_name<gr::scheduler::Simple<>>());
 }
 
@@ -1244,6 +1245,7 @@ void testGroupSingleMiddleBlock(std::string_view subGraphType) {
     const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
+    expect((subGraph->asSchedulerModel() != nullptr) == (subGraphType != "gr::Graph")) << "a scheduler name groups into a managed sub-graph, gr::Graph into an unmanaged one";
 
     expect(graph::findBlock(graph, subGraph).has_value());
     expect(graph::findBlock(graph, src).has_value());
@@ -1377,6 +1379,8 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
     using namespace gr;
     using namespace gr::testing;
 
+    std::ignore = gr::globalBlockRegistry().insert<gr::Graph>();
+
     "group single middle block into unmanaged gr::Graph"_test = [] { testGroupSingleMiddleBlock("gr::Graph"); };
     "group single middle block into managed scheduler"_test   = [] {
         if (!managedSchedulerAvailable()) {
@@ -1419,6 +1423,99 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
         const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
         expect(!graph.groupBlocks(groupedBlocks, "does::not::Exist").has_value());
         expect(eq(graph.blocks().size(), 1UZ)) << "failed grouping leaves the graph unchanged";
+    };
+
+    "emplaceBlock creates a plain sub-graph only from a registry that holds it"_test = [] {
+        Graph             graph;
+        gr::BlockRegistry registry;
+        const auto        refused = graph.emplaceBlock("gr::Graph", {}, registry);
+        expect(!refused.has_value() && refused.error().message.contains("gr::Graph"));
+        expect(eq(graph.blocks().size(), 0UZ));
+
+        expect(registry.insert<gr::Graph>().has_value());
+        const auto created = graph.emplaceBlock("gr::Graph", {}, registry);
+        expect(fatal(created.has_value())) << [&] { return created ? std::string{} : created.error().message; };
+        expect((*created)->graph() != nullptr);
+        expect(eq(graph.blocks().size(), 1UZ));
+    };
+
+    "groupBlocks under a block type that is neither scheduler nor sub-graph is refused and leaves the graph as it was"_test = [] {
+        gr::BlockRegistry registry;
+        expect(registry.insert<Copy<float>>().has_value());
+        Graph graph;
+        auto& src  = graph.emplaceBlock<NullSource<float>>();
+        auto& copy = graph.emplaceBlock<Copy<float>>();
+        auto& sink = graph.emplaceBlock<NullSink<float>>();
+        expect(graph.connect<"out", "in">(src, copy).has_value() && graph.connect<"out", "in">(copy, sink).has_value()) << fatal;
+
+        const std::vector<std::string_view> uniqueNames   = {copy.unique_name.value()};
+        const auto                          groupedBlocks = graph::findBlocks(graph, uniqueNames).value();
+        const auto                          refused       = graph.groupBlocks(groupedBlocks, gr::meta::type_name<Copy<float>>(), registry);
+        expect(!refused.has_value());
+        expect(eq(graph.blocks().size(), 3UZ));
+        expect(eq(graph.edges().size(), 2UZ));
+    };
+
+    "groupBlocks without a scheduler name groups into a plain sub-graph, and needs the registry to hold it"_test = [] {
+        struct Grouping {
+            bool        managed;
+            std::size_t blocksOfGraph;
+            std::size_t edgesOfGraph;
+            std::size_t blocksOfSubGraph;
+            std::size_t edgesOfSubGraph;
+            std::size_t exportedInputs;
+            std::size_t exportedOutputs;
+            std::string exportedInput;
+            std::string exportedOutput;
+            bool        sourceFeedsSubGraph;
+            bool        subGraphFeedsSink;
+            bool        operator==(const Grouping&) const = default;
+        };
+        const auto groupInto = [](const gr::BlockRegistry& registry, std::string_view containerType) {
+            Graph graph;
+            auto& src  = graph.emplaceBlock<NullSource<float>>();
+            auto& copy = graph.emplaceBlock<Copy<float>>();
+            auto& sink = graph.emplaceBlock<NullSink<float>>();
+            expect(graph.connect<"out", "in">(src, copy).has_value() && graph.connect<"out", "in">(copy, sink).has_value()) << fatal;
+            const auto                          srcModel      = graph::findBlock(graph, src).value();
+            const auto                          sinkModel     = graph::findBlock(graph, sink).value();
+            const std::vector<std::string_view> uniqueNames   = {copy.unique_name.value()};
+            const auto                          groupedBlocks = graph::findBlocks(graph, uniqueNames).value();
+            const auto                          grouped       = graph.groupBlocks(groupedBlocks, containerType, registry);
+            expect(fatal(grouped.has_value())) << [&] { return grouped ? std::string{} : grouped.error().message; };
+            const std::shared_ptr<BlockModel>& subGraph = *grouped;
+            const std::string                  in       = exportedPortName(subGraph->exportedInputPorts(), copy.unique_name.value(), "in");
+            const std::string                  out      = exportedPortName(subGraph->exportedOutputPorts(), copy.unique_name.value(), "out");
+            expect(subGraph->graph() != nullptr && subGraph->asSchedulerModel() == nullptr && subGraph->typeName() == "gr::Graph");
+            return Grouping{subGraph->asSchedulerModel() != nullptr, graph.blocks().size(), graph.edges().size(), subGraph->blocks().size(), subGraph->edges().size(), subGraph->dynamicInputPortsSize(), subGraph->dynamicOutputPortsSize(), in.substr(in.rfind('.') + 1UZ), out.substr(out.rfind('.') + 1UZ), hasEdge(graph, srcModel.get(), anyPortName, subGraph.get(), in), hasEdge(graph, subGraph.get(), out, sinkModel.get(), anyPortName)};
+        };
+
+        gr::BlockRegistry registry;
+        expect(registry.insert<gr::Graph>().has_value());
+        const Grouping byEmptyName = groupInto(registry, "");
+        expect(byEmptyName == groupInto(registry, "gr::Graph")) << "an empty scheduler name is the plain gr::Graph";
+        expect(!byEmptyName.managed && byEmptyName.sourceFeedsSubGraph && byEmptyName.subGraphFeedsSink);
+
+        gr::BlockRegistry empty;
+        for (const std::string_view containerType : {std::string_view{}, std::string_view{"gr::Graph"}}) {
+            Graph graph;
+            auto& src  = graph.emplaceBlock<NullSource<float>>();
+            auto& copy = graph.emplaceBlock<Copy<float>>();
+            expect(graph.connect<"out", "in">(src, copy).has_value()) << fatal;
+            const std::vector<std::string_view> uniqueNames   = {copy.unique_name.value()};
+            const auto                          groupedBlocks = graph::findBlocks(graph, uniqueNames).value();
+            const auto                          refused       = graph.groupBlocks(groupedBlocks, containerType, empty);
+            expect(!refused.has_value() && refused.error().message.contains("subgraph 'gr::Graph' is not registered"));
+            expect(eq(graph.blocks().size(), 2UZ));
+            expect(eq(graph.edges().size(), 1UZ));
+        }
+
+        Graph                               graph;
+        auto&                               src           = graph.emplaceBlock<NullSource<float>>();
+        const std::vector<std::string_view> uniqueNames   = {src.unique_name.value()};
+        const auto                          groupedBlocks = graph::findBlocks(graph, uniqueNames).value();
+        const auto                          unknown       = graph.groupBlocks(groupedBlocks, "does::not::Exist", registry);
+        expect(!unknown.has_value() && unknown.error().message.contains("scheduler 'does::not::Exist' is not registered"));
     };
 };
 
@@ -1476,6 +1573,8 @@ const boost::ut::suite<"Graph::ungroupBlocks"> _ungroupBlocks = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::testing;
+
+    std::ignore = gr::globalBlockRegistry().insert<gr::Graph>();
 
     "ungrouping a subgraph with a single block leaves just that block"_test = [] {
         Graph graph;

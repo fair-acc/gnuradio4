@@ -18,6 +18,7 @@
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/SchedulerModel.hpp>
+#include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 
 #include "TestBlockRegistryContext.hpp"
 
@@ -60,8 +61,17 @@ using BlockModule = gr::testing::SingleBlockModule<TBlock, Name, Id, Version>;
 
 struct SchedulerModule {
     static constexpr std::array<InstanceEntry, 1> kSchedulers{instanceEntry<scheduler::Simple<>, "=registry_test::Scheduler">()};
-    static constexpr Tables                       kTables{{}, kSchedulers};
+    static constexpr Tables                       kTables{{}, kSchedulers, {}};
     static constexpr Descriptor                   kDescriptor = makeDescriptor("scheduler-module", "1.0.0", "LGPL-3.0-or-later", kTables);
+};
+
+struct ThreeTablesModule {
+    static constexpr std::array<InstanceEntry, 1>                  kBlocks{instanceEntry<First, "=registry_test::ThreeBlock">()};
+    static constexpr std::array<std::span<const InstanceEntry>, 1> kUnits{std::span<const InstanceEntry>{kBlocks}};
+    static constexpr std::array<InstanceEntry, 1>                  kSchedulers{instanceEntry<scheduler::Simple<>, "=registry_test::ThreeScheduler">()};
+    static constexpr std::array<InstanceEntry, 1>                  kSubgraphs{instanceEntry<gr::Graph, "=registry_test::ThreeSubGraph">()};
+    static constexpr Tables                                        kTables{kUnits, kSchedulers, kSubgraphs};
+    static constexpr Descriptor                                    kDescriptor = makeDescriptor("three-tables-module", "1.0.0", "LGPL-3.0-or-later", kTables);
 };
 
 struct RecordedContext {
@@ -82,7 +92,7 @@ std::expected<BlockModel*, Error> createRecording(const CreateContext& context, 
 struct RecordingModule {
     static constexpr std::array<InstanceEntry, 2>                  kEntries{InstanceEntry{"registry_test::RecordedFirst", "registry_test::First", &createRecording<gRecordedFirst>}, InstanceEntry{"registry_test::RecordedSecond", "registry_test::First", &createRecording<gRecordedSecond>}};
     static constexpr std::array<std::span<const InstanceEntry>, 1> kUnits{std::span<const InstanceEntry>{kEntries}};
-    static constexpr Tables                                        kTables{kUnits, {}};
+    static constexpr Tables                                        kTables{kUnits, {}, {}};
     static constexpr Descriptor                                    kDescriptor = makeDescriptor("recording-module", "1.0.0", "LGPL-3.0-or-later", kTables);
 };
 
@@ -97,7 +107,7 @@ std::expected<BlockModel*, Error> createCountedScheduler(const CreateContext&, c
 
 struct CountedSchedulerModule {
     static constexpr std::array<InstanceEntry, 1> kSchedulers{InstanceEntry{"registry_test::CountedScheduler", "registry_test::CountedSchedulerType", &createCountedScheduler}};
-    static constexpr Tables                       kTables{{}, kSchedulers};
+    static constexpr Tables                       kTables{{}, kSchedulers, {}};
     static constexpr Descriptor                   kDescriptor = makeDescriptor("counted-scheduler-module", "1.0.0", "LGPL-3.0-or-later", kTables);
 };
 
@@ -341,6 +351,20 @@ const boost::ut::suite<"BlockRegistry attach and detach"> attachTests = [] {
         expect(!warnings.empty() && warnings.front() == "module 'dup-type-alias' registers 1 name(s) already provided by module 'dup-type-provider', the first being 'registry_test::First'; the earliest attached is used") << (warnings.empty() ? std::string() : warnings.front());
     };
 
+    "the block and scheduler type lists hold each registered name once, the type name only where none is registered"_test = [] {
+        BlockRegistry registry;
+        expect(registry.attach(ThreeTablesModule::kDescriptor).has_value());
+        expect(registry.insert<Second>().has_value());
+        expect(registry.insert<scheduler::Simple<>, "=registry_test::Plain">().has_value());
+
+        const auto typesOf = [](std::optional<Message> reply) {
+            expect(fatal(reply.has_value()));
+            return gr::test::getValueOrFail<std::vector<std::string>>(reply->data.value().find_value("types").value());
+        };
+        expect(eq(typesOf(graph::listBlockTypes(registry, Message{})), std::vector<std::string>{"registry_test::Second", "registry_test::ThreeBlock"}));
+        expect(eq(typesOf(graph::listSchedulerTypes(registry, Message{})), std::vector<std::string>{"registry_test::Plain", "registry_test::ThreeScheduler"}));
+    };
+
     "attaching the same descriptor again is a no-op"_test = [] {
         BlockRegistry registry;
         expect(registry.attach(FirstMinor9::kDescriptor).has_value());
@@ -512,6 +536,42 @@ const boost::ut::suite<"BlockRegistry lookup"> lookupTests = [] {
         expect(missing.error().message.contains("registry_test::Missing")) << missing.error().message;
         expect(eq(countOf(registry.snapshot().schedulers()), 1UZ));
         expect(eq(countOf(registry.snapshot().blocks()), 1UZ));
+    };
+
+    "insert registers the plain sub-graph as a sub-graph"_test = [] {
+        BlockRegistry registry;
+        expect(registry.insert<gr::Graph>().has_value());
+        expect(registry.containsSubGraph("gr::Graph"));
+        expect(!registry.contains("gr::Graph"));
+        expect(!registry.containsScheduler("gr::Graph"));
+        const auto subGraph = registry.createSubGraph("gr::Graph", {});
+        expect(fatal(subGraph.has_value()));
+        expect((*subGraph)->graph() != nullptr);
+        expect((*subGraph)->asSchedulerModel() == nullptr);
+        expect(eq((*subGraph)->typeName(), std::string("gr::Graph")));
+        expect(eq(countOf(registry.snapshot().subgraphs()), 1UZ));
+    };
+
+    "a registry without the entry refuses the plain sub-graph, naming it"_test = [] {
+        BlockRegistry registry;
+        expect(!registry.containsSubGraph("gr::Graph"));
+        const auto refused = registry.createSubGraph("gr::Graph", {});
+        expect(!refused.has_value());
+        expect(refused.error().message.contains("gr::Graph")) << refused.error().message;
+    };
+
+    "a module's three tables are found only as their own kind"_test = [] {
+        BlockRegistry registry;
+        expect(registry.attach(ThreeTablesModule::kDescriptor).has_value());
+        expect(registry.contains("registry_test::ThreeBlock") && !registry.containsScheduler("registry_test::ThreeBlock") && !registry.containsSubGraph("registry_test::ThreeBlock"));
+        expect(registry.containsScheduler("registry_test::ThreeScheduler") && !registry.contains("registry_test::ThreeScheduler") && !registry.containsSubGraph("registry_test::ThreeScheduler"));
+        expect(registry.containsSubGraph("registry_test::ThreeSubGraph") && !registry.contains("registry_test::ThreeSubGraph") && !registry.containsScheduler("registry_test::ThreeSubGraph"));
+        expect(registry.createSubGraph("registry_test::ThreeSubGraph", {}).has_value());
+        expect(!registry.createSubGraph("registry_test::ThreeScheduler", {}).has_value());
+        expect(!registry.createScheduler("registry_test::ThreeSubGraph", {}).has_value());
+        expect(eq(countOf(registry.snapshot().blocks()), 1UZ));
+        expect(eq(countOf(registry.snapshot().schedulers()), 1UZ));
+        expect(eq(countOf(registry.snapshot().subgraphs()), 1UZ));
     };
 
     "the views list the entries of visible modules only"_test = [] {
@@ -745,11 +805,13 @@ static_assert(noexcept(declval<const BlockRegistry&>().create(declval<std::strin
 static_assert(noexcept(declval<const BlockRegistry&>().createScheduler(declval<std::string_view&>(), declval<const property_map&>())));
 static_assert(noexcept(declval<const BlockRegistry&>().contains(declval<std::string_view&>())));
 static_assert(noexcept(declval<const BlockRegistry&>().containsScheduler(declval<std::string_view&>())));
+static_assert(noexcept(declval<const BlockRegistry&>().containsSubGraph(declval<std::string_view&>())));
 static_assert(noexcept(declval<const BlockRegistry&>().snapshot()));
 static_assert(noexcept(declval<const BlockRegistry&>().moduleOf(declval<std::string_view&>())));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().registeredName(declval<std::string_view&>())));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().blocks()));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().schedulers()));
+static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().subgraphs()));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().modules()));
 static_assert(!std::is_copy_constructible_v<BlockRegistry::Snapshot> && !std::is_move_constructible_v<BlockRegistry::Snapshot>);
 static_assert(noexcept(module::compareVersions(declval<std::string_view&>(), declval<std::string_view&>())));

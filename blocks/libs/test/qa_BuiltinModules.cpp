@@ -11,6 +11,8 @@
 
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/BuiltinModules.hpp>
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
 
 using namespace boost::ut;
 using namespace std::string_view_literals;
@@ -39,7 +41,8 @@ constexpr std::array kProbeBlockOfModule = {
     std::pair{"gr-analog"sv, "gr::analog::AMDemodulator<float32>"sv},     //
     std::pair{"gr-audio"sv, "gr::audio::AudioSink<float32>"sv},           //
     std::pair{"gr-fileio"sv, "gr::blocks::fileio::WavSource<float32>"sv}, //
-    std::pair{"gr-http"sv, "gr::http::HttpSink"sv},
+    std::pair{"gr-http"sv, "gr::http::HttpSink"sv},                       //
+    std::pair{"gr-core"sv, "gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded>"sv},
 };
 
 } // namespace
@@ -75,11 +78,44 @@ const boost::ut::suite<"attachBuiltinModules"> builtinModulesTests = [] {
             if (probe == kProbeBlockOfModule.end()) {
                 continue;
             }
-            const auto block = registry.create(probe->second, gr::property_map{});
-            expect(block.has_value()) << "cannot create" << probe->second << "of module" << moduleId;
+            const bool created = registry.containsScheduler(probe->second) ? registry.createScheduler(probe->second, gr::property_map{}).has_value() : registry.create(probe->second, gr::property_map{}).has_value();
+            expect(created) << "cannot create" << probe->second << "of module" << moduleId;
             const gr::BlockRegistry::Snapshot   snapshot = registry.snapshot();
             const gr::module::Descriptor* const owner    = snapshot.moduleOf(probe->second).descriptor;
             expect(owner != nullptr && moduleId == owner->moduleId) << probe->second << "is not provided by module" << moduleId;
+        }
+    };
+
+    "the built-in modules provide the core schedulers and the plain sub-graph by name"_test = [] {
+        gr::BlockRegistry registry;
+        expect(gr::module::attachBuiltinModules(registry).has_value());
+        constexpr std::array kSchedulerNames = {"gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreaded>"sv, //
+            "gr::scheduler::BreadthFirst<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::BreadthFirst<gr::scheduler::ExecutionPolicy::multiThreaded>"sv,                         //
+            "gr::scheduler::DepthFirst<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::DepthFirst<gr::scheduler::ExecutionPolicy::multiThreaded>"sv};
+        for (const std::string_view name : kSchedulerNames) {
+            expect(registry.containsScheduler(name)) << name;
+            expect(registry.createScheduler(name, gr::property_map{}).has_value()) << name;
+        }
+        const gr::BlockRegistry::Snapshot snapshot = registry.snapshot();
+        expect(eq(std::ranges::distance(snapshot.schedulers()), 6L));
+        expect(registry.containsSubGraph("gr::Graph"sv));
+        expect(eq(std::ranges::distance(snapshot.subgraphs()), 1L));
+    };
+
+    "a graph groups blocks under a managed and under a plain sub-graph by the names the built-in modules provide"_test = [] {
+        gr::BlockRegistry registry;
+        expect(gr::module::attachBuiltinModules(registry).has_value());
+        for (const std::string_view containerType : {std::string_view{"gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded>"}, std::string_view{"gr::Graph"}, std::string_view{}}) {
+            gr::Graph graph;
+            expect(graph.emplaceBlock("gr::testing::Copy<float32>", {}, registry).has_value());
+            const std::string                   copyName(graph.blocks().front()->uniqueName());
+            const std::vector<std::string_view> uniqueNames   = {copyName};
+            const auto                          groupedBlocks = gr::graph::findBlocks(graph, uniqueNames).value();
+            const auto                          grouped       = graph.groupBlocks(groupedBlocks, containerType, registry);
+            expect(fatal(grouped.has_value())) << containerType;
+            expect(eq(graph.blocks().size(), 1UZ));
+            const bool managed = !containerType.empty() && containerType != "gr::Graph";
+            expect(((*grouped)->asSchedulerModel() != nullptr) == managed) << containerType;
         }
     };
 };

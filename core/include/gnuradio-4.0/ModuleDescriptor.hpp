@@ -3,6 +3,7 @@
 
 #include <array>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -29,7 +30,7 @@ namespace gr::module {
 struct CreateContext;
 
 constexpr std::uint32_t kDescriptorMagic         = 0x4d345247U; // "GR4M"
-constexpr std::uint32_t kDescriptorLayoutVersion = 2U;
+constexpr std::uint32_t kDescriptorLayoutVersion = 3U;
 
 using CreateBlockFn = std::expected<BlockModel*, Error> (*)(const CreateContext&, const property_map&) noexcept;
 
@@ -42,6 +43,7 @@ struct InstanceEntry {
 struct Tables {
     std::span<const std::span<const InstanceEntry>> units;
     std::span<const InstanceEntry>                  schedulers; // `create` makes a SchedulerWrapper, returned as BlockModel*
+    std::span<const InstanceEntry>                  subgraphs;  // `create` makes a GraphWrapper, returned as BlockModel*
 };
 
 /// the name a registry holds for `alias`: empty stays empty, a leading '=' is taken verbatim without it, else the portable form of `alias[<aliasParameters>]`
@@ -72,11 +74,16 @@ concept SchedulerLike = BlockLike<T> && requires(T& scheduler, const T& constSch
     constScheduler.progressHandle();
 };
 
+template<typename T>
+concept SubGraphLike = std::same_as<T, Graph>;
+
 } // namespace gr::module
 
 namespace gr {
 template<BlockLike TScheduler>
 class SchedulerWrapper; // SchedulerModel.hpp, which a scheduler's translation unit includes
+template<typename TSelf, typename TSubGraph>
+class GraphWrapper; // Graph.hpp, which a sub-graph's translation unit includes
 } // namespace gr
 
 namespace gr::module {
@@ -84,6 +91,11 @@ namespace gr::module {
 template<SchedulerLike TScheduler>
 std::expected<BlockModel*, Error> createScheduler(const CreateContext&, const property_map& parameters) noexcept {
     return new SchedulerWrapper<TScheduler>(parameters);
+}
+
+template<SubGraphLike TGraph>
+std::expected<BlockModel*, Error> createGraph(const CreateContext&, const property_map& parameters) noexcept {
+    return new GraphWrapper<TGraph, TGraph>(parameters);
 }
 
 namespace detail {
@@ -116,6 +128,8 @@ template<typename TBlock, gr::meta::fixed_string OverrideName = "">
 constexpr InstanceEntry instanceEntry() noexcept {
     if constexpr (SchedulerLike<TBlock>) {
         return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createScheduler<TBlock>};
+    } else if constexpr (SubGraphLike<TBlock>) {
+        return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createGraph<TBlock>};
     } else {
         return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createBlock<TBlock>};
     }
@@ -267,8 +281,16 @@ template<typename T, gr::meta::fixed_string Name>
 struct SingleEntryModule {
     static constexpr std::array<InstanceEntry, 1>                  kEntries{instanceEntry<T, Name>()};
     static constexpr std::array<std::span<const InstanceEntry>, 1> kUnits{std::span<const InstanceEntry>{kEntries}};
-    static constexpr Tables                                        kTables     = SchedulerLike<T> ? Tables{{}, kEntries} : Tables{kUnits, {}};
-    static constexpr Descriptor                                    kDescriptor = makeDescriptor("", "0", "", kTables);
+    static constexpr Tables                                        kTables = [] {
+        if constexpr (SchedulerLike<T>) {
+            return Tables{{}, kEntries, {}};
+        } else if constexpr (SubGraphLike<T>) {
+            return Tables{{}, {}, kEntries};
+        } else {
+            return Tables{kUnits, {}, {}};
+        }
+    }();
+    static constexpr Descriptor kDescriptor = makeDescriptor("", "0", "", kTables);
 };
 } // namespace detail
 

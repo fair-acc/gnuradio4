@@ -1,4 +1,5 @@
 set(GR_BLOCK_MODULES
+    core
     analog
     audio
     localisation
@@ -33,6 +34,7 @@ if(NOT GR_EMBEDDED_BUILD)
   list(
     APPEND
     GR4_BUILTIN_MODULES_DEFAULT
+    core
     audio
     fileio
     http)

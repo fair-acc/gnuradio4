@@ -44,7 +44,7 @@ constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits = {st
 } // namespace flavour
 
 extern "C" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_flavour_test_descriptor() {
-    static const gr::module::Tables     tables{flavour::kUnits, {}};
+    static const gr::module::Tables     tables{flavour::kUnits, {}, {}};
     static const gr::module::Descriptor descriptor{gr::module::kDescriptorMagic, gr::module::kDescriptorLayoutVersion, gr::module::kAbiFingerprint.c_str(), "flavour-test", "1.0.0", "LGPL-3.0-or-later", nullptr, &tables};
     return &descriptor;
 }

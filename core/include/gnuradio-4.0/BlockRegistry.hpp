@@ -37,12 +37,17 @@
  *
  *  } // namespace gr::basic
  *
+ * GR_REGISTER_SCHEDULER and GR_REGISTER_SUBGRAPH take the same arguments for a scheduler and a sub-graph type;
+ * their instantiations are created by BlockRegistry::createScheduler and BlockRegistry::createSubGraph
+ *
  * other macro variants options:
  * GR_REGISTER_BLOCK("MyBlockName", gr::basic::Block1, ([T], [U]), [ float, double ], [int])
  * GR_REGISTER_BLOCK(gr::basic::Block0)
  * GR_REGISTER_BLOCK("blockN.hpp", gr::basic::BlockN, ([T],[U],3UZ,SomeAlgo<[T]>), [ short, int], [double])
  */
-#define GR_REGISTER_BLOCK(...) /* Marker macro for parse_registrations */
+#define GR_REGISTER_BLOCK(...)     /* Marker macro for parse_registrations */
+#define GR_REGISTER_SCHEDULER(...) /* Marker macro for parse_registrations */
+#define GR_REGISTER_SUBGRAPH(...)  /* Marker macro for parse_registrations */
 
 namespace gr {
 
@@ -64,7 +69,7 @@ using ModuleRef = std::shared_ptr<const module::Descriptor>;
  */
 struct GNURADIO_EXPORT BlockRegistry {
 private:
-    enum class EntryKind : std::uint8_t { block, scheduler };
+    enum class EntryKind : std::uint8_t { block, scheduler, subgraph };
 
     /// `state`: phase in 2 bits (free, claimed, live, retired), reader pins in the upper 30.
     /// attach: free -> claimed (fields written, no reader) -> live; readers pin a live slot, read its fields, unpin;
@@ -127,6 +132,9 @@ public:
         [[nodiscard]] auto schedulers() const noexcept {
             return visibleTables() | std::views::transform([](const module::Tables* tables) { return tables->schedulers; }) | std::views::join;
         }
+        [[nodiscard]] auto subgraphs() const noexcept {
+            return visibleTables() | std::views::transform([](const module::Tables* tables) { return tables->subgraphs; }) | std::views::join;
+        }
         [[nodiscard]] auto modules() const noexcept {
             return heldIndices() | std::views::transform([this](std::size_t i) { return recordAt(i); });
         }
@@ -165,10 +173,12 @@ public:
     /// the block keeps its module alive until it is destroyed
     [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error>     create(std::string_view nameOrTypeName, const property_map& parameters) const noexcept;
     [[nodiscard]] std::expected<std::shared_ptr<SchedulerModel>, Error> createScheduler(std::string_view nameOrTypeName, const property_map& parameters) const noexcept;
+    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error>     createSubGraph(std::string_view nameOrTypeName, const property_map& parameters) const noexcept;
     /// the module whose block entry `create` uses for `nameOrTypeName`; empty if none
     [[nodiscard]] ModuleRef moduleOf(std::string_view nameOrTypeName) const noexcept;
     [[nodiscard]] bool      contains(std::string_view nameOrTypeName) const noexcept;
     [[nodiscard]] bool      containsScheduler(std::string_view nameOrTypeName) const noexcept;
+    [[nodiscard]] bool      containsSubGraph(std::string_view nameOrTypeName) const noexcept;
 
 private:
     mutable std::array<Slot, kMaxModules> _slots{};

@@ -64,6 +64,7 @@ struct Plain : gr::Block<Plain> {
 
 static_assert(instanceName<module_table::Scaled<float>>() == gr::meta::type_name<module_table::Scaled<float>>());
 static_assert(instanceName<module_table::Plain>() == gr::meta::type_name<module_table::Plain>());
+static_assert(SubGraphLike<gr::Graph> && !SubGraphLike<module_table::Plain> && !SchedulerLike<gr::Graph>);
 
 const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
     using namespace boost::ut;

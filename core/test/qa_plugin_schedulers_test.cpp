@@ -2,7 +2,9 @@
 #include "TestBlockRegistryContext.hpp"
 #include "message_utils.hpp"
 
+#include <gnuradio-4.0/GrCoreBlocks.hpp>
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/CommonBlocks.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
@@ -55,6 +57,24 @@ const boost::ut::suite PluginSchedulerTests = [] {
 
         const std::vector<double> expected = std::views::iota(1U, kSamples + 1U) | std::views::transform([](gr::Size_t i) { return 2.0 * i; }) | std::ranges::to<std::vector>();
         expect(std::ranges::equal(sink._samples, expected)) << "the sink receives 2, 4, ..., 200 from the plugin's source and multiplier";
+    };
+
+    "the global registry holds the core schedulers and the plain sub-graph without any insert"_test = [] {
+        expect(gr_module_gr_core_descriptor() != nullptr) << "linking the shared library registers its module with the global registry";
+        gr::BlockRegistry&         global                = gr::globalBlockRegistry();
+        constexpr std::string_view kSimpleSingleThreaded = "gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded>";
+        expect(global.containsScheduler(kSimpleSingleThreaded));
+        expect(global.containsSubGraph("gr::Graph"));
+
+        for (const std::string_view containerType : {kSimpleSingleThreaded, std::string_view{}}) {
+            gr::Graph                           graph;
+            auto&                               copy          = graph.emplaceBlock<gr::testing::TagSink<double, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
+            const std::vector<std::string_view> uniqueNames   = {copy.unique_name.value()};
+            const auto                          groupedBlocks = gr::graph::findBlocks(graph, uniqueNames).value();
+            const auto                          grouped       = graph.groupBlocks(groupedBlocks, containerType, global);
+            expect(fatal(grouped.has_value())) << [&grouped] { return grouped ? std::string{} : grouped.error().message; };
+            expect(((*grouped)->asSchedulerModel() != nullptr) == !containerType.empty()) << containerType;
+        }
     };
 };
 

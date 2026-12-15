@@ -41,7 +41,7 @@ namespace gr::module {
 void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> pathsOrUris, std::function<void(std::expected<void, Error>)> done);
 #endif
 
-/// the metadata frame of the plugin file `path` (the `.gr4meta` section of an ELF64 file, or the data section of a WASM module) as one YAML document: the module keys, then `blocks:`;
+/// the metadata frame of the plugin file `path` (the `.gr4meta` section of an ELF64 file, or the data section of a WASM module) as one YAML document: the module keys, then `blocks:`, `schedulers:` and `subgraphs:`;
 /// the file is read, never loaded: the header frame and the fragment frames, joined in byte order, are one document; every offset is checked against the file size,
 /// the section, the sum of the stored payloads and the sum of the inflated payloads are each capped at kMaxMetadataSize (a WASM data section holds all static data and is scanned in chunks),
 /// frames of plain and compressed encoding in one file are refused; an `Error` names the file and the reason

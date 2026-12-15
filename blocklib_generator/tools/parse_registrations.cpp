@@ -3,13 +3,14 @@
 /// This parser scans a single .hpp for lines containing:
 ///
 ///   GR_REGISTER_BLOCK("OptionalQuotedName", MyTemplate, (paramPack?), [ expansions ]...)
+///   GR_REGISTER_SCHEDULER(...) and GR_REGISTER_SUBGRAPH(...) with the same arguments
 ///
 /// for example:
 ///   GR_REGISTER_BLOCK("MyBlockName", gr::basic::Block1, ([T], [U]), [ float, double ], [int])
 ///   GR_REGISTER_BLOCK(gr::basic::Block0)
 ///   GR_REGISTER_BLOCK("blockN.hpp", gr::basic::BlockN, ([T],[U],3UZ,SomeAlgo<[T]>), [ short, int], [double])
 ///
-/// * the GR_REGISTER_BLOCK macros must be each be on a single line (no multi-line support).
+/// * each GR_REGISTER_* macro must be on a single line (no multi-line support).
 ///
 /// Usage:
 ///   parse_registrations <headerFile.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>] [--compress]
@@ -21,8 +22,11 @@
 /// * each unit ends with a `.gr4meta` fragment frame holding the facts of its instances (`appendFamilyFacts` in the unit of the macro's first instance, `appendInstanceFacts` in every unit),
 ///   compiled under `INTERNAL_ENABLE_BLOCK_PLUGINS && !EMBEDDED`: the units are shared by `…Shared`, `…Static` and `…Plugin`, and only a plugin file adds the header frame that makes them readable.
 ///   the facts are written once per registration macro, not once per family: every batch passes the macro's first instance name, which with the family name is the key joining its items.
+/// * a GR_REGISTER_SCHEDULER or GR_REGISTER_SUBGRAPH macro writes no unit, but `<stem>_<macro>_<scheduler|subgraph>_entries|checks|names.hpp.in`:
+///   the entries of the module's flat table, the `static_assert` that the types are of that kind, and the `appendFamilyFacts`/`appendInstanceFacts` lines.
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <expected>
@@ -35,7 +39,21 @@
 #include <string_view>
 #include <vector>
 
-constexpr std::string_view kRegistrationMacroName = "GR_REGISTER_BLOCK";
+enum class RegistrationKind { block, scheduler, subgraph };
+
+struct Marker {
+    RegistrationKind kind;
+    std::string_view macroName;
+    std::string_view fragmentWord; // `<stem>_<macro>_<fragmentWord>_entries.hpp.in` of a flat-table marker
+    std::string_view kindConcept;  // of the types it registers
+    std::string_view kindMessage;  // of the `static_assert` that checks them
+};
+
+constexpr std::array kMarkers{
+    Marker{RegistrationKind::block, "GR_REGISTER_BLOCK", "", "", "GR_REGISTER_BLOCK on a scheduler or sub-graph type: use GR_REGISTER_SCHEDULER or GR_REGISTER_SUBGRAPH"},
+    Marker{RegistrationKind::scheduler, "GR_REGISTER_SCHEDULER", "scheduler", "gr::module::SchedulerLike", "GR_REGISTER_SCHEDULER on a type that is no scheduler"},
+    Marker{RegistrationKind::subgraph, "GR_REGISTER_SUBGRAPH", "subgraph", "gr::module::SubGraphLike", "GR_REGISTER_SUBGRAPH on a type that is no sub-graph"},
+};
 
 namespace detail {
 
@@ -124,13 +142,13 @@ std::ofstream openFile(std::string fileName) {
     return result;
 }
 
-static std::expected<RegisterBlock, std::string> parseRegisterBlockMacro(std::string_view line) {
-    auto macroPos = line.find(kRegistrationMacroName);
+static std::expected<RegisterBlock, std::string> parseRegisterBlockMacro(std::string_view line, std::string_view macroName) {
+    auto macroPos = line.find(macroName);
     if (macroPos == std::string_view::npos) {
         return std::unexpected("no macro found on this line.");
     }
 
-    std::size_t open = line.find('(', macroPos + kRegistrationMacroName.size());
+    std::size_t open = line.find('(', macroPos + macroName.size());
     if (open == std::string::npos) {
         return std::unexpected("missing '(' after macro");
     }
@@ -139,7 +157,6 @@ static std::expected<RegisterBlock, std::string> parseRegisterBlockMacro(std::st
         return std::unexpected("missing ')' after macro");
     }
 
-    // content of GR_REGISTER_BLOCK(...)
     std::string_view macroContent = detail::trim(line.substr(open + 1, close - open - 1));
     auto             exParts      = detail::splitTopLevelCommaSeparatedValues(macroContent);
     if (!exParts.has_value()) {
@@ -274,14 +291,15 @@ int main(int argc, char** argv) try {
     std::size_t lineNum = 0UZ;
     while (std::getline(fin, line)) {
         lineNum++;
-        auto trimmed = detail::trim(line);
-        if (trimmed.empty() || trimmed.starts_with("//") || !trimmed.contains(kRegistrationMacroName)) {
+        auto       trimmed = detail::trim(line);
+        const auto marker  = std::ranges::find_if(kMarkers, [&trimmed](const Marker& candidate) { return trimmed.contains(candidate.macroName); });
+        if (trimmed.empty() || trimmed.starts_with("//") || marker == kMarkers.end()) {
             continue;
         }
 
         std::cout << std::format("\tfound macro on line {}: '{}'\n", lineNum, trimmed);
 
-        auto maybe = parseRegisterBlockMacro(trimmed);
+        auto maybe = parseRegisterBlockMacro(trimmed, marker->macroName);
         if (!maybe) {
             std::cerr << std::format("\terror: parse failure in {}:{} => {}\n", options.headerPath.filename().string(), lineNum, maybe.error());
             continue;
@@ -299,7 +317,13 @@ int main(int argc, char** argv) try {
             return std::format("gr::module::instanceEntry<{}, \"{}\">()", templateName, finalName);
         };
 
-        const auto combos = cartesianProduct(info.expansions);
+        const auto  combos = cartesianProduct(info.expansions);
+        std::string entryLines;
+        std::string kindChecks;
+        for (const auto& combo : combos) {
+            entryLines += std::format("    {},\n", entryFor(combo));
+            kindChecks += std::format("{}{}<{}>", kindChecks.empty() ? "" : " && ", marker->kindConcept, typeAndNameFor(combo).first);
+        }
         // the facts lines of the combos [batchBegin, batchEnd): the family item (first instance of the macro) and the item of these instances
         const auto factsLines = [&](std::size_t batchBegin, std::size_t batchEnd) {
             std::string names;
@@ -317,7 +341,16 @@ int main(int argc, char** argv) try {
             }
             return lines + std::format("    gr::module::appendInstanceFacts<{}{}>(out, std::array<std::string_view, {}>{{{}}}, {});\n", firstType, types, batchEnd - batchBegin, names, firstRegisteredName);
         };
-
+        if (marker->kind != RegistrationKind::block) {
+            const auto fragment = [&](std::string_view part) { return (options.outDir / std::format("{}_{}_{}_{}.hpp.in", stem, macroCount, marker->fragmentWord, part)).string(); };
+            std::ofstream{fragment("entries")} << entryLines;
+            std::ofstream{fragment("checks")} << std::format("static_assert({}, \"{}\");\n", kindChecks, marker->kindMessage);
+            std::ofstream{fragment("names")} << factsLines(0UZ, combos.size());
+            fileCount += 3;
+            macroCount++;
+            std::cout << std::endl;
+            continue;
+        }
         // one unit per macro, or per batch of expansions when splitting
         const std::size_t batchSize = options.expansionsSplit ? options.expansionsBatch : combos.size();
         for (std::size_t batchStart = 0UZ, batchIdx = 0UZ; batchStart < combos.size(); batchStart += batchSize, ++batchIdx) {
@@ -335,6 +368,12 @@ int main(int argc, char** argv) try {
                 unit << std::format("    {},\n", entryFor(combos[comboIdx]));
             }
             unit << "};\n";
+            std::string notBlock;
+            for (std::size_t comboIdx = batchStart; comboIdx < batchEnd; ++comboIdx) {
+                const std::string type = typeAndNameFor(combos[comboIdx]).first;
+                notBlock += std::format("{}gr::module::SchedulerLike<{}> || gr::module::SubGraphLike<{}>", notBlock.empty() ? "" : " || ", type, type);
+            }
+            unit << std::format("static_assert(!({}), \"{}\");\n", notBlock, marker->kindMessage);
             const std::string_view compressionInclude = options.compressFacts ? "#include <gnuradio-4.0/Compression.hpp>\n" : "";
             const std::string_view factsFrame         = options.compressFacts ? R"frame(constexpr auto kFactsText   = gr::module::payloadBytes<kFactsSize>(factsYaml());
 constexpr auto kFactsPacked = gr::compression::gzip<kFactsText, gr::compression::CompressionLevel::best>();

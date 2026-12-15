@@ -95,7 +95,7 @@ namespace {
 constexpr std::array                                                kBlocks{gr::module::instanceEntry<good::multiply<float>>(), gr::module::instanceEntry<good::multiply<double>>(), gr::module::instanceEntry<good::divide<float>>(), gr::module::instanceEntry<good::divide<double>>()};
 constexpr std::array                                                kSchedulers{gr::module::instanceEntry<good::GoodMathScheduler>()};
 constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits{std::span<const gr::module::InstanceEntry>{kBlocks}};
-constexpr gr::module::Tables                                        kTables{kUnits, kSchedulers};
+constexpr gr::module::Tables                                        kTables{kUnits, kSchedulers, {}};
 constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("gr-test-good-math", "1.0.0", "LGPL-3.0-or-later", kTables);
 
 } // namespace

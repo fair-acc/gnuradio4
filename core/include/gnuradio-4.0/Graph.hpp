@@ -491,6 +491,7 @@ public:
 
     [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties, const BlockRegistry& registry = globalBlockRegistry());
 
+    /// an empty schedulerTypename groups into a plain, unmanaged gr::Graph sub-graph; a scheduler name into a sub-graph that scheduler manages
     [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry = globalBlockRegistry(), log::CallSite location = {});
 
     /// Take blocks in a subgraph and move them into this graph, and delete the subgraph block. Does not touch blocks or ports at all, it only modifies the contents
