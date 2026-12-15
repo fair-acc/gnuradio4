@@ -327,8 +327,8 @@ std::expected<std::shared_ptr<SchedulerModel>, Error> BlockRegistry::createSched
 extern "C" {
 GNURADIO_EXPORT
 gr::BlockRegistry* grGlobalBlockRegistry([[maybe_unused]] std::source_location location) {
-    static gr::BlockRegistry s_instance;
-    return std::addressof(s_instance);
+    static gr::BlockRegistry* const registry = new gr::BlockRegistry; // never destroyed: at exit it would release bundles and modules (and log) while statics are being torn down
+    return registry;
 }
 }
 

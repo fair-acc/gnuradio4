@@ -1,3 +1,5 @@
+bundle: gr-test-assets-cache
+version: "1.0.0"
 assets:
   - file: block_delta.yaml
     created: "2020-01-01-00:00:00"

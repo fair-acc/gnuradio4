@@ -43,8 +43,8 @@ public:
     gr::MsgPortOut toScheduler;
     gr::MsgPortIn  fromScheduler;
 
-    TestScheduler(gr::Graph&& graph, bool addTestSourceAndSink = true, bool shouldRun = true, gr::PluginLoader& loader = context->loader) {
-        scheduler_.attachBlockLoader(loader);
+    TestScheduler(gr::Graph&& graph, bool addTestSourceAndSink = true, bool shouldRun = true, const gr::BlockRegistry& registry = context->registry) {
+        scheduler_.attachBlockRegistry(registry);
         if (auto ret = scheduler_.exchange(addTestSourceAndSink ? std::move(withTestingSourceAndSink(std::move(graph))) : std::move(graph)); !ret) {
             boost::ut::expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << boost::ut::fatal;
         }
@@ -197,8 +197,8 @@ const boost::ut::suite TopologyGraphTests = [] {
 
     "Block removal tests"_test = [] {
         gr::Graph graph;
-        std::ignore         = graph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
-        auto temporaryBlock = graph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
+        std::ignore         = graph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
+        auto temporaryBlock = graph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
 
         TestScheduler scheduler(std::move(graph));
         const auto&   testGraph = scheduler.graph();
@@ -339,7 +339,6 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(registry.insert<Copy<float>>().has_value());
         expect(registry.insert<CountingSink<float>>().has_value());
         const std::string subGraphType = registeredSimpleSchedulerType(registry);
-        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>();
@@ -348,7 +347,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(source, copy).has_value()) << fatal;
         expect(flow.connect<"out", "in">(copy, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, loader);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
         expect(eq(scheduler.graph().blocks().size(), 3UZ));
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "entire graph is connected and running";
 
@@ -395,7 +394,6 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(registry.insert<Copy<float>>().has_value());
         expect(registry.insert<AtomicCountingSink<float>>().has_value());
         const std::string subGraphType = registeredSimpleSchedulerType(registry);
-        PluginLoader      loader(registry, {});
 
         // create a graph where some edges cross the boundary between blocks put into the group and blocks that stay in the original graph
         Graph flow;
@@ -407,7 +405,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(copy, insideSink).has_value()) << fatal;
         expect(flow.connect<"out", "in">(source, outsideSink).has_value()) << fatal; // edge between a block in the group and outside
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, loader);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
 
         const auto graphAppearsFullyConnected = [&insideSink, &outsideSink] {
             const gr::Size_t inside  = insideSink.loadCount();
@@ -446,14 +444,13 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(registry.insert<SlowSource<float>>().has_value());
         expect(registry.insert<CountingSink<float>>().has_value());
         const std::string subGraphType = registeredSimpleSchedulerType(registry);
-        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& groupedSource = flow.emplaceBlock<SlowSource<float>>();
         auto& groupedSink   = flow.emplaceBlock<CountingSink<float>>();
         expect(flow.connect<"out", "in">(groupedSource, groupedSink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/true, /*shouldRun=*/true, loader);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/true, /*shouldRun=*/true, registry);
 
         Tensor<Value> uniqueNames;
 
@@ -482,14 +479,13 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(registry.insert<SlowSource<float>>().has_value());
         expect(registry.insert<CountingSink<float>>().has_value());
         const std::string subGraphType = registeredSimpleSchedulerType(registry);
-        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>();
         auto& sink   = flow.emplaceBlock<CountingSink<float>>();
         expect(flow.connect<"out", "in">(source, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, loader);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
 
         // create an empty scheduler
         auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), //
@@ -682,13 +678,12 @@ const boost::ut::suite TopologyGraphTests = [] {
     "Ungroup preserves edges between the subgraph's blocks, multithreaded blocking"_test = [] { ungroupPreservesInternalEdges.operator()<ExecutionPolicy::multiThreadedBlocking>(); };
 
     constexpr static auto ungroupIsInverseOfGroup = []<ExecutionPolicy policy>(std::string_view subGraphType) {
-        // use a loader just for this test to avoid changing global state
+        // use a registry just for this test to avoid changing global state
         BlockRegistry registry;
         expect(registry.insert<SlowSource<float>>().has_value());
         expect(registry.insert<Copy<float>>().has_value());
         expect(registry.insert<CountingSink<float>>().has_value());
         std::ignore = registeredSimpleSchedulerType(registry);
-        PluginLoader loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>();
@@ -703,7 +698,7 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         const std::array<std::string_view, 5> originalBlockNames = {source.unique_name.value(), copy2.unique_name.value(), copy3.unique_name.value(), copy4.unique_name.value(), sink.unique_name.value()};
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, loader);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "data flows before grouping";
 
         Tensor<Value> uniqueNames;
@@ -753,7 +748,6 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(registry.insert<Copy<float>>().has_value());
         expect(registry.insert<CountingSink<float>>().has_value());
         const std::string subGraphType = registeredSimpleSchedulerType(registry);
-        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>({{"disconnect_on_done", false}});
@@ -764,7 +758,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(copy2, copy3).has_value()) << fatal;
         expect(flow.connect<"out", "in">(copy3, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, loader);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << fatal << "graph should be fully connected and running";
 
         // this is a reproduction of an issue where a scheduler and its child scheduler might put the same block into their
@@ -848,9 +842,9 @@ const boost::ut::suite TopologyGraphTests = [] {
     "Block replacement tests"_test = [] {
         gr::Graph graph;
 
-        auto block = graph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
+        auto block = graph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
         expect(eq(graph.blocks().size(), 1UZ));
-        auto temporaryBlock = graph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
+        auto temporaryBlock = graph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
 
         TestScheduler scheduler(std::move(graph));
         "Replace a known block"_test = [&] {
@@ -880,9 +874,9 @@ const boost::ut::suite TopologyGraphTests = [] {
     "Edge addition tests"_test = [&] {
         gr::Graph testGraph;
 
-        auto blockOut       = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
-        auto blockIn        = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
-        auto blockWrongType = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float64>", {}).value();
+        auto blockOut       = testGraph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
+        auto blockIn        = testGraph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
+        auto blockWrongType = testGraph.emplaceBlock("gr::testing::Copy<float64>", {}, context->registry).value();
 
         TestScheduler scheduler(std::move(testGraph));
 
@@ -932,8 +926,8 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         // disconnect_on_done=false: dangling blocks would otherwise self-stop and tear down
         // the freshly emplaced connection via disconnectFromUpStreamParents()
-        auto blockOut = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
-        auto blockIn  = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
+        auto blockOut = testGraph.emplaceBlock("gr::testing::Copy<float32>", {{"disconnect_on_done", false}}, context->registry).value();
+        auto blockIn  = testGraph.emplaceBlock("gr::testing::Copy<float32>", {{"disconnect_on_done", false}}, context->registry).value();
 
         TestScheduler scheduler(std::move(testGraph));
 
@@ -1000,7 +994,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         gr::Graph testGraph;
 
         // disconnect_on_done=false: see the single-edge removal test above
-        const auto                         emplaceCopyBlock = [&testGraph] { return std::string(testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value()->uniqueName()); };
+        const auto                         emplaceCopyBlock = [&testGraph] { return std::string(testGraph.emplaceBlock("gr::testing::Copy<float32>", {{"disconnect_on_done", false}}, context->registry).value()->uniqueName()); };
         const MultiProducingTestBlockNames names{.out = emplaceCopyBlock(), .inA = emplaceCopyBlock(), .inB = emplaceCopyBlock(), .other = emplaceCopyBlock(), .otherIn = emplaceCopyBlock()};
 
         TestScheduler scheduler(std::move(testGraph));
@@ -1049,7 +1043,7 @@ const boost::ut::suite TopologyGraphTests = [] {
 
     "Edge messages with invalid data are rejected"_test = [&] {
         gr::Graph testGraph;
-        auto      blockOut = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {{"disconnect_on_done", false}}).value();
+        auto      blockOut = testGraph.emplaceBlock("gr::testing::Copy<float32>", {{"disconnect_on_done", false}}, context->registry).value();
 
         TestScheduler scheduler(std::move(testGraph));
 
@@ -1111,8 +1105,8 @@ const boost::ut::suite TopologyGraphTests = [] {
 
     "Settings change via messages"_test = [] {
         gr::Graph testGraph;
-        std::ignore = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
-        std::ignore = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
+        std::ignore = testGraph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
+        std::ignore = testGraph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
 
         TestScheduler scheduler(std::move(testGraph));
 
@@ -1165,8 +1159,8 @@ const boost::ut::suite TopologyGraphTests = [] {
 
     "Get GRC Yaml tests"_test = [] {
         gr::Graph testGraph;
-        std::ignore = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
-        std::ignore = testGraph.emplaceBlock(context->loader, "gr::testing::Copy<float32>", {}).value();
+        std::ignore = testGraph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
+        std::ignore = testGraph.emplaceBlock("gr::testing::Copy<float32>", {}, context->registry).value();
 
         TestScheduler scheduler(std::move(testGraph));
 
@@ -1180,7 +1174,7 @@ const boost::ut::suite TopologyGraphTests = [] {
                     std::println("YAML content:\n{}", yaml);
 
                     // verify well formed by loading from yaml
-                    auto graphFromYaml = gr::loadGrc(context->loader, yaml).value();
+                    auto graphFromYaml = gr::loadGrc(yaml, context->registry).value();
                     expect(eq(graphFromYaml->blocks().size(), 4UZ)) << std::format("Expected 4 blocks in loaded graph, got {} blocks\n", graphFromYaml->blocks().size());
 
                     return true;
@@ -1218,7 +1212,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         std::string yaml = getYamlString(scheduler);
         {
             expect(!yaml.empty());
-            auto testGraphFromYaml = gr::loadGrc(context->loader, yaml).value();
+            auto testGraphFromYaml = gr::loadGrc(yaml, context->registry).value();
             expect(eq(testGraphFromYaml->blocks().size(), 4UZ)) << std::format("Expected 4 blocks in loaded graph, got {} blocks\n", testGraphFromYaml->blocks().size());
         }
 
@@ -1230,7 +1224,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(alternativeGraph.connect<"out", "in">(altSource, altCopy).has_value());
         expect(alternativeGraph.connect<"out", "in">(altCopy, altSink).has_value());
 
-        const auto altYaml = gr::saveGrc(context->loader, alternativeGraph);
+        const auto altYaml = gr::saveGrc(alternativeGraph, context->registry);
 
         testing::sendAndWaitForReply<gr::message::Command::Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGraphGRC, gr::property_map{{"value", altYaml}}, [](const Message& reply) {
             if (reply.endpoint == scheduler::property::kGraphGRC && reply.data.has_value()) {
@@ -1248,7 +1242,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         std::string savedAltYaml = getYamlString(scheduler);
         {
             expect(!savedAltYaml.empty());
-            auto alternativeGraphFromYaml = gr::loadGrc(context->loader, savedAltYaml).value();
+            auto alternativeGraphFromYaml = gr::loadGrc(savedAltYaml, context->registry).value();
             expect(eq(alternativeGraphFromYaml->blocks().size(), 3UZ)) << std::format("Expected 3 blocks in loaded graph, got {} blocks", alternativeGraphFromYaml->blocks().size());
         }
     };
@@ -1567,6 +1561,19 @@ const boost::ut::suite EmplaceBlockFromYamlTests = [] {
             expect(replyData.contains("id")) << "reply must contain id";
             const auto newId = gr::test::getValueOrFail<std::string>(replyData.find_value("id").value());
             expect(!newId.empty()) << "id must not be empty";
+        }
+    };
+
+    "kEmplaceBlock with an unknown block type replies with an error naming the type"_test = [] {
+        const std::string unknownType = "doesnt_exist::multiply<float32>";
+        TestScheduler     scheduler(gr::Graph{});
+
+        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"type", unknownType}, {"properties", property_map{}}}, [](const Message& msg) { return msg.endpoint == scheduler::property::kEmplaceBlock || msg.endpoint == scheduler::property::kBlockEmplaced; });
+
+        expect(fatal(reply.has_value())) << "the scheduler must answer the request";
+        expect(!reply->data.has_value()) << "an unknown type is refused";
+        if (!reply->data.has_value()) {
+            expect(reply->data.error().message.contains(unknownType)) << [&] { return reply->data.error().message; };
         }
     };
 

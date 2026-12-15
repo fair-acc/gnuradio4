@@ -1,8 +1,8 @@
 #include <string>
 
 #include <gnuradio-4.0/BlockModel.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 
 namespace {
 void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block) {
@@ -77,11 +77,11 @@ void appendSerializedExportedPorts(gr::Tensor<gr::Value>& destination, const gr:
 } // namespace
 
 namespace gr {
-property_map serializeBlockImpl(gr::PluginLoader& pluginLoader, const std::shared_ptr<BlockModel>& block, int flags) {
+property_map serializeBlockImpl(const std::shared_ptr<BlockModel>& block, int flags, const BlockRegistry& registry) {
     using namespace std::string_literals;
 
     property_map result;
-    result.emplace(serialization_fields::BLOCK_ID, std::string(pluginLoader.registry().registeredName(block->typeName())));
+    result.emplace(serialization_fields::BLOCK_ID, std::string(registry.snapshot().registeredName(block->typeName())));
     result.emplace(serialization_fields::BLOCK_UNIQUE_NAME, std::string(block->uniqueName()));
     result.emplace(serialization_fields::BLOCK_NAME, std::string(block->name()));
     result.emplace(serialization_fields::BLOCK_CATEGORY, std::string(gr::meta::enumName(block->blockCategory()).value_or("")));
@@ -128,18 +128,18 @@ property_map serializeBlockImpl(gr::PluginLoader& pluginLoader, const std::share
     return result;
 }
 
-property_map serializeBlock(PluginLoader& pluginLoader, const std::shared_ptr<BlockModel>& block, int flags) {
+property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags, const BlockRegistry& registry) {
     property_map map;
 
     if (const gr::Graph* subgraph = block->graph()) {
-        map = serializeBlockImpl(pluginLoader, block, flags);
+        map = serializeBlockImpl(block, flags, registry);
         map.insert_or_assign(serialization_fields::BLOCK_ID, "SUBGRAPH");
 
         {
             property_map subgraphMap;
 
             if (flags & BlockSerializationFlags::Children) {
-                subgraphMap = detail::saveGraphToMap(pluginLoader, *subgraph);
+                subgraphMap = detail::saveGraphToMap(*subgraph, registry);
             }
 
             Tensor<Value> exportedPortsData;
@@ -153,7 +153,7 @@ property_map serializeBlock(PluginLoader& pluginLoader, const std::shared_ptr<Bl
         if (const auto* schedulerModel = gr::scheduler::detail::asSchedulerModel(*block); schedulerModel != nullptr) {
             property_map           schedulerMap;
             const std::string_view typeName = block->typeName();
-            schedulerMap.insert_or_assign(std::string_view{serialization_fields::BLOCK_ID}, std::string{pluginLoader.registry().registeredName(typeName)});
+            schedulerMap.insert_or_assign(std::string_view{serialization_fields::BLOCK_ID}, std::string{registry.snapshot().registeredName(typeName)});
             if (flags & BlockSerializationFlags::Settings) {
                 serializeBlockSettings(schedulerMap, *block);
             }
@@ -161,7 +161,7 @@ property_map serializeBlock(PluginLoader& pluginLoader, const std::shared_ptr<Bl
         }
 
     } else {
-        map = serializeBlockImpl(pluginLoader, block, flags);
+        map = serializeBlockImpl(block, flags, registry);
     }
 
     return map;

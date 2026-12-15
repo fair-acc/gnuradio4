@@ -1,0 +1,5 @@
+bundle: gr-test-assets-stale
+version: "1.0.0"
+assets:
+  - file: block_stale_gamma.yaml
+    modified: "2026-12-13-04:30:00"

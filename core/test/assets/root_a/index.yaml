@@ -1,13 +1,16 @@
+bundle: gr-test-assets-a
+version: "1.0.0"
+license: LGPL-3.0
 assets:
   - file: block_alpha.yaml
     created: "2024-01-01-00:00:00"
-    modified: "2024-01-15-10:00:00"
+    modified: "2026-12-13-04:30:00"
     block_type: MyAlphaBlock
   - file: block_beta.yaml
     created: "2024-01-01-00:00:00"
-    modified: "2024-01-15-10:00:00"
+    modified: "2026-12-13-04:30:00"
     block_type: MyBetaBlock
   - file: block_gamma.yaml
     created: "2024-01-01-00:00:00"
-    modified: "2024-01-15-10:00:00"
+    modified: "2026-12-13-04:30:00"
     block_type: MyNestedGammaBlock

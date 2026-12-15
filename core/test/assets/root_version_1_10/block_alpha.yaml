@@ -1,0 +1,26 @@
+definition_metadata:
+  block_type: MyAlphaBlock
+blocks:
+  - id: SUBGRAPH
+    parameters:
+      name: versioned_alpha
+    graph:
+      blocks:
+        - id: test::Scale<float64>
+          parameters:
+            name: multiplier1
+            factor: 2.0
+        - id: test::Scale<float64>
+          parameters:
+            name: multiplier2
+            factor: 3.0
+        - id: test::Scale<float64>
+          parameters:
+            name: multiplier3
+            factor: 5.0
+      connections:
+        - [multiplier1, 0, multiplier2, 0]
+        - [multiplier2, 0, multiplier3, 0]
+      exported_ports:
+        - [multiplier1, INPUT, in, in]
+        - [multiplier3, OUTPUT, out, out]

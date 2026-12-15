@@ -41,7 +41,7 @@ concept GraphLike = requires(T t, const T& tc) {
 
 using namespace std::string_literals;
 
-class PluginLoader;
+struct BlockRegistry;
 
 namespace graph::property {
 inline const char* const kInspectBlock   = "InspectBlock";
@@ -444,7 +444,7 @@ private:
     }
 
 public:
-    std::expected<std::shared_ptr<BlockModel>, Error> emplaceBlock(PluginLoader& loader, std::string_view type, const property_map& initialSettings);
+    std::expected<std::shared_ptr<BlockModel>, Error> emplaceBlock(std::string_view type, const property_map& initialSettings, const BlockRegistry& registry = globalBlockRegistry());
 
     bool containsEdge(const Edge& edge) const {
         return std::ranges::any_of(_edges, [&](const Edge& e) { return e == edge; });
@@ -480,9 +480,9 @@ public:
         return removedBlock;
     }
 
-    [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(PluginLoader& loader, std::string_view uniqueName, std::string_view type, const property_map& properties);
+    [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties, const BlockRegistry& registry = globalBlockRegistry());
 
-    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(PluginLoader& loader, std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, log::CallSite location = {});
+    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry = globalBlockRegistry(), log::CallSite location = {});
 
     /// Take blocks in a subgraph and move them into this graph, and delete the subgraph block. Does not touch blocks or ports at all, it only modifies the contents
     /// of _blocks and _edges of this graph and the subgraph. Some edges are left in a WaitingToBeConnected state.
@@ -1115,12 +1115,12 @@ public:
 static_assert(BlockLike<Graph>);
 
 namespace graph {
-// replies to the inspection and registry requests addressed to a graph; the scheduler that serves the graph answers them with its block loader,
-// so a program that runs no scheduler links neither the loader nor the serialisation
-std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, const Message& request);
-std::optional<Message> inspectGraph(PluginLoader& loader, const Graph& graph, Message request);
-std::optional<Message> listBlockTypes(const PluginLoader& loader, Message request);
-std::optional<Message> listSchedulerTypes(const PluginLoader& loader, Message request);
+// replies to the inspection and registry requests addressed to a graph; the scheduler that serves the graph answers them with its block registry,
+// so a program that runs no scheduler links neither the registry nor the serialisation
+std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request);
+std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& graph, Message request);
+std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message request);
+std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request);
 } // namespace graph
 
 /*******************************************************************************************************/

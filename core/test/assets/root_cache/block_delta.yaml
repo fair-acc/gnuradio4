@@ -1,2 +1,21 @@
 definition_metadata:
   block_type: MyDeltaBlock
+blocks:
+  - id: SUBGRAPH
+    parameters:
+      name: chained_multiplier_delta
+    graph:
+      blocks:
+        - id: test::Scale<float64>
+          parameters:
+            name: multiplier1
+            factor: 1.0
+        - id: test::Scale<float64>
+          parameters:
+            name: multiplier2
+            factor: 1.0
+      connections:
+        - [multiplier1, 0, multiplier2, 0]
+      exported_ports:
+        - [multiplier1, INPUT, in, in]
+        - [multiplier2, OUTPUT, out, out]

@@ -1,5 +1,5 @@
 # gnuradio-core before gnuradio-blocklib-core, matching blocks/timing and blocks/sdr: a coverage build keeps
-# PluginLoader's references to the registries alive, and they resolve only if the shared blocklib follows it
+# the references to the registries alive, and they resolve only if the shared blocklib follows it
 add_executable(ex05_ml_peak_detector ex05_ml_peak_detector.cpp)
 target_link_libraries(ex05_ml_peak_detector PRIVATE gnuradio-options gnuradio-core gnuradio-blocklib-core gr-onnx)
 

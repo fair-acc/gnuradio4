@@ -267,8 +267,8 @@ protected:
     std::size_t              _nPendingMessagesToChildren{0UZ};
     bool                     _messagePortsConnected = false;
 
-    PluginLoader* _blockLoader                                                = nullptr; // creates blocks by type name; see attachBlockLoader()
-    void (SchedulerBase::*_answerGraphRequests)(std::span<const gr::Message>) = nullptr; // set with the block-loader handlers, so a scheduler without a loader links none of them
+    const BlockRegistry* _blockRegistry                                       = nullptr; // creates blocks by type name; see attachBlockRegistry()
+    void (SchedulerBase::*_answerGraphRequests)(std::span<const gr::Message>) = nullptr; // set with the block-registry handlers, so a scheduler without a registry links none of them
 
     std::atomic_flag _processingScheduledMessages;
     bool             _workQuiescenceRequested{false};
@@ -290,19 +290,19 @@ protected:
         callbacks[scheduler::property::kRemoveEdge]    = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackRemoveEdge);
         callbacks[scheduler::property::kEmplaceEdge]   = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackEmplaceEdge);
 #if defined(EMBEDDED)
-        // the endpoints registerBlockLoaderCallbacks() serves: until a loader is attached, a request is refused with an error reply, not left unanswered
-        const std::array<const char*, 6UZ> blockLoaderEndpoints{scheduler::property::kGroupBlocks, graph::property::kInspectBlock, //
+        // the endpoints registerBlockRegistryCallbacks() serves: until a registry is attached, a request is refused with an error reply, not left unanswered
+        const std::array<const char*, 6UZ> blockRegistryEndpoints{scheduler::property::kGroupBlocks, graph::property::kInspectBlock, //
             scheduler::property::kEmplaceBlock, scheduler::property::kReplaceBlock, scheduler::property::kGraphGRC, scheduler::property::kSchedulerInspect};
-        for (const char* endpoint : blockLoaderEndpoints) {
-            callbacks[endpoint] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackWithoutBlockLoader);
+        for (const char* endpoint : blockRegistryEndpoints) {
+            callbacks[endpoint] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackWithoutBlockRegistry);
         }
 #else
-        registerBlockLoaderCallbacks();
+        registerBlockRegistryCallbacks();
 #endif
         this->settings().updateActiveParameters();
     }
 
-    void registerBlockLoaderCallbacks() {
+    void registerBlockRegistryCallbacks() {
         using PropertyCallback                            = BlockBase::PropertyCallback;
         auto& callbacks                                   = this->propertyCallbacks;
         callbacks[scheduler::property::kGroupBlocks]      = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackGroupBlocks);
@@ -314,12 +314,15 @@ protected:
         _answerGraphRequests                              = &SchedulerBase::answerGraphRequests;
     }
 
-    [[nodiscard]] PluginLoader& blockLoader() {
+    [[nodiscard]] const BlockRegistry& blockRegistry() {
 #if defined(EMBEDDED)
-        assert(_blockLoader != nullptr && "the block-loader handlers are registered only by attachBlockLoader()");
-        return *_blockLoader;
+        assert(_blockRegistry != nullptr && "the block-registry handlers are registered only by attachBlockRegistry()");
+        return *_blockRegistry;
 #else
-        return _blockLoader != nullptr ? *_blockLoader : globalPluginLoader();
+        if (_blockRegistry != nullptr) {
+            return *_blockRegistry;
+        }
+        return globalBlockRegistry();
 #endif
     }
 
@@ -328,13 +331,13 @@ protected:
     void answerGraphRequests(std::span<const gr::Message> messages) {
         const auto answer = [this](const Graph& graph, const gr::Message& request) -> std::optional<gr::Message> {
             if (request.endpoint == graph::property::kInspectBlock) {
-                return graph::inspectBlock(blockLoader(), graph, request);
+                return graph::inspectBlock(blockRegistry(), graph, request);
             } else if (request.endpoint == graph::property::kGraphInspect) {
-                return graph::inspectGraph(blockLoader(), graph, request);
+                return graph::inspectGraph(blockRegistry(), graph, request);
             } else if (request.endpoint == graph::property::kRegistryBlockTypes) {
-                return graph::listBlockTypes(blockLoader(), request);
+                return graph::listBlockTypes(blockRegistry(), request);
             } else if (request.endpoint == graph::property::kRegistrySchedulerTypes) {
-                return graph::listSchedulerTypes(blockLoader(), request);
+                return graph::listSchedulerTypes(blockRegistry(), request);
             }
             return std::nullopt;
         };
@@ -523,12 +526,12 @@ public:
         _executionOrder.reset(); // force earlier crashes if this is accessed after destruction (e.g. from thread that was kept running)
     }
 
-    // the loader through which this scheduler creates blocks by type name and answers inspection and registry requests; call it before the
-    // scheduler starts, and keep `loader` alive as long as the scheduler. Without one, hosted builds use `globalPluginLoader()`, and
-    // `EMBEDDED` builds refuse those requests with an error reply; a scheduler this one creates (a group, a sub-graph) gets no loader
-    void attachBlockLoader(PluginLoader& loader) {
-        _blockLoader = std::addressof(loader);
-        registerBlockLoaderCallbacks();
+    // the registry through which this scheduler creates blocks by type name and answers inspection and registry requests; call it before the
+    // scheduler starts, and keep `registry` alive as long as the scheduler. Without one, hosted builds use `globalBlockRegistry()`, and
+    // `EMBEDDED` builds refuse those requests with an error reply; a scheduler this one creates (a group, a sub-graph) gets no registry
+    void attachBlockRegistry(const BlockRegistry& registry) {
+        _blockRegistry = std::addressof(registry);
+        registerBlockRegistryCallbacks();
     }
 
     [[nodiscard]] std::expected<meta::indirect<Graph>, Error> exchange(Graph&& newGraph, const profiling::Options& option = {}) { return exchange(meta::indirect<Graph>(std::in_place, std::move(newGraph)), option); }
@@ -1618,7 +1621,7 @@ protected:
                 graphMap.insert_or_assign(std::string_view{"blocks"}, std::move(blocksSeq));
 
                 const std::size_t blocksBefore = targetGraph->blocks().size();
-                if (auto loadResult = gr::detail::loadGraphFromMap(blockLoader(), *targetGraph, graphMap); !loadResult) {
+                if (auto loadResult = gr::detail::loadGraphFromMap(*targetGraph, graphMap, blockRegistry()); !loadResult) {
                     message.data = std::unexpected(Error{std::format("Failed to create subgraph from yaml: {}", loadResult.error().message)});
                     return message;
                 }
@@ -1633,7 +1636,7 @@ protected:
                     adoptBlock(blocks[i]);
                 }
 
-                auto replyData = serializeBlock(blockLoader(), blocks[blocksBefore], BlockSerializationFlags::All);
+                auto replyData = serializeBlock(blocks[blocksBefore], BlockSerializationFlags::All, blockRegistry());
                 replyData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
                 this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
                 return {};
@@ -1667,7 +1670,7 @@ protected:
         const bool   isYamlPath   = messageData.contains("yaml");
         property_map yamlSettings = isYamlPath ? std::exchange(blockProperties, {}) : property_map{};
 
-        auto emplaceResult = targetGraph->emplaceBlock(blockLoader(), blockType, blockProperties);
+        auto emplaceResult = targetGraph->emplaceBlock(blockType, blockProperties, blockRegistry());
         if (!emplaceResult) {
             message.data = std::unexpected(emplaceResult.error());
             return message;
@@ -1684,7 +1687,7 @@ protected:
 
         adoptBlock(newBlock);
 
-        auto replyData = serializeBlock(blockLoader(), newBlock, BlockSerializationFlags::All);
+        auto replyData = serializeBlock(newBlock, BlockSerializationFlags::All, blockRegistry());
         replyData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
 
@@ -1768,7 +1771,7 @@ protected:
             }
 
             // create the subgraph and move blocks into it
-            grouped = targetGraph->groupBlocks(blockLoader(), *blocksToGroup, typeCopy);
+            grouped = targetGraph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry());
 
             // if the blocks have been grouped into a new scheduler, we must
             // stop referencing these blocks forever as they are now
@@ -2191,16 +2194,16 @@ protected:
         using enum lifecycle::State;
         assert(propertyName == scheduler::property::kGraphGRC);
 
-        auto& pluginLoader = blockLoader();
+        const BlockRegistry& registry = blockRegistry();
         if (message.cmd == message::Command::Get) {
-            message.data = property_map{{"value", gr::saveGrc(pluginLoader, *_graph)}};
+            message.data = property_map{{"value", gr::saveGrc(*_graph, registry)}};
         } else if (message.cmd == message::Command::Set) {
             const auto& messageData = message.data.value();
             const auto  yamlContent = std::string(messageData.value_or<std::string_view>("value", std::string_view{}));
             if (yamlContent.empty()) {
                 message.data = std::unexpected(Error{std::format("Yaml content not found")});
             } else {
-                auto newGraphResult = gr::loadGrc(pluginLoader, yamlContent);
+                auto newGraphResult = gr::loadGrc(yamlContent, registry);
                 if (!newGraphResult) {
                     message.data = std::unexpected(Error{std::format("Error parsing YAML: {}", newGraphResult.error().message)});
                 } else {
@@ -2251,8 +2254,8 @@ protected:
         return message;
     }
 
-    std::optional<Message> propertyCallbackWithoutBlockLoader(std::string_view propertyName, Message message) {
-        message.data = std::unexpected(Error{std::format("'{}' needs a block loader, and none is attached (attachBlockLoader())", propertyName)});
+    std::optional<Message> propertyCallbackWithoutBlockRegistry(std::string_view propertyName, Message message) {
+        message.data = std::unexpected(Error{std::format("'{}' needs a block registry, and none is attached (attachBlockRegistry())", propertyName)});
         return message;
     }
 
@@ -2278,7 +2281,7 @@ protected:
 
                 // Requesting graph serialization
                 property_map serializedChildren;
-                auto         graphData = graph::inspectGraph(blockLoader(), *_graph, {});
+                auto         graphData = graph::inspectGraph(blockRegistry(), *_graph, {});
                 if (!graphData.has_value()) {
                     return result;
                 }
@@ -2288,7 +2291,7 @@ protected:
                 return result;
             }();
         } else {
-            message.data = {{"yamlData", saveGrc(blockLoader(), *_graph)}};
+            message.data = {{"yamlData", saveGrc(*_graph, blockRegistry())}};
         }
 
         message.endpoint = scheduler::property::kSchedulerInspected;
@@ -2296,7 +2299,7 @@ protected:
     }
 
     std::optional<Message> propertyCallbackInspectBlock([[maybe_unused]] std::string_view propertyName, Message message) {
-        auto result = graph::inspectBlock(blockLoader(), *_graph, message);
+        auto result = graph::inspectBlock(blockRegistry(), *_graph, message);
         if (result) {
             result->serviceName = this->unique_name;
         }
@@ -2333,7 +2336,7 @@ protected:
             return message;
         }
 
-        auto replaceResult = targetGraph->replaceBlock(blockLoader(), uniqueName, type, properties);
+        auto replaceResult = targetGraph->replaceBlock(uniqueName, type, properties, blockRegistry());
         if (!replaceResult) {
             message.data = std::unexpected(replaceResult.error());
             return message;
@@ -2343,7 +2346,7 @@ protected:
 
         std::optional<Message> result = gr::Message{};
         result->endpoint              = scheduler::property::kBlockReplaced;
-        result->data                  = serializeBlock(blockLoader(), newBlockRaw, BlockSerializationFlags::All);
+        result->data                  = serializeBlock(newBlockRaw, BlockSerializationFlags::All, blockRegistry());
 
         result->data->insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         result->data->insert_or_assign(std::string_view{"replacedBlockUniqueName"}, std::string{uniqueName});

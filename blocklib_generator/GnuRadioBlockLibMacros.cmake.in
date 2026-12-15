@@ -344,6 +344,7 @@ inline std::size_t init${MODULE_NAME_BASE}(gr::BlockRegistry& registry) { return
 
   target_sources(${LIB_NAME} PRIVATE ${GEN_CPP_LIST})
   set(GR_MODULE_CID ${MODULE_CID} PARENT_SCOPE)
+  set(GR_MODULE_ID ${CBL_MODULE} PARENT_SCOPE)
   set(GR_MODULE_LICENSE ${CBL_LICENSE} PARENT_SCOPE)
 endfunction()
 
@@ -448,8 +449,9 @@ function(gr_add_block_library LIB_NAME)
     target_include_directories(${SHARED_LIB_NAME} PUBLIC $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/include>
                                                          $<INSTALL_INTERFACE:include>)
     target_sources(${SHARED_LIB_NAME} PRIVATE $<TARGET_OBJECTS:${OBJECT_LIB_NAME}>)
-    # only the Shared library attaches itself on load: a plugin file would leave a dangling descriptor behind once unloaded
-    if(NOT GR_EMBEDDED_BUILD)
+    # only a real shared library attaches itself on load: a plugin file would leave a dangling descriptor behind once
+    # unloaded, and an Emscripten archive member nothing references is never linked (attachBuiltinModules is the path there)
+    if(NOT GR_EMBEDDED_BUILD AND NOT EMSCRIPTEN)
       set(AUTO_REGISTER_CPP "${CMAKE_CURRENT_BINARY_DIR}/${SHARED_LIB_NAME}/gr_auto_register.cpp")
       file(
         GENERATE
@@ -472,6 +474,18 @@ GR_AUTO_REGISTER_MODULE(gr_module_${GR_MODULE_CID}_descriptor);
       install(TARGETS ${SHARED_LIB_NAME} EXPORT gnuradio4Targets
               LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins)
     endif()
+  endif()
+
+  if(_build_shared OR _build_static OR _build_plugin)
+    cmake_path(GET CMAKE_CURRENT_SOURCE_DIR FILENAME _module_directory)
+    if(_build_shared)
+      set(_module_shared_target ${SHARED_LIB_NAME})
+    else()
+      set(_module_shared_target "")
+    endif()
+    set_property(
+      GLOBAL APPEND PROPERTY GR4_BLOCK_MODULE_RECORDS
+                             "${_module_directory}|${GR_MODULE_ID}|${GR_MODULE_CID}|${_module_shared_target}")
   endif()
 
   if(_build_static)
@@ -579,4 +593,101 @@ extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_descriptor_
 
   # TODO Install pkgconfig files, CMake files for finding the package,
   # header for blocklib init
+endfunction()
+
+# generates attachBuiltinModules(registry) over the recorded modules of the directories BUILTIN_DIRECTORIES that built a
+# non-plugin library; sets GR4_BUILTIN_MODULE_IDS in the caller's scope (comma separated module ids)
+function(gr_generate_builtin_modules BUILTIN_DIRECTORIES)
+  get_property(_records GLOBAL PROPERTY GR4_BLOCK_MODULE_RECORDS)
+  set(_ids "")
+  set(_targets "")
+  set(_declarations "")
+  set(_entries "")
+  foreach(_record IN LISTS _records)
+    string(REPLACE "|" ";" _fields "${_record}")
+    list(GET _fields 0 _directory)
+    list(GET _fields 1 _id)
+    list(GET _fields 2 _cid)
+    list(GET _fields 3 _target)
+    if(NOT _directory IN_LIST BUILTIN_DIRECTORIES OR _target STREQUAL "")
+      continue()
+    endif()
+    list(APPEND _ids ${_id})
+    list(APPEND _targets gnuradio4::${_target})
+    string(APPEND _declarations
+           "extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${_cid}_descriptor() noexcept;\n")
+    string(APPEND _entries "    &gr_module_${_cid}_descriptor,\n")
+  endforeach()
+  set(GR4_BUILTIN_MODULE_IDS "" PARENT_SCOPE)
+  if(NOT _ids)
+    message(STATUS "[BlockLibMacros] gnuradio-builtin-modules not created: none of '${BUILTIN_DIRECTORIES}' built a "
+                   "non-plugin block library")
+    return()
+  endif()
+  list(LENGTH _ids _count)
+  list(JOIN _ids "," GR4_BUILTIN_MODULE_IDS)
+  set(GR4_BUILTIN_MODULE_IDS "${GR4_BUILTIN_MODULE_IDS}" PARENT_SCOPE)
+
+  set(_header "${CMAKE_BINARY_DIR}/include/gnuradio-4.0/BuiltinModules.hpp")
+  file(
+    GENERATE
+    OUTPUT "${_header}"
+    CONTENT
+      "// auto-generated, do not edit.
+#ifndef GNURADIO_BUILTIN_MODULES_HPP
+#define GNURADIO_BUILTIN_MODULES_HPP
+
+#include <expected>
+
+#include <gnuradio-4.0/BlockRegistry.hpp>
+
+namespace gr::module {
+/// attaches every built-in module with ModuleOrigin::builtin; an attached descriptor is a no-op, a refusal does not stop the others and the first one is returned
+[[nodiscard]] std::expected<void, Error> attachBuiltinModules(BlockRegistry& registry) noexcept;
+} // namespace gr::module
+
+#endif
+")
+
+  set(_source "${CMAKE_CURRENT_BINARY_DIR}/gnuradio-builtin-modules/gr_builtin_modules.cpp")
+  file(
+    GENERATE
+    OUTPUT "${_source}"
+    CONTENT
+      "// auto-generated, do not edit.
+#include <array>
+
+#include <gnuradio-4.0/BuiltinModules.hpp>
+#include <gnuradio-4.0/Export.hpp>
+
+${_declarations}
+namespace gr::module {
+namespace {
+using DescriptorFunction = const Descriptor* (*)() noexcept;
+
+constexpr std::array<DescriptorFunction, ${_count}UZ> kBuiltinDescriptors{
+${_entries}};
+} // namespace
+
+std::expected<void, Error> attachBuiltinModules(BlockRegistry& registry) noexcept {
+    std::expected<void, Error> firstRefusal;
+    for (const DescriptorFunction descriptorFunction : kBuiltinDescriptors) {
+        const std::expected<void, Error> attached = registry.attach(*descriptorFunction(), ModuleOrigin::builtin);
+        if (!attached && firstRefusal) {
+            firstRefusal = attached;
+        }
+    }
+    return firstRefusal;
+}
+} // namespace gr::module
+")
+
+  add_library(gnuradio-builtin-modules STATIC "${_source}")
+  add_library(gnuradio4::gnuradio-builtin-modules ALIAS gnuradio-builtin-modules)
+  target_include_directories(gnuradio-builtin-modules PUBLIC $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/include>
+                                                             $<INSTALL_INTERFACE:include>)
+  target_link_libraries(gnuradio-builtin-modules PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
+                                                        ${_targets})
+  install(TARGETS gnuradio-builtin-modules EXPORT gnuradio4Targets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES "${_header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0")
 endfunction()

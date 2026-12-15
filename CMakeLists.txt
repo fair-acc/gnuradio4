@@ -1000,7 +1000,7 @@ if(GR_BUILD_DEVTOOLS AND NOT EMSCRIPTEN)
   add_subdirectory(devtools)
 endif()
 
-# Manifest of SIDE_MODULE plugin basenames for Emscripten hosts (PluginLoader / packaging).
+# Manifest of SIDE_MODULE plugin basenames for Emscripten hosts (plugin loading / packaging).
 if(EMSCRIPTEN AND INTERNAL_ENABLE_BLOCK_PLUGINS)
   get_property(_gr4_wasm_plugin_files GLOBAL PROPERTY GR4_WASM_PLUGIN_FILES)
   if(_gr4_wasm_plugin_files)

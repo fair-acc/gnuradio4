@@ -8,7 +8,11 @@ gr_add_block_library(
 
 # Ordinary plugins
 function(add_non_blocklib_plugin PLUGIN_NAME)
-  add_library(${PLUGIN_NAME} MODULE ${PLUGIN_NAME}.cpp)
+  set(PLUGIN_SOURCE ${PLUGIN_NAME}.cpp)
+  if(ARGC GREATER 1)
+    set(PLUGIN_SOURCE ${ARGV1})
+  endif()
+  add_library(${PLUGIN_NAME} MODULE ${PLUGIN_SOURCE})
 
   # target_compile_options(${PLUGIN_NAME} PRIVATE -fsanitize=address -Wall)
   target_compile_options(${PLUGIN_NAME} PRIVATE -Wall)
@@ -19,7 +23,7 @@ function(add_non_blocklib_plugin PLUGIN_NAME)
     target_link_options(${PLUGIN_NAME} PRIVATE "-sSIDE_MODULE=2" "-sEXPORTED_FUNCTIONS=_gr_module_descriptor_v1")
     set_target_properties(${PLUGIN_NAME} PROPERTIES PREFIX "lib" SUFFIX ".wasm")
   else()
-    # a scheduler falls back to gnuradio-core's globalPluginLoader(), which calls into the shared gnuradio-blocklib-core
+    # a scheduler falls back to gnuradio-core's globalBlockRegistry(), which calls into the shared gnuradio-blocklib-core
     target_link_libraries(${PLUGIN_NAME} PRIVATE gnuradio-blocklib-core)
   endif()
 endfunction()
@@ -27,6 +31,18 @@ endfunction()
 add_non_blocklib_plugin(good_math_plugin)
 add_non_blocklib_plugin(good_conversion_plugin)
 add_non_blocklib_plugin(bad_plugin)
+
+# one source as module `lifetime` in two versions, one directory each, so both can be loaded side by side
+if(NOT EMSCRIPTEN)
+  foreach(LIFETIME_MAJOR 1 2)
+    set(LIFETIME_TARGET lifetime_plugin_v${LIFETIME_MAJOR})
+    add_non_blocklib_plugin(${LIFETIME_TARGET} lifetime_plugin.cpp)
+    target_compile_definitions(${LIFETIME_TARGET} PRIVATE LIFETIME_VERSION="${LIFETIME_MAJOR}.0.0")
+    set_target_properties(
+      ${LIFETIME_TARGET} PROPERTIES OUTPUT_NAME lifetime_plugin LIBRARY_OUTPUT_DIRECTORY
+                                                                ${CMAKE_CURRENT_BINARY_DIR}/lifetime_v${LIFETIME_MAJOR})
+  endforeach()
+endif()
 
 if(GR_ENABLE_EXCEPTIONS AND NOT GR_USE_ADAPTIVE_CPP AND NOT THREAD_SANITIZER)
   foreach(FLAVOUR_PLUGIN flavour_plugin flavour_plugin_nortti)

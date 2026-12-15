@@ -48,8 +48,6 @@ endfunction()
 function(add_ut_test TEST_NAME)
   add_executable(${TEST_NAME} ${TEST_NAME}.cpp)
   setup_test(${TEST_NAME})
-  set_property(TEST ${TEST_NAME} PROPERTY ENVIRONMENT_MODIFICATION
-                                          "GNURADIO4_PLUGIN_DIRECTORIES=set:${CMAKE_CURRENT_BINARY_DIR}/plugins")
   get_property(_env GLOBAL PROPERTY _GR_TEST_ENV)
   if(_env)
     set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${_env}")
@@ -150,10 +148,9 @@ add_ut_test(qa_DeviceBlockStyles)
 
 add_ut_test(qa_DeviceDspChain)
 set_tests_properties(qa_DeviceDspChain PROPERTIES TIMEOUT 120)
-# APPEND so that GNURADIO4_PLUGIN_DIRECTORIES, already in ENVIRONMENT_MODIFICATION, survives. The JIT cache is per build
-# tree, not per machine: a fixed /tmp path is shared between users and the second run hits EACCES.
+# The JIT cache is per build tree, not per machine: a fixed /tmp path is shared between users and the second run hits EACCES.
 set_property(
-  TEST qa_DeviceDspChain APPEND
+  TEST qa_DeviceDspChain
   PROPERTY ENVIRONMENT_MODIFICATION
            "ACPP_APPDB_DIR=set:${CMAKE_BINARY_DIR}/acpp-appdb;XDG_DATA_HOME=set:${CMAKE_BINARY_DIR}/acpp-data")
 
@@ -237,31 +234,30 @@ else()
   )
 endif()
 
-add_ut_test(qa_SubGraphAssets)
-set(_QA_SUBGRAPH_HTTP_PORT 18765)
-target_compile_definitions(qa_SubGraphAssets PRIVATE HTTP_SERVER_PORT=${_QA_SUBGRAPH_HTTP_PORT})
-if(EMSCRIPTEN)
-  set(ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-  set(HTTP_SERVER_PORT ${_QA_SUBGRAPH_HTTP_PORT})
-  configure_file(subgraph_assets_pre.js.in subgraph_assets_pre.js @ONLY)
-  target_link_options(qa_SubGraphAssets PRIVATE --pre-js=${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js
-                      "SHELL:-s PROXY_TO_PTHREAD=1")
-  set_property(TARGET qa_SubGraphAssets APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js)
-  set_tests_properties(qa_SubGraphAssets_browser PROPERTIES DISABLED TRUE)
-else()
-  target_link_libraries(qa_SubGraphAssets PRIVATE httplib::httplib)
-endif()
-if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
-  add_dependencies(
-    qa_SubGraphAssets
-    GoodBasePlugin
-    good_math_plugin
-    good_conversion_plugin
-    bad_plugin)
+# the YAML bundles of ModuleSources.hpp are not part of an EMBEDDED image
+if(NOT GR_EMBEDDED_BUILD)
+  add_ut_test(qa_SubGraphAssets)
+  set(_QA_SUBGRAPH_HTTP_PORT 18765)
+  target_compile_definitions(qa_SubGraphAssets PRIVATE HTTP_SERVER_PORT=${_QA_SUBGRAPH_HTTP_PORT})
+  if(EMSCRIPTEN)
+    set(ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    set(HTTP_SERVER_PORT ${_QA_SUBGRAPH_HTTP_PORT})
+    configure_file(subgraph_assets_pre.js.in subgraph_assets_pre.js @ONLY)
+    target_link_options(qa_SubGraphAssets PRIVATE --pre-js=${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js
+                        "SHELL:-s PROXY_TO_PTHREAD=1")
+    set_property(TARGET qa_SubGraphAssets APPEND PROPERTY LINK_DEPENDS
+                                                          ${CMAKE_CURRENT_BINARY_DIR}/subgraph_assets_pre.js)
+    set_tests_properties(qa_SubGraphAssets_browser PROPERTIES DISABLED TRUE)
+  else()
+    target_link_libraries(qa_SubGraphAssets PRIVATE httplib::httplib)
+  endif()
+  if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
+    add_dependencies(qa_SubGraphAssets GoodBasePlugin)
+  endif()
 endif()
 
 # Native plugin tests: sync directory scan + shared blocklibs. Emscripten: SIDE_MODULE artefacts are built under
-# core/test/plugins and loaded asynchronously by qa_PluginLoader (MAIN_MODULE + gnuradio-core-dynload).
+# core/test/plugins and loaded asynchronously by qa_ModuleSources (MAIN_MODULE + gnuradio-core-dynload).
 if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
   add_ut_test(qa_Settings)
 
@@ -284,11 +280,33 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
   target_link_libraries(qa_plugin_schedulers_test PUBLIC gnuradio4::GrBasicBlocksShared
                                                          gnuradio4::GrTestingBlocksShared)
 
-  add_ut_test(qa_PluginLoader)
-  add_dependencies(qa_PluginLoader good_math_plugin good_conversion_plugin)
+  add_ut_test(qa_ModuleSources)
+  add_dependencies(qa_ModuleSources good_math_plugin good_conversion_plugin bad_plugin)
 
   add_ut_test(qa_ModuleLoading)
   add_dependencies(qa_ModuleLoading GoodBasePlugin)
+
+  add_ut_test(qa_ModuleLifetime)
+  target_link_libraries(qa_ModuleLifetime PRIVATE gnuradio-blocklib-core)
+  add_dependencies(
+    qa_ModuleLifetime
+    lifetime_plugin_v1
+    lifetime_plugin_v2
+    bad_plugin
+    gnuradio4::GrBasicBlocksShared)
+  target_compile_definitions(
+    qa_ModuleLifetime
+    PRIVATE LIFETIME_PLUGIN_V1_PATH="$<TARGET_FILE:lifetime_plugin_v1>"
+            LIFETIME_PLUGIN_V2_PATH="$<TARGET_FILE:lifetime_plugin_v2>"
+            PLAIN_BLOCKLIB_PATH="$<TARGET_FILE:gnuradio4::GrBasicBlocksShared>")
+
+  # a module reads the registry through exported accessors only: its object code names no `BlockRegistry::Slot`
+  add_test(
+    NAME qa_PluginSlotSymbols
+    COMMAND
+      sh -c
+      "symbols=$(${CMAKE_NM} -C \"$<TARGET_FILE:lifetime_plugin_v1>\") && ! printf '%s' \"$symbols\" | grep -q 'BlockRegistry::Slot'"
+  )
 
   if(GR_ENABLE_EXCEPTIONS AND NOT GR_USE_ADAPTIVE_CPP AND NOT THREAD_SANITIZER)
     add_ut_test(qa_ModuleFlavour)
@@ -304,10 +322,10 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
 elseif(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND EMSCRIPTEN)
   add_subdirectory(plugins)
 
-  add_ut_test(qa_PluginLoader)
-  target_link_libraries(qa_PluginLoader PRIVATE gnuradio-core-dynload)
-  target_link_options(qa_PluginLoader PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
-  add_dependencies(qa_PluginLoader good_math_plugin good_conversion_plugin)
+  add_ut_test(qa_ModuleSources)
+  target_link_libraries(qa_ModuleSources PRIVATE gnuradio-core-dynload)
+  target_link_options(qa_ModuleSources PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
+  add_dependencies(qa_ModuleSources good_math_plugin good_conversion_plugin bad_plugin)
 
   add_ut_test(qa_ModuleLoading)
   target_link_libraries(qa_ModuleLoading PRIVATE gnuradio-core-dynload)

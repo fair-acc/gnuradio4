@@ -1,7 +1,13 @@
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -14,87 +20,108 @@
 
 #include <build_configure.hpp>
 
-#include <algorithm>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/ModuleSources.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
-#include <print>
 
+#include "PluginLoadingFixture.hpp"
 #include "message_utils.hpp"
 
 namespace ut = boost::ut;
+
+namespace test {
+
+template<typename T>
+struct Scale : gr::Block<Scale<T>> {
+    gr::PortIn<T>  in;
+    gr::PortOut<T> out;
+    T              factor = static_cast<T>(1);
+
+    GR_MAKE_REFLECTABLE(Scale, in, out, factor);
+
+    [[nodiscard]] constexpr T processOne(T value) const noexcept { return value * factor; }
+};
+
+template<typename T>
+struct CollectSink : gr::Block<CollectSink<T>> {
+    gr::PortIn<T>            in;
+    std::vector<T>           samples;
+    std::atomic<std::size_t> nSamples{0UZ};
+
+    GR_MAKE_REFLECTABLE(CollectSink, in);
+
+    void processOne(T value) {
+        samples.push_back(value);
+        nSamples.fetch_add(1UZ, std::memory_order_release);
+    }
+};
+
+} // namespace test
 
 namespace {
 
 const std::string kAssetsDir  = std::string(TESTS_SOURCE_PATH) + "/assets";
 const std::string kServerBase = "http://127.0.0.1:" + std::to_string(HTTP_SERVER_PORT);
-const std::string kCacheDir   = gr::detail::YamlDefinitionsLoader::assetsCacheDir() + "/asset_cache";
+const std::string kCacheDir   = gr::module::detail::assetsCacheDir() + "/asset_cache";
 const bool        kSkipRemote = std::getenv("GR_TEST_DISABLE_REMOTE") != nullptr;
 
-gr::PluginLoader makeLoader(const std::vector<std::string>& paths) {
-    static gr::BlockRegistry registry;
-    return gr::PluginLoader(registry, paths);
+[[maybe_unused]] void attachScaleBlocks(gr::BlockRegistry& registry) {
+    boost::ut::expect(boost::ut::fatal(registry.insert<test::Scale<double>, "=test::Scale<float64>">().has_value()));
+    boost::ut::expect(boost::ut::fatal(registry.insert<test::CollectSink<double>, "=test::CollectSink<float64>">().has_value()));
 }
 
-[[maybe_unused]]
-gr::PluginLoader makeLoaderWithPlugins(const std::vector<std::string>& assetPaths) {
-    static gr::BlockRegistry registry;
-
-    std::vector<std::string> allPaths;
-    const char*              pluginDir = std::getenv("GNURADIO4_PLUGIN_DIRECTORIES");
-    allPaths.emplace_back(pluginDir != nullptr ? pluginDir : "plugins");
-    allPaths.insert(allPaths.end(), assetPaths.begin(), assetPaths.end());
-    return gr::PluginLoader(registry, allPaths);
+[[nodiscard]] std::vector<std::string> blockNames(const gr::BlockRegistry& registry) {
+    std::vector<std::string> names;
+    for (const gr::module::InstanceEntry& entry : registry.snapshot().blocks()) {
+        names.emplace_back(entry.name);
+    }
+    std::ranges::sort(names);
+    return names;
 }
 
-/**
- * Whether the test plugin providing `good::multiply` is on the plugin path.
- *
- * The YAML assets below compose that block, and it lives in a plugin that is only built when the block registry
- * and plugins are enabled. Without it there is nothing for `instantiate` to build, so the tests that depend on it
- * say so once and skip rather than reporting a pile of failures whose cause is a build option.
- */
-[[nodiscard, maybe_unused]] bool pluginBlocksAvailable() {
-    static const bool available = [] {
-        const std::vector<std::string> blocks = makeLoaderWithPlugins({}).availableBlocks();
-        const bool                     found  = std::ranges::any_of(blocks, [](std::string_view name) { return name.starts_with("good::multiply"); });
-        if (!found) {
-            std::println(stderr, "qa_SubGraphAssets: 'good::multiply' is not on the plugin path -- skipping the tests that instantiate YAML assets. "
-                                 "Build with GR_ENABLE_BLOCK_REGISTRY and INTERNAL_ENABLE_BLOCK_PLUGINS, or point GNURADIO4_PLUGIN_DIRECTORIES at the plugin directory.");
-        }
-        return found;
-    }();
-    return available;
+[[nodiscard]] std::string errorOf(const std::expected<gr::ModuleRef, gr::Error>& attached) { return attached ? std::string() : attached.error().message; }
+
+#ifndef __EMSCRIPTEN__
+[[nodiscard]] std::string definitionInformationOf(gr::BlockModel& block, std::string_view key) {
+    const auto information = block.uiConstraints().find_value("yaml_definition_information");
+    const auto map         = information ? information->get_if<gr::property_map>() : std::nullopt;
+    const auto field       = map ? map->find_value(key) : std::nullopt;
+    return field ? std::string(field->value_or(std::string_view{})) : std::string("<missing>");
 }
 
-std::filesystem::path cachePathFor(std::string_view uri) { return std::filesystem::path(kCacheDir) / gr::detail::uriToCacheFilename(uri); }
+[[nodiscard]] std::size_t innerBlockCount(gr::BlockModel& block) {
+    const gr::Graph* graph = block.graph();
+    return graph != nullptr ? graph->blocks().size() : 0UZ;
+}
+#endif
+
+std::filesystem::path cachePathFor(std::string_view uri) { return std::filesystem::path(kCacheDir) / gr::module::detail::uriToCacheFilename(uri); }
 
 void clearCache() { std::filesystem::remove_all(kCacheDir); }
 
-} // namespace
-
-bool hasOneSubgraphBlock(const gr::property_map& definition) {
-    const std::optional<gr::Value> blocksValue = definition.find_value("blocks");
-    if (!blocksValue) {
-        return false;
-    }
-    const auto blocks = blocksValue->value_or(gr::Tensor<gr::Value>{});
-    if (blocks.size() != 1uz) {
-        return false;
-    }
-    // get_if<ValueMap>() returns std::optional<ValueMap> view-mode; materialise into owning
-    // copy so it survives the temp Value lifetime.
-    const auto blockOpt = blocks[0].get_if<gr::property_map>();
-    if (!blockOpt) {
-        return false;
-    }
-    const gr::property_map         block = blockOpt->owned();
-    const std::optional<gr::Value> id    = block.find_value("id");
-    return id.has_value() && *id == "SUBGRAPH";
+[[nodiscard]] std::string subGraphDefinitionText(std::string_view blockType) {
+    return std::format(R"(definition_metadata:
+  block_type: {}
+blocks:
+  - id: SUBGRAPH
+    parameters:
+      name: cached
+    graph:
+      blocks:
+        - id: test::Scale<float64>
+          parameters:
+            name: multiplier1
+      exported_ports:
+        - [multiplier1, INPUT, in, in]
+        - [multiplier1, OUTPUT, out, out]
+)",
+        blockType);
 }
+
+} // namespace
 
 // exportedInputPorts()/exportedOutputPorts() return a nested map:
 //   { blockUniqueName -> { internalPortName -> { "exportedName" -> name } } }
@@ -124,97 +151,103 @@ const boost::ut::suite AssetsLoadingTests = [] {
     using namespace ut;
     using namespace ut::literals;
     using namespace std::string_literals;
+    using namespace std::string_view_literals;
 
     // ── local tests ──────────────────────────────────────────────────────────
 
 #ifndef __EMSCRIPTEN__
     // Local files are not supported in WASM
-    "happy path: three blocks loaded from root_a"_test = [] {
-        auto loader = makeLoader({kAssetsDir + "/root_a"});
+    "a bundle takes its id, version and license from index.yaml and lists its definitions"_test = [] {
+        gr::BlockRegistry registry;
+        const auto        attached = gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a");
 
-        const auto AlphaBlock       = "MyAlphaBlock";
-        const auto BetaBlock        = "MyBetaBlock";
-        const auto NestedGammaBlock = "MyNestedGammaBlock";
-
-        const auto& defs = loader.definitionForBlockName();
-        expect(eq(defs.size(), 3_ul));
-        expect(defs.contains(AlphaBlock));
-        expect(defs.contains(BetaBlock));
-        expect(defs.contains(NestedGammaBlock));
-        expect(eq(defs.at(AlphaBlock).metadata.block_type, "MyAlphaBlock"s));
-        expect(eq(defs.at(AlphaBlock).metadata.plugin_name, "AlphaPlugin"s));
-        expect(eq(defs.at(AlphaBlock).metadata.plugin_author, "Test Author"s));
-        expect(eq(defs.at(AlphaBlock).metadata.plugin_license, "LGPL-3.0"s));
-        expect(eq(defs.at(AlphaBlock).metadata.plugin_version, "2024-01-15"s));
-        expect(eq(defs.at(BetaBlock).metadata.block_type, "MyBetaBlock"s));
-        expect(defs.at(BetaBlock).metadata.plugin_name.empty());
-        expect(eq(defs.at(NestedGammaBlock).metadata.block_type, "MyNestedGammaBlock"s));
-        expect(eq(defs.at(NestedGammaBlock).metadata.plugin_name, "GammaPlugin"s));
-
-        expect(hasOneSubgraphBlock(defs.at(AlphaBlock).definition));
-        expect(hasOneSubgraphBlock(defs.at(BetaBlock).definition));
-        expect(hasOneSubgraphBlock(defs.at(NestedGammaBlock).definition));
+        expect(fatal(attached.has_value())) << errorOf(attached);
+        expect(eq(std::string_view((*attached)->moduleId), "gr-test-assets-a"sv)); // bundle: of root_a/index.yaml
+        expect(eq(std::string_view((*attached)->version), "1.0.0"sv));             // version: of root_a/index.yaml
+        expect(eq(std::string_view((*attached)->spdxLicense), "LGPL-3.0"sv));      // license: of root_a/index.yaml
+        const auto snapshot = registry.snapshot();
+        auto       modules  = snapshot.modules();
+        const auto record   = std::ranges::find(modules, attached->get(), &gr::ModuleRecord::descriptor);
+        expect(fatal(record != modules.end()));
+        expect((*record).origin == gr::ModuleOrigin::yamlBundle);
+        expect(blockNames(registry) == std::vector<std::string>{"MyAlphaBlock", "MyBetaBlock", "MyNestedGammaBlock"}); // block_type: of the three assets
     };
 
-    "missing index.yaml: map stays empty, no crash"_test = [] {
-        auto loader = makeLoader({kAssetsDir + "/nonexistent_root"});
-        expect(loader.definitionForBlockName().empty());
+    "multiple bundles: each contributes independent definitions"_test = [] {
+        gr::BlockRegistry registry;
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value());
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_b").has_value());
+
+        expect(blockNames(registry) == std::vector<std::string>{"MyAlphaBlock", "MyBetaBlock", "MyGammaBlock", "MyNestedGammaBlock"});
     };
 
-    "malformed index.yaml: silently skipped"_test = [] {
-        auto loader = makeLoader({kAssetsDir + "/root_malformed"});
-        expect(loader.definitionForBlockName().empty());
-    };
-
-    "index.yaml without assets key: silently skipped"_test = [] {
-        auto loader = makeLoader({kAssetsDir + "/root_no_files_key"});
-        expect(loader.definitionForBlockName().empty());
-    };
-
-    "multiple URI roots: each contributes independent entries"_test = [] {
-        auto loader = makeLoader({kAssetsDir + "/root_a", kAssetsDir + "/root_b"});
-
-        const auto AlphaBlock       = "MyAlphaBlock";
-        const auto BetaBlock        = "MyBetaBlock";
-        const auto GammaBlock       = "MyGammaBlock";
-        const auto NestedGammaBlock = "MyNestedGammaBlock";
-
-        const auto& defs = loader.definitionForBlockName();
-        expect(eq(defs.size(), 4_ul));
-        expect(defs.contains(AlphaBlock));
-        expect(defs.contains(BetaBlock));
-        expect(defs.contains(GammaBlock));
-        expect(defs.contains(NestedGammaBlock));
-
-        expect(hasOneSubgraphBlock(defs.at(GammaBlock).definition));
-        expect(hasOneSubgraphBlock(defs.at(NestedGammaBlock).definition));
-    };
-
-    // instantiate a YAML-defined composite block from an asset definition.
-    // The definition embeds a SUBGRAPH with two chained multiply blocks whose
-    // exported ports are named 'in' and 'out'.
-    "instantiate: YAML asset creates a composite block with exported ports"_test = [] {
-        if (!pluginBlocksAvailable()) {
-            return;
+    "an index.yaml that cannot be used is refused with an error naming the cause, and attaches nothing"_test = [] {
+        struct Case {
+            std::string root;
+            std::string cause;
+        };
+        for (const Case& refused : {Case{"nonexistent_root", "cannot read"}, Case{"root_malformed", "malformed"}, Case{"root_no_files_key", "assets"}, Case{"root_no_bundle", "bundle"}, Case{"root_no_version", "version"}}) {
+            gr::BlockRegistry registry;
+            const auto        attached = gr::module::attachYamlBundle(registry, kAssetsDir + "/" + refused.root);
+            expect(!attached.has_value()) << refused.root;
+            expect(errorOf(attached).contains(refused.cause)) << refused.root << ": " << errorOf(attached);
+            expect(errorOf(attached).contains("index.yaml")) << refused.root << ": " << errorOf(attached);
+            expect(eq(std::ranges::distance(registry.snapshot().modules()), 0L)) << refused.root;
         }
-        auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
+    };
 
-        auto block = loader.instantiate("MyAlphaBlock");
-        expect(block != nullptr) << "instantiate must return a non-null block";
-        if (!block) {
-            return;
-        }
+    "the highest version of a bundle id creates its blocks until another version is pinned or it is detached"_test = [] {
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        const auto older = gr::module::attachYamlBundle(registry, kAssetsDir + "/root_version_1_2");
+        const auto newer = gr::module::attachYamlBundle(registry, kAssetsDir + "/root_version_1_10");
+        expect(fatal(older.has_value() && newer.has_value())) << errorOf(older) << errorOf(newer);
+        const auto innerBlocksOfCreated = [&registry] {
+            auto block = registry.create("MyAlphaBlock", {});
+            expect(fatal(block.has_value()));
+            return innerBlockCount(**block);
+        };
+
+        expect(eq(innerBlockCount(**registry.create("MyAlphaBlock", {})), 3UZ)) << "1.10.0 outranks 1.2.0 numerically";
+        expect(registry.pin("gr-test-assets-versioned", "1.2.0").has_value());
+        expect(eq(innerBlocksOfCreated(), 2UZ)) << "pinned 1.2.0";
+
+        gr::BlockRegistry detached;
+        attachScaleBlocks(detached);
+        expect(gr::module::attachYamlBundle(detached, kAssetsDir + "/root_version_1_2").has_value());
+        const auto highest = gr::module::attachYamlBundle(detached, kAssetsDir + "/root_version_1_10");
+        expect(fatal(highest.has_value()));
+        expect(detached.detach(**highest).has_value());
+        expect(eq(innerBlockCount(**detached.create("MyAlphaBlock", {})), 2UZ)) << "1.2.0 once 1.10.0 is detached";
+    };
+
+    "a definition whose inner block type is not attached fails to create, naming that type"_test = [] {
+        gr::BlockRegistry registry;
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value());
+
+        const auto created = registry.create("MyAlphaBlock", {});
+        expect(!created.has_value());
+        expect(!created.has_value() && created.error().message.contains("test::Scale<float64>")) << (created ? std::string() : created.error().message);
+    };
+
+    // The definition embeds a SUBGRAPH with two chained multiply blocks whose exported ports are named 'in' and 'out'.
+    "create: a YAML definition creates a composite block with exported ports"_test = [] {
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value());
+
+        auto created = registry.create("MyAlphaBlock", {});
+        expect(fatal(created.has_value())) << (created ? std::string() : created.error().message);
+        const std::shared_ptr<gr::BlockModel> block = *created;
 
         const auto yamlMetaVal = block->uiConstraints().find_value("yaml_definition_information");
-        expect(yamlMetaVal.has_value()) << "yaml_definition_information must be present";
-        if (yamlMetaVal) {
-            expect(yamlMetaVal->is_map()) << "yaml_definition_information must be a map";
-            if (const auto mapOpt = yamlMetaVal->get_if<gr::property_map>()) {
-                expect(mapOpt->find_value("PLUGIN_NAME").has_value() && mapOpt->find_value("PLUGIN_NAME")->is_string()) << "PLUGIN_NAME must be a string";
-                expect(mapOpt->find_value("PLUGIN_VERSION").has_value() && mapOpt->find_value("PLUGIN_VERSION")->is_string()) << "PLUGIN_VERSION must be a string";
-                expect(mapOpt->find_value("BLOCK_DEFINITION").has_value() && mapOpt->find_value("BLOCK_DEFINITION")->is_map()) << "BLOCK_DEFINITION must be a map";
-            }
-        }
+        expect(fatal(yamlMetaVal.has_value())) << "yaml_definition_information must be present";
+        const auto yamlMeta = yamlMetaVal->get_if<gr::property_map>();
+        expect(fatal(yamlMeta.has_value())) << "yaml_definition_information must be a map";
+        expect(eq(definitionInformationOf(*block, "BLOCK_TYPE"), "MyAlphaBlock"s));
+        expect(eq(definitionInformationOf(*block, "PLUGIN_NAME"), "gr-test-assets-a"s)) << "the bundle id";
+        expect(eq(definitionInformationOf(*block, "PLUGIN_VERSION"), "1.0.0"s)) << "the bundle version";
+        expect(yamlMeta->find_value("BLOCK_DEFINITION").has_value() && yamlMeta->find_value("BLOCK_DEFINITION")->is_map()) << "BLOCK_DEFINITION must be a map";
 
         const auto inputNames  = collectExportedNames(block->exportedInputPorts());
         const auto outputNames = collectExportedNames(block->exportedOutputPorts());
@@ -224,17 +257,14 @@ const boost::ut::suite AssetsLoadingTests = [] {
         expect(std::ranges::find(outputNames, "out") != outputNames.end()) << "exported output port must be named 'out'";
     };
 
-    "nested sub-graph: gamma wraps alpha, both sub-graphs are instantiated"_test = [] {
-        if (!pluginBlocksAvailable()) {
-            return;
-        }
-        auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
+    "nested sub-graph: gamma wraps alpha, both sub-graphs are created"_test = [] {
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value());
 
-        auto block = loader.instantiate("MyNestedGammaBlock");
-        expect(block != nullptr) << "instantiate must return a non-null block for MyNestedGammaBlock";
-        if (!block) {
-            return;
-        }
+        auto created = registry.create("MyNestedGammaBlock", {});
+        expect(fatal(created.has_value())) << (created ? std::string() : created.error().message);
+        const std::shared_ptr<gr::BlockModel> block = *created;
 
         // The outer composite (gamma) must expose the forwarded alpha ports.
         const auto inputNames  = collectExportedNames(block->exportedInputPorts());
@@ -246,136 +276,110 @@ const boost::ut::suite AssetsLoadingTests = [] {
 
         // The outer sub-graph's internal graph must contain one block (the alpha instance).
         auto* graph = block->graph();
-        expect(graph != nullptr) << "nested gamma must expose an inner graph";
-        if (graph) {
-            expect(eq(graph->blocks().size(), 1uz)) << "inner graph must contain exactly one block (alpha_inner)";
-            if (!graph->blocks().empty()) {
-                // The inner block is itself a sub-graph (MyAlphaBlock), so it must also
-                // expose an inner graph with two multiply blocks chained together.
-                auto* innerGraph = graph->blocks().front()->graph();
-                expect(innerGraph != nullptr) << "alpha_inner must itself be a sub-graph";
-                if (innerGraph) {
-                    expect(eq(innerGraph->blocks().size(), 2uz)) << "alpha inner graph must contain two multiply blocks";
-                }
-            }
-        }
+        expect(fatal(graph != nullptr)) << "nested gamma must expose an inner graph";
+        expect(fatal(eq(graph->blocks().size(), 1uz))) << "inner graph must contain exactly one block (alpha_inner)";
+        // The inner block is itself a sub-graph (MyAlphaBlock) with two chained multiply blocks.
+        auto* innerGraph = graph->blocks().front()->graph();
+        expect(fatal(innerGraph != nullptr)) << "alpha_inner must itself be a sub-graph";
+        expect(eq(innerGraph->blocks().size(), 2uz)) << "alpha inner graph must contain two multiply blocks";
+        expect(definitionInformationOf(*block, "BLOCK_DEFINITION_UPDATED_INFO").empty()) << "gamma embeds the version of alpha it is attached with";
     };
 
-    // A stale version in yaml_definition_information must not prevent instantiation,
+    // A stale version in yaml_definition_information must not prevent creation,
     // but the mismatch is recorded in BLOCK_DEFINITION_UPDATED_INFO.
     "nested sub-graph: stale embedded version records mismatch in BLOCK_DEFINITION_UPDATED_INFO"_test = [] {
-        if (!pluginBlocksAvailable()) {
-            return;
-        }
-        using namespace std::string_literals;
-        auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value());
+        expect(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_stale").has_value());
 
-        // Build a gamma-like definition whose inner MyAlphaBlock carries a stale version.
-        constexpr std::string_view staleGammaYaml = R"(
-definition_metadata:
-  block_type: MyStaleGammaBlock
+        auto created = registry.create("MyStaleGammaBlock", {});
+        expect(fatal(created.has_value())) << "creation must succeed even with a version mismatch: " << (created ? std::string() : created.error().message);
+
+        const std::string updatedInfo = definitionInformationOf(**created, "BLOCK_DEFINITION_UPDATED_INFO");
+        expect(updatedInfo.contains("MyAlphaBlock")) << "message must name the mismatched block: " << updatedInfo;
+        expect(updatedInfo.contains("1.0.0")) << "message must include the version of the bundle holding the inner block: " << updatedInfo; // version: of root_a/index.yaml
+        expect(updatedInfo.contains("1970-01-01")) << "message must include the embedded version: " << updatedInfo;                         // PLUGIN_VERSION of root_stale
+    };
+#endif
+
+#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
+    "a flow graph using a YAML-defined block delivers the input scaled by the product of its factors"_test = [] {
+        constexpr std::string_view kGrc = R"(
 blocks:
-  - id: SUBGRAPH
+  - id: good::fixed_source<float64>
     parameters:
-      name: stale_gamma
-    graph:
-      blocks:
-        - id: MyAlphaBlock
-          parameters:
-            name: alpha_inner
-          yaml_definition_information:
-            BLOCK_TYPE: MyAlphaBlock
-            PLUGIN_VERSION: "1970-01-01"
-      exported_ports:
-        - [alpha_inner, INPUT, in, in]
-        - [alpha_inner, OUTPUT, out, out]
+      name: source
+      event_count: !!uint32 10
+  - id: MyAlphaBlock
+    parameters:
+      name: alpha
+  - id: test::CollectSink<float64>
+    parameters:
+      name: sink
+connections:
+  - [source, out, alpha, in]
+  - [alpha, out, sink, in]
 )";
-        const auto                 parsedYaml     = gr::pmt::yaml::deserialize(staleGammaYaml);
-        expect(parsedYaml.has_value()) << "stale gamma YAML must parse cleanly";
-        if (!parsedYaml) {
-            return;
-        }
+        gr::BlockRegistry          registry;
+        attachScaleBlocks(registry);
+        const auto source = gr::module::attachFile(registry, gr::testing::pluginPath("GoodBasePlugin"));
+        expect(fatal(source.has_value())) << errorOf(source);
+        expect(fatal(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value()));
 
-        const gr::detail::YamlDefinitionsLoader::Definition staleDef{
-            *parsedYaml,
-            gr_plugin_metadata{.plugin_name = ""s, .plugin_author = ""s, .plugin_license = ""s, .plugin_version = "2024-01-15"s, .block_type = "MyStaleGammaBlock"s},
-        };
-
-        // instantiateBlockFromYamlDefinition must succeed and store the mismatch message.
-        auto result = gr::detail::instantiateBlockFromYamlDefinition(loader, staleDef);
-        expect(result.has_value()) << "instantiation must succeed even with a version mismatch";
-        if (!result) {
-            return;
-        }
-
-        const auto yamlMetaVal = (*result)->uiConstraints().find_value("yaml_definition_information");
-        expect(yamlMetaVal.has_value() && yamlMetaVal->is_map()) << "yaml_definition_information must be a map";
-        std::string_view updatedInfo;
-        if (yamlMetaVal) {
-            if (const auto mapOpt = yamlMetaVal->get_if<gr::property_map>()) {
-                const auto infoVal = mapOpt->find_value("BLOCK_DEFINITION_UPDATED_INFO");
-                if (infoVal) {
-                    updatedInfo = infoVal->value_or(std::string_view{});
-                }
+        auto graph = gr::loadGrc(kGrc, registry);
+        expect(fatal(graph.has_value())) << [&] { return graph ? std::string() : graph.error().message; };
+        gr::scheduler::Simple<> scheduler;
+        expect(fatal(scheduler.exchange(std::move(*graph)).has_value()));
+        test::CollectSink<double>* sink = nullptr;
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(scheduler.graph(), [&sink](const std::shared_ptr<gr::BlockModel>& block) {
+            if (block->name() == "sink") {
+                sink = static_cast<test::CollectSink<double>*>(block->raw());
             }
-        }
-        expect(!updatedInfo.empty()) << "BLOCK_DEFINITION_UPDATED_INFO must be set on version mismatch";
-        expect(updatedInfo.find("MyAlphaBlock") != std::string_view::npos) << "message must name the mismatched block";
-        expect(updatedInfo.find("2024-01-15") != std::string_view::npos) << "message must include the current version";
+        });
+        expect(fatal(sink != nullptr));
+
+        // the scheduler is stopped explicitly: a sub-graph in a flow graph does not report DONE when its source finishes
+        auto       schedulerThread            = gr::test::thread_pool::executeScheduler("qa_SubGraphAssets::grc", scheduler);
+        const auto stopAndJoinSchedulerThread = gr::test::thread_pool::stopAndJoinAtExit(scheduler, schedulerThread);
+        expect(fatal(gr::testing::awaitCondition(scheduler, [&sink] { return sink->nSamples.load(std::memory_order_acquire) >= 10UZ; }))) << "ten samples must reach the sink";
+        scheduler.requestStop();
+        std::ignore = schedulerThread.get();
+
+        constexpr double          kFactorProduct = 2.0 * 3.0; // factor: of multiplier1 and multiplier2 in root_a/block_alpha.yaml
+        const std::vector<double> expected{1. * kFactorProduct, 2. * kFactorProduct, 3. * kFactorProduct, 4. * kFactorProduct, 5. * kFactorProduct, 6. * kFactorProduct, 7. * kFactorProduct, 8. * kFactorProduct, 9. * kFactorProduct, 10. * kFactorProduct};
+        const std::vector<double> delivered(sink->samples.begin(), sink->samples.begin() + 10);
+        expect(delivered == expected);
     };
 #endif
 
     // ── remote tests (server started by CMake fixture) ────────────────────────
 
-    "remote happy path: three blocks loaded via http from root_a"_test = [] {
+    "remote: bundles are loaded via http from root_a and root_b"_test = [] {
         if (kSkipRemote) {
             return;
         }
         clearCache();
-        auto loader = makeLoader({kServerBase + "/root_a"});
+        gr::BlockRegistry registry;
+        const auto        fromA = gr::module::attachYamlBundle(registry, kServerBase + "/root_a");
+        expect(fatal(fromA.has_value())) << errorOf(fromA);
+        expect(eq(std::string_view((*fromA)->moduleId), "gr-test-assets-a"sv));
+        expect(blockNames(registry) == std::vector<std::string>{"MyAlphaBlock", "MyBetaBlock", "MyNestedGammaBlock"});
 
-        const auto AlphaBlock       = "MyAlphaBlock";
-        const auto BetaBlock        = "MyBetaBlock";
-        const auto NestedGammaBlock = "MyNestedGammaBlock";
-
-        const auto& defs = loader.definitionForBlockName();
-        expect(eq(defs.size(), 3_ul));
-        expect(defs.contains(AlphaBlock));
-        expect(defs.contains(BetaBlock));
-        expect(defs.contains(NestedGammaBlock));
-
-        expect(hasOneSubgraphBlock(defs.at(AlphaBlock).definition));
-        expect(hasOneSubgraphBlock(defs.at(BetaBlock).definition));
-        expect(hasOneSubgraphBlock(defs.at(NestedGammaBlock).definition));
+        expect(gr::module::attachYamlBundle(registry, kServerBase + "/root_b").has_value());
+        expect(blockNames(registry) == std::vector<std::string>{"MyAlphaBlock", "MyBetaBlock", "MyGammaBlock", "MyNestedGammaBlock"});
     };
 
-    "remote missing index.yaml: map stays empty, no crash"_test = [] {
+    "remote missing index.yaml: an error, nothing attached"_test = [] {
         if (kSkipRemote) {
             return;
         }
         clearCache();
-        auto loader = makeLoader({kServerBase + "/nonexistent_root"});
-        expect(loader.definitionForBlockName().empty());
-    };
-
-    "remote multiple URI roots: each contributes independent entries"_test = [] {
-        if (kSkipRemote) {
-            return;
-        }
-        clearCache();
-        auto loader = makeLoader({kServerBase + "/root_a", kServerBase + "/root_b"});
-
-        const auto AlphaBlock       = "MyAlphaBlock";
-        const auto BetaBlock        = "MyBetaBlock";
-        const auto GammaBlock       = "MyGammaBlock";
-        const auto NestedGammaBlock = "MyNestedGammaBlock";
-
-        const auto& defs = loader.definitionForBlockName();
-        expect(eq(defs.size(), 4_ul));
-        expect(defs.contains(AlphaBlock));
-        expect(defs.contains(BetaBlock));
-        expect(defs.contains(GammaBlock));
-        expect(defs.contains(NestedGammaBlock));
+        gr::BlockRegistry registry;
+        const auto        attached = gr::module::attachYamlBundle(registry, kServerBase + "/nonexistent_root");
+        expect(!attached.has_value());
+        expect(errorOf(attached).contains("index.yaml")) << errorOf(attached);
+        expect(eq(std::ranges::distance(registry.snapshot().modules()), 0L));
     };
 
     // ── cache tests ───────────────────────────────────────────────────────────
@@ -387,11 +391,10 @@ blocks:
         clearCache();
         const std::string blockUri = kServerBase + "/root_cache/block_delta.yaml";
 
-        auto loader = makeLoader({kServerBase + "/root_cache"});
+        gr::BlockRegistry registry;
+        expect(gr::module::attachYamlBundle(registry, kServerBase + "/root_cache").has_value());
 
-        const auto DeltaBlock = "MyDeltaBlock";
-
-        expect(loader.definitionForBlockName().contains(DeltaBlock));
+        expect(registry.contains("MyDeltaBlock"));
         expect(std::filesystem::exists(cachePathFor(blockUri)));
     };
 
@@ -404,7 +407,8 @@ blocks:
 
         // First load: populates cache.
         {
-            auto loader = makeLoader({kServerBase + "/root_cache"});
+            gr::BlockRegistry first;
+            expect(gr::module::attachYamlBundle(first, kServerBase + "/root_cache").has_value());
             expect(std::filesystem::exists(cachePathFor(blockUri)));
         }
 
@@ -414,18 +418,16 @@ blocks:
         const auto cachePath = cachePathFor(blockUri);
         {
             std::ofstream f(cachePath);
-            f << "definition_metadata:\n  block_type: CachedDeltaBlock\n";
+            f << subGraphDefinitionText("CachedDeltaBlock");
         }
         std::filesystem::last_write_time(cachePath, std::filesystem::file_time_type::clock::now());
 
-        auto loader = makeLoader({kServerBase + "/root_cache"});
-
-        const auto DeltaBlock       = "MyDeltaBlock";
-        const auto CachedDeltaBlock = "CachedDeltaBlock";
+        gr::BlockRegistry registry;
+        expect(gr::module::attachYamlBundle(registry, kServerBase + "/root_cache").has_value());
 
         // Should have read from cache, not remote.
-        expect(loader.definitionForBlockName().contains(CachedDeltaBlock));
-        expect(!loader.definitionForBlockName().contains(DeltaBlock));
+        expect(registry.contains("CachedDeltaBlock"));
+        expect(!registry.contains("MyDeltaBlock"));
     };
 
     "cache: stale cache is refreshed from remote"_test = [] {
@@ -440,7 +442,7 @@ blocks:
         const auto cachePath = cachePathFor(blockUri);
         {
             std::ofstream f(cachePath);
-            f << "ndefinition_metadata:\n  block_type: StaleBlock\n";
+            f << subGraphDefinitionText("StaleBlock");
         }
 
         // Recommended portable version:
@@ -451,22 +453,19 @@ blocks:
 
         std::filesystem::last_write_time(cachePath, staleTime);
 
-        auto loader = makeLoader({kServerBase + "/root_cache"});
-
-        const auto DeltaBlock = "MyDeltaBlock";
-        const auto StaleBlock = "StaleBlock";
+        gr::BlockRegistry registry;
+        expect(gr::module::attachYamlBundle(registry, kServerBase + "/root_cache").has_value());
 
         // Stale cache should have been ignored; remote content loaded.
-        expect(loader.definitionForBlockName().contains(DeltaBlock));
-        expect(!loader.definitionForBlockName().contains(StaleBlock));
+        expect(registry.contains("MyDeltaBlock"));
+        expect(!registry.contains("StaleBlock"));
         // Cache should now be refreshed (mtime updated).
         expect(std::filesystem::last_write_time(cachePath) > staleTime);
     };
 };
 
-// Needs native sync plugin load of good::multiply (and a worker thread that reaches RUNNING).
-// On Emscripten PluginLoader does not dlopen in the constructor and this binary is not a MAIN_MODULE.
-#if defined(GR_ENABLE_BLOCK_REGISTRY) && defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
+// needs a worker thread that reaches RUNNING, which this binary does not offer on Emscripten
+#if !defined(__EMSCRIPTEN__)
 struct IdleSource : gr::Block<IdleSource> {
     using Description = gr::Doc<"keeps a scheduler running, and serving messages, without producing samples">;
     gr::PortOut<float> out;
@@ -502,15 +501,14 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
     using enum gr::message::Command;
 
     "kEmplaceBlock with YAML-defined block type creates a composite block"_test = [] {
-        if (!pluginBlocksAvailable()) {
-            return;
-        }
-        auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        expect(fatal(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value()));
 
         gr::Graph graph;
         expect(emplaceIdleSourceAndSink(graph)) << fatal;
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreadedBlocking> scheduler;
-        scheduler.attachBlockLoader(loader);
+        scheduler.attachBlockRegistry(registry);
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(fatal(false)) << std::format("failed to init scheduler: {}", ret.error());
             return;
@@ -547,15 +545,14 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
     };
 
     "kEmplaceBlock with YAML-defined block type has exported ports"_test = [] {
-        if (!pluginBlocksAvailable()) {
-            return;
-        }
-        auto loader = makeLoaderWithPlugins({kAssetsDir + "/root_a"});
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        expect(fatal(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value()));
 
         gr::Graph graph;
         expect(emplaceIdleSourceAndSink(graph)) << fatal;
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded> scheduler;
-        scheduler.attachBlockLoader(loader);
+        scheduler.attachBlockRegistry(registry);
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(fatal(false)) << std::format("failed to init scheduler: {}", ret.error());
             return;
@@ -603,13 +600,13 @@ const boost::ut::suite<"plugin cache timestamps"> cacheTimestampTests = [] {
     using namespace boost::ut;
 
     "a cached file's timestamp is read as UTC seconds, and text off its layout is refused"_test = [] {
-        const auto parsed = gr::detail::parseTimestamp("2024-02-29-13:45:30");
+        const auto parsed = gr::module::detail::parseTimestamp("2024-02-29-13:45:30");
         expect(parsed.has_value() && parsed->time_since_epoch().count() == 1'709'214'330) << "date -u -d '2024-02-29 13:45:30' +%s";
-        expect(!gr::detail::parseTimestamp("2024-02-29 13:45:30").has_value());
-        expect(!gr::detail::parseTimestamp("2024-2-29-13:45:30").has_value()) << "two digits per field";
-        expect(!gr::detail::parseTimestamp("2023-02-29-13:45:30").has_value()) << "2023 is no leap year";
-        expect(!gr::detail::parseTimestamp("2024-02-29-24:00:00").has_value());
-        expect(!gr::detail::parseTimestamp("").has_value());
+        expect(!gr::module::detail::parseTimestamp("2024-02-29 13:45:30").has_value());
+        expect(!gr::module::detail::parseTimestamp("2024-2-29-13:45:30").has_value()) << "two digits per field";
+        expect(!gr::module::detail::parseTimestamp("2023-02-29-13:45:30").has_value()) << "2023 is no leap year";
+        expect(!gr::module::detail::parseTimestamp("2024-02-29-24:00:00").has_value());
+        expect(!gr::module::detail::parseTimestamp("").has_value());
     };
 };
 

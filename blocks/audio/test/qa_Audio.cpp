@@ -21,9 +21,9 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/algorithm/ImGraph.hpp>
 #include <gnuradio-4.0/audio/AudioBlocks.hpp>
@@ -1372,7 +1372,6 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
         gr::BlockRegistry registry;
         expect(registry.insert<gr::audio::AudioSourceMultiplexed<float>, "gr::audio::AudioSourceMultiplexed<float>">().has_value());
         expect(registry.insert<gr::audio::AudioSinkMultiplexed<float>, "gr::audio::AudioSinkMultiplexed<float>">().has_value());
-        gr::PluginLoader           loader(registry, {});
         constexpr std::string_view stereoLoopback    = R"(blocks:
   - id: gr::audio::AudioSourceMultiplexed<float32>
     parameters:
@@ -1396,10 +1395,10 @@ connections:
             }
             expect(eq(graph.edges().size(), 2UZ));
         };
-        auto loaded = gr::loadGrc(loader, stereoLoopback);
+        auto loaded = gr::loadGrc(stereoLoopback, registry);
         expect(loaded.has_value()) << fatal;
         expectStereoPorts(*loaded.value());
-        auto reloaded = gr::loadGrc(loader, gr::saveGrc(loader, *loaded.value()));
+        auto reloaded = gr::loadGrc(gr::saveGrc(*loaded.value(), registry), registry);
         expect(reloaded.has_value()) << fatal;
         expectStereoPorts(*reloaded.value());
     };

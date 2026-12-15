@@ -66,6 +66,14 @@ struct EventCollector : gr::Block<EventCollector> {
     gr::work::Status processBulk(gr::InputSpanLike auto&) { return gr::work::Status::OK; }
 };
 
+struct OnlyLocal : gr::Block<OnlyLocal> {
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(OnlyLocal, in);
+
+    gr::work::Status processBulk(gr::InputSpanLike auto&) { return gr::work::Status::OK; }
+};
+
 const boost::ut::suite<"New connection API tests"> connection_api_tests = [] {
     using namespace boost::ut;
     using namespace gr;
@@ -236,6 +244,17 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
 
         expect(eq(src.out[1].bufferSize(), 4096UZ)); // port default buffer size
         expect(eq(src.out[2].bufferSize(), 4096UZ)); // port default buffer size
+    };
+
+    "a block type only a local registry holds is created with that registry and unknown without it"_test = [] {
+        gr::BlockRegistry local;
+        expect(fatal(local.insert<OnlyLocal, "=qa_graph::OnlyLocal">().has_value()));
+        gr::Graph graph;
+
+        expect(!graph.emplaceBlock("qa_graph::OnlyLocal", {}).has_value()) << "the global registry does not hold it";
+        const auto created = graph.emplaceBlock("qa_graph::OnlyLocal", {}, local);
+        expect(fatal(created.has_value())) << [&] { return created ? std::string() : created.error().message; };
+        expect(eq(graph.blocks().size(), 1UZ));
     };
 };
 
@@ -1206,7 +1225,7 @@ void testGroupSingleMiddleBlock(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy.unique_name.value()};
     auto                                groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
 
@@ -1265,7 +1284,7 @@ void testGroupNonAdjacentBlocks(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy2.unique_name.value(), copy4.unique_name.value()};
     const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
 
@@ -1319,7 +1338,7 @@ void testGroupAdjacentBlocks(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy2.unique_name.value(), copy3.unique_name.value()};
     const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
     const std::shared_ptr<BlockModel>& subGraph = grouped.value();
 
@@ -1382,7 +1401,7 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
 
         const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {src.unique_name.value()};
         const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-        expect(!graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, "does::not::Exist").has_value());
+        expect(!graph.groupBlocks(groupedBlocks, "does::not::Exist").has_value());
         expect(eq(graph.blocks().size(), 1UZ)) << "failed grouping leaves the graph unchanged";
     };
 };
@@ -1408,7 +1427,7 @@ void testUngroupIsInverseOfGroup(std::string_view subGraphType) {
 
     const std::vector<std::string_view> uniqueNamesOfGroupedBlocks = {copy2.unique_name.value(), copy3.unique_name.value(), copy4.unique_name.value()};
     const auto                          groupedBlocks              = graph::findBlocks(graph, uniqueNamesOfGroupedBlocks).value();
-    const auto                          grouped                    = graph.groupBlocks(gr::globalPluginLoader(), groupedBlocks, subGraphType);
+    const auto                          grouped                    = graph.groupBlocks(groupedBlocks, subGraphType);
     expect(grouped.has_value()) << [&] { return grouped ? std::string{} : grouped.error().message; } << fatal;
 
     std::shared_ptr<BlockModel> subGraph  = grouped.value();

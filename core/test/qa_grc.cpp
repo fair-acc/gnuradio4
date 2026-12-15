@@ -30,8 +30,8 @@
 
 namespace ut = boost::ut;
 
-gr::meta::indirect<gr::Graph> loadGrcOrFail(gr::PluginLoader& loader, std::string_view yamlSrc, std::source_location location = std::source_location::current()) {
-    std::expected<gr::meta::indirect<gr::Graph>, gr::Error> graph = gr::loadGrc(loader, yamlSrc);
+gr::meta::indirect<gr::Graph> loadGrcOrFail(const gr::BlockRegistry& registry, std::string_view yamlSrc, std::source_location location = std::source_location::current()) {
+    std::expected<gr::meta::indirect<gr::Graph>, gr::Error> graph = gr::loadGrc(yamlSrc, registry);
     ut::expect(graph.has_value(), location) << [&graph] { return graph.has_value() ? std::string() : graph.error().message; } << ut::fatal;
     return std::move(*graph);
 }
@@ -156,12 +156,12 @@ connections:
 
     "Basic graph loading and storing"_test = [&] {
         using namespace gr;
-        for (const auto& block : context->loader.availableBlocks()) {
-            std::print("Block {} is known\n", block);
+        for (const module::InstanceEntry& entry : context->registry.snapshot().blocks()) {
+            std::print("Block {} is known\n", entry.typeName);
         }
 
         const auto graphSrc = ymlDecodeEncode(testGrc);
-        auto       graph    = loadGrcOrFail(context->loader, graphSrc);
+        auto       graph    = loadGrcOrFail(context->registry, graphSrc);
 
         for (const auto& block : graph->blocks()) {
             if (block->name() == "ArraySource<float64>") {
@@ -170,7 +170,7 @@ connections:
             }
         }
 
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph);
+        auto graphSavedSrc = gr::saveGrc(*graph, context->registry);
         expect(checkAndPrintMissingBlocks(graphSrc, graphSavedSrc));
     };
 
@@ -189,7 +189,7 @@ blocks:
 connections: []
 )";
 
-        const auto graph = loadGrcOrFail(context->loader, yaml);
+        const auto graph = loadGrcOrFail(context->registry, yaml);
         expect(eq(graph->blocks().size(), 1UZ)) << fatal;
         expect(graph->blocks().front()->uiConstraints() == gr::property_map{{"x", 100.f}, {"y", 200.f}});
     };
@@ -240,7 +240,7 @@ blocks:
 connections: []
 )";
 
-        const auto graph = loadGrcOrFail(context->loader, yaml);
+        const auto graph = loadGrcOrFail(context->registry, yaml);
         expect(eq(graph->blocks().size(), 3UZ)) << fatal;
         expect(graph->blocks()[0]->uiConstraints() == gr::property_map{{"x", 100.f}, {"y", 200.f}});
         expect(graph->blocks()[1]->uiConstraints() == gr::property_map{{"x", 300.f}, {"y", 400.f}});
@@ -251,7 +251,7 @@ connections: []
     "Collection port indices survive YAML loading"_test = [&] {
         using namespace gr;
 
-        auto graph = loadGrcOrFail(context->loader, testGrc);
+        auto graph = loadGrcOrFail(context->registry, testGrc);
 
         const std::set<std::string> expectedEdges{
             "ArraySource<float64>#1#0 - ArraySinkImpl<float64, true, 42>#0#0",
@@ -268,9 +268,9 @@ connections: []
         // data into another graph
         using namespace gr;
 
-        auto graph1        = loadGrcOrFail(context->loader, testGrc);
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph1);
-        auto graph2        = loadGrcOrFail(context->loader, graphSavedSrc);
+        auto graph1        = loadGrcOrFail(context->registry, testGrc);
+        auto graphSavedSrc = gr::saveGrc(*graph1, context->registry);
+        auto graph2        = loadGrcOrFail(context->registry, graphSavedSrc);
         expect(eq(collectBlocks(*graph1), collectBlocks(*graph2)));
         expect(eq(collectEdges(*graph1), collectEdges(*graph2)));
     };
@@ -312,12 +312,12 @@ connections:
         const auto graphSrc2 = ymlDecodeEncode<pmt::yaml::TypeTagMode::None>(kPluginsTestGrc);
         std::println("yml-before:\n {}\nwith type-tags:\n{}\nwithout type tags:\n{}", kPluginsTestGrc, graphSrc1, graphSrc2);
 
-        auto graph  = loadGrcOrFail(context->loader, graphSrc1);
-        auto graph2 = loadGrcOrFail(context->loader, kPluginsTestGrc);
+        auto graph  = loadGrcOrFail(context->registry, graphSrc1);
+        auto graph2 = loadGrcOrFail(context->registry, kPluginsTestGrc);
 
         expect(eq(graph->blocks().size(), 4UZ));
 
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph);
+        auto graphSavedSrc = gr::saveGrc(*graph, context->registry);
 
         expect(checkAndPrintMissingBlocks(graphSrc2, graphSavedSrc));
 
@@ -374,11 +374,11 @@ connections:
 )";
 
         const auto graphSrc = ymlDecodeEncode(kPluginsTestGrc);
-        auto       graph    = loadGrcOrFail(context->loader, graphSrc);
+        auto       graph    = loadGrcOrFail(context->registry, graphSrc);
 
         expect(eq(graph->blocks().size(), 5UZ));
 
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph);
+        auto graphSavedSrc = gr::saveGrc(*graph, context->registry);
 
         expect(checkAndPrintMissingBlocks(graphSrc, graphSavedSrc));
     };
@@ -429,11 +429,11 @@ connections:
 )";
 
         const auto graphSrc = ymlDecodeEncode(kPluginsTestGrc);
-        auto       graph    = loadGrcOrFail(context->loader, graphSrc);
+        auto       graph    = loadGrcOrFail(context->registry, graphSrc);
 
         expect(eq(graph->blocks().size(), 5UZ));
 
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph);
+        auto graphSavedSrc = gr::saveGrc(*graph, context->registry);
 
         expect(checkAndPrintMissingBlocks(graphSrc, graphSavedSrc));
     };
@@ -488,11 +488,11 @@ connections:
     )";
 
         const auto graphSrc = ymlDecodeEncode(kPluginsTestGrc);
-        auto       graph    = loadGrcOrFail(context->loader, graphSrc);
+        auto       graph    = loadGrcOrFail(context->registry, graphSrc);
 
         expect(eq(graph->blocks().size(), 5UZ));
 
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph);
+        auto graphSavedSrc = gr::saveGrc(*graph, context->registry);
 
         expect(checkAndPrintMissingBlocks(graphSrc, graphSavedSrc));
     };
@@ -536,7 +536,7 @@ connections:
         using namespace gr;
         const auto graphSrc = ymlDecodeEncode(testGrc);
 
-        auto graph = loadGrcOrFail(context->loader, graphSrc);
+        auto graph = loadGrcOrFail(context->registry, graphSrc);
 
         {
             std::unordered_set expectedSizes{1024UZ, 2048UZ, 8192UZ};
@@ -558,10 +558,10 @@ connections:
             });
         }
 
-        auto graphSavedSrc = gr::saveGrc(context->loader, *graph);
+        auto graphSavedSrc = gr::saveGrc(*graph, context->registry);
 
         {
-            auto               graphDuplicate = loadGrcOrFail(context->loader, graphSavedSrc);
+            auto               graphDuplicate = loadGrcOrFail(context->registry, graphSavedSrc);
             std::unordered_set expectedSizes{1024UZ, 2048UZ, 8192UZ};
             gr::graph::forEachEdge<gr::block::Category::NormalBlock>(*graphDuplicate, [&expectedSizes](const auto& edge) {
                 auto it = expectedSizes.find(edge.minBufferSize());
@@ -595,8 +595,8 @@ connections:
             expect(edge.state() == Edge::EdgeState::Connected);
         }
 
-        const auto graph1Saved = gr::saveGrc(context->loader, graph1);
-        const auto graph2      = loadGrcOrFail(context->loader, graph1Saved);
+        const auto graph1Saved = gr::saveGrc(graph1, context->registry);
+        const auto graph2      = loadGrcOrFail(context->registry, graph1Saved);
 
         expect(eq(collectBlocks(graph1), collectBlocks(*graph2)));
         expect(eq(collectEdges(graph1), collectEdges(*graph2)));
@@ -622,8 +622,8 @@ connections:
             expect(edge.state() == Edge::EdgeState::Connected);
         }
 
-        const auto graph1Saved = gr::saveGrc(context->loader, graph1);
-        const auto graph2      = loadGrcOrFail(context->loader, graph1Saved);
+        const auto graph1Saved = gr::saveGrc(graph1, context->registry);
+        const auto graph2      = loadGrcOrFail(context->registry, graph1Saved);
 
         expect(eq(collectBlocks(graph1), collectBlocks(*graph2)));
         expect(eq(collectEdges(graph1), collectEdges(*graph2)));
@@ -684,7 +684,7 @@ connections: []
         add("blocks:\n  - id: gr::testing::Copy<float32>\n    parameters: {}\n", "a block without a name", "Missing field name");
         add("blocks:\n  - id: gr::testing::Copy<float32>\n", "a block without parameters", "Missing field parameters");
         add("blocks:\n  - parameters:\n      name: A\n", "a block without an id", "Missing field id");
-        add("blocks:\n  - id: not::a::Block<float32>\n    parameters:\n      name: A\n", "a block of an unknown type", "Unable to create block of type");
+        add("blocks:\n  - id: not::a::Block<float32>\n    parameters:\n      name: A\n", "a block of an unknown type", "not::a::Block<float32>");
 
         add(withConnection("[A, out, B]"), "a connection with too few elements", "Unable to parse connection");
         add(withConnection("A"), "a connection that is not a list", "Unable to parse connection");
@@ -707,8 +707,8 @@ connections: []
         add(subGraphWith(exportedPort("[inner, INPUT, no_such_port, exported_in]")), "an exported port that does not exist", "");
         add(subGraphWith(std::format("{}    scheduler: 42\n", innerGraph)), "a scheduler that is not a map", "scheduler is not a property_map");
         add(subGraphWith(std::format("{}    scheduler:\n      parameters: {{}}\n", innerGraph)), "a scheduler without an id", "Missing field id");
-        add(subGraphWith(std::format("{}    scheduler:\n      id: not::a::Scheduler\n", innerGraph)), "a scheduler of an unknown type", "Unable to create scheduler of type");
-        add(subGraphWith("    graph:\n      blocks:\n        - id: not::a::Block<float32>\n          parameters:\n            name: inner\n"), "a sub-graph containing an unknown block", "Unable to create block of type");
+        add(subGraphWith(std::format("{}    scheduler:\n      id: not::a::Scheduler\n", innerGraph)), "a scheduler of an unknown type", "not::a::Scheduler");
+        add(subGraphWith("    graph:\n      blocks:\n        - id: not::a::Block<float32>\n          parameters:\n            name: inner\n"), "a sub-graph containing an unknown block", "not::a::Block<float32>");
 
         add("blocks: [unterminated", "yaml that cannot be parsed", "Could not parse yaml");
         return list;
@@ -716,7 +716,7 @@ connections: []
 
     "malformed graph definitions are rejected with an error"_test = [&] {
         for (const auto& scenario : scenarios) {
-            const auto graph = gr::loadGrc(context->loader, scenario.yaml);
+            const auto graph = gr::loadGrc(scenario.yaml, context->registry);
             expect(!graph.has_value()) << std::format("expected an error for {}", scenario.name);
             if (!graph.has_value()) {
                 const std::string message = std::string(graph.error().message);
@@ -737,7 +737,7 @@ blocks:
         parameters:
           name: A
 )";
-        const auto                 graph = gr::loadGrc(context->loader, yaml);
+        const auto                 graph = gr::loadGrc(yaml, context->registry);
         expect(graph.has_value()) << (graph.has_value() ? std::string{} : std::string(graph.error().message));
     };
 
@@ -753,7 +753,7 @@ blocks:
         parameters:
           name: A
 )";
-        const auto                 graph = gr::loadGrc(context->loader, yaml);
+        const auto                 graph = gr::loadGrc(yaml, context->registry);
         expect(graph.has_value()) << (graph.has_value() ? std::string{} : std::string(graph.error().message));
     };
 };
@@ -780,8 +780,8 @@ const boost::ut::suite SettingsTests = [] {
         std::ignore = graph1.emplaceBlock<gr::testing::ArraySink<double>>({{"bool_setting", bool(expectedBool)}, {"string_setting", expectedString}, {"complex_setting", expectedComplex}, //
             {"bool_vector", expectedBoolVector}, {"string_vector", expectedStringVector}, {"double_vector", expectedDoubleVector}, {"int16_vector", expectedInt16Vector}, {"complex_vector", expectedComplexVector}});
 
-        const auto graph1Saved = gr::saveGrc(context->loader, graph1);
-        const auto graph2      = loadGrcOrFail(context->loader, graph1Saved);
+        const auto graph1Saved = gr::saveGrc(graph1, context->registry);
+        const auto graph2      = loadGrcOrFail(context->registry, graph1Saved);
         gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*graph2, [&](const auto node) {
             const auto settings = node->settings().get();
             expect(eq(test::getValueOrFail<bool>(settings.find_value("bool_setting")), expectedBool));
@@ -814,9 +814,9 @@ const boost::ut::suite SettingsTests = [] {
         expect(block.settings().set({{"name", "ArraySink3"}}, SettingsCtx{now, "3"}).empty()); // string-encoded int
         expect(block.settings().getStoredAll().size() == 4);
 
-        const auto graph1Saved = gr::saveGrc(context->loader, graph1);
+        const auto graph1Saved = gr::saveGrc(graph1, context->registry);
 
-        const auto graph2 = loadGrcOrFail(context->loader, graph1Saved);
+        const auto graph2 = loadGrcOrFail(context->registry, graph1Saved);
 
         gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*graph2, [&](const auto node) {
             const auto& stored = node->settings().getStoredAll();
@@ -857,11 +857,11 @@ const boost::ut::suite SettingsTests = [] {
         gr::Graph graph;
         auto&     filter = graph.emplaceBlock<gr::filter::BasicDecimatingFilter<float>>(config);
 
-        const std::string yaml = gr::saveGrc(context->loader, graph);
+        const std::string yaml = gr::saveGrc(graph, context->registry);
         expect(eq(filter.sample_rate, kInputRate)) << "serialising a graph must not change a block member";
         expect(eq(activeRate(filter), kInputRate)) << "the persisted rate must be the block's input rate";
 
-        const auto  reloaded = loadGrcOrFail(context->loader, yaml);
+        const auto  reloaded = loadGrcOrFail(context->registry, yaml);
         std::size_t nBlocks  = 0UZ;
         gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*reloaded, [&](const auto node) {
             nBlocks++;

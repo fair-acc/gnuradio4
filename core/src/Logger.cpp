@@ -10,6 +10,8 @@
 #include <utility>
 
 #if !defined(EMBEDDED)
+#include <gnuradio-4.0/config.hpp>
+
 #include <charconv>
 #if __has_include(<unistd.h>)
 #include <unistd.h>

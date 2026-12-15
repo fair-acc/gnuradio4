@@ -1,6 +1,6 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/ModuleSources.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -10,7 +10,7 @@
 
 // This tests automatic loading of .so files that are not
 // plugins, but ordinary dynamic block libraries -- they
-// just need to be in a path that the PluginLoader searches in.
+// just need to be in a directory the application attaches.
 //
 // This is intentionally not a ut test as it tests
 // how a normal application would use the global block
@@ -19,7 +19,10 @@
 using namespace std::string_literals;
 
 int main() {
-    gr::globalPluginLoader();
+    const std::vector<std::string> directories{PLAIN_BLOCKLIB_DIRECTORY};
+    for (const gr::Error& refused : gr::module::attachDirectories(gr::globalBlockRegistry(), directories)) {
+        std::println("plugin file refused: {}", refused.message);
+    }
 
     std::vector<std::string> known;
     for (const gr::module::InstanceEntry& entry : gr::globalBlockRegistry().snapshot().blocks()) {

@@ -3,11 +3,12 @@
 
 #include <build_configure.hpp>
 
-#include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/ModuleSources.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,35 +26,33 @@ inline std::string pluginPath(std::string_view name) { return std::format("plugi
 inline std::string pluginPath(std::string_view name) { return std::format("{}/plugins/lib{}.so", TESTS_BINARY_PATH, name); }
 #endif
 
+// the dlopen callbacks need an event loop, which a test thread polling for their results does not offer
+inline void runOnEventLoop(std::function<void()> task) {
+#ifdef __EMSCRIPTEN__
+    emscripten_proxy_async(
+        emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(),
+        [](void* arg) {
+            std::unique_ptr<std::function<void()>> owned(static_cast<std::function<void()>*>(arg));
+            (*owned)();
+        },
+        new std::function<void()>(std::move(task)));
+#else
+    task();
+#endif
+}
+
 struct SequentialLoad {
     gr::BlockRegistry                           registry;
-    gr::PluginLoader                            loader{registry, {}};
     std::vector<std::expected<void, gr::Error>> completions;
     std::atomic<bool>                           finished{false};
 
-    // the dlopen callbacks need an event loop, which the thread polling here does not offer
     void loadSequentially(std::vector<std::string> paths) {
-        auto load = [this, paths = std::move(paths)] {
-            loader.loadPluginsAsync(
-                paths,
-                [this](std::expected<void, gr::Error> result) {
-                    completions.push_back(std::move(result));
-                    finished.store(true, std::memory_order_release);
-                },
-                true);
-        };
-#ifdef __EMSCRIPTEN__
-        auto* task = new std::function<void()>(std::move(load));
-        emscripten_proxy_async(
-            emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(),
-            [](void* arg) {
-                std::unique_ptr<std::function<void()>> owned(static_cast<std::function<void()>*>(arg));
-                (*owned)();
-            },
-            task);
-#else
-        load();
-#endif
+        runOnEventLoop([this, paths = std::move(paths)] {
+            gr::module::attachFilesAsync(registry, paths, [this](std::expected<void, gr::Error> result) {
+                completions.push_back(std::move(result));
+                finished.store(true, std::memory_order_release);
+            });
+        });
     }
 
     [[nodiscard]] bool waitForCompletion() const {

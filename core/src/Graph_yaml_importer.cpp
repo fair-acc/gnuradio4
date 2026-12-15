@@ -4,7 +4,7 @@
 #include <ranges>
 #include <utility>
 
-#include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/YamlPmt.hpp>
 
@@ -72,9 +72,83 @@ std::expected<void, gr::Error> loadBlockSettings(BlockModel& block, const proper
     }
     return {};
 }
+// loads the "graph" of `grcBlock` into the inner graph of `graphWrapper` and exports its ports
+std::expected<void, gr::Error> fillSubGraph(const BlockRegistry& registry, BlockModel& graphWrapper, const gr::property_map& grcBlock, log::CallSite location) {
+    const auto graphIt = grcBlock.find("graph");
+    if (graphIt == grcBlock.end()) {
+        return {};
+    }
+    const Value graphEntry   = (*graphIt).second;
+    const auto  graphDataMap = graphEntry.get_if<property_map>();
+    if (!graphDataMap) {
+        return {};
+    }
+    const auto& graphData = *graphDataMap;
+    gr::Graph&  graph     = *graphWrapper.graph();
+    if (auto result = loadGraphFromMap(graph, graphData, registry); !result.has_value()) {
+        return result;
+    }
+
+    const auto exportedPortsIt = graphData.find("exported_ports");
+    // Tensor<Value> decode requires Value::_resource for sub-Value allocations.
+    const Value exportedPortsValue = exportedPortsIt != graphData.end() ? Value{(*exportedPortsIt).second} : Value{};
+    const auto  exportedPorts      = exportedPortsValue.value_or(Tensor<Value>{});
+    for (const auto& exportedPortValue : exportedPorts) {
+        auto exportedPort = exportedPortValue.get_if<TensorView<Value>>();
+        if (!exportedPort || exportedPort->size() != 4) {
+            return std::unexpected(gr::Error(std::format("Unable to parse exported port ({} instead of 4 elements)", exportedPort ? exportedPort->size() : -1UZ)));
+        }
+
+        // snapshot keeps Values alive so string_views from value_or<> don't dangle
+        const auto fields              = exportedPort->owned();
+        const auto requiredBlockName   = fields.data()[0].value_or(std::string_view{});
+        const auto portDirectionString = fields.data()[1].value_or(std::string_view{});
+        const auto internalPortName    = fields.data()[2].value_or(std::string_view{});
+        const auto exportedPortName    = fields.data()[3].value_or(std::string_view{});
+        if (requiredBlockName.data() == nullptr || portDirectionString.data() == nullptr || internalPortName.data() == nullptr || exportedPortName.data() == nullptr) {
+            return std::unexpected(gr::Error("Required fields for exported ports missing"));
+        }
+
+        std::string blockUniqueName;
+        for (const auto& b : graph.blocks()) {
+            if (b->name() == requiredBlockName) {
+                blockUniqueName = b->uniqueName();
+            }
+        }
+        if (blockUniqueName.empty()) {
+            return std::unexpected(gr::Error(std::format("Required Block {} not found in:\n{}", requiredBlockName, gr::graph::format(graph)), location));
+        }
+
+        if (auto result = graphWrapper.exportPort(true,                                        //
+                blockUniqueName,                                                               //
+                portDirectionString == "INPUT" ? PortDirection::INPUT : PortDirection::OUTPUT, //
+                internalPortName,                                                              //
+                exportedPortName);
+            !result.has_value()) {
+            return std::unexpected(std::move(result).error());
+        }
+    }
+    return {};
+}
 } // namespace
 
-std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph& resultGraph, const gr::property_map& yaml, log::CallSite location) {
+std::expected<std::unique_ptr<BlockModel>, gr::Error> createSubGraph(const gr::property_map& grcBlock, const BlockRegistry& registry, log::CallSite location) {
+    auto blockName = getProperty<std::string>(grcBlock, "parameters"sv, "name"sv);
+    if (!blockName) {
+        return std::unexpected(std::move(blockName).error());
+    }
+    auto subGraph = std::make_unique<GraphWrapper<gr::Graph>>();
+    subGraph->setName(*blockName);
+    if (auto result = loadBlockSettings(*subGraph, grcBlock); !result.has_value()) {
+        return std::unexpected(std::move(result).error());
+    }
+    if (auto result = fillSubGraph(registry, *subGraph, grcBlock, location); !result.has_value()) {
+        return std::unexpected(std::move(result).error());
+    }
+    return std::unique_ptr<BlockModel>(std::move(subGraph));
+}
+
+std::expected<void, gr::Error> loadGraphFromMap(gr::Graph& resultGraph, const gr::property_map& yaml, const BlockRegistry& registry, log::CallSite location) {
     std::map<std::string, std::shared_ptr<BlockModel>, std::less<>> createdBlocks;
 
     Tensor<Value> blks;
@@ -103,64 +177,6 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
         }
 
         if (*blockType == "SUBGRAPH") {
-            auto loadGraph = [&grcBlock, &loader, &location](auto graphWrapper) -> std::expected<void, gr::Error> {
-                const auto graphIt = grcBlock.find("graph");
-                if (graphIt == grcBlock.end()) {
-                    return {};
-                }
-                const Value graphEntry   = (*graphIt).second;
-                const auto  graphDataMap = graphEntry.get_if<property_map>();
-                if (!graphDataMap) {
-                    return {};
-                }
-                const auto& graphData = *graphDataMap;
-                gr::Graph&  graph     = *graphWrapper->graph();
-                if (auto result = loadGraphFromMap(loader, graph, graphData); !result.has_value()) {
-                    return result;
-                }
-
-                const auto exportedPortsIt = graphData.find("exported_ports");
-                // Tensor<Value> decode requires Value::_resource for sub-Value allocations.
-                const Value exportedPortsValue = exportedPortsIt != graphData.end() ? Value{(*exportedPortsIt).second} : Value{};
-                const auto  exportedPorts      = exportedPortsValue.value_or(Tensor<Value>{});
-                for (const auto& exportedPortValue : exportedPorts) {
-                    auto exportedPort = exportedPortValue.get_if<TensorView<Value>>();
-                    if (!exportedPort || exportedPort->size() != 4) {
-                        return std::unexpected(gr::Error(std::format("Unable to parse exported port ({} instead of 4 elements)", exportedPort ? exportedPort->size() : -1UZ)));
-                    }
-
-                    // snapshot keeps Values alive so string_views from value_or<> don't dangle
-                    const auto fields              = exportedPort->owned();
-                    const auto requiredBlockName   = fields.data()[0].value_or(std::string_view{});
-                    const auto portDirectionString = fields.data()[1].value_or(std::string_view{});
-                    const auto internalPortName    = fields.data()[2].value_or(std::string_view{});
-                    const auto exportedPortName    = fields.data()[3].value_or(std::string_view{});
-                    if (requiredBlockName.data() == nullptr || portDirectionString.data() == nullptr || internalPortName.data() == nullptr || exportedPortName.data() == nullptr) {
-                        return std::unexpected(gr::Error("Required fields for exported ports missing"));
-                    }
-
-                    std::string blockUniqueName;
-                    for (const auto& b : graph.blocks()) {
-                        if (b->name() == requiredBlockName) {
-                            blockUniqueName = b->uniqueName();
-                        }
-                    }
-                    if (blockUniqueName.empty()) {
-                        return std::unexpected(gr::Error(std::format("Required Block {} not found in:\n{}", requiredBlockName, gr::graph::format(graph)), location));
-                    }
-
-                    if (auto result = graphWrapper->exportPort(true,                                       //
-                            blockUniqueName,                                                               //
-                            portDirectionString == "INPUT" ? PortDirection::INPUT : PortDirection::OUTPUT, //
-                            internalPortName,                                                              //
-                            exportedPortName);
-                        !result.has_value()) {
-                        return std::unexpected(std::move(result).error());
-                    }
-                }
-                return {};
-            };
-
             auto       schedulerIt = grcBlock.find("scheduler");
             const bool isManaged   = schedulerIt != grcBlock.end();
 
@@ -176,12 +192,12 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
                 }
                 auto schedulerId = std::move(*schedulerIdResult);
 
-                auto scheduler = loader.instantiateScheduler(schedulerId, schedulerPmt->value_or<property_map>("parameters", property_map{}));
+                auto scheduler = registry.createScheduler(schedulerId, schedulerPmt->value_or<property_map>("parameters", property_map{}));
                 if (!scheduler) {
-                    return std::unexpected(gr::Error(std::format("Unable to create scheduler of type '{}'", schedulerId)));
+                    return std::unexpected(std::move(scheduler).error());
                 }
 
-                auto schedulerBlock = SchedulerModel::asBlockModelPtr(scheduler);
+                auto schedulerBlock = SchedulerModel::asBlockModelPtr(*scheduler);
                 if (auto result = loadBlockSettings(*schedulerBlock, grcBlock); !result.has_value()) {
                     return result;
                 }
@@ -190,35 +206,31 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
                 createdBlocks[*blockName] = schedulerBlock;
                 schedulerBlock->setName(*blockName);
 
-                if (auto result = loadGraph(schedulerBlock); !result.has_value()) {
+                if (auto result = fillSubGraph(registry, *schedulerBlock, grcBlock, location); !result.has_value()) {
                     return result;
                 }
 
             } else {
-                auto subGraph = std::make_shared<GraphWrapper<gr::Graph>>();
-                subGraph->setName(*blockName);
-                if (auto result = loadBlockSettings(*subGraph, grcBlock); !result.has_value()) {
-                    return result;
+                auto subGraph = createSubGraph(grcBlock, registry, location);
+                if (!subGraph) {
+                    return std::unexpected(std::move(subGraph).error());
                 }
-                createdBlocks[*blockName] = resultGraph.addBlock(subGraph);
-
-                if (auto result = loadGraph(subGraph.get()); !result.has_value()) {
-                    return result;
-                }
+                std::shared_ptr<BlockModel> subGraphBlock = std::move(*subGraph);
+                createdBlocks[*blockName]                 = resultGraph.addBlock(std::move(subGraphBlock));
             }
         } else {
-            auto currentBlock = loader.instantiate(*blockType);
+            auto currentBlock = registry.create(*blockType, property_map{});
             if (!currentBlock) {
-                return std::unexpected(gr::Error(std::format("Unable to create block of type '{}'", *blockType)));
+                return std::unexpected(std::move(currentBlock).error());
             }
 
-            currentBlock->setName(*blockName);
+            (*currentBlock)->setName(*blockName);
 
-            if (auto result = loadBlockSettings(*currentBlock, grcBlock); !result.has_value()) {
+            if (auto result = loadBlockSettings(**currentBlock, grcBlock); !result.has_value()) {
                 return result;
             }
 
-            createdBlocks[*blockName] = resultGraph.addBlock(std::move(currentBlock));
+            createdBlocks[*blockName] = resultGraph.addBlock(std::move(*currentBlock));
         }
     }
 
@@ -317,14 +329,14 @@ std::expected<void, gr::Error> loadGraphFromMap(PluginLoader& loader, gr::Graph&
     return {};
 }
 
-gr::property_map saveGraphToMap(PluginLoader& loader, const gr::Graph& rootGraph) {
+gr::property_map saveGraphToMap(const gr::Graph& rootGraph, const BlockRegistry& registry) {
     property_map result;
 
     {
         const std::size_t nBlocks = gr::graph::countBlocks<gr::block::Category::NormalBlock>(rootGraph);
         Tensor<Value>     serializedBlocks;
         serializedBlocks.reserve(nBlocks);
-        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(rootGraph, [&serializedBlocks, &loader](const std::shared_ptr<BlockModel>& block) { serializedBlocks.emplace_back(serializeBlock(loader, block, BlockSerializationFlags::All)); });
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(rootGraph, [&serializedBlocks, &registry](const std::shared_ptr<BlockModel>& block) { serializedBlocks.emplace_back(serializeBlock(block, BlockSerializationFlags::All, registry)); });
         result.insert_or_assign(std::string_view{"blocks"}, std::move(serializedBlocks));
     }
 
@@ -381,102 +393,19 @@ std::expected<property_map, gr::Error> parseYamlMap(std::string_view yaml, log::
 
 } // namespace detail
 
-std::expected<gr::meta::indirect<gr::Graph>, gr::Error> loadGrc(PluginLoader& loader, std::string_view yamlSrc, log::CallSite location) {
+std::expected<gr::meta::indirect<gr::Graph>, gr::Error> loadGrc(std::string_view yamlSrc, const BlockRegistry& registry, log::CallSite location) {
     gr::meta::indirect<gr::Graph> resultGraph;
     const auto                    yaml = pmt::yaml::deserialize(yamlSrc);
     if (!yaml) {
         return std::unexpected(gr::Error(std::format("Could not parse yaml: {}:{}\n{}", yaml.error().message, yaml.error().line, yamlSrc)));
     }
 
-    if (auto result = detail::loadGraphFromMap(loader, *resultGraph, *yaml, location); !result.has_value()) {
+    if (auto result = detail::loadGraphFromMap(*resultGraph, *yaml, registry, location); !result.has_value()) {
         return std::unexpected(std::move(result).error());
     }
     return resultGraph;
 }
 
-std::string saveGrc(PluginLoader& loader, const gr::Graph& rootGraph) { return pmt::yaml::serialize(detail::saveGraphToMap(loader, rootGraph)); }
-
-std::expected<void, gr::Error> detail::checkEmbeddedVersionConsistency(const std::unordered_map<std::string, YamlDefinitionsLoader::Definition>& knownDefs, const YamlDefinitionsLoader::Definition& def) {
-    const auto blocksIt = def.definition.find("blocks");
-    if (blocksIt == def.definition.cend()) {
-        return {};
-    }
-    const gr::pmt::Value blocksEntry = (*blocksIt).second;
-    const auto           outerBlocks = blocksEntry.get_if<gr::TensorView<gr::pmt::Value>>();
-    if (!outerBlocks) {
-        return {};
-    }
-
-    for (const gr::pmt::Value& outerBlockVal : *outerBlocks) {
-        const auto graphMapOpt = outerBlockVal.get_if<gr::property_map>();
-        if (!graphMapOpt) {
-            continue;
-        }
-        const auto graphIt = graphMapOpt->find("graph");
-        if (graphIt == graphMapOpt->cend()) {
-            continue;
-        }
-        const gr::pmt::Value graphEntry = (*graphIt).second;
-        const auto           graphPM    = graphEntry.get_if<gr::property_map>();
-        if (!graphPM) {
-            continue;
-        }
-        const auto innerBlocksIt = graphPM->find("blocks");
-        if (innerBlocksIt == graphPM->cend()) {
-            continue;
-        }
-        const gr::pmt::Value innerBlocksEntry = (*innerBlocksIt).second;
-        const auto           innerBlocks      = innerBlocksEntry.get_if<gr::TensorView<gr::pmt::Value>>();
-        if (!innerBlocks) {
-            continue;
-        }
-
-        for (const gr::pmt::Value& innerBlockVal : *innerBlocks) {
-            const auto blockType = getProperty<std::string>(innerBlockVal, "id");
-            if (!blockType) {
-                continue;
-            }
-
-            const auto embeddedVersion = getProperty<std::string>(innerBlockVal, "yaml_definition_information", "PLUGIN_VERSION");
-            if (!embeddedVersion) {
-                continue;
-            }
-
-            if (auto knownIt = knownDefs.find(*blockType); knownIt != knownDefs.end()) {
-                const auto& currentVersion = knownIt->second.metadata.plugin_version;
-                if (!currentVersion.empty() && *embeddedVersion != currentVersion) {
-                    return std::unexpected(gr::Error(std::format("warning: inner block '{}' in definition '{}' was authored against version '{}' but current version is '{}'", *blockType, def.metadata.block_type, *embeddedVersion, currentVersion)));
-                }
-            }
-        }
-    }
-
-    return {};
-}
-
-std::expected<std::shared_ptr<gr::BlockModel>, gr::Error> detail::instantiateBlockFromYamlDefinition(PluginLoader& loader, const detail::YamlDefinitionsLoader::Definition& def) noexcept {
-    auto      consistencyResult = detail::checkEmbeddedVersionConsistency(loader.definitionForBlockName(), def);
-    gr::Graph tempGraph;
-    if (auto result = detail::loadGraphFromMap(loader, tempGraph, def.definition); !result.has_value()) {
-        return std::unexpected(std::move(result).error());
-    }
-    auto blocks = tempGraph.blocks();
-    if (blocks.empty()) {
-        return std::unexpected(gr::Error{"YAML definition produced no blocks"});
-    }
-
-    auto& result = blocks.front();
-
-    result->uiConstraints().insert_or_assign(std::string_view{"yaml_definition_information"}, gr::property_map{
-                                                                                                  //
-                                                                                                  {"BLOCK_TYPE", def.metadata.block_type},                                                                             //
-                                                                                                  {"PLUGIN_NAME", def.metadata.plugin_name},                                                                           //
-                                                                                                  {"PLUGIN_VERSION", def.metadata.plugin_version},                                                                     //
-                                                                                                  {"BLOCK_DEFINITION", def.definition},                                                                                //
-                                                                                                  {"BLOCK_DEFINITION_UPDATED_INFO", consistencyResult.has_value() ? std::string() : consistencyResult.error().message} //
-                                                                                              });
-
-    return result;
-}
+std::string saveGrc(const gr::Graph& rootGraph, const BlockRegistry& registry) { return pmt::yaml::serialize(detail::saveGraphToMap(rootGraph, registry)); }
 
 } // namespace gr

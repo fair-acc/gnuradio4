@@ -180,9 +180,6 @@ private:
     void                                                            unpin(Slot& slot) const noexcept;
 };
 
-GNURADIO_EXPORT
-BlockRegistry& globalBlockRegistry(std::source_location location = std::source_location::current());
-
 namespace module {
 
 inline bool attachLogged(BlockRegistry& registry, const Descriptor& descriptor) noexcept {

@@ -1,6 +1,7 @@
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/YamlPmt.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 
 namespace gr {
@@ -13,28 +14,33 @@ Graph::Graph(property_map settings) : gr::Block<Graph>(std::move(settings)) {
     std::ignore = this->settings().applyStagedParameters();
 }
 
-std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(PluginLoader& loader, std::string_view type, const property_map& initialSettings) {
+std::expected<std::shared_ptr<BlockModel>, Error> Graph::emplaceBlock(std::string_view type, const property_map& initialSettings, const BlockRegistry& registry) {
     if (type.starts_with("gr::Graph")) {
         auto subGraphModel = std::unique_ptr<BlockModel>(std::make_unique<GraphWrapper<Graph>>().release());
         return addBlock(std::move(subGraphModel));
-    } else if (std::shared_ptr<BlockModel> blockLoad = loader.instantiate(type, initialSettings); blockLoad) {
-        return addBlock(blockLoad);
-    } else if (std::shared_ptr<SchedulerModel> schedulerLoad = loader.instantiateScheduler(type, initialSettings); schedulerLoad) {
-        return addBlock(SchedulerModel::asBlockModelPtr(schedulerLoad));
     }
-    return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
+    auto block = registry.create(type, initialSettings);
+    if (block) {
+        return addBlock(std::move(*block));
+    }
+    auto scheduler = registry.createScheduler(type, initialSettings);
+    if (scheduler) {
+        return addBlock(SchedulerModel::asBlockModelPtr(std::move(*scheduler)));
+    }
+    return std::unexpected(registry.containsScheduler(type) ? std::move(scheduler).error() : std::move(block).error());
 }
 
-std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> Graph::replaceBlock(PluginLoader& loader, std::string_view uniqueName, std::string_view type, const property_map& properties) {
+std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> Graph::replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties, const BlockRegistry& registry) {
     auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
     if (it == _blocks.end()) {
         return std::unexpected(Error(gr::format("Block {} was not found in {}", uniqueName, this->unique_name)));
     }
 
-    auto newBlock = loader.instantiate(type, properties);
-    if (!newBlock) {
-        return std::unexpected(Error(gr::format("Cannot create block '{}'", type)));
+    auto created = registry.create(type, properties);
+    if (!created) {
+        return std::unexpected(std::move(created).error());
     }
+    std::shared_ptr<BlockModel> newBlock = std::move(*created);
 
     addBlock(newBlock);
 
@@ -69,7 +75,7 @@ std::expected<std::string, Error> definedPortName(const std::shared_ptr<BlockMod
 }
 } // namespace
 
-std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(PluginLoader& loader, std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, log::CallSite location) {
+std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry, log::CallSite location) {
     if (targetBlocks.empty()) {
         return std::unexpected(Error("cannot group an empty set of blocks", location));
     }
@@ -128,10 +134,10 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(PluginLoade
     std::shared_ptr<BlockModel> subGraphModel;
     if (schedulerTypename.starts_with("gr::Graph")) {
         subGraphModel = std::make_shared<GraphWrapper<Graph>>();
-    } else if (std::shared_ptr<SchedulerModel> scheduler = loader.instantiateScheduler(schedulerTypename, {}); scheduler) {
-        subGraphModel = SchedulerModel::asBlockModelPtr(std::move(scheduler));
+    } else if (auto scheduler = registry.createScheduler(schedulerTypename, {})) {
+        subGraphModel = SchedulerModel::asBlockModelPtr(std::move(*scheduler));
     } else {
-        return std::unexpected(Error(gr::format("cannot spawn sub-graph/scheduler of type '{}'", schedulerTypename), location));
+        return std::unexpected(std::move(scheduler).error());
     }
     gr::Graph* subGraph = subGraphModel->graph();
 
@@ -278,21 +284,31 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
 }
 
 namespace graph {
-std::optional<Message> listBlockTypes(const PluginLoader& loader, Message request) {
-    const auto&   availableBlocks = loader.availableBlocks();
-    Tensor<Value> types(availableBlocks | std::views::transform([](const std::string& type) { return Value(type); }));
+std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message request) {
+    std::vector<std::string> names;
+    for (const module::InstanceEntry& entry : registry.snapshot().blocks()) {
+        names.emplace_back(entry.name.empty() ? entry.typeName : entry.name);
+    }
+    std::ranges::sort(names);
+    names.erase(std::ranges::unique(names).begin(), names.end());
+    Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
     request.data = property_map{{"types", types}};
     return request;
 }
 
-std::optional<Message> listSchedulerTypes(const PluginLoader& loader, Message request) {
-    const auto&   availableSchedulers = loader.availableSchedulers();
-    Tensor<Value> types(availableSchedulers | std::views::transform([](const std::string& type) { return Value(type); }));
+std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request) {
+    std::vector<std::string> names;
+    for (const module::InstanceEntry& entry : registry.snapshot().schedulers()) {
+        names.emplace_back(entry.name.empty() ? entry.typeName : entry.name);
+    }
+    std::ranges::sort(names);
+    names.erase(std::ranges::unique(names).begin(), names.end());
+    Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
     request.data = property_map{{"types", types}};
     return request;
 }
 
-std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, const Message& request) {
+std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
     using namespace std::string_literals;
 
     gr::Message reply;
@@ -326,14 +342,14 @@ std::optional<Message> inspectBlock(PluginLoader& loader, const Graph& graph, co
     }();
 
     if (yamlSerialize) {
-        reply.data = property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(loader, *it, BlockSerializationFlags::All))}};
+        reply.data = property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}};
     } else {
-        reply.data = serializeBlock(loader, *it, BlockSerializationFlags::All);
+        reply.data = serializeBlock(*it, BlockSerializationFlags::All, registry);
     }
     return {reply};
 }
 
-std::optional<Message> inspectGraph(PluginLoader& loader, const Graph& graph, Message request) {
+std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& graph, Message request) {
     if (const bool yamlSerialize =
             [&] {
                 if (!request.data) {
@@ -355,7 +371,7 @@ std::optional<Message> inspectGraph(PluginLoader& loader, const Graph& graph, Me
 
             property_map serializedChildren;
             for (const auto& child : graph.blocks()) {
-                serializedChildren[std::pmr::string(child->uniqueName())] = serializeBlock(loader, child, BlockSerializationFlags::All);
+                serializedChildren[std::pmr::string(child->uniqueName())] = serializeBlock(child, BlockSerializationFlags::All, registry);
             }
             result[std::pmr::string(serialization_fields::BLOCK_CHILDREN)] = std::move(serializedChildren);
 
@@ -369,7 +385,7 @@ std::optional<Message> inspectGraph(PluginLoader& loader, const Graph& graph, Me
             return result;
         }();
     } else {
-        request.data = {{"yamlData", saveGrc(loader, graph)}};
+        request.data = {{"yamlData", saveGrc(graph, registry)}};
     }
 
     request.endpoint = graph::property::kGraphInspected;
