@@ -46,6 +46,11 @@ struct TempDirectory {
 
     [[nodiscard]] std::string string() const { return path.string(); }
 };
+
+constexpr gr::module::Tables     kNoTables{};
+constexpr gr::module::Descriptor kHigherGoodBase = gr::module::makeDescriptor("gr-test-goodbase", "999.0.0", "LGPL-3.0-or-later", kNoTables);
+
+[[nodiscard]] std::string visibleSource(const gr::BlockRegistry& registry, std::string_view moduleId) { return std::string(registry.snapshot().visibleModule(moduleId).sourceUri); }
 #endif
 
 } // namespace
@@ -116,20 +121,17 @@ const boost::ut::suite<"module sources: plugin files"> fileTests = [] {
     };
 
     "attachDirectories returns exactly the refusals of its plugin files"_test = [] {
-        const std::filesystem::path directory = std::filesystem::temp_directory_path() / "qa_ModuleSources_attachDirectories";
-        std::filesystem::remove_all(directory);
-        std::filesystem::create_directories(directory);
-        std::filesystem::copy_file(pluginPath("bad_plugin"), directory / "libbad_copy.so");
-        std::filesystem::copy_file(pluginPath("good_math_plugin"), directory / "libgood_copy.so");
+        const TempDirectory directory("attachDirectories");
+        std::filesystem::copy_file(pluginPath("foreign_frame_plugin"), directory.path / "libforeign_copy.so");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood_copy.so");
 
         gr::BlockRegistry              refusing;
-        const std::vector<std::string> directories{directory.string(), (directory / "does_not_exist").string()};
+        const std::vector<std::string> directories{directory.string(), (directory.path / "does_not_exist").string()};
         const std::vector<gr::Error>   refusals = gr::module::attachDirectories(refusing, directories);
-        std::filesystem::remove_all(directory);
 
         expect(fatal(eq(refusals.size(), 1UZ))) << "only the plugin of the foreign ABI";
-        expect(refusals.front().message.contains("libbad_copy.so")) << refusals.front().message;
-        expect(refusing.contains("good::multiply<float32>")) << "the good plugin of the same directory is attached";
+        expect(refusals.front().message.contains("libforeign_copy.so")) << refusals.front().message;
+        expect(refusing.snapshot().visibleModule("gr-test-goodbase").descriptor != nullptr) << "the good plugin of the same directory is attached";
     };
 
     "pluginDirectories lists the override entries, then the user directory, then the system directories"_test = [] {
@@ -142,6 +144,39 @@ const boost::ut::suite<"module sources: plugin files"> fileTests = [] {
         const std::vector<std::string> system{"/usr/lib/gnuradio-4/plugins"};
         expect(gr::module::pluginDirectories("", "", system) == system);
         expect(gr::module::pluginDirectories("", "/root", {}) == std::vector<std::string>{"/root/.local/lib/gnuradio-4/plugins"});
+    };
+
+    "of equal versions of one module in two directories the earlier directory's copy is visible"_test = [] {
+        const TempDirectory first("equal_first");
+        const TempDirectory second("equal_second");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), first.path / "libgood.so");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), second.path / "libgood.so");
+
+        const std::string              firstFile  = std::filesystem::canonical(first.path / "libgood.so").string();
+        const std::string              secondFile = std::filesystem::canonical(second.path / "libgood.so").string();
+        gr::BlockRegistry              firstOrder;
+        gr::BlockRegistry              secondOrder;
+        const std::vector<std::string> forward{first.string(), second.string()};
+        const std::vector<std::string> backward{second.string(), first.string()};
+        expect(gr::module::attachDirectories(firstOrder, forward).empty());
+        expect(gr::module::attachDirectories(secondOrder, backward).empty());
+
+        expect(eq(visibleSource(firstOrder, "gr-test-goodbase"), firstFile));
+        expect(eq(visibleSource(secondOrder, "gr-test-goodbase"), secondFile));
+    };
+
+    "the same plugin in two directories is attached once, from the earlier directory"_test = [] {
+        const TempDirectory first("once_first");
+        const TempDirectory second("once_second");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), first.path / "libgood.so");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), second.path / "libgood.so");
+
+        gr::BlockRegistry              registry;
+        const std::vector<std::string> directories{first.string(), second.string()};
+        expect(gr::module::attachDirectories(registry, directories).empty());
+
+        expect(eq(std::ranges::distance(registry.snapshot().modules()), 1));
+        expect(eq(visibleSource(registry, "gr-test-goodbase"), std::filesystem::canonical(first.path / "libgood.so").string()));
     };
 
     "a plugin file whose header frame is not valid YAML is refused before it is loaded"_test = [] {
@@ -178,6 +213,74 @@ const boost::ut::suite<"module sources: plugin files"> fileTests = [] {
         expect(attached.error().message.contains("malformed metadata frame")) << attached.error().message;
         expect(dlopen(file.c_str(), RTLD_NOW | RTLD_NOLOAD) == nullptr) << "the file was never opened";
         expect(eq(std::ranges::distance(registry.snapshot().modules()), 0));
+    };
+
+    "a higher version of a module is visible whichever of the directory scan and the attach came first"_test = [] {
+        const TempDirectory directory("higher");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        const std::vector<std::string> directories{directory.string()};
+
+        gr::BlockRegistry scanFirst;
+        expect(gr::module::attachDirectories(scanFirst, directories).empty());
+        expect(scanFirst.attach(kHigherGoodBase).has_value());
+        gr::BlockRegistry attachFirst;
+        expect(attachFirst.attach(kHigherGoodBase).has_value());
+        expect(gr::module::attachDirectories(attachFirst, directories).empty());
+
+        for (const gr::BlockRegistry* registry : {&scanFirst, &attachFirst}) {
+            expect(eq(std::string_view(registry->snapshot().visibleModule("gr-test-goodbase").descriptor->version), "999.0.0"sv));
+        }
+    };
+
+    "a directory scan opens only files with a metadata frame and reports the others"_test = [] {
+        const TempDirectory directory("frame_only");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        std::filesystem::copy_file(PLAIN_BLOCKLIB_PATH, directory.path / "libplain.so");
+        std::ofstream(directory.path / "x.so") << "not a shared library";
+        const std::string plainFile = std::filesystem::canonical(directory.path / "libplain.so").string();
+
+        gr::BlockRegistry              registry;
+        const std::vector<std::string> directories{directory.string()};
+        const std::vector<gr::Error>   refusals = gr::module::attachDirectories(registry, directories);
+
+        expect(eq(refusals.size(), 2UZ));
+        const auto messageNaming = [&refusals](std::string_view file) { return std::ranges::find_if(refusals, [file](const gr::Error& refusal) { return refusal.message.contains(file); }); };
+        for (const std::string_view file : {"libplain.so"sv, "x.so"sv}) {
+            const auto refusal = messageNaming(file);
+            expect(fatal(refusal != refusals.end())) << file;
+            expect(refusal->message.starts_with("plugin file '")) << refusal->message;
+        }
+        expect(registry.snapshot().visibleModule("gr-test-goodbase").descriptor != nullptr) << "the plugin with a frame is attached";
+        expect(dlopen(plainFile.c_str(), RTLD_NOW | RTLD_NOLOAD) == nullptr) << "the plain library was never opened";
+    };
+
+    "a record attached from a plugin file names the file's canonical path as its source"_test = [] {
+        gr::BlockRegistry registry;
+        expect(fatal(gr::module::attachFile(registry, pluginPath("good_math_plugin")).has_value()));
+        expect(eq(visibleSource(registry, "gr-test-good-math"), std::filesystem::canonical(pluginPath("good_math_plugin")).string()));
+    };
+
+    "a record attached from a bundle names the bundle URI as its source"_test = [] {
+        const std::string uri = std::string(TESTS_SOURCE_PATH) + "/assets/root_a";
+        gr::BlockRegistry registry;
+        const auto        attached = gr::module::attachYamlBundle(registry, uri);
+        expect(fatal(attached.has_value()));
+        expect(eq(visibleSource(registry, (*attached)->moduleId), uri));
+    };
+
+    "a bundle URI with a scheme is recorded verbatim, a relative path as an absolute one"_test = [] {
+        const std::filesystem::path root    = std::filesystem::path(TESTS_SOURCE_PATH) / "assets/root_a";
+        const std::string           fileUri = "file://" + root.string();
+        gr::BlockRegistry           byUri;
+        expect(fatal(gr::module::attachYamlBundle(byUri, fileUri).has_value()));
+        expect(eq(visibleSource(byUri, "gr-test-assets-a"), fileUri));
+
+        const std::string relative = std::filesystem::relative(root).string();
+        gr::BlockRegistry byPath;
+        expect(fatal(gr::module::attachYamlBundle(byPath, relative).has_value()));
+        const std::string source = visibleSource(byPath, "gr-test-assets-a");
+        expect(std::filesystem::path(source).is_absolute()) << source;
+        expect(std::filesystem::equivalent(source, root)) << source;
     };
 #endif
 };

@@ -4,9 +4,12 @@
 #include <array>
 #include <charconv>
 #include <compare>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/AbiHeadersHash.hpp>
@@ -14,6 +17,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
+#include <gnuradio-4.0/ModuleSources.hpp>
 
 using namespace gr::module;
 
@@ -255,6 +259,163 @@ const boost::ut::suite<"module version precedence"> versionTests = [] {
         expect(compareVersions("1.2.3-rc.1+x", "1.2.3-rc.1") == 0);
         expect(compareVersions("4.0.0", "4.0.0") == 0);
     };
+};
+
+const boost::ut::suite<"module version ranges"> rangeTests = [] {
+    using namespace boost::ut;
+
+    const auto holds = [](std::string_view version, std::string_view range) {
+        const auto result = satisfies(version, range);
+        return result.has_value() && *result;
+    };
+    const auto refusal = [](std::string_view range) {
+        const auto result = satisfies("1.0.0", range);
+        return result.has_value() ? std::string{"accepted"} : result.error().message;
+    };
+
+    "comparators follow the semver.org 2.0.0 section 11 chain"_test = [&] {
+        constexpr std::array<std::string_view, 8> kChain{"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"};
+        for (std::size_t i = 0UZ; i + 1UZ < kChain.size(); ++i) {
+            const std::string a{kChain[i]};
+            const std::string b{kChain[i + 1UZ]};
+            const bool        last = i + 2UZ == kChain.size();
+            expect(holds(b, ">" + a)) << b << " > " << a;
+            expect(!holds(b, "<=" + a)) << b << " <= " << a;
+            if (last) {
+                expect(holds(a, "<=" + b)) << a << " <= " << b;
+                expect(!holds(a, "<" + b)) << "<V of a release excludes its own pre-releases: " << a << " < " << b;
+            } else {
+                expect(holds(a, "<" + b)) << a << " < " << b;
+            }
+        }
+    };
+
+    "the range >=4.1.0 <5 admits 4.1.0 to 4.9.9 and no pre-release of the bounds"_test = [&] {
+        constexpr std::string_view kRange = ">=4.1.0 <5";
+        expect(!holds("4.0.9", kRange));
+        expect(holds("4.1.0", kRange));
+        expect(!holds("4.1.0-RC1", kRange));
+        expect(holds("4.9.9", kRange));
+        expect(!holds("5.0.0-RC1", kRange));
+        expect(!holds("5.0.0", kRange));
+    };
+
+    "a pre-release bound compares its release-candidate number numerically"_test = [&] {
+        expect(holds("4.0.0-RC3", ">=4.0.0-RC3 <5"));
+        expect(!holds("4.0.0-RC3", ">=4.0.0-RC10"));
+        expect(holds("4.0.0-RC3", "=4.0.0-RC3"));
+        expect(holds("4.0.0-RC3", "4.0.0-RC3"));
+        expect(holds("4.0.0-RC3", "<=4.0.0"));
+    };
+
+    "a leading v and build metadata are ignored, tabs and runs of blanks separate comparators"_test = [&] {
+        expect(holds("v4.1.0+build7", "=4.1.0"));
+        expect(holds("4.2.0", ">=4.1.0\t \t<5"));
+        expect(!holds("5.0.0", "  >=4.1.0  <5  "));
+    };
+
+    "a malformed range is an error naming the token"_test = [&] {
+        expect(eq(refusal(""), std::string{"empty version range"}));
+        expect(eq(refusal("   "), std::string{"empty version range"}));
+        expect(eq(refusal(">="), std::string{"malformed version comparator '>='"}));
+        expect(eq(refusal(">= 4.1"), std::string{"malformed version comparator '>='"}));
+        expect(eq(refusal("^1.2"), std::string{"malformed version comparator '^1.2'"}));
+        expect(eq(refusal("~1.2"), std::string{"malformed version comparator '~1.2'"}));
+        expect(eq(refusal("abc"), std::string{"malformed version comparator 'abc'"}));
+        expect(eq(refusal(">=4.1,<5"), std::string{"malformed version comparator '>=4.1,<5'"}));
+    };
+
+    "compatibleRange runs up to the next major"_test = [] {
+        expect(eq(compatibleRange("4.2.1"), std::string{">=4.2.1 <5"}));
+        expect(eq(compatibleRange("v4.0.0-RC3"), std::string{">=4.0.0-RC3 <5"}));
+        expect(eq(compatibleRange("1.0.0+build.7"), std::string{">=1.0.0 <2"}));
+    };
+
+    "a version satisfies its own compatibleRange and neither the next major nor its pre-release"_test = [&] {
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kVersionAndNextMajor{{{"0.3.0", "1"}, {"4.2.1", "5"}, {"4.0.0-RC3", "5"}, {"12.0.0-dev", "13"}}};
+        for (const auto& [version, nextMajor] : kVersionAndNextMajor) {
+            const std::string range = compatibleRange(version);
+            expect(holds(version, range)) << version << " in " << range;
+            expect(!holds(std::string{nextMajor} + ".0.0", range)) << nextMajor << ".0.0 in " << range;
+            expect(!holds(std::string{nextMajor} + ".0.0-RC1", range)) << nextMajor << ".0.0-RC1 in " << range;
+        }
+    };
+
+    "both functions are noexcept"_test = [] {
+        static_assert(noexcept(satisfies(std::declval<std::string_view&>(), std::declval<std::string_view&>())));
+        static_assert(noexcept(compatibleRange(std::declval<std::string_view&>())));
+    };
+};
+
+const boost::ut::suite<"module version parsing"> strictVersionTests = [] {
+    using namespace boost::ut;
+    using module_table::Scaled;
+
+    constexpr std::array<std::string_view, 8> kMalformed{"1.x", "banana", "1.2.3abc", "99999999999999999999.0.0", "1..2", "1.2.3.4", "1.2.3-", "1.2.3+"};
+    constexpr std::array<std::string_view, 9> kWellFormed{"0", "1", "1.2", "1.2.3", "v1.2.3", "1.2.3-rc.1", "1.2.3+build.5", "1.2.3-rc.1+x", "4.0.0-RC3"};
+
+    "a malformed bound in a range is an error naming its text"_test = [&] {
+        for (const std::string_view version : kMalformed) {
+            const auto result = satisfies("1.0.0", std::format(">={}", version));
+            expect(!result.has_value()) << version;
+            expect(!result.has_value() && result.error().message.contains(version)) << version << ": " << (result.has_value() ? std::string{"accepted"} : result.error().message);
+        }
+    };
+
+    "a malformed version tested against a range is an error naming its text"_test = [&] {
+        for (const std::string_view version : kMalformed) {
+            const auto result = satisfies(version, ">=1.0.0");
+            expect(!result.has_value()) << version;
+            expect(!result.has_value() && result.error().message.contains(version)) << version << ": " << (result.has_value() ? std::string{"accepted"} : result.error().message);
+        }
+    };
+
+    "every well-formed form is still accepted as a version and as a bound"_test = [&] {
+        for (const std::string_view version : kWellFormed) {
+            expect(checkVersion(version).has_value()) << version;
+            expect(satisfies(version, std::format(">={}", version)).value_or(false)) << version;
+        }
+    };
+
+    "a malformed version is refused when its module is attached, naming the text"_test = [&] {
+        const Descriptor base = gr::module::detail::SingleEntryModule<Scaled<float>, "">::kDescriptor;
+        for (const std::string_view version : kMalformed) {
+            const std::string text{version};
+            auto              descriptor = std::make_shared<Descriptor>(base);
+            descriptor->version          = text.c_str();
+            gr::BlockRegistry registry;
+            const auto        attached = registry.attach(descriptor, gr::ModuleOrigin::builtin);
+            expect(!attached.has_value()) << version;
+            expect(!attached.has_value() && attached.error().message.contains(version)) << version << ": " << (attached.has_value() ? std::string{"accepted"} : attached.error().message);
+        }
+        for (const std::string_view version : kWellFormed) {
+            const std::string text{version};
+            auto              descriptor = std::make_shared<Descriptor>(base);
+            descriptor->version          = text.c_str();
+            gr::BlockRegistry registry;
+            expect(registry.attach(descriptor, gr::ModuleOrigin::builtin).has_value()) << version;
+        }
+    };
+
+#ifndef __EMSCRIPTEN__ // a bundle is read from a local file
+    "a malformed bundle version is refused naming the text, a well-formed one is not"_test = [&] {
+        const std::filesystem::path directory = std::filesystem::temp_directory_path() / "gr4_qa_module_descriptor_bundle";
+        std::filesystem::create_directories(directory);
+        const auto attachBundleOfVersion = [&](std::string_view version) {
+            std::ofstream(directory / "index.yaml") << std::format("bundle: gr-test-version\nversion: \"{}\"\nlicense: LGPL-3.0\nassets: []\n", version);
+            gr::BlockRegistry registry;
+            return gr::module::attachYamlBundle(registry, directory.string());
+        };
+        for (const std::string_view version : kMalformed) {
+            const auto attached = attachBundleOfVersion(version);
+            expect(!attached.has_value()) << version;
+            expect(!attached.has_value() && attached.error().message.contains(version)) << version << ": " << (attached.has_value() ? std::string{"accepted"} : attached.error().message);
+        }
+        const auto wellFormed = attachBundleOfVersion("1.2.3");
+        expect(wellFormed.has_value()) << (wellFormed.has_value() ? std::string{} : wellFormed.error().message);
+        std::filesystem::remove_all(directory);
+    };
+#endif
 };
 
 #ifdef GR_ENABLE_BLOCK_REGISTRY

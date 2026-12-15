@@ -257,6 +257,25 @@ const boost::ut::suite AssetsLoadingTests = [] {
         expect(std::ranges::find(outputNames, "out") != outputNames.end()) << "exported output port must be named 'out'";
     };
 
+    "a bundle entry of requires is met by the attached bundle, and saving its blocks writes no requires entry"_test = [] {
+        gr::BlockRegistry registry;
+        attachScaleBlocks(registry);
+        expect(fatal(gr::module::attachYamlBundle(registry, kAssetsDir + "/root_a").has_value()));
+        const auto yaml = [](std::string_view range) { return std::format("requires:\n  - bundle: gr-test-assets-a\n    version: \"{}\"\nblocks:\n  - id: MyAlphaBlock\n    parameters:\n      name: alpha\nconnections: []\n", range); };
+
+        const auto graph = gr::loadGrc(yaml(">=1.0.0 <2"), registry);
+        expect(fatal(graph.has_value())) << [&] { return graph ? std::string() : graph.error().message; };
+        const auto refused = gr::loadGrc(yaml(">=2"), registry);
+        expect(!refused.has_value());
+        expect(eq(refused ? std::string() : refused.error().message, "requires[0] bundle 'gr-test-assets-a' \">=2\": attached versions 1.0.0 are outside the range"s));
+
+        const std::string saved = gr::saveGrc(**graph, registry);
+        const auto        map   = gr::pmt::yaml::deserialize(saved);
+        expect(fatal(map.has_value()));
+        expect(saved.contains("SUBGRAPH")) << "the bundle block is exported inline";
+        expect(!map->contains("requires")) << "neither the bundle nor its built-in inner blocks are listed";
+    };
+
     "nested sub-graph: gamma wraps alpha, both sub-graphs are created"_test = [] {
         gr::BlockRegistry registry;
         attachScaleBlocks(registry);

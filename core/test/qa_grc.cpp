@@ -1,3 +1,4 @@
+#include <functional>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -1074,6 +1075,356 @@ const boost::ut::suite GetPropertyTests = [] {
         expect(exp.has_value());
         expect(exp->resource() == &mr) << "returned property_map must inherit the source map's PMR resource";
         expect(gt(mr.allocCount, allocsBefore)) << "the owning materialisation must allocate on the source's arena";
+    };
+};
+
+namespace requires_test {
+
+struct ProbeV1 : Block<ProbeV1> {
+    PortIn<float>  in;
+    PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(ProbeV1, in, out);
+
+    [[nodiscard]] constexpr float processOne(float x) const noexcept { return x; }
+};
+
+struct ProbeV2 : Block<ProbeV2> {
+    PortIn<float>  in;
+    PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(ProbeV2, in, out);
+
+    [[nodiscard]] constexpr float processOne(float x) const noexcept { return x; }
+};
+
+struct Alpha : Block<Alpha> {
+    PortIn<float>  in;
+    PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(Alpha, in, out);
+
+    [[nodiscard]] constexpr float processOne(float x) const noexcept { return x; }
+};
+
+struct Detacher : Block<Detacher> {
+    PortIn<float>  in;
+    PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(Detacher, in, out);
+
+    [[nodiscard]] constexpr float processOne(float x) const noexcept { return x; }
+};
+
+using gr::testing::SingleBlockModule;
+
+using ProbeModuleV1 = SingleBlockModule<ProbeV1, "=probe::Probe", "probe", "1.2.0">;
+using ProbeModuleV2 = SingleBlockModule<ProbeV2, "=probe::Probe", "probe", "2.0.0">;
+using AlphaModule   = SingleBlockModule<Alpha, "=alpha::Alpha", "alpha", "0.3.1">;
+using BundleModule  = SingleBlockModule<Alpha, "=bundle::Alpha", "peak-finder", "1.0.0">;
+
+std::function<void()> gWhileCreatingDetacher; // set by the scenarios that change the registry while a graph loads
+int                   gDetacherCreations = 0;
+
+std::expected<BlockModel*, Error> createDetacher(const module::CreateContext& context, const property_map& parameters) noexcept {
+    ++gDetacherCreations;
+    if (gWhileCreatingDetacher) {
+        gWhileCreatingDetacher();
+    }
+    return module::createBlock<Detacher>(context, parameters);
+}
+
+constexpr std::array<module::InstanceEntry, 1>                  kDetacherEntries{module::InstanceEntry{"detacher::Detacher", meta::type_name<Detacher>(), &createDetacher}};
+constexpr std::array<std::span<const module::InstanceEntry>, 1> kDetacherUnits{std::span<const module::InstanceEntry>{kDetacherEntries}};
+constexpr module::Tables                                        kDetacherTables{kDetacherUnits, {}, {}};
+constexpr module::Descriptor                                    kDetacherDescriptor = module::makeDescriptor("detacher", "1.0.0", "LGPL-3.0-or-later", kDetacherTables);
+
+struct ProbeRegistry {
+    BlockRegistry registry;
+
+    ProbeRegistry() {
+        std::ignore = gr::blocklib::initGrTestingBlocks(registry);
+        expect(registry.attach(ProbeModuleV1::kDescriptor, ModuleOrigin::file).has_value());
+        expect(registry.attach(ProbeModuleV2::kDescriptor, ModuleOrigin::file).has_value());
+    }
+};
+
+constexpr std::string_view kProbeGraph = R"(
+blocks:
+  - id: gr::testing::NullSource<float32>
+    parameters:
+      name: src
+  - id: probe::Probe
+    parameters:
+      name: probe
+  - id: gr::testing::NullSink<float32>
+    parameters:
+      name: sink
+connections:
+  - [src, out, probe, in]
+  - [probe, out, sink, in]
+)";
+
+std::string withRequires(std::string_view requiresYaml, std::string_view rest = kProbeGraph) { return std::format("requires:\n{}{}", requiresYaml, rest); }
+
+std::string loadError(const BlockRegistry& registry, std::string_view yaml) {
+    const auto graph = loadGrc(yaml, registry);
+    return graph.has_value() ? std::string{"loaded"} : graph.error().message;
+}
+
+std::string probeTypeNameOf(const meta::indirect<Graph>& graph) {
+    for (const auto& block : graph->blocks()) {
+        if (block->name() == "probe") {
+            return std::string{block->typeName()};
+        }
+    }
+    return {};
+}
+
+bool isPinnedVisible(const BlockRegistry& registry, std::string_view id, std::string_view version) {
+    const ModuleRecord visible = registry.snapshot().visibleModule(id);
+    return visible.descriptor != nullptr && visible.pinned && std::string_view{visible.descriptor->version} == version;
+}
+
+} // namespace requires_test
+
+const boost::ut::suite RequiresGrcTests = [] {
+    using namespace requires_test;
+
+    "a file without requires loads as before, and a graph of built-in and inserted blocks saves none"_test = [] {
+        BlockRegistry registry;
+        std::ignore = gr::blocklib::initGrTestingBlocks(registry);
+        expect(registry.insert<ProbeV1, "=inserted::Probe">().has_value());
+        const std::string yaml = "blocks:\n  - id: gr::testing::NullSource<float32>\n    parameters:\n      name: src\n  - id: inserted::Probe\n    parameters:\n      name: probe\nconnections:\n  - [src, out, probe, in]\n";
+
+        const auto graph = loadGrc(yaml, registry);
+        expect(graph.has_value()) << fatal;
+        const auto saved = pmt::yaml::deserialize(saveGrc(**graph, registry));
+        expect(saved.has_value()) << fatal;
+        expect(!saved->contains("requires"));
+        expect(saved->contains("blocks"));
+    };
+
+    "a flow graph naming a type only a local registry holds loads with that registry and is refused without it"_test = [] {
+        BlockRegistry local;
+        std::ignore = gr::blocklib::initGrTestingBlocks(local);
+        expect(fatal(local.insert<ProbeV1, "=qa_grc::OnlyLocal">().has_value()));
+        const std::string yaml = "blocks:\n  - id: qa_grc::OnlyLocal\n    parameters:\n      name: probe\n";
+
+        expect(!loadGrc(yaml).has_value()) << "the global registry does not hold it";
+        const auto loaded = loadGrc(yaml, local);
+        expect(fatal(loaded.has_value())) << [&] { return loaded ? std::string{} : loaded.error().message; };
+        expect(saveGrc(**loaded, local).contains("qa_grc::OnlyLocal"));
+    };
+
+    "a graph with a plain sub-graph is saved and loaded by a registry that holds no sub-graph entry"_test = [] {
+        BlockRegistry registry;
+        std::ignore              = gr::blocklib::initGrTestingBlocks(registry);
+        const std::string yaml   = "blocks:\n  - id: SUBGRAPH\n    parameters:\n      name: plain\n    graph:\n      blocks:\n        - id: gr::testing::Copy<float32>\n          parameters:\n            name: inner\n";
+        const auto        loaded = loadGrc(yaml, registry);
+        expect(fatal(loaded.has_value())) << [&loaded] { return loaded ? std::string{} : loaded.error().message; };
+        const std::string saved    = saveGrc(**loaded, registry);
+        const auto        reloaded = loadGrc(saved, registry);
+        expect(fatal(reloaded.has_value())) << [&reloaded] { return reloaded ? std::string{} : reloaded.error().message; };
+        expect(eq(collectBlocks(**reloaded), collectBlocks(**loaded))) << "unique names differ between saves, so the blocks are compared, not the text";
+        expect(eq((*reloaded)->blocks().size(), 1UZ));
+        expect((*reloaded)->blocks().front()->asSchedulerModel() == nullptr);
+        expect(!saved.contains("scheduler:"));
+
+        expect(module::attachFile(registry, GR4_CORE_PLUGIN_FILE).has_value());
+        expect(!saveGrc(**reloaded, registry).contains("requires:")) << "gr-core is no requirement of a plain sub-graph";
+    };
+
+    "a file requiring an attached module in range loads the block of the visible version"_test = [] {
+        ProbeRegistry probes;
+        const auto    graph = loadGrc(withRequires("  - module: probe\n    version: \">=1.0.0 <3\"\n  - module: probe\n"), probes.registry);
+        expect(graph.has_value()) << [&graph] { return graph.has_value() ? std::string() : graph.error().message; } << fatal;
+        expect(probeTypeNameOf(*graph).ends_with("ProbeV2")) << probeTypeNameOf(*graph);
+    };
+
+    "an entry no attached module meets is refused naming it, the first failing entry wins and no block is created"_test = [] {
+        ProbeRegistry probes;
+        expect(probes.registry.attach(kDetacherDescriptor, ModuleOrigin::file).has_value());
+        const std::string rest = "blocks:\n  - id: detacher::Detacher\n    parameters:\n      name: detacher\n";
+        gDetacherCreations     = 0;
+
+        expect(eq(loadError(probes.registry, withRequires("  - module: nothere\n", rest)), std::string{"requires[0] module 'nothere': not attached"}));
+        expect(eq(loadError(probes.registry, withRequires("  - module: probe\n    version: \">=3\"\n  - module: nothere\n", rest)), std::string{"requires[0] module 'probe' \">=3\": attached versions 1.2.0, 2.0.0 are outside the range"}));
+        expect(eq(gDetacherCreations, 0)) << "no block is created when an entry fails";
+    };
+
+    "an in-range version below the visible one is refused naming BlockRegistry::pin"_test = [] {
+        ProbeRegistry     probes;
+        const std::string yaml = withRequires("  - module: probe\n    version: \"<2\"\n");
+
+        expect(eq(loadError(probes.registry, yaml), std::string{"requires[0] module 'probe' \"<2\": visible version 2.0.0 is outside the range, 1.2.0 is attached: pin it with BlockRegistry::pin(\"probe\", \"1.2.0\")"}));
+        expect(!isPinnedVisible(probes.registry, "probe", "1.2.0")) << "loading pins nothing";
+    };
+
+    "an in-range version below the visible one loads once the host has pinned it"_test = [] {
+        ProbeRegistry     probes;
+        const std::string yaml = withRequires("  - module: probe\n    version: \"<2\"\n");
+
+        expect(probes.registry.pin("probe", "1.2.0").has_value());
+        const auto graph = loadGrc(yaml, probes.registry);
+        expect(graph.has_value()) << [&graph] { return graph.has_value() ? std::string() : graph.error().message; } << fatal;
+        expect(probeTypeNameOf(*graph).ends_with("ProbeV1")) << probeTypeNameOf(*graph);
+        expect(isPinnedVisible(probes.registry, "probe", "1.2.0"));
+    };
+
+    "a uri of a requires entry is ignored by loadGrc: nothing is read or attached"_test = [] {
+        ProbeRegistry     probes;
+        const auto        modulesOf = [&probes] { return probes.registry.snapshot().modules() | std::views::transform([](const ModuleRecord& record) { return std::string(record.descriptor->moduleId) + " " + record.descriptor->version; }) | std::ranges::to<std::vector>(); };
+        const auto        before    = modulesOf();
+        const std::string yaml      = withRequires("  - module: probe\n    version: \">=1 <3\"\n    uri: \"/does/not/exist/libprobe.so\"\n");
+
+        expect(eq(loadError(probes.registry, yaml), std::string{"loaded"}));
+        expect(modulesOf() == before);
+    };
+
+    "parseRequires returns the entries in file order, with the reserved keys read and unknown keys refused"_test = [] {
+        const auto entries = parseRequires("requires:\n  - module: alpha\n    version: \">=1 <2\"\n    uri: \"/lib/libalpha.so\"\n  - bundle: lab\n    sha256: abc\n    index: \"https://example.org\"\nblocks: []\n");
+        expect(fatal(entries.has_value())) << [&entries] { return entries ? std::string() : entries.error().message; };
+        expect(fatal(eq(entries->size(), 2UZ)));
+        const Requirement& first  = (*entries)[0];
+        const Requirement& second = (*entries)[1];
+        expect(eq(first.position, 0UZ) and first.kind == RequirementKind::module and eq(first.id, std::string{"alpha"}));
+        expect(eq(first.versionRange, std::string{">=1 <2"}) and eq(first.uri, std::string{"/lib/libalpha.so"}));
+        expect(eq(second.position, 1UZ) and second.kind == RequirementKind::bundle and eq(second.id, std::string{"lab"}));
+        expect(second.versionRange.empty() and second.uri.empty());
+
+        expect(parseRequires("blocks: []\n")->empty());
+        const auto refused = parseRequires("requires:\n  - module: alpha\n    platform: linux\n");
+        expect(fatal(!refused.has_value()));
+        expect(eq(refused.error().message, std::string{"requires[0]: key 'platform' is not supported by this build"}));
+        const auto notAString = parseRequires("requires:\n  - module: alpha\n    uri: 7\n");
+        expect(fatal(!notAString.has_value()));
+        expect(eq(notAString.error().message, std::string{"requires[0]: 'uri' is not a string (quote it)"}));
+    };
+
+    "an empty module name is refused, also while blocks inserted without a module id are attached"_test = [] {
+        ProbeRegistry probes;
+        expect(probes.registry.insert<Alpha>().has_value());
+        expect(eq(loadError(probes.registry, withRequires("  - module: \"\"\n")), std::string{"requires[0]: the module or bundle name is empty"}));
+    };
+
+    "format errors are refused with their position and key before any entry is matched"_test = [] {
+        ProbeRegistry probes;
+        const auto    refused = [&probes](std::string_view requiresYaml) { return loadError(probes.registry, withRequires(requiresYaml)); };
+
+        expect(eq(loadError(probes.registry, "requires: probe\n"), std::string{"requires: not a list"}));
+        expect(eq(refused("  - probe\n"), std::string{"requires[0]: not a map"}));
+        expect(eq(refused("  - module: probe\n  - module: a\n    bundle: b\n"), std::string{"requires[1]: needs exactly one of 'module' or 'bundle'"}));
+        expect(eq(refused("  - version: \">=1\"\n"), std::string{"requires[0]: needs exactly one of 'module' or 'bundle'"}));
+        expect(eq(refused("  - module: probe\n    version: 4.1\n"), std::string{"requires[0]: 'version' is not a string (quote it)"}));
+        expect(eq(refused("  - module: 7\n"), std::string{"requires[0]: 'module' is not a string (quote it)"}));
+        expect(eq(refused("  - module: probe\n    sha256: 7\n"), std::string{"requires[0]: 'sha256' is not a string (quote it)"}));
+        expect(eq(refused("  - module: probe\n    uri: 7\n"), std::string{"requires[0]: 'uri' is not a string (quote it)"}));
+        expect(eq(refused("  - module: probe\n    platform: abc\n"), std::string{"requires[0]: key 'platform' is not supported by this build"}));
+        expect(eq(refused("  - module: probe\n    version: \"^1.2\"\n"), std::string{"requires[0] module 'probe' \"^1.2\": malformed version comparator '^1.2'"}));
+        expect(eq(refused("  - module: nothere\n  - module: probe\n    version: \"^1.2\"\n"), std::string{"requires[1] module 'probe' \"^1.2\": malformed version comparator '^1.2'"})) << "format errors come before the match of entry 0";
+    };
+
+    "a bundle entry is met by an attached record of that id"_test = [] {
+        ProbeRegistry     probes;
+        const std::string yaml = withRequires("  - bundle: peak-finder\n    version: \">=1 <2\"\n", "blocks: []\nconnections: []\n");
+        expect(eq(loadError(probes.registry, yaml), std::string{"requires[0] bundle 'peak-finder' \">=1 <2\": not attached"}));
+        expect(probes.registry.attach(BundleModule::kDescriptor, ModuleOrigin::yamlBundle).has_value());
+        expect(eq(loadError(probes.registry, yaml), std::string{"loaded"}));
+    };
+
+    "saving writes one sorted requires entry per non-built-in module, also from a sub-graph"_test = [] {
+        ProbeRegistry probes;
+        expect(probes.registry.attach(AlphaModule::kDescriptor, ModuleOrigin::file).has_value());
+        const auto graph = loadGrc(R"(
+blocks:
+  - id: gr::testing::NullSource<float32>
+    parameters:
+      name: src
+  - id: SUBGRAPH
+    parameters:
+      name: group
+    graph:
+      blocks:
+        - id: probe::Probe
+          parameters:
+            name: inner
+      connections: []
+  - id: probe::Probe
+    parameters:
+      name: probe
+  - id: alpha::Alpha
+    parameters:
+      name: alpha
+connections: []
+)",
+            probes.registry);
+        expect(graph.has_value()) << [&graph] { return graph.has_value() ? std::string() : graph.error().message; } << fatal;
+
+        const std::string saved = saveGrc(**graph, probes.registry);
+        const auto        yaml  = pmt::yaml::deserialize(saved);
+        expect(yaml.has_value()) << fatal;
+        const auto entries = test::getValueOrFail<Tensor<Value>>(yaml->find_value("requires"));
+        expect(eq(entries.size(), 2UZ)) << saved << fatal;
+        const auto alpha = test::getValueOrFail<property_map>(entries[0]);
+        const auto probe = test::getValueOrFail<property_map>(entries[1]);
+        expect(eq(test::getValueOrFail<std::string>(alpha.find_value("module")), std::string{"alpha"}));
+        expect(eq(test::getValueOrFail<std::string>(alpha.find_value("version")), std::string{">=0.3.1 <1"}));
+        expect(eq(test::getValueOrFail<std::string>(probe.find_value("module")), std::string{"probe"}));
+        expect(eq(test::getValueOrFail<std::string>(probe.find_value("version")), std::string{">=2.0.0 <3"}));
+    };
+
+    "saving writes the attach source as uri, a bundle as bundle:, and no entry for a built-in module"_test = [] {
+        BlockRegistry registry;
+        std::ignore = gr::blocklib::initGrTestingBlocks(registry);
+        expect(registry.attach(ModuleRef(std::shared_ptr<void>{}, &ProbeModuleV1::kDescriptor), ModuleOrigin::file, "/plugins/libprobe.so").has_value());
+        expect(registry.attach(ModuleRef(std::shared_ptr<void>{}, &BundleModule::kDescriptor), ModuleOrigin::yamlBundle, "https://example.org/gr4/peak-finder").has_value());
+        const auto graph = loadGrc("blocks:\n  - id: gr::testing::NullSource<float32>\n    parameters:\n      name: src\n  - id: probe::Probe\n    parameters:\n      name: probe\n  - id: bundle::Alpha\n    parameters:\n      name: alpha\nconnections: []\n", registry);
+        expect(graph.has_value()) << [&graph] { return graph.has_value() ? std::string() : graph.error().message; } << fatal;
+
+        const std::string expected = "requires:\n  - bundle: peak-finder\n    version: \">=1.0.0 <2\"\n    uri: \"https://example.org/gr4/peak-finder\"\n  - module: probe\n    version: \">=1.2.0 <2\"\n    uri: \"/plugins/libprobe.so\"\n";
+        const auto        saved    = parseRequires(saveGrc(**graph, registry));
+        expect(fatal(saved.has_value()));
+        expect(fatal(eq(saved->size(), 2UZ))) << "built-in gr-testing has no entry";
+        const auto expectedEntries = parseRequires(expected + "blocks: []\n");
+        expect(fatal(expectedEntries.has_value()));
+        for (std::size_t i = 0UZ; i < 2UZ; ++i) {
+            expect((*saved)[i].kind == (*expectedEntries)[i].kind and eq((*saved)[i].id, (*expectedEntries)[i].id) and eq((*saved)[i].versionRange, (*expectedEntries)[i].versionRange) and eq((*saved)[i].uri, (*expectedEntries)[i].uri)) << i;
+        }
+    };
+
+    "a saved graph loads again on the same registry with the same blocks and connections"_test = [] {
+        ProbeRegistry probes;
+        const auto    graph = loadGrc(kProbeGraph, probes.registry);
+        expect(graph.has_value()) << fatal;
+        const std::string saved  = saveGrc(**graph, probes.registry);
+        const auto        loaded = loadGrc(saved, probes.registry);
+        expect(loaded.has_value()) << [&loaded] { return loaded.has_value() ? std::string() : loaded.error().message; } << fatal;
+        expect(checkAndPrintMissingBlocks(std::string{kProbeGraph}, saved));
+        expect(eq(collectBlocks(**graph), collectBlocks(**loaded)));
+        expect(eq(collectEdges(**graph), collectEdges(**loaded)));
+    };
+
+    "a visible module that changes while the graph loads refuses the graph"_test = [] {
+        ProbeRegistry probes;
+        expect(probes.registry.attach(kDetacherDescriptor, ModuleOrigin::file).has_value());
+        gWhileCreatingDetacher  = [&probes] { std::ignore = probes.registry.detach(ProbeModuleV2::kDescriptor); };
+        const std::string error = loadError(probes.registry, withRequires("  - module: probe\n", "blocks:\n  - id: detacher::Detacher\n    parameters:\n      name: detacher\n"));
+        gWhileCreatingDetacher  = nullptr;
+        expect(eq(error, std::string{"modules were attached, detached or pinned while the graph was loaded"}));
+    };
+
+    "a visible module that changes and changes back while the graph loads refuses the graph"_test = [] {
+        ProbeRegistry probes;
+        expect(probes.registry.attach(kDetacherDescriptor, ModuleOrigin::file).has_value());
+        gWhileCreatingDetacher = [&probes] {
+            std::ignore = probes.registry.pin("probe", "1.2.0");
+            std::ignore = probes.registry.pin("probe", "2.0.0");
+        };
+        const std::string error = loadError(probes.registry, withRequires("  - module: probe\n", "blocks:\n  - id: detacher::Detacher\n    parameters:\n      name: detacher\n"));
+        gWhileCreatingDetacher  = nullptr;
+        expect(eq(error, std::string{"modules were attached, detached or pinned while the graph was loaded"})) << "the visible version is 2.0.0 before and after: only the change count tells";
+        expect(isPinnedVisible(probes.registry, "probe", "2.0.0"));
     };
 };
 

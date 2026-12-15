@@ -42,16 +42,30 @@ struct VersionParts {
     std::string_view             preRelease;
 };
 
-VersionParts parseVersion(std::string_view version) {
-    version                       = version.substr(0, version.find('+'));
-    version                       = version.starts_with('v') ? version.substr(1) : version;
-    const std::size_t      dash   = version.find('-');
-    const std::string_view number = version.substr(0, dash);
+std::expected<VersionParts, Error> parseVersion(std::string_view text) {
+    const auto       isIdentifierChar = [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-'; };
+    const auto       areIdentifiers   = [&isIdentifierChar](std::string_view identifiers) { return !identifiers.empty() && std::ranges::all_of(identifiers | std::views::split('.'), [&isIdentifierChar](const auto& identifier) { return !identifier.empty() && std::ranges::all_of(identifier, isIdentifierChar); }); };
+    std::string_view version          = text.substr(0, text.find('+'));
+    const bool       hasBuild         = version.size() < text.size();
+    const bool       buildIsOkay      = !hasBuild || areIdentifiers(text.substr(version.size() + 1UZ));
+    version                           = version.starts_with('v') ? version.substr(1) : version;
+    const std::size_t      dash       = version.find('-');
+    const std::string_view number     = version.substr(0, dash);
     VersionParts           parts{.preRelease = dash == std::string_view::npos ? std::string_view{} : version.substr(dash + 1)};
-    std::size_t            index = 0;
-    for (const auto field : number | std::views::split('.') | std::views::take(parts.core.size())) {
-        const std::string_view text{field.begin(), field.end()};
-        std::from_chars(text.data(), text.data() + text.size(), parts.core[index++]);
+    const bool             preReleaseIsOkay = dash == std::string_view::npos || areIdentifiers(parts.preRelease);
+
+    const auto parseField = [](std::string_view field, std::uint64_t& value) {
+        const std::from_chars_result parsed = std::from_chars(field.data(), field.data() + field.size(), value);
+        return parsed.ec == std::errc{} && parsed.ptr == field.data() + field.size();
+    };
+    std::size_t nFields       = 0UZ;
+    bool        fieldsAreOkay = true;
+    for (const auto field : number | std::views::split('.')) {
+        fieldsAreOkay = fieldsAreOkay && nFields < parts.core.size() && parseField(std::string_view{field.begin(), field.end()}, parts.core[nFields]);
+        ++nFields;
+    }
+    if (!fieldsAreOkay || !preReleaseIsOkay || !buildIsOkay) {
+        return refuse("malformed version '{}': expected [v]MAJOR[.MINOR[.PATCH]][-pre-release][+build] with numeric fields that fit 64 bits", text);
     }
     return parts;
 }
@@ -90,9 +104,13 @@ std::strong_ordering compareIdentifiers(std::string_view a, std::string_view b) 
 
 } // namespace
 
+std::expected<void, Error> checkVersion(std::string_view version) noexcept {
+    return parseVersion(version).transform([](const VersionParts&) {});
+}
+
 std::strong_ordering compareVersions(std::string_view a, std::string_view b) noexcept {
-    const VersionParts partsA = parseVersion(a);
-    const VersionParts partsB = parseVersion(b);
+    const VersionParts partsA = parseVersion(a).value_or(VersionParts{});
+    const VersionParts partsB = parseVersion(b).value_or(VersionParts{});
     if (const auto order = partsA.core <=> partsB.core; order != 0) {
         return order;
     }
@@ -103,6 +121,60 @@ std::strong_ordering compareVersions(std::string_view a, std::string_view b) noe
     auto       identifiersA  = identifiersOf(partsA.preRelease);
     auto       identifiersB  = identifiersOf(partsB.preRelease);
     return std::lexicographical_compare_three_way(identifiersA.begin(), identifiersA.end(), identifiersB.begin(), identifiersB.end(), compareIdentifiers);
+}
+
+std::expected<bool, Error> satisfies(std::string_view version, std::string_view range) noexcept {
+    constexpr std::array<std::string_view, 5> kOperators{">=", "<=", ">", "<", "="};
+    const auto                                isBlank = [](char c) { return c == ' ' || c == '\t'; };
+    const auto                                toToken = [](const auto& chunk) { return std::string_view{chunk.begin(), chunk.end()}; };
+    const auto                                isToken = [&isBlank](std::string_view chunk) { return !isBlank(chunk.front()); };
+    auto                                      tokens  = range | std::views::chunk_by([&isBlank](char a, char b) { return isBlank(a) == isBlank(b); }) | std::views::transform(toToken) | std::views::filter(isToken);
+
+    const auto isVersionChar = [](char c) { return isDigit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '+' || c == '-'; };
+    if (const std::expected<void, Error> checked = checkVersion(version); !checked) {
+        return std::unexpected(checked.error());
+    }
+    bool holdsAll = true;
+    bool anyToken = false;
+    for (const std::string_view token : tokens) {
+        anyToken                      = true;
+        const auto             op     = std::ranges::find_if(kOperators, [token](std::string_view candidate) { return token.starts_with(candidate); });
+        const std::string_view bound  = token.substr(op != kOperators.end() ? op->size() : 0UZ);
+        const std::string_view digits = bound.starts_with('v') ? bound.substr(1) : bound;
+        if (digits.empty() || !isDigit(digits.front()) || !std::ranges::all_of(bound, isVersionChar)) {
+            return refuse("malformed version comparator '{}'", token);
+        }
+        const std::expected<VersionParts, Error> boundParts = parseVersion(bound);
+        if (!boundParts) {
+            return refuse("malformed version comparator '{}': {}", token, boundParts.error().message);
+        }
+        const std::strong_ordering order  = compareVersions(version, bound);
+        const std::string_view     symbol = op != kOperators.end() ? *op : "=";
+        bool                       holds  = false;
+        if (symbol == ">=") {
+            holds = order >= 0;
+        } else if (symbol == "<=") {
+            holds = order <= 0;
+        } else if (symbol == ">") {
+            holds = order > 0;
+        } else if (symbol == "<") {
+            holds = boundParts->preRelease.empty() ? parseVersion(version)->core < boundParts->core : order < 0; // `<5` must not admit 5.0.0-RC1
+        } else {
+            holds = order == 0;
+        }
+        holdsAll = holdsAll && holds;
+    }
+    if (!anyToken) {
+        return refuse("empty version range");
+    }
+    return holdsAll;
+}
+
+std::string compatibleRange(std::string_view version) noexcept {
+    version                       = version.substr(0, version.find('+'));
+    version                       = version.starts_with('v') ? version.substr(1) : version;
+    const std::uint64_t nextMajor = parseVersion(version).value_or(VersionParts{}).core[0] + 1U;
+    return std::format(">={} <{}", version, nextMajor);
 }
 
 namespace {

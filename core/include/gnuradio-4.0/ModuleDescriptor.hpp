@@ -297,9 +297,20 @@ struct SingleEntryModule {
 /// kAbiFingerprint as compiled into gnuradio-core, plus its `;headers=` field (a hash of the public headers) unless that is empty
 [[nodiscard]] std::string_view hostAbiFingerprint() noexcept;
 
+/// whether `version` is `[v]N[.N[.N]][-pre-release][+build]`: one to three numeric fields that fit 64 bits, then dot-separated non-empty identifiers of letters, digits and '-';
+/// anything else, such as `1.x`, `1.2.3abc` or `1.2.3.4`, is an `Error` naming the text. `compareVersions` and `compatibleRange` expect a version this accepts
+[[nodiscard]] std::expected<void, Error> checkVersion(std::string_view version) noexcept;
+
 /// semantic-versioning 2.0.0 precedence (§11) of `a` against `b`, ignoring build metadata and a leading 'v';
 /// a pre-release identifier of letters and digits compares its letters in ASCII, then its digits numerically: 4.0.0-RC3 < 4.0.0-RC10 < 4.0.0
 [[nodiscard]] std::strong_ordering compareVersions(std::string_view a, std::string_view b) noexcept;
+
+/// whether `version` meets every space- or tab-separated comparator of `range` (`>=`, `<=`, `>`, `<`, `=` or none, then a version; a partial version is zero-padded), in `compareVersions` order;
+/// `<V` with a release `V` also excludes the pre-releases of `V`, so `<5` refuses 5.0.0-RC1; an empty range or a malformed comparator is an `Error`
+[[nodiscard]] std::expected<bool, Error> satisfies(std::string_view version, std::string_view range) noexcept;
+
+/// `version` as given, without a leading 'v' and build metadata, up to the next major: 4.2.1 -> ">=4.2.1 <5"
+[[nodiscard]] std::string compatibleRange(std::string_view version) noexcept;
 
 /// names the first field of `moduleAbi` that differs from `hostAbi`; an equal fingerprint is accepted without allocating
 [[nodiscard]] std::expected<void, Error> checkAbiFingerprint(std::string_view moduleName, std::string_view moduleAbi, std::string_view hostAbi = hostAbiFingerprint()) noexcept;

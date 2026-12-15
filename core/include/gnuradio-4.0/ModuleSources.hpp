@@ -33,6 +33,12 @@ namespace gr::module {
 /// the search order for `attachDirectories`: the non-empty ':'-separated entries of `overridePath`, `<home>/.local/lib/gnuradio-4/plugins` (UAPI.9 user libraries) unless `home` is empty, then `systemDirectories`;
 /// reads nothing but its arguments: hosts pass `GNURADIO4_PLUGIN_PATH`, `HOME` and the install directory; of equal versions of one module the earlier directory's wins
 [[nodiscard]] std::vector<std::string> pluginDirectories(std::string_view overridePath, std::string_view home, std::span<const std::string> systemDirectories);
+
+/// attaches what the `requires:` entries of `grcYaml` need and no attached module meets, in file order:
+/// a `module:` from its `uri` if that is a local plugin file whose frame names the entry's id, a version in range and the host's ABI, else the highest in-range version among the frames of `directories` (of equal versions the earlier directory's);
+/// a `bundle:` from its local `uri` (bundles are not searched); an http(s) `uri` is never fetched, a shadowed in-range version counts as met, nothing is pinned;
+/// the first entry still unmet is an `Error` naming it, the `uri` tried and the directories searched, entries before it stay attached
+[[nodiscard]] std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_view grcYaml, std::span<const std::string> directories);
 #endif
 
 #if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)

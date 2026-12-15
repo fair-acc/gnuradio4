@@ -1,8 +1,11 @@
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
 
+#include <algorithm>
+#include <format>
 #include <map>
 #include <ranges>
 #include <utility>
+#include <vector>
 
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
@@ -393,6 +396,113 @@ std::expected<property_map, gr::Error> parseYamlMap(std::string_view yaml, log::
 
 } // namespace detail
 
+namespace {
+
+constexpr std::string_view kRequiresKey = "requires";
+constexpr std::string_view kModuleKey   = meta::enumName(RequirementKind::module).value();
+constexpr std::string_view kBundleKey   = meta::enumName(RequirementKind::bundle).value();
+constexpr std::string_view kVersionKey  = "version";
+constexpr std::string_view kUriKey      = "uri";
+constexpr std::string_view kSha256Key   = "sha256"; // reserved
+constexpr std::string_view kIndexKey    = "index";  // reserved
+
+std::expected<std::vector<Requirement>, Error> parseRequirements(const property_map& yaml, log::CallSite location) {
+    const auto it = yaml.find(kRequiresKey);
+    if (it == yaml.end()) {
+        return std::vector<Requirement>{};
+    }
+    const Value listValue = (*it).second; // bind to lvalue so the view aliases live storage
+    const auto  listView  = listValue.get_if<TensorView<Value>>();
+    if (!listView) {
+        return std::unexpected(Error("requires: not a list", location));
+    }
+    const Tensor<Value> list = listView->owned();
+
+    std::vector<Requirement> requirements;
+    for (std::size_t position = 0UZ; position < list.size(); ++position) {
+        const auto entryMap = list[position].get_if<property_map>();
+        if (!entryMap) {
+            return std::unexpected(Error(std::format("requires[{}]: not a map", position), location));
+        }
+        Requirement requirement{position, RequirementKind::module, {}, {}, {}};
+        std::size_t nIds       = 0UZ;
+        bool        hasVersion = false;
+        for (const auto& [key, value] : *entryMap) {
+            const Value field      = value; // bind to lvalue so the string view aliases live storage
+            const bool  isId       = key == kModuleKey || key == kBundleKey;
+            const bool  isReserved = key == kSha256Key || key == kIndexKey;
+            if (!isId && !isReserved && key != kVersionKey && key != kUriKey) {
+                return std::unexpected(Error(std::format("requires[{}]: key '{}' is not supported by this build", position, key), location));
+            }
+            if (!field.is_string()) {
+                return std::unexpected(Error(std::format("requires[{}]: '{}' is not a string (quote it)", position, key), location));
+            }
+            const std::string text(field.value_or(std::string_view{}));
+            if (isId) {
+                ++nIds;
+                requirement.kind = key == kModuleKey ? RequirementKind::module : RequirementKind::bundle;
+                requirement.id   = text;
+            } else if (key == kUriKey) {
+                requirement.uri = text;
+            } else if (isReserved) {
+                log::warning("requires[{}]: '{}' is neither verified nor fetched by this build", position, key);
+            } else {
+                hasVersion               = true;
+                requirement.versionRange = text;
+            }
+        }
+        if (nIds != 1UZ) {
+            return std::unexpected(Error(std::format("requires[{}]: needs exactly one of 'module' or 'bundle'", position), location));
+        }
+        if (requirement.id.empty()) {
+            return std::unexpected(Error(std::format("requires[{}]: the module or bundle name is empty", position), location));
+        }
+        if (hasVersion) {
+            if (const auto syntax = module::satisfies("0", requirement.versionRange); !syntax) {
+                return std::unexpected(Error(std::format("{}: {}", requirement, syntax.error().message), location));
+            }
+        }
+        requirements.push_back(std::move(requirement));
+    }
+    return requirements;
+}
+
+struct Match {
+    std::string visibleVersion;
+    bool        visibleInRange;
+    std::string highestInRangeVersion;
+};
+
+std::expected<Match, Error> matchRequirement(const BlockRegistry::Snapshot& snapshot, const Requirement& requirement, log::CallSite location) {
+    const auto inRange    = [&requirement](const ModuleRecord& record) { return requirement.versionRange.empty() || module::satisfies(record.descriptor->version, requirement.versionRange).value_or(false); };
+    const auto isOfId     = [&requirement](const ModuleRecord& record) { return std::string_view{record.descriptor->moduleId} == requirement.id; };
+    auto       candidates = snapshot.modules() | std::views::filter(isOfId);
+    if (std::ranges::empty(candidates)) {
+        return std::unexpected(Error(std::format("{}: not attached", requirement), location));
+    }
+
+    const std::vector<ModuleRecord> inRangeRecords = candidates | std::views::filter(inRange) | std::ranges::to<std::vector>();
+    if (inRangeRecords.empty()) {
+        std::vector<std::string> versions = candidates | std::views::transform([](const ModuleRecord& record) { return std::string{record.descriptor->version}; }) | std::ranges::to<std::vector>();
+        std::ranges::sort(versions, [](const std::string& a, const std::string& b) { return module::compareVersions(a, b) < 0; });
+        return std::unexpected(Error(std::format("{}: attached versions {} are outside the range", requirement, versions | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>()), location));
+    }
+    const auto          isLower = [](const ModuleRecord& a, const ModuleRecord& b) { return module::compareVersions(a.descriptor->version, b.descriptor->version) < 0; };
+    const ModuleRecord& highest = *std::ranges::max_element(inRangeRecords, isLower); // of equal versions the first listed
+    const ModuleRecord  visible = snapshot.visibleModule(requirement.id);
+    return Match{visible.descriptor->version, inRange(visible), highest.descriptor->version};
+}
+
+} // namespace
+
+std::expected<std::vector<Requirement>, gr::Error> parseRequires(std::string_view grcYaml, log::CallSite location) {
+    const auto yaml = detail::parseYamlMap(grcYaml, location);
+    if (!yaml) {
+        return std::unexpected(yaml.error());
+    }
+    return parseRequirements(*yaml, location);
+}
+
 std::expected<gr::meta::indirect<gr::Graph>, gr::Error> loadGrc(std::string_view yamlSrc, const BlockRegistry& registry, log::CallSite location) {
     gr::meta::indirect<gr::Graph> resultGraph;
     const auto                    yaml = pmt::yaml::deserialize(yamlSrc);
@@ -400,12 +510,67 @@ std::expected<gr::meta::indirect<gr::Graph>, gr::Error> loadGrc(std::string_view
         return std::unexpected(gr::Error(std::format("Could not parse yaml: {}:{}\n{}", yaml.error().message, yaml.error().line, yamlSrc)));
     }
 
+    const auto requirements = parseRequirements(*yaml, location);
+    if (!requirements) {
+        return std::unexpected(requirements.error());
+    }
+    const std::uint32_t changesBefore = registry.changeCount();
+    {
+        const BlockRegistry::Snapshot snapshot = registry.snapshot();
+        for (const Requirement& requirement : *requirements) {
+            const auto match = matchRequirement(snapshot, requirement, location);
+            if (!match) {
+                return std::unexpected(match.error());
+            }
+            if (!match->visibleInRange) {
+                return std::unexpected(Error(std::format("{}: visible version {} is outside the range, {} is attached: pin it with BlockRegistry::pin(\"{}\", \"{}\")", requirement, match->visibleVersion, match->highestInRangeVersion, requirement.id, match->highestInRangeVersion), location));
+            }
+        }
+    }
+
     if (auto result = detail::loadGraphFromMap(*resultGraph, *yaml, registry, location); !result.has_value()) {
         return std::unexpected(std::move(result).error());
+    }
+
+    if (!requirements->empty() && registry.changeCount() != changesBefore) { // without a lock: a concurrent attach, detach or pin must not leave blocks of two module versions in one graph
+        return std::unexpected(Error("modules were attached, detached or pinned while the graph was loaded", location));
     }
     return resultGraph;
 }
 
-std::string saveGrc(const gr::Graph& rootGraph, const BlockRegistry& registry) { return pmt::yaml::serialize(detail::saveGraphToMap(rootGraph, registry)); }
+std::string saveGrc(const gr::Graph& rootGraph, const BlockRegistry& registry) {
+    property_map saved = detail::saveGraphToMap(rootGraph, registry);
+
+    struct Entry {
+        RequirementKind kind;
+        std::string     range;
+        std::string     uri;
+    };
+    std::map<std::string, Entry, std::less<>> entryById;
+    {
+        const BlockRegistry::Snapshot snapshot = registry.snapshot();
+        gr::graph::forEachBlock<gr::block::Category::All>(rootGraph, [&](const std::shared_ptr<BlockModel>& block) {
+            const ModuleRecord record = snapshot.moduleOf(block->typeName());
+            if (record.descriptor != nullptr && record.origin != ModuleOrigin::builtin && *record.descriptor->moduleId != '\0') {
+                const RequirementKind kind = record.origin == ModuleOrigin::yamlBundle ? RequirementKind::bundle : RequirementKind::module;
+                entryById.try_emplace(record.descriptor->moduleId, Entry{kind, module::compatibleRange(record.descriptor->version), std::string(record.sourceUri)});
+            }
+        });
+    }
+    if (!entryById.empty()) {
+        Tensor<Value> requiresList;
+        for (const auto& [id, entryData] : entryById) {
+            property_map entry;
+            entry.insert_or_assign(entryData.kind == RequirementKind::bundle ? kBundleKey : kModuleKey, id);
+            entry.insert_or_assign(kVersionKey, entryData.range);
+            if (!entryData.uri.empty()) {
+                entry.insert_or_assign(kUriKey, entryData.uri);
+            }
+            requiresList.emplace_back(std::move(entry));
+        }
+        saved.insert_or_assign(kRequiresKey, std::move(requiresList));
+    }
+    return pmt::yaml::serialize(saved);
+}
 
 } // namespace gr

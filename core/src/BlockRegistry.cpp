@@ -138,13 +138,28 @@ BlockRegistry::Snapshot::Found BlockRegistry::Snapshot::find(std::string_view na
     return found;
 }
 
-std::string_view BlockRegistry::Snapshot::registeredName(std::string_view typeName) const noexcept {
-    const auto isAliasOf = [typeName](const module::InstanceEntry& entry) { return entry.typeName == typeName && !entry.name.empty() && entry.name != typeName; };
-    for (const module::InstanceEntry& entry : blocks() | std::views::filter(isAliasOf)) {
-        return entry.name;
+ModuleRecord BlockRegistry::Snapshot::visibleModule(std::string_view moduleId) const noexcept {
+    const Slot* const slot = moduleId.empty() ? nullptr : visibleSlotOf(moduleId);
+    return slot != nullptr ? recordAt(static_cast<std::size_t>(slot - _registry._slots.data())) : ModuleRecord{};
+}
+
+ModuleRecord BlockRegistry::Snapshot::moduleOf(std::string_view nameOrTypeName) const noexcept {
+    Found found = find(nameOrTypeName, EntryKind::block);
+    if (found.entry == nullptr) {
+        found = find(nameOrTypeName, EntryKind::scheduler);
     }
-    for (const module::InstanceEntry& entry : schedulers() | std::views::filter(isAliasOf)) {
-        return entry.name;
+    return found.entry != nullptr ? recordAt(static_cast<std::size_t>(found.slot - _registry._slots.data())) : ModuleRecord{};
+}
+
+std::string_view BlockRegistry::Snapshot::registeredName(std::string_view typeName) const noexcept {
+    const auto isAliasOf    = [typeName](const module::InstanceEntry& entry) { return entry.typeName == typeName && !entry.name.empty() && entry.name != typeName; };
+    auto       blockEntries = blocks();
+    if (const auto alias = std::ranges::find_if(blockEntries, isAliasOf); alias != std::ranges::end(blockEntries)) {
+        return (*alias).name;
+    }
+    auto schedulerEntries = schedulers();
+    if (const auto alias = std::ranges::find_if(schedulerEntries, isAliasOf); alias != std::ranges::end(schedulerEntries)) {
+        return (*alias).name;
     }
     return typeName;
 }
@@ -173,6 +188,9 @@ std::expected<void, Error> BlockRegistry::attach(ModuleRef moduleRef, ModuleOrig
     const std::array<std::pair<const void*, std::string_view>, 3> required{{{descriptor.tables, "tables"}, {descriptor.moduleId, "module id"}, {descriptor.version, "version"}}};
     if (const auto missing = std::ranges::find(required, nullptr, &std::pair<const void*, std::string_view>::first); missing != required.end()) {
         return refuse(std::format("module '{}' has a descriptor without {}", name, missing->second));
+    }
+    if (const auto version = module::checkVersion(descriptor.version); !version) {
+        return refuse(std::format("module '{}': {}", name, version.error().message));
     }
     const Snapshot before(*this);
     if (std::ranges::any_of(before.heldSlots(), [&descriptor](const Slot& slot) { return slot.module.get() == &descriptor; })) {
