@@ -1,9 +1,9 @@
 #include <boost/ut.hpp>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/SchedulerModel.hpp>
 #include <gnuradio-4.0/basic/ClockSource.hpp>
@@ -134,7 +134,7 @@ const boost::ut::suite ManagedSubGraph = [] {
 
         // Connecting the message ports
         Scheduler scheduler;
-        scheduler.attachBlockLoader(gr::globalPluginLoader()); // explicit, so the test also runs in `EMBEDDED` builds, which have no default loader
+        scheduler.attachBlockRegistry(gr::globalBlockRegistry()); // explicit, so the test also runs in `EMBEDDED` builds, which have no default registry
         if (auto ret = scheduler.exchange(std::move(graph)); !ret) {
             expect(false) << std::format("couldn't initialise scheduler. error: {}", ret.error()) << fatal;
         }
@@ -288,7 +288,7 @@ const boost::ut::suite ManagedSubGraph = [] {
         // threads in a thread pool/checking how many can be reserved. the # of threads used by a scheduler is just preference
         // and it can still operate if fewer are available than expected
         scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded> scheduler;
-        scheduler.attachBlockLoader(gr::globalPluginLoader());
+        scheduler.attachBlockRegistry(gr::globalBlockRegistry());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("couldn't initialise scheduler. error: {}", ret.error()) << fatal;
         }
@@ -326,7 +326,7 @@ const boost::ut::suite ExportPortsTests_ = [] {
 
         // Connecting the message ports
         gr::scheduler::Simple scheduler;
-        scheduler.attachBlockLoader(gr::globalPluginLoader());
+        scheduler.attachBlockRegistry(gr::globalBlockRegistry());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -430,7 +430,7 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
         initGraph.addBlock(std::move(demo.scheduler));
 
         Scheduler scheduler;
-        scheduler.attachBlockLoader(gr::globalPluginLoader());
+        scheduler.attachBlockRegistry(gr::globalBlockRegistry());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -484,7 +484,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         initGraph.addBlock(std::move(demo.scheduler));
 
         Scheduler scheduler;
-        scheduler.attachBlockLoader(gr::globalPluginLoader());
+        scheduler.attachBlockRegistry(gr::globalBlockRegistry());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
@@ -534,7 +534,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         initGraph.addBlock(std::move(demo.scheduler));
 
         Scheduler scheduler;
-        scheduler.attachBlockLoader(gr::globalPluginLoader());
+        scheduler.attachBlockRegistry(gr::globalBlockRegistry());
         if (auto ret = scheduler.exchange(std::move(initGraph)); !ret) {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }

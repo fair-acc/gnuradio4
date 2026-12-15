@@ -1,0 +1,17 @@
+definition_metadata:
+  block_type: MyStaleGammaBlock
+blocks:
+  - id: SUBGRAPH
+    parameters:
+      name: stale_gamma
+    graph:
+      blocks:
+        - id: MyAlphaBlock
+          parameters:
+            name: alpha_inner
+          yaml_definition_information:
+            BLOCK_TYPE: MyAlphaBlock
+            PLUGIN_VERSION: "1970-01-01"
+      exported_ports:
+        - [alpha_inner, INPUT, in, in]
+        - [alpha_inner, OUTPUT, out, out]

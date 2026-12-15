@@ -6,9 +6,9 @@
 #include <gnuradio-4.0/basic/Selector.hpp>
 #include <gnuradio-4.0/basic/SignalGenerator.hpp>
 
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/GrBasicBlocks.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 
 const boost::ut::suite AvailableBlockTests = [] {
     using namespace boost::ut;
@@ -60,13 +60,12 @@ blocks:
       contexts: [RAMP, FLATTOP]
 connections: []
 )";
-        gr::PluginLoader           loader(gr::globalBlockRegistry(), {});
 
-        auto loaded = gr::loadGrc(loader, kGrc);
+        auto loaded = gr::loadGrc(kGrc);
         expect(loaded.has_value()) << fatal << (loaded ? std::string{} : loaded.error().message);
-        const std::string saved = gr::saveGrc(loader, **loaded);
+        const std::string saved = gr::saveGrc(**loaded);
 
-        auto reloaded = gr::loadGrc(loader, saved);
+        auto reloaded = gr::loadGrc(saved);
         expect(reloaded.has_value()) << fatal;
 
         const auto settingOf = [&reloaded](std::string_view key) -> gr::pmt::Value {

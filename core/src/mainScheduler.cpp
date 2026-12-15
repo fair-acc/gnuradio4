@@ -5,7 +5,6 @@
 
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Message.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 
 #include "EmbeddedDemoBlocks.hpp"
@@ -22,8 +21,6 @@ int main() {
     if (!registry.insert<CountSource<int>, "=count_source">() || !registry.insert<scale<int, 2>, "=scale">() || !registry.insert<ExpectSink<int>, "=expect_sink">()) {
         return EXIT_FAILURE;
     }
-    const std::vector<std::string> noPlugins;
-    gr::PluginLoader               loader(registry, noPlugins);
 
     gr::Graph graph;
     auto&     source  = graph.emplaceBlock<CountSource<int>>();
@@ -36,7 +33,7 @@ int main() {
     const std::string sinkName(sink.unique_name.value());
 
     gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
-    sched.attachBlockLoader(loader);
+    sched.attachBlockRegistry(registry);
     if (!sched.exchange(std::move(graph)).has_value() || !sched.changeStateTo(INITIALISED).has_value() || !sched.changeStateTo(RUNNING).has_value()) {
         return EXIT_FAILURE;
     }

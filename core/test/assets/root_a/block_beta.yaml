@@ -6,12 +6,14 @@ blocks:
       name: chained_multiplier_beta
     graph:
       blocks:
-        - id: good::multiply<float64>
+        - id: test::Scale<float64>
           parameters:
             name: multiplier1
-        - id: good::multiply<float64>
+            factor: 1.0
+        - id: test::Scale<float64>
           parameters:
             name: multiplier2
+            factor: 1.0
       connections:
         - [multiplier1, 0, multiplier2, 0]
       exported_ports:

@@ -7,7 +7,6 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/GrTriggerBlocks.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 
 const boost::ut::suite<"control-flow step 1 round-trips through GRC"> _triggerGrc = [] {
     using namespace boost::ut;
@@ -31,13 +30,12 @@ connections: []
 )";
         gr::BlockRegistry          registry;
         expect(eq(gr::blocklib::initGrTriggerBlocks(registry), 0UZ)) << fatal << "the count is of units that failed to register";
-        gr::PluginLoader loader(registry, {});
 
-        auto loaded = gr::loadGrc(loader, kGrc);
+        auto loaded = gr::loadGrc(kGrc, registry);
         expect(loaded.has_value()) << fatal << (loaded ? std::string{} : loaded.error().message);
-        const std::string saved = gr::saveGrc(loader, **loaded);
+        const std::string saved = gr::saveGrc(**loaded, registry);
 
-        auto reloaded = gr::loadGrc(loader, saved);
+        auto reloaded = gr::loadGrc(saved, registry);
         expect(reloaded.has_value()) << fatal;
 
         const auto settingOf = [&reloaded](std::string_view blockName, std::string_view key) -> gr::pmt::Value {

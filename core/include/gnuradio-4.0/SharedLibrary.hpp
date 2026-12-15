@@ -44,7 +44,8 @@ public:
     /// Opens a dynamic library and invokes done when finished.
     /// On native platforms done runs on the calling thread before loadAsync returns.
     /// On Emscripten done runs from a later event-loop turn than the dlopen callback, so it may resolve symbols;
-    /// a path whose load failed once in this process is never loaded again and returns its first error at once.
+    /// a path whose load failed once in this process is never loaded again and returns its first error at once,
+    /// a path still being opened refuses a second request at once; Emscripten calls come from one thread, the one running its event loop.
     void loadAsync(const std::filesystem::path& filePath, std::function<void(std::expected<void, Error>)> done);
 
     [[nodiscard]] std::expected<void, Error> unload();
@@ -77,7 +78,7 @@ private:
 
 namespace detail {
 
-/// Platform plugin-file extension filter used by PluginLoader discovery.
+/// Platform plugin-file extension filter used by plugin-directory discovery.
 [[nodiscard]] inline bool isPluginFileExtension(const std::filesystem::path& path) {
 #if defined(_WIN32)
     return path.extension() == ".dll";

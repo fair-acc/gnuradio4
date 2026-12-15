@@ -44,13 +44,8 @@ std::expected<void*, Error> platformResolve(void* /*handle*/, const char* /*symb
 
 #elif defined(__EMSCRIPTEN__)
 
-std::expected<void, Error> platformClose(void* handle) {
-    if (dlclose(handle) != 0) {
-        const char* msg = dlerror();
-        return std::unexpected(Error{msg ? msg : "Unknown dlclose error."});
-    }
-    return {};
-}
+// musl's dlclose only checks the handle, and its unlocked list walk would run on the releasing thread: the module stays mapped
+std::expected<void, Error> platformClose(void* /*handle*/) { return {}; }
 
 std::expected<void*, Error> platformResolve(void* handle, const char* symbol) {
     dlerror();
@@ -224,7 +219,7 @@ void SharedLibrary::loadAsync(const std::filesystem::path& filePath, std::functi
     }
 
     // a failed side-module path stays "loading" in Emscripten's library record, and emscripten_dlopen of an already
-    // opened path leaks its lock (emsdk 5.0.2): each path is opened at most once per process
+    // opened path leaks its lock (emsdk 5.0.2): each path is opened at most once per process, and not again while it is opening
     static std::unordered_map<std::string, std::expected<void*, Error>> openedPaths;
     if (const auto opened = openedPaths.find(filePath.string()); opened != openedPaths.end()) {
         if (!opened->second) {
@@ -243,6 +238,7 @@ void SharedLibrary::loadAsync(const std::filesystem::path& filePath, std::functi
         std::function<void(std::expected<void, Error>)> done;
     };
 
+    openedPaths.emplace(filePath.string(), std::unexpected(Error{"'" + filePath.string() + "' is still being opened by an earlier request"}));
     auto* req = new Request{this, filePath.string(), std::move(done)};
 
     detail::s_emscriptenAsyncOpen(
@@ -250,7 +246,7 @@ void SharedLibrary::loadAsync(const std::filesystem::path& filePath, std::functi
         [](void* userData, void* handle) {
             auto* r          = static_cast<Request*>(userData);
             r->self->_handle = handle;
-            openedPaths.emplace(r->path, handle);
+            openedPaths.insert_or_assign(r->path, handle);
             // dlsym inside the emscripten_dlopen callback deadlocks, so done runs from a later event-loop turn
             emscripten_async_call(
                 [](void* u) {
@@ -264,7 +260,7 @@ void SharedLibrary::loadAsync(const std::filesystem::path& filePath, std::functi
             const char* msg     = dlerror();
             r->self->_handle    = nullptr;
             r->self->_lastError = Error{msg ? msg : "Unknown emscripten_dlopen error."};
-            openedPaths.emplace(r->path, std::unexpected(r->self->_lastError));
+            openedPaths.insert_or_assign(r->path, std::unexpected(r->self->_lastError));
             emscripten_async_call(
                 [](void* u) {
                     std::unique_ptr<Request> req(static_cast<Request*>(u));

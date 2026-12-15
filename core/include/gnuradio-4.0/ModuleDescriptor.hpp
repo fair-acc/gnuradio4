@@ -145,7 +145,7 @@ struct CreateContext {
 
 namespace gr {
 
-enum class ModuleOrigin : std::uint8_t { builtin, file };
+enum class ModuleOrigin : std::uint8_t { builtin, file, yamlBundle };
 
 /// a module as listed by `BlockRegistry::Snapshot::modules()`; `descriptor` is valid while that snapshot lives
 struct ModuleRecord {

@@ -1,0 +1,7 @@
+bundle: gr-test-assets-versioned
+version: "1.2.0"
+assets:
+  - file: block_alpha.yaml
+    created: "2024-01-01-00:00:00"
+    modified: "2026-12-13-04:30:00"
+    block_type: MyAlphaBlock

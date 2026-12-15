@@ -1,0 +1,4 @@
+bundle: gr-test-assets-no-version
+assets:
+  - file: block_alpha.yaml
+    modified: "2024-01-15-10:00:00"

@@ -8,7 +8,6 @@ set(gnuradio_core_sources
     src/Settings.cpp
     src/Graph.cpp
     src/Graph_yaml_importer.cpp
-    src/PluginLoader.cpp
     src/PmtTypeHelpers.cpp
     src/SharedLibrary.cpp)
 
@@ -33,7 +32,6 @@ set(public_headers
     include/gnuradio-4.0/Logger.hpp
     include/gnuradio-4.0/MemoryAllocators.hpp
     include/gnuradio-4.0/Message.hpp
-    include/gnuradio-4.0/PluginLoader.hpp
     include/gnuradio-4.0/PmtCollections.hpp
     include/gnuradio-4.0/Port.hpp
     include/gnuradio-4.0/PortTraits.hpp
@@ -61,6 +59,8 @@ endif()
 
 if(GR_EMBEDDED_BUILD)
   list(APPEND gnuradio_core_sources src/TerminateHandler.cpp)
+else()
+  list(APPEND gnuradio_core_sources src/ModuleSources.cpp)
 endif()
 
 add_library(gnuradio-core STATIC ${gnuradio_core_sources})

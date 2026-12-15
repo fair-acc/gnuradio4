@@ -19,7 +19,6 @@
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/MemoryAllocators.hpp>
 #include <gnuradio-4.0/Message.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 
@@ -518,13 +517,11 @@ const boost::ut::suite<"message-driven settings (no exceptions)"> _messageSettin
 // block registry is needed to resolve typenames
 #ifdef GR_ENABLE_BLOCK_REGISTRY
 namespace {
-gr::PluginLoader makeEmbeddedLoader(gr::BlockRegistry& registry) {
+void registerEmbeddedBlocks(gr::BlockRegistry& registry) {
     expect(registry.insert<CountSource<int>, "=count_source">().has_value()) << "failed to register count_source";
     expect(registry.insert<ExpectSink<int>, "=expect_sink">().has_value()) << "failed to register expect_sink";
     expect(registry.insert<scale<int, 2>, "=scale_by_2">().has_value()) << "failed to register scale_by_2";
     expect(registry.insert<scale<int, 3>, "=scale_by_3">().has_value()) << "failed to register scale_by_3";
-    static const std::vector<std::string> noPlugins;
-    return gr::PluginLoader(registry, noPlugins);
 }
 } // namespace
 
@@ -534,7 +531,7 @@ const boost::ut::suite<"yaml import + scheduler graph-mutation (no exceptions)">
 
     "loadGrc parses a two-block graph from a raw string"_test = [] {
         BlockRegistry registry;
-        PluginLoader  loader = makeEmbeddedLoader(registry);
+        registerEmbeddedBlocks(registry);
 
         constexpr std::string_view yaml = R"(
 blocks:
@@ -548,7 +545,7 @@ connections:
   - [source, [0, 0], sink, [0, 0]]
 )";
 
-        auto graphResult = gr::loadGrc(loader, yaml);
+        auto graphResult = gr::loadGrc(yaml, registry);
         expect(graphResult.has_value()) << [&] { return graphResult ? std::string{} : graphResult.error().message; };
         if (!graphResult) {
             return;
@@ -561,10 +558,10 @@ connections:
 
     "emplaceBlock message adds a block to a running externalStep scheduler"_test = [] {
         BlockRegistry registry;
-        PluginLoader  loader = makeEmbeddedLoader(registry);
+        registerEmbeddedBlocks(registry);
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
-        sched.attachBlockLoader(loader);
+        sched.attachBlockRegistry(registry);
         expect(sched.exchange(gr::Graph()).has_value());
         expect(sched.changeStateTo(INITIALISED).has_value());
         expect(sched.changeStateTo(RUNNING).has_value()) << "externalStep start() primes to RUNNING without a worker";
@@ -597,7 +594,7 @@ connections:
     };
 
 #if defined(EMBEDDED)
-    "without a block loader, an emplaceBlock message is answered with an error"_test = [] {
+    "without a block registry, an emplaceBlock message is answered with an error"_test = [] {
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
         expect(sched.exchange(gr::Graph()).has_value());
         expect(sched.changeStateTo(INITIALISED).has_value());
@@ -613,7 +610,7 @@ connections:
         expect(eq(sched.graph().blocks().size(), 0UZ));
         const auto          available = fromScheduler.streamReader().available();
         ReaderSpanLike auto replies   = fromScheduler.streamReader().get(available);
-        const bool          refused   = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kEmplaceBlock && !reply.data.has_value() && reply.data.error().message.contains("attachBlockLoader"); });
+        const bool          refused   = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kEmplaceBlock && !reply.data.has_value() && reply.data.error().message.contains("attachBlockRegistry"); });
         expect(replies.consume(replies.size()));
         expect(refused) << "the requester gets an error reply instead of waiting for one";
 
@@ -624,7 +621,7 @@ connections:
 
     "a ReplaceBlock message swaps a block in the graph of a running externalStep scheduler"_test = [] {
         BlockRegistry registry;
-        PluginLoader  loader = makeEmbeddedLoader(registry);
+        registerEmbeddedBlocks(registry);
 
         gr::Graph graph;
         auto&     source  = graph.emplaceBlock<CountSource<int>>();
@@ -635,7 +632,7 @@ connections:
         const std::string replacedName(doubler.unique_name.value());
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
-        sched.attachBlockLoader(loader);
+        sched.attachBlockRegistry(registry);
         expect(sched.exchange(std::move(graph)).has_value());
         expect(sched.changeStateTo(INITIALISED).has_value());
         expect(sched.changeStateTo(RUNNING).has_value());

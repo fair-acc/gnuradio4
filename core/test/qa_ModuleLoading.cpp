@@ -1,5 +1,6 @@
 #include "PluginLoadingFixture.hpp"
 
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #ifndef __EMSCRIPTEN__
@@ -34,17 +35,44 @@ struct LoadedModule : gr::testing::SequentialLoad {
 const boost::ut::suite<"module loading"> tests = [] {
     using namespace boost::ut;
 
+    "a second request for a plugin file still being opened is refused at once instead of opening it twice"_test = [] {
+        gr::BlockRegistry                           registry;
+        std::vector<std::expected<void, gr::Error>> completions;
+        std::atomic<std::size_t>                    nFinished{0UZ};
+        const std::vector<std::string>              paths{gr::testing::pluginPath("NotBuiltPlugin")};
+        gr::testing::runOnEventLoop([&] {
+            for (int request = 0; request < 2; ++request) {
+                gr::module::attachFilesAsync(registry, paths, [&](std::expected<void, gr::Error> result) {
+                    completions.push_back(std::move(result));
+                    nFinished.fetch_add(1UZ, std::memory_order_release);
+                });
+            }
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (nFinished.load(std::memory_order_acquire) < 2UZ && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        expect(fatal(eq(nFinished.load(std::memory_order_acquire), 2UZ))) << "both requests complete within the deadline";
+        expect(fatal(!completions[0].has_value() && !completions[1].has_value())) << "the file does not exist";
+#ifdef __EMSCRIPTEN__
+        expect(completions[0].error().message.contains("still being opened")) << "the second request completes first: " << completions[0].error().message;
+        expect(!completions[1].error().message.contains("still being opened")) << completions[1].error().message;
+#else
+        expect(!completions[0].error().message.contains("still being opened") && !completions[1].error().message.contains("still being opened")) << "a native open completes before the next request";
+#endif
+    };
+
     "a module loaded from its file creates its blocks by name"_test = [] {
         LoadedModule module;
         expect(fatal(module.waitForCompletion())) << "the module did not attach within the deadline";
-        expect(fatal(module.loader.failedPlugins().empty()));
-        expect(fatal(eq(module.loader.plugins().size(), 1UZ)));
-        expect(eq(std::string_view(module.loader.plugins().front().descriptor()->moduleId), std::string_view("gr-test-goodbase")));
+        expect(fatal(module.completions.front().has_value())) << [&] { return module.completions.front() ? std::string() : module.completions.front().error().message; };
+        const auto snapshot = module.registry.snapshot();
+        expect(std::ranges::any_of(snapshot.modules(), [](const gr::ModuleRecord& record) { return std::string_view(record.descriptor->moduleId) == "gr-test-goodbase"; })) << "moduleId in the GoodBase block library CMake call";
 
         expect(module.registry.contains("good::fixed_source<float64>"));
-        const std::shared_ptr<gr::BlockModel> source = module.loader.instantiate("good::fixed_source<float64>");
-        expect(fatal(source != nullptr));
-        expect(std::string(source->typeName()).contains("fixed_source"));
+        const auto source = module.registry.create("good::fixed_source<float64>", {});
+        expect(fatal(source.has_value()));
+        expect(eq(snapshot.registeredName((*source)->typeName()), std::string_view("good::fixed_source<float64>")));
 
 #ifndef __EMSCRIPTEN__
         gr::SharedLibrary library;
@@ -69,7 +97,7 @@ connections:
 )";
         LoadedModule               module;
         expect(fatal(module.waitForCompletion())) << "the module did not attach within the deadline";
-        auto graph = gr::loadGrc(module.loader, kGrc);
+        auto graph = gr::loadGrc(kGrc, module.registry);
         expect(fatal(graph.has_value())) << [&] { return graph ? std::string() : graph.error().message; };
 
         gr::scheduler::Simple<> scheduler;

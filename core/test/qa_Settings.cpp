@@ -7,10 +7,10 @@
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockMerging.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Buffer.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/Settings.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -1239,7 +1239,7 @@ const boost::ut::suite CtxSettingsTests = [] {
         auto& src  = testGraph.emplaceBlock<Source<float>>({{"sample_rate", 42.f}});
         auto& sink = testGraph.emplaceBlock<Sink<float>>();
         expect(testGraph.connect<"out", "in">(src, sink).has_value());
-        std::ignore = saveGrc(globalPluginLoader(), testGraph);
+        std::ignore = saveGrc(testGraph);
 
         gr::scheduler::Simple sched;
         expect(sched.exchange(std::move(testGraph)).has_value());
@@ -1273,8 +1273,7 @@ connections:
         expect(registry.insert<Source<double>>().has_value());
         expect(registry.insert<SettingsChangeRecorder<double>>().has_value());
         expect(registry.insert<Sink<double>>().has_value());
-        PluginLoader loader(registry, {});
-        auto         graph = loadGrc(loader, std::string(grc));
+        auto graph = loadGrc(std::string(grc), registry);
         expect(graph.has_value()) << [&] { return std::format("GRC loading failed: {}", graph.error()); } << fatal;
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(*graph)); !ret) {

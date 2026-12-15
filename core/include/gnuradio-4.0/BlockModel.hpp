@@ -3,6 +3,7 @@
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/ComputeDomain.hpp>
+#include <gnuradio-4.0/Export.hpp>
 #include <gnuradio-4.0/LifeCycle.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Settings.hpp>
@@ -12,6 +13,7 @@
 #include <charconv>
 #include <memory_resource>
 #include <mutex>
+#include <source_location>
 
 namespace gr {
 class BlockModel;
@@ -711,9 +713,14 @@ enum Flags : int {
 };
 }
 
-class PluginLoader;
-property_map serializeBlockImpl(PluginLoader& pluginLoader, const std::shared_ptr<BlockModel>& block, int flags);
-property_map serializeBlock(PluginLoader& pluginLoader, const std::shared_ptr<BlockModel>& block, int flags);
+struct BlockRegistry;
+
+/// the process-wide registry; the one declaration, here because the headers that only use a registry include this one and not `BlockRegistry.hpp`
+GNURADIO_EXPORT
+BlockRegistry& globalBlockRegistry(std::source_location location = std::source_location::current());
+
+property_map serializeBlockImpl(const std::shared_ptr<BlockModel>& block, int flags, const BlockRegistry& registry);
+property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags, const BlockRegistry& registry = globalBlockRegistry());
 
 namespace detail {
 template<typename T, typename... Ts>

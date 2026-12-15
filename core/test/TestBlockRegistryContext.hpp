@@ -1,9 +1,10 @@
 #include <array>
 #include <span>
+#include <tuple>
 
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
-#include <gnuradio-4.0/PluginLoader.hpp>
+#include <gnuradio-4.0/ModuleSources.hpp>
 
 #include <boost/ut.hpp>
 
@@ -24,10 +25,11 @@ using paths = std::vector<std::string>;
 
 struct TestContext {
     gr::BlockRegistry registry;
-    std::size_t       nRefusedModules;
-    gr::PluginLoader  loader;
 
     template<typename... Args>
-    TestContext(std::vector<std::string> pluginPaths, Args*... args) : nRefusedModules((args(registry) + ... + 0UZ)), loader(registry, std::move(pluginPaths)) {}
+    TestContext(const std::vector<std::string>& pluginPaths, Args*... args) {
+        ((std::ignore = args(registry)), ...);
+        std::ignore = gr::module::attachDirectories(registry, pluginPaths);
+    }
 };
 #endif

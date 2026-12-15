@@ -77,9 +77,9 @@ const boost::ut::suite GraphMessageTests = [] {
     }
 
     "BlockRegistry tests"_test = [] {
-        // a graph's registry and inspection requests are answered by the scheduler that serves it, with the scheduler's block loader
+        // a graph's registry and inspection requests are answered by the scheduler that serves it, with the scheduler's block registry
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> scheduler;
-        scheduler.attachBlockLoader(context->loader);
+        scheduler.attachBlockRegistry(context->registry);
         expect(scheduler.exchange(gr::Graph()).has_value()) << fatal;
         expect(scheduler.changeStateTo(lifecycle::State::INITIALISED).has_value()) << fatal;
         expect(scheduler.changeStateTo(lifecycle::State::RUNNING).has_value()) << fatal;
@@ -103,9 +103,12 @@ const boost::ut::suite GraphMessageTests = [] {
                 if (foundTypes != dataMap.end()) {
                     const Value typesEntry = (*foundTypes).second; // bind to lvalue; ValueMap iter yields by value
                     if (typesEntry.holds<Tensor<Value>>()) {
-                        PluginLoader& loader             = context->loader;
-                        auto          expectedBlockTypes = loader.availableBlocks();
+                        std::vector<std::string> expectedBlockTypes;
+                        for (const module::InstanceEntry& entry : context->registry.snapshot().blocks()) {
+                            expectedBlockTypes.emplace_back(entry.name.empty() ? entry.typeName : entry.name);
+                        }
                         std::ranges::sort(expectedBlockTypes);
+                        expectedBlockTypes.erase(std::ranges::unique(expectedBlockTypes).begin(), expectedBlockTypes.end());
                         auto blockTypes = gr::test::getValueOrFail<std::vector<std::string>>(typesEntry);
                         std::ranges::sort(blockTypes);
                         expect(eq(expectedBlockTypes, blockTypes));
