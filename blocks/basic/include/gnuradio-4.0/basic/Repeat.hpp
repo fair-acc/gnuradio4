@@ -7,6 +7,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/basic/PortCollection.hpp>
@@ -24,6 +25,7 @@ struct Repeat : Block<Repeat<T>, Resampling<1UZ, 1UZ, false>> {
 
 A tag lands on the first copy of its sample; a new `n` takes effect at the sample it is set on and announces the new `sample_rate`.
 An `n` whose copies the output buffer cannot hold is refused when the graph starts.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUpsample>;
 
     static constexpr gr::Size_t kMaxCopies = 1U << 24U;
 

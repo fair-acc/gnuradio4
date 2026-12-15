@@ -22,6 +22,7 @@ trigger_time, geolocation, and satellite metadata as tags. Supports POSIX, Win32
 
 N.B. This block/HW is particularly useful due to it's common sub-us level PPS HW trigger pulse, that can be used
 for synchronising otherwise undisciplined SDRs using their PPS)">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::pill>;
 
     gr::PortOut<std::uint8_t> out;
 

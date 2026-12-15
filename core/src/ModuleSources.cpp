@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <map>
@@ -10,7 +11,13 @@
 #include <optional>
 #include <ranges>
 
+#if defined(__linux__) || defined(__EMSCRIPTEN__)
+#include <elf.h>
+#endif
+
+#include <gnuradio-4.0/Compression.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
+#include <gnuradio-4.0/ModuleMetadata.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/SharedLibrary.hpp>
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
@@ -112,7 +119,26 @@ LoadedSources& loadedSources() {
 
 std::unexpected<Error> refuse(std::string message) { return std::unexpected(Error{std::move(message)}); }
 
+enum class MetadataPart { headerOnly, joined };
+
+// `headerOnly` still checks every frame's bounds, the caps and the encoding, but reads and parses the payload of the header frame only
+std::expected<std::string, Error> readMetadataFrames(const std::filesystem::path& path, MetadataPart part);
+
 #if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
+
+struct ModuleHeader {
+    std::string moduleId;
+    std::string version;
+    std::string abi;
+};
+
+std::expected<ModuleHeader, Error> parseModuleHeader(const std::filesystem::path& path, const std::string& headerText) {
+    const auto document = pmt::yaml::deserialize(headerText);
+    if (!document) {
+        return refuse(std::format("plugin file '{}': malformed metadata frame: {}", path.string(), document.error().message));
+    }
+    return ModuleHeader{document->value_or<std::string>("module", std::string("<unnamed>")), document->value_or<std::string>("version", std::string()), document->value_or<std::string>("abi", std::string())};
+}
 
 std::string loadedFileKey(std::string_view path) {
 #if defined(__EMSCRIPTEN__)
@@ -143,6 +169,19 @@ void openFile(const std::string& path, std::function<void(const Opened&)> done) 
     if (const auto known = sources.files.find(key); known != sources.files.end()) {
         done(known->second);
         return;
+    }
+    if (const auto frame = readMetadataFrames(path, MetadataPart::headerOnly)) { // a plain block library has none
+        const auto header = parseModuleHeader(path, *frame);
+        if (!header) {
+            done(std::unexpected(header.error()));
+            return;
+        }
+        if (!header->abi.empty()) {
+            if (const auto compatible = checkAbiFingerprint(header->moduleId, header->abi); !compatible) {
+                done(refuse(std::format("plugin file '{}': {}", path, compatible.error().message)));
+                return;
+            }
+        }
     }
     auto file    = std::make_shared<LoadedFile>();
     file->source = key;
@@ -203,24 +242,6 @@ void attachNextFile(const std::shared_ptr<AttachFilesState>& state) {
 }
 
 #endif // INTERNAL_ENABLE_BLOCK_PLUGINS
-
-template<typename R>
-R mapField(const property_map& map, std::string_view key, const R& defaultValue) {
-    auto it = map.find(key);
-    if (it == map.cend()) {
-        return defaultValue;
-    }
-    // Tensor<Value> decode requires Value::_resource for sub-Value allocations.
-    const gr::Value entry = (*it).second;
-    if constexpr (std::same_as<R, gr::property_map>) {
-        if (auto opt = entry.get_if<gr::property_map>()) {
-            return opt->owned(map.resource());
-        }
-        return defaultValue;
-    } else {
-        return entry.value_or(defaultValue);
-    }
-}
 
 std::string joinUri(std::string_view base, std::string_view file) {
     return base.empty()          ? std::string(file)                     //
@@ -286,6 +307,18 @@ std::expected<BlockModel*, Error> createYamlBundleBlock(const CreateContext& con
 
 #if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
 
+namespace {
+
+std::expected<ModuleHeader, Error> readModuleHeader(const std::filesystem::path& path) {
+    const auto frame = readMetadataFrames(path, MetadataPart::headerOnly);
+    if (!frame) {
+        return std::unexpected(frame.error());
+    }
+    return parseModuleHeader(path, *frame);
+}
+
+} // namespace
+
 std::expected<ModuleRef, Error> attachFile(BlockRegistry& registry, const std::filesystem::path& path) {
     const std::string pathText = path.string();
     Opened            opened   = refuse("plugin file was not opened");
@@ -305,6 +338,22 @@ std::vector<Error> attachDirectories(BlockRegistry& registry, std::span<const st
         }
         std::ranges::sort(files);
         for (const std::filesystem::path& file : files) {
+            const auto header = readModuleHeader(file);
+            if (!header) {
+                refusals.push_back(header.error());
+                continue;
+            }
+            const std::optional<std::string> twinSource = [&]() -> std::optional<std::string> { // the snapshot is released before `attachFile`
+                const BlockRegistry::Snapshot snapshot = registry.snapshot();
+                auto                          modules  = snapshot.modules();
+                const auto                    isTwin   = [&](const ModuleRecord& record) { return record.descriptor->moduleId == header->moduleId && module::compareVersions(record.descriptor->version, header->version) == 0; };
+                const auto                    twin     = std::ranges::find_if(modules, isTwin);
+                return twin == std::ranges::end(modules) ? std::nullopt : std::optional<std::string>(std::string((*twin).sourceUri));
+            }();
+            if (twinSource) {
+                log::info("plugin file '{}' skipped: module '{}' {} is attached from '{}'", file.string(), header->moduleId, header->version, *twinSource);
+                continue;
+            }
             if (auto attached = attachFile(registry, file); !attached) {
                 refusals.push_back(std::move(attached).error());
             }
@@ -335,6 +384,210 @@ void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> path
 
 #endif
 
+namespace {
+
+std::expected<std::string, Error> readMetadataFrames(const std::filesystem::path& path, MetadataPart part) {
+    constexpr std::string_view kElfSectionName{".gr4meta\0", 9UZ}; // with the terminating NUL
+    constexpr std::size_t      kFrameHeaderSize = kMetadataMagic.size() + 4UZ;
+    constexpr std::size_t      kScanChunkSize   = 64UZ * 1024UZ;
+    constexpr std::size_t      kMaxLebSize      = 5UZ; // LEB128 of a u32
+    constexpr std::uint8_t     kWasmDataSection = 11U;
+    const std::string          pathText         = path.string();
+    const auto                 fail             = [&pathText](std::string_view reason) { return refuse(std::format("plugin file '{}': {}", pathText, reason)); };
+
+    std::error_code      ec;
+    const std::uintmax_t fileSize = std::filesystem::file_size(path, ec);
+    std::ifstream        in(path, std::ios::binary);
+    if (ec || !in) {
+        return fail("cannot open");
+    }
+    const auto readAt = [&](std::uint64_t offset, std::uint64_t size) -> std::expected<std::string, Error> {
+        if (offset > fileSize || size > fileSize - offset) {
+            return fail(std::format("range {}+{} beyond the file size {}", offset, size, fileSize));
+        }
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        in.seekg(static_cast<std::streamoff>(offset));
+        in.read(bytes.data(), static_cast<std::streamsize>(size));
+        if (!in) {
+            return fail("short read");
+        }
+        return bytes;
+    };
+
+    struct Region {
+        std::uint64_t begin;
+        std::uint64_t end;
+    };
+#if defined(__linux__) || defined(__EMSCRIPTEN__)
+    const auto elfRegion = [&]() -> std::expected<Region, Error> {
+        const auto headerBytes = readAt(0U, sizeof(Elf64_Ehdr));
+        if (!headerBytes) {
+            return std::unexpected(headerBytes.error());
+        }
+        Elf64_Ehdr header;
+        std::memcpy(&header, headerBytes->data(), sizeof(header));
+        if (header.e_ident[EI_CLASS] != ELFCLASS64 || header.e_ident[EI_DATA] != ELFDATA2LSB || header.e_shentsize != sizeof(Elf64_Shdr)) {
+            return fail("not a little-endian ELF64 file");
+        }
+        if (header.e_shstrndx >= header.e_shnum) {
+            return fail(std::format("section name table {} is not among the {} sections", header.e_shstrndx, header.e_shnum));
+        }
+        const auto tableBytes = readAt(header.e_shoff, std::uint64_t{header.e_shnum} * sizeof(Elf64_Shdr));
+        if (!tableBytes) {
+            return std::unexpected(tableBytes.error());
+        }
+        std::vector<Elf64_Shdr> sections(header.e_shnum);
+        std::memcpy(sections.data(), tableBytes->data(), tableBytes->size());
+        const Elf64_Shdr& nameTable = sections[header.e_shstrndx];
+        const auto        names     = readAt(nameTable.sh_offset, nameTable.sh_size);
+        if (!names) {
+            return std::unexpected(names.error());
+        }
+        const auto section = std::ranges::find_if(sections, [&](const Elf64_Shdr& candidate) { return candidate.sh_type == SHT_PROGBITS && candidate.sh_name < names->size() && std::string_view(*names).substr(candidate.sh_name, kElfSectionName.size()) == kElfSectionName; });
+        if (section == sections.end()) {
+            return fail("no .gr4meta section");
+        }
+        if (section->sh_size > kMaxMetadataSize) {
+            return fail(std::format(".gr4meta of {} bytes exceeds {}", section->sh_size, kMaxMetadataSize));
+        }
+        return Region{section->sh_offset, section->sh_offset + section->sh_size};
+    };
+#else
+    const auto elfRegion = [&]() -> std::expected<Region, Error> { return fail("ELF metadata is not read on this platform"); };
+#endif
+    const auto wasmRegion = [&]() -> std::expected<Region, Error> {
+        for (std::uint64_t offset = 8U; offset < fileSize;) {
+            const auto head = readAt(offset, std::min<std::uint64_t>(1UZ + kMaxLebSize, fileSize - offset)); // section id, LEB128 u32 size
+            if (!head) {
+                return std::unexpected(head.error());
+            }
+            std::uint64_t size = 0U;
+            std::size_t   used = 1UZ;
+            for (unsigned shift = 0U;; shift += 7U) {
+                if (used > kMaxLebSize) {
+                    return fail("WASM section size longer than 5 LEB128 bytes");
+                }
+                if (used >= head->size()) {
+                    return fail("truncated WASM section header");
+                }
+                const auto byte = static_cast<std::uint8_t>((*head)[used++]);
+                size |= std::uint64_t{byte & 0x7fU} << shift;
+                if ((byte & 0x80U) == 0U) {
+                    break;
+                }
+            }
+            if (size > fileSize - offset - used) {
+                return fail("WASM section beyond the file size");
+            }
+            if (static_cast<std::uint8_t>((*head)[0]) == kWasmDataSection) {
+                return Region{offset + used, offset + used + size};
+            }
+            offset += used + size;
+        }
+        return fail("no WASM data section");
+    };
+
+    const auto fileMagic = readAt(0U, 4U);
+    if (!fileMagic) {
+        return std::unexpected(fileMagic.error());
+    }
+    const auto region = [&]() -> std::expected<Region, Error> {
+        if (*fileMagic == "\x7f"
+                          "ELF") {
+            return elfRegion();
+        }
+        if (*fileMagic == std::string_view("\0asm", 4UZ)) {
+            return wasmRegion();
+        }
+        return fail("neither an ELF nor a WASM file");
+    }();
+    if (!region) {
+        return std::unexpected(region.error());
+    }
+
+    // every frame in the region: one header frame, any number of fragments; a file uses one encoding for all of them
+    struct FrameKind {
+        std::string_view magic;
+        bool             isHeader;
+        bool             isCompressed;
+    };
+    const std::array<FrameKind, 4UZ> kinds{{{{kMetadataMagic.data(), kMetadataMagic.size()}, true, false}, {{kFactsMagic.data(), kFactsMagic.size()}, false, false}, {{kMetadataCompressedMagic.data(), kMetadataCompressedMagic.size()}, true, true}, {{kFactsCompressedMagic.data(), kFactsCompressedMagic.size()}, false, true}}};
+    const std::string_view           magicPrefix{kMetadataMagic.data(), 4UZ}; // "\x7fGR4", shared by the four magics
+    std::optional<std::string>       header;
+    std::vector<std::string>         fragments;
+    std::optional<bool>              isCompressed;
+    std::size_t                      storedBytes   = 0UZ;
+    std::size_t                      inflatedBytes = 0UZ;
+    for (std::uint64_t chunkBegin = region->begin; chunkBegin < region->end; chunkBegin += kScanChunkSize) {
+        const auto chunk = readAt(chunkBegin, std::min<std::uint64_t>(kScanChunkSize + kMetadataMagic.size() - 1UZ, region->end - chunkBegin));
+        if (!chunk) {
+            return std::unexpected(chunk.error());
+        }
+        for (std::size_t at = chunk->find(magicPrefix); at < kScanChunkSize; at = chunk->find(magicPrefix, at + 1UZ)) { // npos ends the loop
+            const auto kindIt = std::ranges::find_if(kinds, [&](const FrameKind& candidate) { return chunk->compare(at, candidate.magic.size(), candidate.magic) == 0; });
+            if (kindIt == kinds.end()) {
+                continue;
+            }
+            const FrameKind&    kind       = *kindIt;
+            const std::uint64_t frameBegin = chunkBegin + at;
+            if (region->end - frameBegin < kFrameHeaderSize) {
+                continue;
+            }
+            const auto frameHeader = readAt(frameBegin + kind.magic.size(), 4UZ);
+            if (!frameHeader) {
+                return std::unexpected(frameHeader.error());
+            }
+            const auto        byteAt = [&frameHeader](std::size_t i) { return static_cast<std::size_t>(static_cast<std::uint8_t>((*frameHeader)[i])); };
+            const std::size_t size   = byteAt(0UZ) | (byteAt(1UZ) << 8U) | (byteAt(2UZ) << 16U) | (byteAt(3UZ) << 24U);
+            if (size > kMaxMetadataSize || size > region->end - frameBegin - kFrameHeaderSize) {
+                continue;
+            }
+            if (isCompressed.value_or(kind.isCompressed) != kind.isCompressed) {
+                return fail("frames of plain and compressed encoding in one file");
+            }
+            isCompressed = kind.isCompressed;
+            storedBytes += size;
+            if (storedBytes > kMaxMetadataSize) {
+                return fail(std::format("metadata of {} bytes in the frames exceeds {}", storedBytes, kMaxMetadataSize));
+            }
+            if (part == MetadataPart::headerOnly && !kind.isHeader) {
+                continue;
+            }
+            auto payload = readAt(frameBegin + kFrameHeaderSize, size);
+            if (!payload) {
+                return std::unexpected(payload.error());
+            }
+            if (kind.isCompressed) {
+                const auto inflated = gr::compression::decompress(std::as_bytes(std::span(*payload)), gr::compression::Format::gzip, kMaxMetadataSize - inflatedBytes);
+                if (!inflated) {
+                    return fail(std::format("a compressed frame does not inflate within the cap of {} bytes", kMaxMetadataSize));
+                }
+                payload->assign(reinterpret_cast<const char*>(inflated->data()), inflated->size());
+            }
+            inflatedBytes += payload->size();
+            if (!kind.isHeader) {
+                fragments.push_back(std::move(*payload));
+            } else if (header) {
+                return fail("more than one module header frame");
+            } else {
+                header = std::move(*payload);
+            }
+        }
+    }
+    if (!header) {
+        return fail("no metadata frame");
+    }
+    std::ranges::sort(fragments);
+    for (const std::string& fragment : fragments) {
+        *header += fragment;
+    }
+    return std::move(*header);
+}
+
+} // namespace
+
+std::expected<std::string, Error> readModuleMetadata(const std::filesystem::path& path) { return readMetadataFrames(path, MetadataPart::joined); }
+
 std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::string_view uri) {
     const std::string indexUri     = joinUri(uri, "index.yaml");
     const auto        indexContent = detail::readUriToString(indexUri);
@@ -347,9 +600,9 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
     }
 
     auto bundle          = std::make_shared<YamlBundle>();
-    bundle->moduleIdText = mapField(*indexMap, "bundle", std::string());
-    bundle->versionText  = mapField(*indexMap, "version", std::string());
-    bundle->licenseText  = mapField(*indexMap, "license", std::string());
+    bundle->moduleIdText = indexMap->value_or<std::string>("bundle", std::string());
+    bundle->versionText  = indexMap->value_or<std::string>("version", std::string());
+    bundle->licenseText  = indexMap->value_or<std::string>("license", std::string());
     if (bundle->moduleIdText.empty()) {
         return refuse(std::format("YAML bundle '{}': '{}' has no 'bundle' (the module id)", uri, indexUri));
     }
@@ -359,7 +612,7 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
     if (indexMap->find("assets") == indexMap->cend()) {
         return refuse(std::format("YAML bundle '{}': '{}' has no 'assets' list", uri, indexUri));
     }
-    const auto assetsList = mapField(*indexMap, "assets", gr::Tensor<gr::Value>{});
+    const auto assetsList = indexMap->value_or<gr::Tensor<gr::Value>>("assets", gr::Tensor<gr::Value>{}, indexMap->resource());
 
     const auto      cacheDir = std::filesystem::path(detail::assetsCacheDir()) / "asset_cache";
     std::error_code createEc;
@@ -374,7 +627,7 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
         if (!assetMap) {
             return refuse(std::format("YAML bundle '{}': an entry of 'assets' in '{}' is not a map", uri, indexUri));
         }
-        const auto file = mapField(*assetMap, "file", std::string());
+        const auto file = assetMap->value_or<std::string>("file", std::string());
         if (file.empty()) {
             return refuse(std::format("YAML bundle '{}': an entry of 'assets' in '{}' has no 'file'", uri, indexUri));
         }
@@ -383,7 +636,7 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
 
         std::expected<std::string, pmt::yaml::ParseError> blockContent;
         if (cacheAvailable) {
-            const auto modified     = mapField(*assetMap, "modified", "undefined"s);
+            const auto modified     = assetMap->value_or<std::string>("modified", "undefined"s);
             const auto modifiedTime = detail::parseTimestamp(modified);
             const auto cachePath    = cacheDir / detail::uriToCacheFilename(blockUri);
             if (const bool cacheHit = modifiedTime && std::filesystem::exists(cachePath) && std::chrono::file_clock::to_sys(std::filesystem::last_write_time(cachePath)) >= *modifiedTime; cacheHit) {
@@ -407,8 +660,8 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
         if (!blockMap) {
             return refuse(std::format("YAML bundle '{}': malformed '{}': {} (line {})", uri, blockUri, blockMap.error().message, blockMap.error().line));
         }
-        const auto metadata  = mapField(*blockMap, "definition_metadata", gr::property_map{});
-        auto       blockType = mapField(metadata, "block_type", std::string());
+        const auto metadata  = blockMap->value_or<gr::property_map>("definition_metadata", gr::property_map{}, blockMap->resource());
+        auto       blockType = metadata.value_or<std::string>("block_type", std::string());
         if (blockType.empty()) {
             return refuse(std::format("YAML bundle '{}': '{}' has no 'definition_metadata.block_type'", uri, blockUri));
         }

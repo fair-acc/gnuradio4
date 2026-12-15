@@ -10,6 +10,7 @@
 #include <ranges>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/algorithm/signal/SignalGeneratorCore.hpp>
@@ -32,6 +33,7 @@ Every lag is independent, so the block states its window and the framework may r
 domain it is placed.
 
  * G. L. Turin, "An introduction to matched filters", IRE Trans. Inf. Theory, vol. 6, no. 3, pp. 311-329, 1960.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCorrelation>;
 
     using Real                              = decltype(std::abs(T{}));
     static constexpr std::size_t kMaxLength = 1048576UZ;

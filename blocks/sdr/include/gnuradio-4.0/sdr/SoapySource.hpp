@@ -2,6 +2,7 @@
 #define GNURADIO_SOAPY_SOURCE_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
@@ -34,6 +35,7 @@ Operating modes:
   clk disconnected: emits best-effort wall-clock timestamps on every chunk
 
 Tested with RTL-SDR and LimeSDR drivers.)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAntenna, gr::BlockShape::pill>;
 
     using TSizeChecker = Limits<std::uint32_t{1}, std::numeric_limits<std::uint32_t>::max(), [](std::uint32_t x) { return std::has_single_bit(x); }>;
     using TBasePort    = PortOut<T>;

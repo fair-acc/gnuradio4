@@ -2,6 +2,7 @@
 #define GNURADIO_SOAPY_SINK_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
 
@@ -21,6 +22,7 @@ Supports single and multi-channel TX via SoapySDR's device-agnostic API.
 Uses a dedicated IO thread to decouple hardware latency from the scheduler.
 Shares the underlying SoapySDR device handle with SoapySource when both use
 the same driver string, enabling full-duplex TX/RX operation.)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAntenna, gr::BlockShape::pill>;
 
     using TSizeChecker  = Limits<std::uint32_t{1}, std::numeric_limits<std::uint32_t>::max(), [](std::uint32_t x) { return std::has_single_bit(x); }>;
     using TBasePort     = PortIn<T>;

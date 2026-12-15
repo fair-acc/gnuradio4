@@ -281,10 +281,20 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
                                                          gnuradio4::GrTestingBlocksShared)
 
   add_ut_test(qa_ModuleSources)
-  add_dependencies(qa_ModuleSources good_math_plugin good_conversion_plugin bad_plugin)
+  add_dependencies(
+    qa_ModuleSources
+    good_math_plugin
+    good_conversion_plugin
+    bad_plugin
+    foreign_frame_plugin
+    GoodBasePlugin)
 
   add_ut_test(qa_ModuleLoading)
   add_dependencies(qa_ModuleLoading GoodBasePlugin)
+
+  add_ut_test(qa_ModuleMetadata)
+  add_dependencies(qa_ModuleMetadata GoodBasePlugin good_math_plugin)
+  target_compile_definitions(qa_ModuleMetadata PRIVATE GR_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
 
   add_ut_test(qa_ModuleLifetime)
   target_link_libraries(qa_ModuleLifetime PRIVATE gnuradio-blocklib-core)
@@ -327,12 +337,24 @@ elseif(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND EMSCRIPTEN
   add_ut_test(qa_ModuleSources)
   target_link_libraries(qa_ModuleSources PRIVATE gnuradio-core-dynload)
   target_link_options(qa_ModuleSources PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
-  add_dependencies(qa_ModuleSources good_math_plugin good_conversion_plugin bad_plugin)
+  add_dependencies(
+    qa_ModuleSources
+    good_math_plugin
+    good_conversion_plugin
+    bad_plugin
+    foreign_frame_plugin)
 
   add_ut_test(qa_ModuleLoading)
   target_link_libraries(qa_ModuleLoading PRIVATE gnuradio-core-dynload)
   target_link_options(qa_ModuleLoading PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
   add_dependencies(qa_ModuleLoading GoodBasePlugin)
+
+  # the reader scans the side module's bytes, so the file travels inside the test
+  add_ut_test(qa_ModuleMetadata)
+  target_link_options(qa_ModuleMetadata PRIVATE
+                      "SHELL:--embed-file $<TARGET_FILE:GoodBasePlugin>@/plugins/libGoodBasePlugin.wasm")
+  set_target_properties(qa_ModuleMetadata PROPERTIES LINK_DEPENDS $<TARGET_FILE:GoodBasePlugin>)
+  add_dependencies(qa_ModuleMetadata GoodBasePlugin)
 endif()
 
 if(GR_USE_ADAPTIVE_CPP)

@@ -528,6 +528,7 @@ struct PortDescriptor {
     static constexpr bool          kIsArithmeticLikeValueType = gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>;
     static constexpr bool          kIsSynch                   = !std::disjunction_v<std::is_same<Async, Attributes>...>;
 
+    using Domain   = meta::typelist<Attributes...>::template find_or_default<is_port_domain, CPU>;
     using Required = meta::typelist<Attributes...>::template find_or_default<is_required_samples, RequiredSamples<std::dynamic_extent, std::dynamic_extent>>;
 
     // directly used as the return type of processOne (if there are multiple PortDescriptors a tuple of all value_types)

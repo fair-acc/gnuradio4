@@ -31,6 +31,17 @@ if(NOT EMSCRIPTEN AND TARGET gnuradio4::GrBasicBlocksShared)
     target_link_libraries(qa_apptest_LoadingPlainBlocklibs PRIVATE gnuradio-core gnuradio-blocklib-core)
     target_compile_definitions(qa_apptest_LoadingPlainBlocklibs
                                PRIVATE PLAIN_BLOCKLIB_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/../../../blocks/basic")
+
+    add_ut_test(qa_InTreePlugins)
+    target_link_libraries(qa_InTreePlugins PRIVATE gnuradio-core)
+    target_compile_definitions(qa_InTreePlugins PRIVATE GR4_BLOCKS_BINARY_DIR="${PROJECT_BINARY_DIR}/blocks")
+
+    if(GR4_COMPRESS_MODULE_METADATA AND TARGET GrTriggerBlocksPlugin)
+      add_ut_test(qa_CompressedMetadata)
+      target_link_libraries(qa_CompressedMetadata PRIVATE gnuradio-core)
+      target_compile_definitions(qa_CompressedMetadata PRIVATE PLUGIN_FILE="$<TARGET_FILE:GrTriggerBlocksPlugin>")
+      add_dependencies(qa_CompressedMetadata GrTriggerBlocksPlugin)
+    endif()
   endif()
 
 endif()

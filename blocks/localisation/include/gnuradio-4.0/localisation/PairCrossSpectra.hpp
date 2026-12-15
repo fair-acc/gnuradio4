@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -206,6 +207,7 @@ On a device N must be a power of two and the samples `float` or `std::complex<fl
 References: C. H. Knapp and G. C. Carter, "The generalized correlation method for estimation of time delay," IEEE Trans. Acoust., Speech,
 Signal Process., vol. 24, no. 4, pp. 320-327, 1976; J. Chen, J. Benesty, and Y. Huang, "Time delay estimation in room acoustic
 environments: an overview," EURASIP J. Adv. Signal Process., vol. 2006, art. 026503, 2006.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCorrelation>;
 
     using Real    = gr::meta::fundamental_base_value_type_t<T>;
     using Complex = std::complex<Real>;
@@ -376,6 +378,7 @@ samples are none), +inf without one or when that is not positive. A peak at the 
 References: J. O. Smith III and X. Serra, "PARSHL: An analysis/synthesis program for non-harmonic sounds based on a sinusoidal
 representation," in Proc. ICMC, 1987, pp. 290-297; E. Jacobsen and P. Kootsookos, "Fast, accurate frequency estimators," IEEE Signal
 Process. Mag., vol. 24, no. 3, pp. 123-125, 2007.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     TensorPortIn<T>  in;
     TensorPortOut<T> out;

@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/meta/UncertainValue.hpp>
@@ -126,6 +127,7 @@ requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct Abs : Block<Abs<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief basic block to calculate the absolute (magnitude) value of a complex or arithmetic input stream">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAbsolute>;
     PortIn<T>  in;
     PortOut<R> abs;
 
@@ -178,6 +180,7 @@ requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct Arg : Block<Arg<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief basic block to calculate the argument (phase angle, [radians]) of a complex input stream">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAngle>;
     PortIn<T>  in;
     PortOut<R> arg;
 
@@ -191,6 +194,7 @@ GR_REGISTER_BLOCK(gr::blocks::type::converter::Conjugate, [T], [ std::complex<fl
 template<meta::complex_like T>
 struct Conjugate : Block<Conjugate<T>> {
     using Description = Doc<"@brief complex conjugate of each sample; `x * conj(y)` is the cross-spectrum of two spectra">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConjugate>;
     PortIn<T>  in;
     PortOut<T> out;
 
@@ -423,6 +427,7 @@ GR_REGISTER_BLOCK(gr::blocks::type::converter::MagnitudeSquared, [T], [ std::com
 template<meta::complex_like T>
 struct MagnitudeSquared : Block<MagnitudeSquared<T>> {
     using Description = Doc<"Produces the squared magnitude of each complex sample.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSquare>;
     using R           = meta::fundamental_base_value_type_t<T>;
     PortIn<T>  in;
     PortOut<R> out;

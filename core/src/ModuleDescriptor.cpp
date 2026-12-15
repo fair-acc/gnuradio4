@@ -122,11 +122,23 @@ std::expected<void, Error> checkAbi(const Descriptor& module, std::string_view h
     if (module.abiFingerprint == nullptr) {
         return refuse("module '{}' has no ABI fingerprint", name);
     }
-    if (std::string_view{module.abiFingerprint} == hostAbi) {
+    return checkAbiFingerprint(name, module.abiFingerprint, hostAbi);
+}
+
+std::expected<void, Error> checkAbiFingerprint(std::string_view name, std::string_view moduleAbi, std::string_view hostAbi) noexcept {
+    if (moduleAbi == hostAbi) {
         return {};
     }
+    constexpr std::string_view kHeadersField = ";headers=";
+    if (const std::size_t headersAt = hostAbi.find(kHeadersField); headersAt != std::string_view::npos && !moduleAbi.contains(kHeadersField)) { // equal but for the host's header hash, compared without allocating (qa_Embedded)
+        const std::string_view beforeHeaders = hostAbi.substr(0UZ, headersAt);
+        const std::string_view afterHeaders  = hostAbi.substr(std::min(hostAbi.find(';', headersAt + 1UZ), hostAbi.size()));
+        if (moduleAbi.size() == beforeHeaders.size() + afterHeaders.size() && moduleAbi.starts_with(beforeHeaders) && moduleAbi.ends_with(afterHeaders)) {
+            return {};
+        }
+    }
 
-    const std::vector<Field> moduleFields     = splitFields(module.abiFingerprint);
+    const std::vector<Field> moduleFields     = splitFields(moduleAbi);
     std::vector<Field>       hostFields       = splitFields(hostAbi);
     const bool               moduleHasHeaders = std::ranges::any_of(moduleFields, [](const Field& field) { return field.key == "headers"; });
     if (!moduleHasHeaders) { // makeDescriptor() and insert<T>() descriptors carry no header hash

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
@@ -24,6 +25,7 @@ struct Rotator : gr::Block<Rotator<T>> {
 This block supports either `phase_increment` in radians per sample (x) or relative `frequency_shift` in Hz for a
 given 'sample_rate' in Hz (N.B sample_rate is normalised to '1' by default).
  )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimes, gr::BlockShape::circle>;
 
     PortIn<T>  in;
     PortOut<T> out;

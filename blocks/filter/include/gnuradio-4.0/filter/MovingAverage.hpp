@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
 #include <gnuradio-4.0/meta/DeviceAnnotations.hpp>
@@ -399,6 +400,48 @@ GR_REGISTER_BLOCK("gr::filter::ExponentialMinimum", gr::filter::Average, ([T], g
 GR_REGISTER_BLOCK("gr::filter::ExponentialMaximum", gr::filter::Average, ([T], gr::filter::Statistic::maximum, true), [ float, double ])
 GR_REGISTER_BLOCK("gr::filter::ExponentialLogPower", gr::filter::Average, ([T], gr::filter::Statistic::logPower, true), [ float, double, std::complex<float>, std::complex<double> ])
 
+/// the icon of a `Statistic`: its symbol where it has a well-known one, none otherwise
+template<Statistic statistic>
+struct AverageIcon {
+    using type = gr::BlockIcon<>;
+};
+template<>
+struct AverageIcon<Statistic::maximum> {
+    using type = gr::BlockIcon<gr::glyph::kMaximum>;
+};
+template<>
+struct AverageIcon<Statistic::minimum> {
+    using type = gr::BlockIcon<gr::glyph::kMinimum>;
+};
+template<>
+struct AverageIcon<Statistic::mean> {
+    using type = gr::BlockIcon<gr::glyph::kMean>;
+};
+template<>
+struct AverageIcon<Statistic::sum> {
+    using type = gr::BlockIcon<gr::glyph::kSum>;
+};
+template<>
+struct AverageIcon<Statistic::rms> {
+    using type = gr::BlockIcon<gr::glyph::kSquareRoot>;
+};
+template<>
+struct AverageIcon<Statistic::variance> {
+    using type = gr::BlockIcon<gr::glyph::kVariance>;
+};
+template<>
+struct AverageIcon<Statistic::unbiasedVariance> {
+    using type = gr::BlockIcon<gr::glyph::kVariance>;
+};
+template<>
+struct AverageIcon<Statistic::stdDev> {
+    using type = gr::BlockIcon<gr::glyph::kStdDev>;
+};
+template<>
+struct AverageIcon<Statistic::unbiasedStdDev> {
+    using type = gr::BlockIcon<gr::glyph::kStdDev>;
+};
+
 template<typename T, Statistic statistic, bool exponential>
 requires detail::Averageable<T, statistic, exponential>
 struct Average : Block<Average<T, statistic, exponential>, Resampling<>> {
@@ -411,6 +454,7 @@ A complex mean or sum keeps the phase (fed `x * conj(y)`: the averaged cross-spe
 Extremes: the exponential form attacks instantly and releases exponentially; the moving form rescans when the extreme leaves, O(n_frames) on a monotonic input.
 
 [1] B. P. Welford, "Note on a method for calculating corrected sums of squares and products", Technometrics, vol. 4, no. 3, pp. 419-420, 1962.)"">;
+    using Icon        = typename AverageIcon<statistic>::type;
 
     using Kernel = detail::PositionAverage<T, statistic, exponential>;
     using R      = Kernel::R;

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/signal/PhaseLockedLoopCore.hpp>
 #include <gnuradio-4.0/digital/Constellation.hpp>
@@ -29,6 +30,7 @@ The frequency output, the offset in Hz, may stay unconnected.
 
  * J. P. Costas, "Synchronous communications", Proc. IRE, vol. 44, no. 12, pp. 1713-1718, 1956.
  * M. Rice, "Digital Communications: A Discrete-Time Approach". Upper Saddle River, NJ: Pearson Prentice Hall, 2009, ch. 7 and app. C.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPhase>;
 
     PortIn<std::complex<T>>  in;
     PortOut<std::complex<T>> out;

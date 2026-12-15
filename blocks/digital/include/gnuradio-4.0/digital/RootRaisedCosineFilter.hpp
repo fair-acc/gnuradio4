@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/filter/RaisedCosine.hpp>
 
@@ -28,6 +29,7 @@ At the symbol instants, the output then gives back the sent points with almost n
 It also removes the noise outside (1 + excess_bandwidth) times the symbol rate and delays the signal by filter_span / 2 symbols.
 
  * J. G. Proakis and M. Salehi, "Digital Communications", 5th ed. New York: McGraw-Hill, 2008, ch. 9.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kRaisedCosine>;
 
     static constexpr gr::Size_t kMaxSamplesPerSymbol = 1024U;
     static constexpr gr::Size_t kMaxFilterSpan       = 1024U;

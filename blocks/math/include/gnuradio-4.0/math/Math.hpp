@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
@@ -61,6 +62,36 @@ struct MultipliesConjugate {
     }
 };
 
+/// the icon of a `PairOp` (circle) or `ConstOp` (triangle, the gain outline) form: the sign of its operation
+template<typename TOp, gr::BlockShape shape>
+struct ElementwiseIcon {
+    using type = gr::BlockIcon<>;
+};
+template<typename T, gr::BlockShape shape>
+struct ElementwiseIcon<std::plus<T>, shape> {
+    using type = gr::BlockIcon<gr::glyph::kPlus, shape>;
+};
+template<typename T, gr::BlockShape shape>
+struct ElementwiseIcon<std::minus<T>, shape> {
+    using type = gr::BlockIcon<gr::glyph::kMinus, shape>;
+};
+template<typename T, gr::BlockShape shape>
+struct ElementwiseIcon<std::multiplies<T>, shape> {
+    using type = gr::BlockIcon<gr::glyph::kTimes, shape>;
+};
+template<typename T, gr::BlockShape shape>
+struct ElementwiseIcon<std::divides<T>, shape> {
+    using type = gr::BlockIcon<gr::glyph::kDivide, shape>;
+};
+template<typename T, gr::BlockShape shape>
+struct ElementwiseIcon<MultipliesConjugate<T>, shape> {
+    using type = gr::BlockIcon<gr::glyph::kConjugateProduct, shape>;
+};
+template<typename T, gr::BlockShape shape>
+struct ElementwiseIcon<std::bit_and<T>, shape> {
+    using type = gr::BlockIcon<gr::glyph::kAnd>;
+};
+
 GR_REGISTER_BLOCK("gr::blocks::math::AddConst", gr::blocks::math::ConstOp, ([T], std::plus<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::SubtractConst", gr::blocks::math::ConstOp, ([T], std::minus<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::AddPair", gr::blocks::math::PairOp, ([T], std::plus<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
@@ -75,6 +106,7 @@ GR_REGISTER_BLOCK("gr::blocks::math::AndConst", gr::blocks::math::ConstOp, ([T],
 template<typename T, typename op>
 struct ConstOp : Block<ConstOp<T, op>> {
     using Description = Doc<"@brief applies `op` to each sample and `value`: AddConst, SubtractConst, MultiplyConst, DivideConst and AndConst (GR3: And Const) are its registered forms">;
+    using Icon        = typename ElementwiseIcon<op, gr::BlockShape::triangle>::type;
 
     PortIn<T>  in{};
     PortOut<T> out{};
@@ -130,12 +162,55 @@ GR_REGISTER_BLOCK("gr::blocks::math::Xor", gr::blocks::math::ReduceOp, ([T], std
 GR_REGISTER_BLOCK("gr::blocks::math::Max", gr::blocks::math::ReduceOp, ([T], gr::blocks::math::Maximum<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double ])
 GR_REGISTER_BLOCK("gr::blocks::math::Min", gr::blocks::math::ReduceOp, ([T], gr::blocks::math::Minimum<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double ])
 
+/// the icon of a `ReduceOp` form: the sign of its operation
+template<typename TOp>
+struct ReduceIcon {
+    using type = gr::BlockIcon<>;
+};
+template<typename T>
+struct ReduceIcon<std::plus<T>> {
+    using type = gr::BlockIcon<gr::glyph::kSum, gr::BlockShape::circle>;
+};
+template<typename T>
+struct ReduceIcon<std::minus<T>> {
+    using type = gr::BlockIcon<gr::glyph::kMinus, gr::BlockShape::circle>;
+};
+template<typename T>
+struct ReduceIcon<std::multiplies<T>> {
+    using type = gr::BlockIcon<gr::glyph::kProduct, gr::BlockShape::circle>;
+};
+template<typename T>
+struct ReduceIcon<std::divides<T>> {
+    using type = gr::BlockIcon<gr::glyph::kDivide, gr::BlockShape::circle>;
+};
+template<typename T>
+struct ReduceIcon<std::bit_and<T>> {
+    using type = gr::BlockIcon<gr::glyph::kAnd>;
+};
+template<typename T>
+struct ReduceIcon<std::bit_or<T>> {
+    using type = gr::BlockIcon<gr::glyph::kOr>;
+};
+template<typename T>
+struct ReduceIcon<std::bit_xor<T>> {
+    using type = gr::BlockIcon<gr::glyph::kXor>;
+};
+template<typename T>
+struct ReduceIcon<Maximum<T>> {
+    using type = gr::BlockIcon<gr::glyph::kMaximum>;
+};
+template<typename T>
+struct ReduceIcon<Minimum<T>> {
+    using type = gr::BlockIcon<gr::glyph::kMinimum>;
+};
+
 template<typename T, typename op>
 requires gr::arithmetic_or_complex_like<gr::meta::fundamental_base_value_type_t<T>>
 struct ReduceOp : Block<ReduceOp<T, op>> {
     using Description = Doc<R""(@brief folds the `n_inputs` inputs sample by sample with `op`: out = op(op(in#0, in#1), in#2) â€¦
 
 Add, Subtract, Multiply, Divide, And, Or, Xor, Max (GR3: Max) and Min (GR3: Min) are its registered forms.)"">;
+    using Icon        = typename ReduceIcon<op>::type;
 
     std::vector<PortIn<T>> in;
     PortOut<T>             out;
@@ -178,6 +253,7 @@ The two-port form of Add/Subtract/Multiply/Divide, plus MultiplyConjugate: in0 Â
 number of inputs at two, which is what lets it run per-sample on an accelerator: a port count that is only known
 at run time cannot be handed to a kernel.
 )"">;
+    using Icon        = typename ElementwiseIcon<op, gr::BlockShape::circle>::type;
 
     PortIn<T>  in0;
     PortIn<T>  in1;
@@ -241,6 +317,7 @@ struct Clamp : Block<Clamp<T>> {
     using Description = Doc<R""(@brief limits each sample to [`low`, `high`] (GR3: Rail); a reversed band is swapped.
 
 A complex sample has its magnitude limited and keeps its phase; zero, which has no phase, becomes `low` on the real axis.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kLimiter>;
     using R           = meta::fundamental_base_value_type_t<T>;
 
     PortIn<T>  in;
@@ -282,6 +359,7 @@ GR_REGISTER_BLOCK(gr::blocks::math::Not, [T], [ uint8_t, uint16_t, uint32_t, uin
 template<std::integral T>
 struct Not : Block<Not<T>> {
     using Description = Doc<"@brief inverts every bit of each sample (GR3: Not)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kNot>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -299,6 +377,7 @@ GR_REGISTER_BLOCK(gr::blocks::math::Power, [T], [ std::complex<float>, std::comp
 template<meta::complex_like T>
 struct Power : Block<Power<T>> {
     using Description = Doc<"@brief raises each sample to the integer `exponent` by repeated squaring (GR3: Exponentiate Const Int)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPower>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -345,6 +424,7 @@ template<typename T>
 requires std::floating_point<T> || meta::complex_like<T>
 struct Transcendental : Block<Transcendental<T>> {
     using Description = Doc<"@brief applies `function` to each sample (GR3: Transcendental)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
 
     PortIn<T>  in;
     PortOut<T> out;

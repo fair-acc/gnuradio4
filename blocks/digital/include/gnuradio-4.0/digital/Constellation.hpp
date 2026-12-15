@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/filter/RaisedCosine.hpp>
 
@@ -114,6 +115,7 @@ The output has samples_per_symbol samples per symbol, a delay of filter_span / 2
 At the receiver, RootRaisedCosineFilter with the same settings is the matched filter.
 
  * J. G. Proakis and M. Salehi, "Digital Communications", 5th ed. New York: McGraw-Hill, 2008, ch. 3 and 9.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConstellation>;
 
     static constexpr gr::Size_t kMaxSamplesPerSymbol = 1024U;
     static constexpr gr::Size_t kMaxFilterSpan       = 1024U;
@@ -193,6 +195,7 @@ QAM16 also needs unit mean power, for example from an AutomaticGainControl after
 Carrier recovery may lock with the constellation turned onto itself, for BPSK by half a turn, which inverts all bits; for BPSK, a DifferentialDecoder after this block removes that.
 
  * J. G. Proakis and M. Salehi, "Digital Communications", 5th ed. New York: McGraw-Hill, 2008, ch. 4.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConstellation>;
 
     PortIn<std::complex<T>> in;
     PortOut<std::uint8_t>   out;

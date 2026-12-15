@@ -1,7 +1,7 @@
 # Plugins based on the blocklib generator
 gr_add_block_library(
   GoodBase
-  MODULE gr-test-goodbase
+  MODULE gr-test-goodbase DESCRIPTION "blocks the plugin tests load: a \"quoted\" word and a colon: here"
   MAKE_PLUGIN NO_INSTALL
   SOURCES good_base_plugin.cpp
   HEADERS good_base_plugin.hpp)
@@ -31,6 +31,7 @@ endfunction()
 add_non_blocklib_plugin(good_math_plugin)
 add_non_blocklib_plugin(good_conversion_plugin)
 add_non_blocklib_plugin(bad_plugin)
+add_non_blocklib_plugin(foreign_frame_plugin)
 
 # one source as module `lifetime` in two versions, one directory each, so both can be loaded side by side
 if(NOT EMSCRIPTEN)

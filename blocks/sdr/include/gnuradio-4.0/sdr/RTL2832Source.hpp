@@ -10,6 +10,7 @@
 #include <print>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
@@ -44,6 +45,7 @@ Operating modes:
   clk disconnected: emits best-effort wall-clock timestamps on every chunk
 
 A full output buffer drops samples; the next chunk carries their count in `n_dropped_samples`.)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAntenna, gr::BlockShape::pill>;
 
     gr::PortIn<std::uint8_t, Optional> clk;
     gr::PortOut<T>                     out;

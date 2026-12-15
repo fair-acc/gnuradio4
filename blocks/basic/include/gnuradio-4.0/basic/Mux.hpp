@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -211,6 +212,7 @@ A tag lands on its sample's place in the output, its `sample_rate` replaced by t
 the same tag on several inputs within one turn, as a Demux deals it to every channel, goes once, on its first place; a tag of a rate alone always goes.
 Only whole turns go out: the stream ends when an ended input cannot fill its next run.
 For `property_map` (or `property_map_view`) the ports are event ports and a turn counts events; host only.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kMerge, gr::BlockShape::trapezoid>;
 
     detail::PortsOf<detail::MuxIn<T>, nPorts> in;
     detail::MuxOut<T>                         out{detail::kEventPortConfig};
@@ -386,6 +388,7 @@ Without back_pressure every connected input moves on by the same count, so input
  [1] example: https://rxmarbles.com/#merge
  [2] detailed documentation: https://reactivex.io/documentation/operators/merge.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kMerge, gr::BlockShape::trapezoid>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -497,6 +500,7 @@ on its own sample in that sample's output, on the first sample of the same turn 
 its `sample_rate` is replaced by each output's, its `num_channels` dropped; an event's tag stays on its event.
 Only whole turns are dealt: a partial turn at the end of the stream stays behind.
 For `property_map` (or `property_map_view`) the ports are event ports and a turn counts events, dealt round-robin; host only.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSplit, gr::BlockShape::trapezoid>;
 
     detail::DemuxIn<T>                         in;
     detail::PortsOf<detail::MuxOut<T>, nPorts> out = detail::configuredPorts<detail::MuxOut<T>, nPorts>();
@@ -631,6 +635,7 @@ struct Demux<T, 0UZ, Routing::context> : gr::Block<Demux<T, 0UZ, Routing::contex
     out#0   ──────R:a─a─a──────▶    contexts = RAMP, FLATTOP
     out#1   ─────────────F:b─b─▶
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSplit, gr::BlockShape::trapezoid>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -760,6 +765,7 @@ struct Switch : gr::Block<Switch<T>, gr::NoTagPropagation> {
 
 Only the passed group's tags go out, and each switch as a `group` tag (G) on every output; the other groups' tags are dropped with their samples.
 The stream ends when the passed group's ends; every input needs a connection.)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch, gr::BlockShape::trapezoid>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

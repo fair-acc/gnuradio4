@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
@@ -146,6 +147,7 @@ DC and Nyquist cannot pass: a longer filter holds the quadrature closer to eithe
 
 [1] L. R. Rabiner and B. Gold, "Theory and Application of Digital Signal Processing", Englewood Cliffs, NJ: Prentice-Hall, 1975, sec. 3.25.)"">,
         Doc<"@brief the envelope of a real stream: the magnitude of its `HilbertTransform`, delayed with its tags by `(n_taps - 1) / 2`">>;
+    using Icon        = gr::BlockIcon<gr::glyph::kHilbert>;
     using TOut        = std::conditional_t<kOutput == HilbertOutput::complex, std::complex<T>, T>;
 
     PortIn<T>     in;
@@ -200,6 +202,7 @@ GR_REGISTER_BLOCK(gr::filter::HilbertTransformRealImag, [T], [ float, double ])
 template<std::floating_point T>
 struct HilbertTransformRealImag : Block<HilbertTransformRealImag<T>, NoTagPropagation> {
     using Description = Doc<"@brief the analytic signal of `HilbertTransform` with its real and imaginary parts on separate ports">;
+    using Icon        = gr::BlockIcon<gr::glyph::kHilbert>;
 
     PortIn<T>  in;
     PortOut<T> real;

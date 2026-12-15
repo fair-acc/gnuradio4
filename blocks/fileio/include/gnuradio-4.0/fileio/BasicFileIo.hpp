@@ -64,6 +64,7 @@ struct BasicFileSink : Block<BasicFileSink<T>> {
 The file can be played back using a 'BasicFileSource' or read by any program that supports binary files (e.g. Python, C, C++, MATLAB).
 For complex types, the binary file contains [float, double]s in IQIQIQ order. No metadata is included with the binary data.)
 Important: this implementation assumes a host-order, CPU architecture specific byte order!)"">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>; // optional shortening
 
@@ -169,6 +170,7 @@ struct BasicFileSource : Block<BasicFileSource<T>> {
 This source is the counterpart to 'BasicFileSink'.
 For complex types, the binary file contains [float, double]s in IQIQIQ order. No metadata is expected in the binary data.
 Important: this implementation assumes a host-order, CPU architecture specific byte order!)"">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>; // optional shortening

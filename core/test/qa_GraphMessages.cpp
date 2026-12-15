@@ -23,7 +23,7 @@ namespace ut = boost::ut;
 // when ut starts running the tests. It runs the tests when
 // its static objects get destroyed, which means other static
 // objects might have been destroyed before that.
-TestContext* context = new TestContext(paths{}, // plugin paths
+TestContext* context = new TestContext(paths{}, // plugin files
     gr::blocklib::initGrBasicBlocks,            //
     gr::blocklib::initGrTestingBlocks);
 

@@ -11,6 +11,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -39,6 +40,20 @@ GR_REGISTER_BLOCK("gr::blocks::trigger::EdgeTimeoutTrigger", gr::blocks::trigger
 GR_REGISTER_BLOCK("gr::blocks::trigger::IntervalTrigger", gr::blocks::trigger::ValueTrigger, ([T], gr::blocks::trigger::ValueCondition::interval), [ int16_t, int32_t, float, double ])
 GR_REGISTER_BLOCK("gr::blocks::trigger::ValueTrigger", gr::blocks::trigger::ValueTrigger, ([T], gr::blocks::trigger::ValueCondition::automatic), [ int16_t, int32_t, float, double ])
 
+/// the icon of a `ValueCondition`: its symbol where it has a well-known one, none otherwise
+template<ValueCondition condition>
+struct ValueTriggerIcon {
+    using type = gr::BlockIcon<>;
+};
+template<>
+struct ValueTriggerIcon<ValueCondition::level> {
+    using type = gr::BlockIcon<gr::glyph::kRisingEdge>;
+};
+template<>
+struct ValueTriggerIcon<ValueCondition::pulseWidth> {
+    using type = gr::BlockIcon<gr::glyph::kPulse>;
+};
+
 template<typename T, ValueCondition condition = ValueCondition::automatic>
 requires(std::is_arithmetic_v<T> && std::is_signed_v<T>)
 struct ValueTrigger : gr::Block<ValueTrigger<T, condition>, gr::NoTagPropagation> {
@@ -53,6 +68,7 @@ A `dead_time` after a reported trigger holds off the decisions dated within it, 
 
  [1] specification: IEEE Std 181-2011, transition and pulse parameters
 )">;
+    using Icon        = typename ValueTriggerIcon<condition>::type;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

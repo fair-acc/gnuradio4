@@ -5,6 +5,7 @@
 #include <memory_resource>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 #include <gnuradio-4.0/algorithm/filter/PolyphaseArbitraryResampler.hpp>
@@ -32,6 +33,7 @@ stream runs. `n_phases` sets how finely the delay is quantised and `n_taps` is t
 the floor follows `n_taps / n_phases`.
 
  * f. j. harris, "Multirate Signal Processing for Communication Systems". Upper Saddle River, NJ: Prentice Hall, 2004, ch. 7.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kResample>;
 
     PortIn<T>  in;
     PortOut<T> out;

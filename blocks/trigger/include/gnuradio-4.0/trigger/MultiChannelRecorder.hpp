@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -56,6 +57,7 @@ struct MultiChannelRecorder : gr::Block<MultiChannelRecorder<T>, gr::NoTagPropag
 A window is [anchor - pre, anchor + post).
 Each signal is named `<signal_name><channel index>`.
 )">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

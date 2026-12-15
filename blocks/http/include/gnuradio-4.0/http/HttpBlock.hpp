@@ -54,6 +54,7 @@ Each output item is a PMT map with:
 
 Internally this uses FileIo.
 )"">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::pill>;
 
     PortOut<gr::property_map> out;
 
@@ -170,6 +171,7 @@ Use content_type to set the Content-Type header.
 
 Internally this uses FileIo.
 )"">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::pill>;
 
     PortIn<std::uint8_t> in;
 

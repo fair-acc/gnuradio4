@@ -2,6 +2,7 @@
 #define GNURADIO_TRIGGER_SCHMITTTRIGGER_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/TimeBase.hpp>
@@ -38,6 +39,7 @@ A timing tag dates the edges from its own sample; a `trigger_time` set by messag
 
  [1] specification: IEEE Std 181-2011, transition and pulse parameters
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kHysteresis>;
     using enum gr::trigger::EdgeDetection;
     using value_t = meta::fundamental_base_value_type_t<T>;
 
