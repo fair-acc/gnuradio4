@@ -160,6 +160,9 @@ const boost::ut::suite ExportPortsTests_ = [] {
                 });
         }
 
+        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, scheduler::property::kRemoveBlock, //
+            property_map{{"uniqueName", demo.pass1->unique_name.value()}, {"_targetGraph", demo.graphUniqueName}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlockRemoved, .expectedHasData = false});
+
         // Stopping scheduler
         scheduler.requestStop();
         auto schedulerRet = schedulerThreadHandle.get();

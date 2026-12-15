@@ -107,7 +107,7 @@ class WatchdogService {
     }
 
 public:
-    static WatchdogService& instance() {
+    GNURADIO_EXPORT static WatchdogService& instance() {
         static WatchdogService service;
         return service;
     }
@@ -522,6 +522,7 @@ public:
         setMessageWakeUp(nullptr);
 
         stopWatchdog();
+        releaseMessageRings(*_graph);
 
         _executionOrder.reset(); // force earlier crashes if this is accessed after destruction (e.g. from thread that was kept running)
     }
@@ -558,6 +559,7 @@ public:
         stopWatchdog();
 
         auto oldGraph = std::exchange(_graph, std::move(newGraph));
+        releaseMessageRings(*oldGraph);
         {
             std::lock_guard progressLock(_currentProgressMutex);
             _currentProgress = _graph->progressHandle();
@@ -668,6 +670,16 @@ public:
     [[nodiscard]] std::span<const std::shared_ptr<BlockModel>> blocks() const noexcept { return _graph->blocks(); }
     [[nodiscard]] std::span<Edge>                              edges() noexcept { return _graph->edges(); }
     [[nodiscard]] std::span<const Edge>                        edges() const noexcept { return _graph->edges(); }
+
+    /// the message rings are created by this scheduler's module, so the children leave them before the scheduler lets go of the graph
+    static void releaseMessageRings(Graph& graph) {
+        std::ignore = graph.msgIn.disconnect();
+        std::ignore = graph.msgOut.disconnect();
+        graph::forEachBlock<TransparentBlockGroup>(graph, [](auto& block) {
+            std::ignore = block->msgIn->disconnect();
+            std::ignore = block->msgOut->disconnect();
+        });
+    }
 
     void connectBlockMessagePorts() {
         const auto available = _graph->msgIn.streamReader().available();
@@ -1717,10 +1729,13 @@ protected:
         }
 
         messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
-        if (auto removedBlock = targetGraph->removeBlockByName(uniqueName); removedBlock.has_value()) {
-            makeZombie(std::move(*removedBlock));
-        } else {
-            message.data = std::unexpected(removedBlock.error());
+        {
+            WorkQuiescenceGuard quiescence(this);
+            if (auto removedBlock = targetGraph->removeBlockByName(uniqueName); removedBlock.has_value()) {
+                makeZombie(std::move(*removedBlock));
+            } else {
+                message.data = std::unexpected(removedBlock.error());
+            }
         }
 
         return {message};
@@ -2161,7 +2176,8 @@ protected:
     // Useful for bulk operations such as "set grc yaml" message
     void makeAllZombies() {
         using enum lifecycle::State;
-        std::lock_guard guard(_zombieBlocksMutex);
+        WorkQuiescenceGuard quiescence(this);
+        std::lock_guard     guard(_zombieBlocksMutex);
 
         for (auto& block : this->_graph->blocks()) {
             switch (block->state()) {
@@ -2336,7 +2352,8 @@ protected:
             return message;
         }
 
-        auto replaceResult = targetGraph->replaceBlock(uniqueName, type, properties, blockRegistry());
+        WorkQuiescenceGuard quiescence(this);
+        auto                replaceResult = targetGraph->replaceBlock(uniqueName, type, properties, blockRegistry());
         if (!replaceResult) {
             message.data = std::unexpected(replaceResult.error());
             return message;

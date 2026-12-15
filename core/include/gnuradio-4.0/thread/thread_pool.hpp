@@ -27,6 +27,7 @@
 #include "../WaitStrategy.hpp"
 #include "thread_affinity.hpp"
 
+#include <gnuradio-4.0/Export.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
@@ -917,7 +918,7 @@ class Manager {
     }
 
 public:
-    static Manager& instance() {
+    GNURADIO_EXPORT static Manager& instance() {
         static Manager singleton;
         return singleton;
     }

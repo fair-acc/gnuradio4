@@ -42,6 +42,13 @@ if(NOT EMSCRIPTEN)
       ${LIFETIME_TARGET} PROPERTIES OUTPUT_NAME lifetime_plugin LIBRARY_OUTPUT_DIRECTORY
                                                                 ${CMAKE_CURRENT_BINARY_DIR}/lifetime_v${LIFETIME_MAJOR})
   endforeach()
+
+  # version 1 whose static initialiser registers a compute provider process-wide
+  add_non_blocklib_plugin(lifetime_plugin_provider lifetime_plugin.cpp)
+  target_compile_definitions(lifetime_plugin_provider PRIVATE LIFETIME_VERSION="1.0.0" LIFETIME_REGISTERS_PROVIDER)
+  set_target_properties(
+    lifetime_plugin_provider PROPERTIES OUTPUT_NAME lifetime_plugin LIBRARY_OUTPUT_DIRECTORY
+                                                                    ${CMAKE_CURRENT_BINARY_DIR}/lifetime_provider)
 endif()
 
 if(GR_ENABLE_EXCEPTIONS AND NOT GR_USE_ADAPTIVE_CPP AND NOT THREAD_SANITIZER)

@@ -101,8 +101,7 @@ struct for_name {
 
 namespace graph {
 inline static constexpr std::size_t  defaultMinBufferSize(bool isArithmeticLike) { return isArithmeticLike ? 65536UZ : 64UZ; }
-inline static constexpr std::int32_t defaultWeight   = 0;
-inline static const std::string      defaultEdgeName = "unnamed edge"; // Emscripten doesn't want constexpr strings
+inline static constexpr std::int32_t defaultWeight = 0;
 
 inline std::string format(GraphLike auto const& graph) {
     std::string out;
@@ -180,16 +179,16 @@ void forEachEdge(const GraphLike auto& root, Fn&& function, Edge::EdgeState filt
 
 } // namespace graph
 
+struct ExportedPortName {
+    std::string   blockUniqueName;
+    PortDirection direction;
+    std::string   internalName;
+    std::string   exportedName;
+};
+
 template<typename TSelf, typename TSubGraph = TSelf>
 class GraphWrapper : public BlockWrapper<TSelf> {
 protected:
-    struct PortNameMapper {
-        std::string internalName;
-        std::string exportedName;
-    };
-    std::unordered_multimap<std::string, PortNameMapper> _exportedInputPortsForBlock;
-    std::unordered_multimap<std::string, PortNameMapper> _exportedOutputPortsForBlock;
-
     static std::optional<Message> subgraphExportHandler(void* context, Message message) {
         auto*       wrapper = static_cast<GraphWrapper*>(context);
         const auto& data    = message.data.value();
@@ -252,9 +251,15 @@ public:
 
     GraphWrapper(TSubGraph&& original) : BlockWrapper<TSelf>(std::move(original)) { initExportPorts(); }
 
+    ~GraphWrapper() override { // an exported port is an accessor of the inner block's module, which closes with the inner block
+        this->_dynamicInputPorts.clear();
+        this->_dynamicOutputPorts.clear();
+    }
+
     [[nodiscard]] std::expected<void, Error> exportPort(bool exportFlag, std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, std::string_view exportedName, log::CallSite location = {}) noexcept override {
-        auto [infoIt, infoFound] = findExportedPortInfo(uniqueBlockName, portDirection, portName);
-        if (infoFound == exportFlag) {
+        auto&      exportedPorts = wrappedGraph()._exportedPorts;
+        const auto infoIt        = std::ranges::find_if(exportedPorts, [&](const ExportedPortName& exported) { return exported.blockUniqueName == uniqueBlockName && exported.direction == portDirection && exported.internalName == portName; });
+        if ((infoIt != exportedPorts.end()) == exportFlag) {
             return std::unexpected(Error(gr::format("Port {} in block {} export status already as desired {}", portName, uniqueBlockName, exportFlag)));
         }
 
@@ -263,15 +268,21 @@ public:
             return std::unexpected(port.error());
         }
 
-        auto& bookkeepingCollection = portDirection == PortDirection::INPUT ? _exportedInputPortsForBlock : _exportedOutputPortsForBlock;
-        auto& portCollection        = portDirection == PortDirection::INPUT ? this->_dynamicInputPorts : this->_dynamicOutputPorts;
+        auto& portCollection = portDirection == PortDirection::INPUT ? this->_dynamicInputPorts : this->_dynamicOutputPorts;
         if (exportFlag) {
-            bookkeepingCollection.emplace(uniqueBlockName, PortNameMapper{std::string(portName), std::string(exportedName)});
+            exportedPorts.push_back(ExportedPortName{std::string(uniqueBlockName), portDirection, std::string(portName), std::string(exportedName)});
             auto& createdDynamicPort                                    = portCollection.emplace_back(gr::DynamicPort(port.value()->weakRef()));
             std::get<gr::DynamicPort>(createdDynamicPort).metaInfo.name = exportedName;
         } else {
-            auto exportedPortName = infoIt->second.exportedName;
-            bookkeepingCollection.erase(infoIt);
+            const DynamicPort* innerPort     = port.value();
+            const auto         usesInnerPort = [&](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected && (portDirection == PortDirection::INPUT ? edge._destinationPort : edge._sourcePort) == innerPort; };
+            const std::size_t  nInnerEdges   = static_cast<std::size_t>(std::ranges::count_if(wrappedGraph().edges(), usesInnerPort));
+            const std::size_t  nConnections  = portDirection == PortDirection::INPUT ? innerPort->nWriters() : innerPort->nReaders();
+            if (nConnections > nInnerEdges) {
+                return std::unexpected(Error(gr::format("Port {} of block {} stays exported as {}: an edge outside {} is connected to it; remove that edge first", portName, uniqueBlockName, infoIt->exportedName, this->uniqueName()), location));
+            }
+            auto exportedPortName = infoIt->exportedName;
+            exportedPorts.erase(infoIt);
             auto portIt = std::ranges::find_if(portCollection, [&exportedPortName](const auto& portOrCollection) { return BlockModel::portName(portOrCollection) == exportedPortName; });
             if (portIt != portCollection.end()) {
                 portCollection.erase(portIt);
@@ -292,37 +303,35 @@ public:
     [[nodiscard]] std::span<const Edge> edges() const noexcept override { return this->blockRef().edges(); }
     [[nodiscard]] std::span<Edge>       edges() noexcept override { return this->blockRef().edges(); }
 
-    [[nodiscard]] gr::Graph* graph() noexcept final {
-        if constexpr (requires { this->blockRef().graph(); }) {
-            return &(this->blockRef().graph());
-        } else {
-            return &(this->blockRef());
-        }
-    };
+    [[nodiscard]] gr::Graph* graph() noexcept final { return std::addressof(wrappedGraph()); }
 
-    [[nodiscard]] gr::property_map exportedPortsFor(const auto& collection) {
+    [[nodiscard]] gr::property_map exportedPortsFor(PortDirection direction) {
         gr::property_map result;
-        for (const auto& [blockUniqueName, portNameMap] : collection) {
-            const auto       blockKey                                  = convert_string_domain(blockUniqueName);
-            gr::property_map portNames                                 = result.value_or<gr::property_map>(blockKey, gr::property_map{});
-            portNames[convert_string_domain(portNameMap.internalName)] = gr::property_map{{"exportedName", portNameMap.exportedName}};
-            result[blockKey]                                           = std::move(portNames);
+        for (const ExportedPortName& exported : wrappedGraph()._exportedPorts) {
+            if (exported.direction != direction) {
+                continue;
+            }
+            const auto       blockKey                               = convert_string_domain(exported.blockUniqueName);
+            gr::property_map portNames                              = result.value_or<gr::property_map>(blockKey, gr::property_map{});
+            portNames[convert_string_domain(exported.internalName)] = gr::property_map{{"exportedName", exported.exportedName}};
+            result[blockKey]                                        = std::move(portNames);
         }
         return result;
     }
-    [[nodiscard]] gr::property_map exportedInputPorts() noexcept final { return exportedPortsFor(_exportedInputPortsForBlock); }
-    [[nodiscard]] gr::property_map exportedOutputPorts() noexcept final { return exportedPortsFor(_exportedOutputPortsForBlock); }
+    [[nodiscard]] gr::property_map exportedInputPorts() noexcept final { return exportedPortsFor(PortDirection::INPUT); }
+    [[nodiscard]] gr::property_map exportedOutputPorts() noexcept final { return exportedPortsFor(PortDirection::OUTPUT); }
 
 private:
+    [[nodiscard]] auto& wrappedGraph() noexcept {
+        if constexpr (requires { this->blockRef().graph(); }) {
+            return this->blockRef().graph();
+        } else {
+            return this->blockRef();
+        }
+    }
+
     std::expected<DynamicPort*, Error> findPortInBlock(std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName, log::CallSite location = {}) {
-        const auto& asGraph = [this] -> const auto& {
-            if constexpr (requires { this->blockRef().graph(); }) {
-                return this->blockRef().graph();
-            } else {
-                return this->blockRef();
-            }
-        }();
-        std::expected<std::shared_ptr<BlockModel>, Error> block = graph::findBlock(asGraph, uniqueBlockName, location);
+        std::expected<std::shared_ptr<BlockModel>, Error> block = graph::findBlock(wrappedGraph(), uniqueBlockName, location);
         if (!block.has_value()) {
             return std::unexpected(Error(block.error().message, location));
         }
@@ -330,24 +339,17 @@ private:
         return portDirection == PortDirection::INPUT ? block.value()->dynamicInputPort(portName) : block.value()->dynamicOutputPort(portName);
     }
 
-    auto findExportedPortInfo(std::string_view uniqueBlockName, PortDirection portDirection, std::string_view portName) const {
-        auto& bookkeepingCollection = portDirection == PortDirection::INPUT ? _exportedInputPortsForBlock : _exportedOutputPortsForBlock;
-        const auto& [from, to]      = bookkeepingCollection.equal_range(std::string(uniqueBlockName));
-        for (auto it = from; it != to; it++) {
-            if (it->second.internalName == portName) {
-                return std::make_pair(it, true);
-            }
-        }
-        return std::make_pair(bookkeepingCollection.end(), false);
-    }
-
     void updateMetaInformation() {
         auto& info = this->metaInformation();
-        info.insert_or_assign(std::string_view{"exportedInputPorts"}, exportedPortsFor(_exportedInputPortsForBlock));
-        info.insert_or_assign(std::string_view{"exportedOutputPorts"}, exportedPortsFor(_exportedOutputPortsForBlock));
+        info.insert_or_assign(std::string_view{"exportedInputPorts"}, exportedInputPorts());
+        info.insert_or_assign(std::string_view{"exportedOutputPorts"}, exportedOutputPorts());
     }
 };
 
+/**
+ * A ring is freed by code of the module whose port created it,
+ * so before a graph drops a block, and before it is destroyed, every port sharing a ring with that block leaves it.
+ */
 struct Graph : Block<Graph> {
     // PMR-backed against mechanics — vector growth lands on the configured arena, not global new.
     std::pmr::vector<Edge>                        _edges{std::pmr::polymorphic_allocator<Edge>{this->_resources.mechanicsResource()}};
@@ -356,6 +358,10 @@ struct Graph : Block<Graph> {
     std::shared_ptr<gr::Sequence> _progress = std::allocate_shared<gr::Sequence>(std::pmr::polymorphic_allocator<gr::Sequence>(this->_resources.mechanicsResource()));
 
     bool _ownSettingsApplied = false;
+    bool _ownsEdges          = true; // false: a view of another graph's blocks and edges, which leaves their wiring alone
+
+    // the ports of this graph's blocks that the wrapper of this graph exports, in export order
+    std::vector<ExportedPortName> _exportedPorts;
 
     // _subgraphExportHandler and _subgraphExportContext are on BlockBase
 
@@ -379,15 +385,16 @@ public:
     Graph(property_map settings = property_map{});
 
     Graph(Graph&& other) noexcept
-        : gr::Block<gr::Graph>(std::move(other)),                             //
-          _edges(std::move(other._edges)), _blocks(std::move(other._blocks)), //
-          _progress(std::move(other._progress)),                              //
+        : gr::Block<gr::Graph>(std::move(other)),                              //
+          _edges(std::move(other._edges)), _blocks(std::move(other._blocks)),  //
+          _progress(std::move(other._progress)), _ownsEdges(other._ownsEdges), //
+          _exportedPorts(std::move(other._exportedPorts)),                     //
           auto_size_edges_to_chunks(std::move(other.auto_size_edges_to_chunks)) {}
 
     Graph(Graph&)                   = delete; // there can be only one owner of Graph
     Graph& operator=(Graph&)        = delete; // there can be only one owner of Graph
     Graph& operator=(Graph&& other) = delete;
-    ~Graph()                        = default;
+    ~Graph() { releaseRings(); }
 
     [[nodiscard]] std::span<const std::shared_ptr<BlockModel>> blocks() const noexcept { return _blocks; }
     [[nodiscard]] std::span<std::shared_ptr<BlockModel>>       blocks() noexcept { return _blocks; }
@@ -395,6 +402,7 @@ public:
     [[nodiscard]] std::span<Edge>                              edges() noexcept { return _edges; }
 
     void clear() {
+        releaseRings();
         _blocks.clear();
         _edges.clear();
     }
@@ -469,10 +477,11 @@ public:
         if (it == _blocks.end()) {
             return std::unexpected(Error(gr::format("Block {} was not found in {}", uniqueName, this->unique_name)));
         }
+        if (auto unexported = expectNoExportedPort(uniqueName); !unexported.has_value()) {
+            return std::unexpected(unexported.error());
+        }
 
-        std::erase_if(_edges, [&it](const Edge& edge) { //
-            return edge.sourceBlock() == *it || edge.destinationBlock() == *it;
-        });
+        eraseEdgesOf(*it);
 
         std::shared_ptr<BlockModel> removedBlock = *it;
         _blocks.erase(it);
@@ -620,36 +629,7 @@ public:
             return std::unexpected(Error(std::format("No connected edge from {}.{} to {}.{} in {}", sourceBlock, sourcePort, destinationBlock, destinationPort, this->unique_name)));
         }
 
-        if (!destinationPortRef.admitsSeveralSources()) {
-            if (auto result = destinationPortRef.disconnect(); !result.has_value()) {
-                return std::unexpected(Error(std::format("Block {} destinationPortRef could not be disconnected {}: {}", destinationBlock, this->unique_name, result.error().message)));
-            }
-            _edges.erase(edgeIt);
-            return {};
-        }
-
-        // in this case the destination port may have multiple inputs so we need to disconnect and reconnect those
-        const void* ringBuffer = destinationPortRef.bufferIdentity();
-        // collect portsOnRing before erasing the edgeIt because erasing does not disconnect the ports.
-        // so we effectively take ownership of disconnecting the selected edge's output port here
-        const auto incomingPorts = portsOnRing(ringBuffer);
-        _edges.erase(edgeIt);
-        const auto               isIncomingEdge = [ringBuffer](const auto& edge) { return edge.state() == Edge::EdgeState::Connected && edge._destinationPort->bufferIdentity() == ringBuffer; };
-        const std::vector<Edge*> incomingEdges  = _edges | std::views::filter(isIncomingEdge) | //
-                                                 std::views::transform([](auto& edge) { return std::addressof(edge); }) | std::ranges::to<std::vector>();
-        for (const auto& [port, _] : incomingPorts) {
-            std::ignore = port->disconnect();
-        }
-        std::size_t nUnconnectedEdges = 0UZ;
-        for (Edge* edge : incomingEdges) {
-            if (applyEdgeConnection(*edge) != Edge::EdgeState::Connected) {
-                ++nUnconnectedEdges;
-            }
-        }
-        if (nUnconnectedEdges > 0UZ) {
-            return std::unexpected(Error(std::format("removing the edge {}.{} -> {}.{} worked but there was an error reconnected {} other sibling edges", sourceBlock, sourcePort, destinationBlock, destinationPort, nUnconnectedEdges)));
-        }
-        return {};
+        return eraseConnectedEdge(edgeIt);
     }
 
     [[nodiscard]] std::expected<void, Error> connect(std::shared_ptr<BlockModel> sourceBlock, PortDefinition sourcePort, //
@@ -1063,6 +1043,80 @@ private:
         return {};
     }
 
+    /// the destination leaves the ring before the edge is forgotten; on a bus every port leaves it and the other edges
+    /// into that destination are connected again, which may drop samples
+    std::expected<void, Error> eraseConnectedEdge(std::pmr::vector<Edge>::iterator edgeIt) {
+        DynamicPort& destination = *edgeIt->_destinationPort;
+        if (!destination.admitsSeveralSources()) {
+            const Edge erased = *edgeIt;
+            _edges.erase(edgeIt);
+            if (auto result = destination.disconnect(); !result.has_value()) {
+                return std::unexpected(Error(std::format("the destination of {} could not be disconnected in {}: {}", erased, this->unique_name, result.error().message)));
+            }
+            return {};
+        }
+
+        const void* ringBuffer   = destination.bufferIdentity();
+        const auto  portsToLeave = portsOnRing(ringBuffer); // before the erase: an erased edge no longer names its ports
+        const Edge  erased       = *edgeIt;
+        _edges.erase(edgeIt);
+        const auto               isIncomingEdge = [ringBuffer](const auto& edge) { return edge.state() == Edge::EdgeState::Connected && edge._destinationPort->bufferIdentity() == ringBuffer; };
+        const std::vector<Edge*> incomingEdges  = _edges | std::views::filter(isIncomingEdge) | //
+                                                 std::views::transform([](auto& edge) { return std::addressof(edge); }) | std::ranges::to<std::vector>();
+        for (const auto& [port, _] : portsToLeave) {
+            std::ignore = port->disconnect();
+        }
+        std::size_t nUnconnectedEdges = 0UZ;
+        for (Edge* edge : incomingEdges) {
+            if (applyEdgeConnection(*edge) != Edge::EdgeState::Connected) {
+                ++nUnconnectedEdges;
+            }
+        }
+        if (nUnconnectedEdges > 0UZ) {
+            return std::unexpected(Error(std::format("removing the edge {} worked but there was an error reconnecting {} other sibling edges", erased, nUnconnectedEdges)));
+        }
+        return {};
+    }
+
+    /// an exported port is an accessor the wrapper of this graph holds and an edge of the parent graph may use
+    std::expected<void, Error> expectNoExportedPort(std::string_view uniqueName) const {
+        std::string exported;
+        for (const PortDirection direction : {PortDirection::INPUT, PortDirection::OUTPUT}) {
+            for (const ExportedPortName& names : _exportedPorts) {
+                if (names.blockUniqueName == uniqueName && names.direction == direction) {
+                    gr::formatTo(exported, "{}{} (as {})", exported.empty() ? "" : ", ", names.internalName, names.exportedName);
+                }
+            }
+        }
+        if (exported.empty()) {
+            return {};
+        }
+        return std::unexpected(Error(gr::format("Block {} stays in {}: its ports {} are exported; remove the edges at the exported ports, unexport them, then remove the block", uniqueName, this->unique_name, exported)));
+    }
+
+    void eraseEdgesOf(const std::shared_ptr<BlockModel>& block) {
+        const auto touchesBlock = [&block](const Edge& edge) { return edge.sourceBlock() == block || edge.destinationBlock() == block; };
+        for (auto edgeIt = std::ranges::find_if(_edges, touchesBlock); edgeIt != _edges.end(); edgeIt = std::ranges::find_if(_edges, touchesBlock)) {
+            if (edgeIt->state() == Edge::EdgeState::Connected) {
+                std::ignore = eraseConnectedEdge(edgeIt);
+            } else {
+                _edges.erase(edgeIt);
+            }
+        }
+    }
+
+    void releaseRings() noexcept {
+        if (!_ownsEdges) {
+            return;
+        }
+        disconnectAllEdges();
+        for (const Edge& edge : _edges) {
+            if (const auto source = edge._sourceBlock->dynamicOutputPort(edge._sourcePortDefinition)) {
+                std::ignore = (*source)->disconnect();
+            }
+        }
+    }
+
 public:
     bool connectPendingEdges() {
         applyOwnSettingsOnce(); // the edge sizing below reads a setting the ctor may have been given
@@ -1204,6 +1258,7 @@ gr::Graph flatten(GraphLike auto const& root, log::CallSite location = {}) {
     // add edges related to blocks in flattened Graph
     gr::graph::forEachBlock<traverseCategory>(root, [&flattenedGraph, &location](const std::shared_ptr<BlockModel>& block) { std::ranges::for_each(block->edges(), [&flattenedGraph, &location](const Edge& edge) { std::ignore = flattenedGraph.addEdge(edge, location); }); });
 
+    flattenedGraph._ownsEdges = false;
     return flattenedGraph;
 }
 
@@ -1289,6 +1344,7 @@ std::vector<gr::Graph> weaklyConnectedComponents(const GraphLike auto& graph) {
     for (std::size_t rank = 0; rank < order.size(); ++rank) {
         const auto cid = order[rank];
         auto&      g   = result[rank];
+        g._ownsEdges   = false;
         g.clear();
         for (auto idx : comps[cid]) {
             g.addBlock(blocksSpan[idx], /*initBlock=*/false);

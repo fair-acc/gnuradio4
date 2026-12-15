@@ -9,6 +9,7 @@
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 #include <iostream>
+#include <memory_resource>
 #include <print>
 
 #include <optional>
@@ -244,6 +245,21 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
 
         expect(eq(src.out[1].bufferSize(), 4096UZ)); // port default buffer size
         expect(eq(src.out[2].bufferSize(), 4096UZ)); // port default buffer size
+    };
+
+    "a sub-graph refuses to replace a block whose port it exports"_test = [] {
+        auto inner = std::make_shared<GraphWrapper<Graph>>();
+        auto name  = std::string(inner->graph()->emplaceBlock<testing::Copy<float>>().unique_name.value());
+        expect(fatal(inner->exportPort(true, name, PortDirection::INPUT, "in", "inExp").has_value()));
+
+        const BlockRegistry registry;
+        const auto          refused = inner->graph()->replaceBlock(name, "gr::testing::Copy<float32>", {}, registry);
+        expect(fatal(!refused.has_value()));
+        expect(refused.error().message.contains(name) && refused.error().message.contains("inExp")) << refused.error().message;
+        expect(eq(inner->graph()->blocks().size(), 1UZ));
+
+        expect(inner->exportPort(false, name, PortDirection::INPUT, "in", {}).has_value());
+        expect(inner->graph()->removeBlockByName(name).has_value());
     };
 
     "a block type only a local registry holds is created with that registry and unknown without it"_test = [] {
@@ -1769,6 +1785,106 @@ const boost::ut::suite<"Graph edge supersession"> _edgeSupersession = [] {
         for (const auto& edge : graph.edges()) {
             expect(edge.state() == Edge::EdgeState::Connected) << "every surviving edge carries data";
         }
+    };
+};
+
+namespace ring_release_test {
+struct OutstandingBytesResource : std::pmr::memory_resource {
+    std::size_t outstandingBytes = 0UZ;
+
+    void* do_allocate(std::size_t bytes, std::size_t alignment) override {
+        outstandingBytes += bytes;
+        return std::pmr::new_delete_resource()->allocate(bytes, alignment);
+    }
+    void do_deallocate(void* p, std::size_t bytes, std::size_t alignment) override {
+        outstandingBytes -= bytes;
+        std::pmr::new_delete_resource()->deallocate(p, bytes, alignment);
+    }
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
+};
+
+[[nodiscard]] gr::EdgeParameters edgeIn(OutstandingBytesResource& resource) { return {.dataResource = &resource, .tagResource = &resource}; }
+} // namespace ring_release_test
+
+const boost::ut::suite<"Graph ring release"> _ringRelease = [] {
+    using namespace boost::ut;
+    using namespace gr;
+    using namespace gr::testing;
+    using namespace ring_release_test;
+
+    "removing a source releases the edge's ring although the sink lives"_test = [] {
+        OutstandingBytesResource resource;
+        Graph                    graph;
+        auto&                    src  = graph.emplaceBlock<NullSource<float>>();
+        auto&                    sink = graph.emplaceBlock<NullSink<float>>();
+        expect(graph.connect<"out", "in">(src, sink, edgeIn(resource)).has_value());
+        expect(graph.connectPendingEdges()) << fatal;
+        expect(gt(resource.outstandingBytes, 0UZ)) << "the edge's ring comes from its resource";
+
+        auto removed = graph.removeBlockByName(src.unique_name.value());
+        expect(fatal(removed.has_value()));
+        expect(!sink.in.isConnected());
+        removed = std::unexpected(Error{"dropped"});
+
+        expect(eq(resource.outstandingBytes, 0UZ)) << "the sink must not keep the ring";
+    };
+
+    "destroying a graph releases the rings although the test still holds both blocks"_test = [] {
+        OutstandingBytesResource    resource;
+        std::shared_ptr<BlockModel> heldSource;
+        std::shared_ptr<BlockModel> heldSink;
+        {
+            Graph graph;
+            auto& src  = graph.emplaceBlock<NullSource<float>>();
+            auto& sink = graph.emplaceBlock<NullSink<float>>();
+            heldSource = *graph::findBlock(graph, src);
+            heldSink   = *graph::findBlock(graph, sink);
+            expect(graph.connect<"out", "in">(src, sink, edgeIn(resource)).has_value());
+            expect(graph.connectPendingEdges()) << fatal;
+            expect(gt(resource.outstandingBytes, 0UZ));
+        }
+        expect(eq(resource.outstandingBytes, 0UZ)) << "the held blocks must not keep the ring";
+    };
+
+    "removing one source of a bus releases its ring and connects the other edge again"_test = [] {
+        OutstandingBytesResource firstResource;
+        OutstandingBytesResource secondResource;
+        Graph                    graph;
+        auto&                    first  = graph.emplaceBlock<EventEmitter>();
+        auto&                    second = graph.emplaceBlock<EventEmitter>();
+        auto&                    sink   = graph.emplaceBlock<EventCollector>();
+        expect(graph.connect<"out", "in">(first, sink, edgeIn(firstResource)).has_value());
+        expect(graph.connect<"out", "in">(second, sink, edgeIn(secondResource)).has_value());
+        expect(graph.connectPendingEdges()) << fatal;
+        expect(eq(sink.in.nWriters(), 2UZ)) << "both sources write into one ring";
+
+        auto removed = graph.removeBlockByName(first.unique_name.value());
+        expect(fatal(removed.has_value()));
+
+        expect(eq(firstResource.outstandingBytes, 0UZ)) << "the ring of the removed edge is gone";
+        expect(eq(graph.edges().size(), 1UZ));
+        expect(graph.edges().front().state() == Edge::EdgeState::Connected) << "the remaining edge is connected again";
+        expect(eq(sink.in.nWriters(), 1UZ));
+        expect(gt(secondResource.outstandingBytes, 0UZ)) << "its ring comes from its own resource";
+    };
+
+    "a flatten() temporary leaves every edge of the live graph connected"_test = [] {
+        Graph graph;
+        auto& src  = graph.emplaceBlock<NullSource<float>>();
+        auto& sink = graph.emplaceBlock<NullSink<float>>();
+        expect(graph.connect<"out", "in">(src, sink).has_value());
+        expect(graph.connectPendingEdges()) << fatal;
+
+        {
+            const Graph flat = graph::flatten(graph);
+            expect(eq(flat.edges().size(), 1UZ));
+        }
+
+        expect(eq(graph.edges().size(), 1UZ));
+        for (const Edge& edge : graph.edges()) {
+            expect(edge.state() == Edge::EdgeState::Connected);
+        }
+        expect(src.out.isConnected() && sink.in.isConnected());
     };
 };
 

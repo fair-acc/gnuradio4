@@ -1194,13 +1194,11 @@ public:
     }
 
     [[nodiscard]] std::expected<void, Error> disconnect() {
-        if (!isConnected()) {
-            return std::unexpected(Error("port not connected"));
-        }
-        _ioHandler       = newIoHandler();
-        _tagIoHandler    = newTagIoHandler();
-        _endOfStreamScan = {};
-        return {};
+        const bool wasConnected = isConnected();
+        _ioHandler              = newIoHandler();
+        _tagIoHandler           = newTagIoHandler();
+        _endOfStreamScan        = {};
+        return wasConnected ? std::expected<void, Error>{} : std::unexpected(Error("port not connected"));
     }
 
     template<typename Other>
