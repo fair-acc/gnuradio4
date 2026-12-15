@@ -2940,19 +2940,20 @@ struct BlockParameters : meta::typelist<Types...> {
     static constexpr /*meta::constexpr_string*/ auto toString() { return detail::encodeListOfTypes<Types...>(); }
 };
 
+namespace module {
+struct InstanceEntry; // ModuleDescriptor.hpp includes this header
+
+template<typename TBlock, fixed_string OverrideName = "">
+constexpr InstanceEntry instanceEntry() noexcept;
+} // namespace module
+
 template<typename TBlock, fixed_string OverrideName = "">
 int registerBlock(auto& registerInstance) {
-    using namespace vir::literals;
-    constexpr auto name     = refl::class_name<TBlock>;
-    constexpr auto longname = refl::type_name<TBlock>;
-    if constexpr (OverrideName != "") {
-        registerInstance.template insert<TBlock>(OverrideName, {});
-
-    } else if constexpr (name != longname) {
-        constexpr auto tmpl = longname.substring(name.size + 1_cw, longname.size - 2_cw - name.size);
-        registerInstance.template insert<TBlock>(name, tmpl);
-    } else {
-        registerInstance.template insert<TBlock>(name, {});
+    constexpr auto entry = module::instanceEntry<TBlock, OverrideName>();
+    if constexpr (requires { registerInstance.insert(entry.typeName, entry.name, entry.create); }) {
+        registerInstance.insert(entry.typeName, entry.name, entry.create);
+    } else { // registries of other models (e.g. schedulers) build their own wrapper; the name stays the one of the entry
+        registerInstance.template insert<TBlock>(std::string("=") + std::string(entry.name));
     }
     return 0;
 }

@@ -12,11 +12,12 @@
 /// * the GR_REGISTER_BLOCK macros must be each be on a single line (no multi-line support).
 ///
 /// Usage:
-///   parse_registrations <headerFile.hpp> <outputDir> [--split | -s]
-///   e.g. parse_registrations block0.hpp build/generated
-///        parse_registrations blockN.hpp build/generated --split
-/// * default: each macro line => one .cpp file.
-/// * --split (-s): cartesian expansion -> each block-type combination generates its own .cpp.
+///   parse_registrations <headerFile.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>]
+///   e.g. parse_registrations block0.hpp build/generated --module gr_basic
+///        parse_registrations blockN.hpp build/generated --module gr_basic --split
+/// * default: each macro line => one .cpp file holding one `gr_module_<cid>_unit_<stem>_<macro>[_<batch>]` instance table.
+/// * --split (-s): cartesian expansion -> each batch of block-type combinations generates its own .cpp.
+/// * --module <cid>: the module id as a C identifier, part of every generated symbol name.
 
 #include <algorithm>
 #include <cstdlib>
@@ -25,7 +26,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <functional>
 #include <iostream>
 #include <ranges>
 #include <string>
@@ -82,13 +82,10 @@ constexpr std::expected<std::vector<std::string_view>, std::string> splitTopLeve
 struct Options {
     std::filesystem::path headerPath;
     std::filesystem::path outDir;
-    std::string           registryHeader      = "gnuradio-4.0/BlockRegistry.hpp";
-    std::string           registryInstance    = "gr::globalBlockRegistry(std::source_location::current())";
-    std::string           registryDeclaration = "#include <source_location>\nnamespace gr { BlockRegistry& globalBlockRegistry(std::source_location location); }";
+    std::string           moduleCid;
 
     bool        expansionsSplit = false; // true: each block instantiation creates its own file
     std::size_t expansionsBatch = 1UZ;   // instantiations per generated file when splitting
-    bool        hooksOnly       = false; // emit only the registry hook, not the block bodies
 
     Options(int argc, char** argv) {
         headerPath = argv[1];
@@ -96,16 +93,10 @@ struct Options {
         for (int index = 3; index < argc; index++) {
             if ((std::strcmp(argv[index], "--split") == 0) || (std::strcmp(argv[index], "-s") == 0)) {
                 expansionsSplit = true;
-            } else if (std::strcmp(argv[index], "--hooks-only") == 0) {
-                hooksOnly = true;
             } else if (argc > index + 1 && (std::strcmp(argv[index], "--split-batch") == 0)) {
                 expansionsBatch = std::max(1UL, std::strtoul(argv[index + 1], nullptr, 10));
-            } else if (argc > index + 1 && (std::strcmp(argv[index], "--registry-header") == 0)) {
-                registryHeader = argv[index + 1];
-            } else if (argc > index + 1 && (std::strcmp(argv[index], "--registry-declaration") == 0)) {
-                registryDeclaration = argv[index + 1];
-            } else if (argc > index + 1 && (std::strcmp(argv[index], "--registry-instance") == 0)) {
-                registryInstance = argv[index + 1];
+            } else if (argc > index + 1 && (std::strcmp(argv[index], "--module") == 0)) {
+                moduleCid = argv[index + 1];
             }
         }
     }
@@ -125,52 +116,6 @@ std::ofstream openFile(std::string fileName) {
         throw std::format("Failed to open '{}' for writing", fileName);
     }
     return result;
-}
-
-struct GeneratedFiles {
-    std::ofstream registrations;
-    std::ofstream declarations;
-    std::ofstream rawCalls;
-    std::ofstream hook;
-
-    GeneratedFiles(std::string outFileBase, bool hooksOnly)
-        : registrations(hooksOnly ? std::ofstream{} : openFile(outFileBase + ".cpp")), //
-          declarations(outFileBase + "_declarations.hpp.in"),                          //
-          rawCalls(outFileBase + "_raw_calls.hpp.in"),                                 //
-          hook(openFile(outFileBase + "_hook.cpp")) {}
-};
-
-void emitHookCode(auto& hookOutput, std::string_view namePrefix, const Options& options) {
-    hookOutput << std::format("// auto-generated registry hook, do not edit.\n");
-    hookOutput << "#include <cstddef>\n\nnamespace gr { class BlockRegistry; }\n";
-    // terminated here: a ';' in a CMake argument is a list separator and never reaches this tool
-    hookOutput << std::format("{};\n", options.registryDeclaration);
-    hookOutput << std::format("extern \"C\" std::size_t gr_blocklib_init_unit_{}(gr::BlockRegistry&);\n", namePrefix);
-    hookOutput << std::format("[[maybe_unused]] static auto gr_blocklib_init_unit_{0}_invoked = gr_blocklib_init_unit_{0}({1});\n", namePrefix, options.registryInstance);
-}
-
-// Returns the name of the generated function
-[[nodiscard]] std::string emitRegistrationCode(auto& registrationsOutput, std::string_view namePrefix, std::size_t hashValue, std::string_view templateName, std::string_view finalName, std::size_t lineNum, const Options& options) {
-    registrationsOutput << std::format(R"cppcode(
-    namespace gr {{ class BlockRegistry; }}
-    namespace {{
-        bool reg_{}_{}(gr::BlockRegistry& registry) {{
-            return gr::registerBlock<{}, "{}">(registry); // for details: {}:{}\n"
-        }}
-    }}
-)cppcode", //
-        namePrefix, hashValue, templateName, finalName.empty() ? "" : finalName, options.registryInstance, options.headerPath.string(), lineNum);
-    return std::format("reg_{}_{}", namePrefix, hashValue);
-}
-
-[[nodiscard]] std::string emitInitAllCode(auto& fout, std::string_view namePrefix, const std::vector<std::string>& generatedRegistrationFunctions, const Options& options) {
-    fout << std::format("\nextern \"C\" {{\nGNURADIO_EXPORT std::size_t gr_blocklib_init_unit_{}(gr::BlockRegistry& registry) {{\n    std::size_t result = 0UZ; \n", namePrefix);
-    for (const auto& generatedRegistrationFunction : generatedRegistrationFunctions) {
-        fout << "    result += ( !" << generatedRegistrationFunction << "(registry) ? 1UZ : 0UZ );\n";
-    }
-    fout << "    return result;\n}\n}\n\n";
-
-    return std::format("gr_blocklib_init_unit_{}", namePrefix);
 }
 
 static std::expected<RegisterBlock, std::string> parseRegisterBlockMacro(std::string_view line) {
@@ -291,11 +236,15 @@ static std::string replacePlaceholders(std::string param, const std::vector<std:
 int main(int argc, char** argv) try {
     std::filesystem::path commandPath = argv[0];
     if (argc < 3) {
-        std::cerr << std::format("Usage: {} <header.hpp> <outputDir> [--split | -s] [--registry-header include_file.hpp]\n", commandPath.string());
+        std::cerr << std::format("Usage: {} <header.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>]\n", commandPath.string());
         return 1;
     }
 
     Options options(argc, argv);
+    if (options.moduleCid.empty()) {
+        std::cerr << "error: --module <cid> is required.\n";
+        return 1;
+    }
 
     std::cout << std::format("parsing header: '{}' -> '{}'  split: {} \n", options.headerPath.string(), options.outDir.string(), options.expansionsSplit ? "Yes" : "No");
 
@@ -315,52 +264,6 @@ int main(int argc, char** argv) try {
     int  macroCount = 0UZ;
     int  fileCount  = 0UZ;
 
-    const auto moduleName = options.outDir.filename().string();
-
-    const auto integratorSourceFile = (options.outDir / "integrator.cpp");
-    if (!std::filesystem::exists(integratorSourceFile)) {
-        std::ofstream integrator = openFile(integratorSourceFile.string());
-        integrator << std::format(R"cppcode(
-            #include <gnuradio-4.0/BlockRegistry.hpp>
-
-            #include "declarations.hpp"
-
-            extern "C" {{
-                GNURADIO_EXPORT
-                std::size_t gr_blocklib_init_module_{}(gr::BlockRegistry& registry) {{
-                    std::size_t result = 0UZ;
-                    #include "raw_calls.hpp"
-                    return result;
-                }}
-            }}
-        )cppcode",
-            moduleName);
-    }
-
-    const auto integratorHeaderFile = (options.outDir / (moduleName + ".hpp"));
-    if (!std::filesystem::exists(integratorHeaderFile)) {
-        std::ofstream integrator = openFile(integratorHeaderFile.string());
-        integrator << std::format(R"cppcode(
-            #ifndef GR_BLOCKLIB_INIT_MODULE_{0}
-            #define GR_BLOCKLIB_INIT_MODULE_{0}
-            namespace gr {{ class BlockRegistry; }}
-
-            extern "C" {{
-                GNURADIO_EXPORT
-                std::size_t gr_blocklib_init_module_{0}(gr::BlockRegistry& registry);
-            }}
-
-            namespace gr::blocklib {{
-                inline
-                std::size_t init{0}(gr::BlockRegistry& registry) {{
-                    return gr_blocklib_init_module_{0}(registry);
-                }}
-            }}
-            #endif
-        )cppcode",
-            moduleName);
-    }
-
     std::string line;
     std::size_t lineNum = 0UZ;
     while (std::getline(fin, line)) {
@@ -379,106 +282,35 @@ int main(int argc, char** argv) try {
         }
         auto& info = *maybe;
 
-        // we do 1 .cpp per macro, or multiple if expansionsSplit => each expansion => a new .cpp
-        if (auto combos = cartesianProduct(info.expansions); !options.expansionsSplit || combos.empty()) {
-            std::vector<std::string> generatedRegistrationFunctions;
+        const auto entryFor = [&info](const std::vector<std::string_view>& vars) {
+            const auto        replaced     = replacePlaceholders(std::string(info.paramPack), vars);
+            const std::string finalName    = (!info.baseName.empty() && !replaced.empty()) ? std::format("{}<{}>", info.baseName, replaced) : std::string(info.baseName);
+            const std::string templateName = std::format("{}{}", info.templateName, replaced.empty() ? "" : std::format("<{}>", replaced));
+            return std::format("gr::module::instanceEntry<{}, \"{}\">()", templateName, finalName);
+        };
 
-            // Single .cpp for all expansions of this macro
-            const auto namePrefix  = std::format("{}_{}", stem, macroCount);
-            const auto outFileBase = (options.outDir / namePrefix).string();
+        // one unit per macro, or per batch of expansions when splitting
+        const auto        combos    = cartesianProduct(info.expansions);
+        const std::size_t batchSize = options.expansionsSplit ? options.expansionsBatch : combos.size();
+        for (std::size_t batchStart = 0UZ, batchIdx = 0UZ; batchStart < combos.size(); batchStart += batchSize, ++batchIdx) {
+            const auto        unitSuffix  = options.expansionsSplit ? std::format("{}_{}_{}", stem, macroCount, batchIdx) : std::format("{}_{}", stem, macroCount);
+            const auto        unitSymbol  = std::format("gr_module_{}_unit_{}", options.moduleCid, unitSuffix);
+            const std::size_t batchEnd    = std::min(batchStart + batchSize, combos.size());
+            const auto        arrayType   = std::format("std::array<gr::module::InstanceEntry, {}>", batchEnd - batchStart);
+            const auto        outFileBase = (options.outDir / unitSuffix).string();
 
-            GeneratedFiles output(outFileBase, options.hooksOnly);
-
-            output.registrations << std::format("// auto-generated by {}, do not edit.\n", commandPath.string());
-            output.registrations << std::format("#include <{1}>\n#include \"{0}\" // for details: {0}:1\n\n", options.headerPath.string(), options.registryHeader);
-
-            if (combos.empty()) {
-                // No expansions => single call
-                auto        replaced = replacePlaceholders(std::string(info.paramPack), {});
-                std::string finalName;
-                if (!info.baseName.empty() && !replaced.empty()) {
-                    finalName = std::format("{}<{}>", info.baseName, replaced);
-                } else {
-                    finalName = std::string(info.baseName);
-                }
-
-                const std::string templateName = std::format("{}{}", info.templateName, replaced.empty() ? "" : std::format("<{}>", replaced));
-                const std::size_t hashValue    = std::hash<std::string>{}(templateName);
-                generatedRegistrationFunctions.push_back(emitRegistrationCode(output.registrations, namePrefix, hashValue, templateName, finalName, lineNum, options));
-            } else {
-                // multiple expansions => all in one file
-                int localIdx = 0;
-                for (const auto& vars : combos) {
-                    auto        replaced = replacePlaceholders(std::string(info.paramPack), vars);
-                    std::string finalName;
-                    if (!info.baseName.empty() && !replaced.empty()) {
-                        finalName = std::format("{}<{}>", info.baseName, replaced);
-                    } else {
-                        finalName = std::string(info.baseName);
-                    }
-
-                    const std::string templateName = std::format("{}{}", info.templateName, replaced.empty() ? "" : std::format("<{}>", replaced));
-                    const std::size_t hashValue    = std::hash<std::string>{}(templateName);
-                    generatedRegistrationFunctions.push_back(emitRegistrationCode(output.registrations, namePrefix, hashValue, templateName, finalName, lineNum, options));
-                    localIdx++;
-                }
+            std::ofstream unit = openFile(outFileBase + ".cpp");
+            unit << std::format("// auto-generated by {}, do not edit.\n", commandPath.string());
+            unit << std::format("#include <array>\n#include <gnuradio-4.0/ModuleDescriptor.hpp>\n#include \"{0}\" // for details: {0}:{1}\n\n", options.headerPath.string(), lineNum);
+            unit << std::format("[[gnu::visibility(\"hidden\")]] extern const {} {}{{\n", arrayType, unitSymbol);
+            for (std::size_t comboIdx = batchStart; comboIdx < batchEnd; ++comboIdx) {
+                unit << std::format("    {},\n", entryFor(combos[comboIdx]));
             }
+            unit << "};\n";
 
-            auto generatedInitFunction = emitInitAllCode(output.registrations, namePrefix, generatedRegistrationFunctions, options);
-            emitHookCode(output.hook, namePrefix, options);
-            output.registrations << "// To initialize, call " << generatedInitFunction << "\n";
-
-            const std::string declarationsGuard = std::format("HEADER_GUARD_{}_HPP", generatedInitFunction);
-            output.declarations << std::format("#ifndef {}\n#define {}\n", declarationsGuard, declarationsGuard);
-            output.declarations << "extern \"C\" { std::size_t " << generatedInitFunction << "(gr::BlockRegistry&); }\n";
-            output.declarations << std::format("#endif // {}\n", declarationsGuard);
-            output.rawCalls << "result += !" << generatedInitFunction << "(registry);\n";
-
-            output.registrations << "// end of auto-generated code\n";
+            std::ofstream{outFileBase + "_declarations.hpp.in"} << std::format("[[gnu::visibility(\"hidden\")]] extern const {} {};\n", arrayType, unitSymbol);
+            std::ofstream{outFileBase + "_spans.hpp.in"} << std::format("std::span<const gr::module::InstanceEntry>{{{}}},\n", unitSymbol);
             fileCount++;
-        } else {
-            int localIdx = 0;
-            for (std::size_t batchStart = 0UZ; batchStart < combos.size(); batchStart += options.expansionsBatch) {
-                std::vector<std::string> generatedRegistrationFunctions;
-
-                const auto namePrefix  = std::format("{}_{}_{}", stem, macroCount, localIdx);
-                const auto outFileBase = (options.outDir / namePrefix).string();
-
-                GeneratedFiles output(outFileBase, options.hooksOnly);
-
-                output.registrations << std::format("// auto-generated by {}, do not edit.\n", commandPath.string());
-                output.registrations << std::format("#include <{1}>\n#include \"{0}\" // for details: {0}:1\n\n", options.headerPath.string(), options.registryHeader);
-
-                const std::size_t batchEnd = std::min(batchStart + options.expansionsBatch, combos.size());
-                for (std::size_t comboIdx = batchStart; comboIdx < batchEnd; ++comboIdx) {
-                    const auto  replaced = replacePlaceholders(std::string(info.paramPack), combos[comboIdx]);
-                    std::string finalName;
-                    if (!info.baseName.empty() && !replaced.empty()) {
-                        finalName = std::format("{}<{}>", info.baseName, replaced);
-                    } else {
-                        finalName = std::string(info.baseName);
-                    }
-
-                    const std::string templateName = std::format("{}{}", info.templateName, replaced.empty() ? "" : std::format("<{}>", replaced));
-                    const std::size_t hashValue    = std::hash<std::string>{}(templateName);
-                    generatedRegistrationFunctions.push_back(emitRegistrationCode(output.registrations, namePrefix, hashValue, templateName, finalName, lineNum, options));
-                }
-
-                auto generatedInitFunction = emitInitAllCode(output.registrations, namePrefix, generatedRegistrationFunctions, options);
-                emitHookCode(output.hook, namePrefix, options);
-                output.registrations << "// To initialize, call " << generatedInitFunction << "\n";
-
-                const std::string declarationsGuard = std::format("HEADER_GUARD_{}_HPP", generatedInitFunction);
-                output.declarations << std::format("#ifndef {}\n#define {}\n", declarationsGuard, declarationsGuard);
-                output.declarations << "extern \"C\" { bool " << generatedInitFunction << "(gr::BlockRegistry&); }\n";
-                output.declarations << std::format("#endif // {}\n", declarationsGuard);
-                output.rawCalls << "result += !" << generatedInitFunction << "(registry);\n";
-
-                output.registrations << "// end of auto-generated code\n";
-
-                fileCount++;
-                localIdx++;
-            }
         }
 
         macroCount++;

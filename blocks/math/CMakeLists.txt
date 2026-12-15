@@ -25,7 +25,12 @@ if(TARGET gnuradio-expression)
   list(APPEND GrMathBlocks_HDRS include/gnuradio-4.0/math/ExpressionBlocks.hpp)
 endif()
 
-gr_add_block_library(GrMathBlocks MAKE_SHARED_LIBRARY MAKE_PLUGIN HEADERS ${GrMathBlocks_HDRS} LINK_LIBRARIES gr-math)
+gr_add_block_library(
+  GrMathBlocks
+  MODULE gr-math
+  MAKE_SHARED_LIBRARY MAKE_PLUGIN
+  HEADERS ${GrMathBlocks_HDRS}
+  LINK_LIBRARIES gr-math)
 
 # the tests use the header-only interface target, not the shared block library, so they must build wherever testing is
 # on -- including a SYCL configuration, which is BUILD_SHARED_LIBS=OFF and so has no `...Shared` target. Gating them on

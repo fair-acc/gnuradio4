@@ -36,7 +36,7 @@ const boost::ut::suite PluginLoaderTests = [] {
     "GoodPlugins"_test = [&] {
         expect(!context->loader.plugins().empty());
         for (const auto& plugin : context->loader.plugins()) {
-            expect(plugin->metadata.plugin_name.starts_with("Good"));
+            expect(plugin->metadata.plugin_name.starts_with("Good") || plugin->metadata.plugin_name == "gr-test-goodbase");
         }
     };
 

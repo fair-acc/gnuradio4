@@ -1,7 +1,5 @@
 #include "good_base_plugin.hpp"
 
-GR_PLUGIN("Good Base Plugin", "Unknown", "LGPL-3.0-or-later", "v1")
-
 namespace bts = gr::traits::block;
 
 static_assert(bts::all_input_ports<good::cout_sink<float>>::size == 1);

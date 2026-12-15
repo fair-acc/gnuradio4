@@ -9,7 +9,7 @@
 using namespace std::string_literals;
 
 int main() {
-    gr_blocklib_init_module_GrBasicBlocks(gr::globalBlockRegistry());
+    gr::blocklib::initGrBasicBlocks(gr::globalBlockRegistry());
 
     auto known = gr::globalBlockRegistry().keys();
     std::ranges::sort(known);

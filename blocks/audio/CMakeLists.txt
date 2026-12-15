@@ -57,7 +57,9 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/audio"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0")
 
 gr_add_block_library(
-  GrAudioBlocks MAKE_SHARED_LIBRARY MAKE_PLUGIN
+  GrAudioBlocks
+  MODULE gr-audio
+  MAKE_SHARED_LIBRARY MAKE_PLUGIN
   HEADERS include/gnuradio-4.0/audio/AudioBackends.hpp include/gnuradio-4.0/audio/AudioBlocks.hpp
           include/gnuradio-4.0/audio/EmscriptenAudioBackend.hpp include/gnuradio-4.0/audio/SoundIoBackend.hpp
   LINK_LIBRARIES gnuradio4::gr-audio)

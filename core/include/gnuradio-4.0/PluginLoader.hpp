@@ -242,9 +242,17 @@ private:
     plugin_destroy_function_t _destroy_fn = nullptr;
     gr_plugin_base*           _instance   = nullptr;
 
+    const module::Descriptor*       _descriptor = nullptr;
+    std::unique_ptr<gr_plugin_base> _descriptorInfo; // metadata of a descriptor module; owns no blocks, they live in the loader's registry
+
     std::string _status;
 
     void releaseInstance() {
+        if (_descriptorInfo) {
+            _instance   = nullptr;
+            _descriptor = nullptr;
+            _descriptorInfo.reset();
+        }
         if (_instance && _destroy_fn) {
             _destroy_fn(_instance);
             _instance = nullptr;
@@ -253,7 +261,26 @@ private:
         _destroy_fn = nullptr;
     }
 
+    [[nodiscard]] bool bindDescriptor(const module::Descriptor* descriptor) {
+        if (descriptor == nullptr) {
+            _status     = "gr_module_descriptor_v1 returned no descriptor";
+            std::ignore = _library.unload();
+            return false;
+        }
+        auto info                     = std::make_unique<gr::plugin<>>();
+        info->metadata.plugin_name    = descriptor->moduleId != nullptr ? descriptor->moduleId : "";
+        info->metadata.plugin_version = descriptor->version != nullptr ? descriptor->version : "";
+        info->metadata.plugin_license = descriptor->spdxLicense != nullptr ? descriptor->spdxLicense : "";
+        _descriptor                   = descriptor;
+        _instance                     = info.get();
+        _descriptorInfo               = std::move(info);
+        return true;
+    }
+
     [[nodiscard]] bool bindFactories() {
+        if (auto descriptorFn = _library.resolve<const module::Descriptor*() noexcept>("gr_module_descriptor_v1")) {
+            return bindDescriptor((*descriptorFn)());
+        }
         // Prefer a single aggregate export in a future ABI revision; for now resolve two C symbols.
         auto create = _library.resolve<void(gr_plugin_base**)>("gr_plugin_make");
         if (!create) {
@@ -308,19 +335,21 @@ public:
     PluginHandler(const PluginHandler&)            = delete;
     PluginHandler& operator=(const PluginHandler&) = delete;
 
-    PluginHandler(PluginHandler&& other) noexcept : _library(std::move(other._library)), _create_fn(std::exchange(other._create_fn, nullptr)), _destroy_fn(std::exchange(other._destroy_fn, nullptr)), _instance(std::exchange(other._instance, nullptr)), _status(std::move(other._status)) {}
+    PluginHandler(PluginHandler&& other) noexcept : _library(std::move(other._library)), _create_fn(std::exchange(other._create_fn, nullptr)), _destroy_fn(std::exchange(other._destroy_fn, nullptr)), _instance(std::exchange(other._instance, nullptr)), _descriptor(std::exchange(other._descriptor, nullptr)), _descriptorInfo(std::move(other._descriptorInfo)), _status(std::move(other._status)) {}
 
     PluginHandler& operator=(PluginHandler&& other) noexcept {
         if (this == &other) {
             return *this;
         }
         releaseInstance();
-        std::ignore = _library.unload();
-        _library    = std::move(other._library);
-        _create_fn  = std::exchange(other._create_fn, nullptr);
-        _destroy_fn = std::exchange(other._destroy_fn, nullptr);
-        _instance   = std::exchange(other._instance, nullptr);
-        _status     = std::move(other._status);
+        std::ignore     = _library.unload();
+        _library        = std::move(other._library);
+        _create_fn      = std::exchange(other._create_fn, nullptr);
+        _destroy_fn     = std::exchange(other._destroy_fn, nullptr);
+        _instance       = std::exchange(other._instance, nullptr);
+        _descriptor     = std::exchange(other._descriptor, nullptr);
+        _descriptorInfo = std::move(other._descriptorInfo);
+        _status         = std::move(other._status);
         return *this;
     }
 
@@ -358,6 +387,8 @@ public:
 
     [[nodiscard]] const std::string& status() const { return _status; }
 
+    [[nodiscard]] const module::Descriptor* descriptor() const { return _descriptor; }
+
     auto* operator->() const { return _instance; }
 };
 
@@ -383,10 +414,16 @@ private:
         return detail::optionalMapAt<gr_plugin_base*>(_pluginForSchedulerName, name, nullptr);
     }
 
-    void registerHandler(PluginHandler&& handler, const std::string& fileString) {
+    std::expected<void, Error> registerHandler(PluginHandler&& handler, const std::string& fileString) {
         if (!handler) {
             _failedPlugins[fileString] = handler.status();
-            return;
+            return std::unexpected(Error{handler.status()});
+        }
+        if (const module::Descriptor* descriptor = handler.descriptor()) {
+            if (auto attached = _registry->attach(*descriptor); !attached) {
+                _failedPlugins[fileString] = attached.error().message;
+                return attached;
+            }
         }
         for (std::string_view blockName : handler->availableBlocks()) {
             _pluginForBlockName.emplace(std::string(blockName), handler.operator->());
@@ -395,6 +432,7 @@ private:
             _pluginForSchedulerName.emplace(std::string(schedulerName), handler.operator->());
         }
         _pluginHandlers.push_back(std::move(handler));
+        return {};
     }
 
     void loadPluginFileSync(const std::filesystem::path& file) {
@@ -403,7 +441,7 @@ private:
             return;
         }
         _loadedPluginFiles.insert(fileString);
-        registerHandler(PluginHandler(fileString), fileString);
+        std::ignore = registerHandler(PluginHandler(fileString), fileString);
     }
 
 public:
@@ -460,9 +498,9 @@ public:
                 }
                 return;
             }
-            registerHandler(std::move(pending->handler), fileString);
+            std::expected<void, Error> registered = registerHandler(std::move(pending->handler), fileString);
             if (done) {
-                done({});
+                done(std::move(registered));
             }
         });
     }

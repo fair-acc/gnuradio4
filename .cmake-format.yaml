@@ -22,19 +22,12 @@ additional_commands:
       - MAKE_SHARED_LIBRARY
       - MAKE_STATIC_LIBRARY
       - MAKE_PLUGIN
-    kwargs:
-      REGISTRY_HEADER: 1
-      REGISTRY_INSTANCE: 1
-      SPLIT_BATCH: 1
-      HEADERS: "*"
-      SOURCES: "*"
-      LINK_LIBRARIES: "*"
-  gr_add_block_plugin:
-    pargs: 1
-    flags:
-      - SPLIT_BLOCK_INSTANTIATIONS
       - NO_INSTALL
     kwargs:
+      SPLIT_BATCH: 1
+      MODULE: 1
+      VERSION: 1
+      LICENSE: 1
       HEADERS: "*"
       SOURCES: "*"
       LINK_LIBRARIES: "*"
@@ -42,15 +35,13 @@ additional_commands:
     pargs: 1
     flags:
       - SPLIT_BLOCK_INSTANTIATIONS
-      - HOOKS_ONLY
     kwargs:
-      REGISTRY_HEADER: 1
-      REGISTRY_INSTANCE: 1
       MODULE_NAME_BASE: 1
       SPLIT_BATCH: 1
-      REGISTRY_DECLARATION: 1
+      MODULE: 1
+      VERSION: 1
+      LICENSE: 1
       HEADERS: "*"
-      SOURCES: "*"
 bullet_char: "*"
 dangle_parens: false
 enable_markup: false

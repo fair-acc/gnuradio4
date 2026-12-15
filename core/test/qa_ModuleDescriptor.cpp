@@ -1,0 +1,246 @@
+#include <boost/ut.hpp>
+
+#include <array>
+#include <charconv>
+#include <format>
+#include <string>
+#include <vector>
+
+#include <gnuradio-4.0/AbiHeadersHash.hpp>
+#include <gnuradio-4.0/AbiHeadersHashFixture.hpp>
+#include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
+
+using namespace gr::module;
+
+namespace {
+
+Descriptor descriptorWith(const char* fingerprint, const char* moduleId = "gr-math") { return Descriptor{kDescriptorMagic, kDescriptorLayoutVersion, fingerprint, moduleId, "1.0", "LGPL-3.0-or-later", "test", nullptr}; }
+
+std::string fieldValue(std::string_view fingerprint, std::string_view key) {
+    const std::string needle = std::string{key} + "=";
+    const std::size_t begin  = fingerprint.find(needle);
+    if (begin == std::string_view::npos) {
+        return {};
+    }
+    const std::size_t valueBegin = begin + needle.size();
+    return std::string{fingerprint.substr(valueBegin, fingerprint.find(';', valueBegin) - valueBegin)};
+}
+
+constexpr std::string_view kHostAbi = "gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8";
+
+} // namespace
+
+namespace module_table {
+
+template<typename T>
+struct Scaled : gr::Block<Scaled<T>> {
+    using Description = gr::Doc<"templated block with one type parameter">;
+
+    gr::PortIn<T>  in;
+    gr::PortOut<T> out;
+
+    GR_MAKE_REFLECTABLE(Scaled, in, out);
+
+    [[nodiscard]] constexpr T processOne(T x) const noexcept { return x; }
+};
+
+struct Plain : gr::Block<Plain> {
+    using Description = gr::Doc<"non-templated block">;
+
+    gr::PortIn<float>  in;
+    gr::PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(Plain, in, out);
+
+    [[nodiscard]] constexpr float processOne(float x) const noexcept { return x; }
+};
+
+} // namespace module_table
+
+static_assert(instanceName<module_table::Scaled<float>>() == gr::meta::type_name<module_table::Scaled<float>>());
+static_assert(instanceName<module_table::Plain>() == gr::meta::type_name<module_table::Plain>());
+
+const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
+    using namespace boost::ut;
+
+    "a descriptor with this build's fingerprint is accepted"_test = [] {
+        const Descriptor module = descriptorWith(hostAbiFingerprint().data());
+        expect(checkAbi(module).has_value());
+        expect(checkAbi(descriptorWith(kAbiFingerprint.c_str())).has_value());
+    };
+
+    "a fingerprint differing in one field is refused naming the field and both values"_test = [] {
+        struct Case {
+            std::string_view fingerprint;
+            std::string_view expectedMessage;
+        };
+        const std::vector<Case> cases = {
+            {"gr4=2.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "gr4=2.0, this host has gr4=1.0"},
+            {"gr4=1.0;compiler=clang-21;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "built for compiler=clang-21, this host has compiler=gcc-15"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libc++-21-abi1;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "stdlib=libc++-21-abi1, this host has stdlib=libstdc++-15"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-aarch64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "target=linux-aarch64, this host has target=linux-x86_64"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=1;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "embedded=1, this host has embedded=0"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=1;descriptor=1;layout=A:8/8,B:16/8", "glibcxx-debug=1, this host has glibcxx-debug=0"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=2;layout=A:8/8,B:16/8", "descriptor=2, this host has descriptor=1"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:24/8", "layout=A:8/8,B:24/8, this host has layout=A:8/8,B:16/8"},
+        };
+        for (const Case& testCase : cases) {
+            const std::string fingerprint{testCase.fingerprint};
+            const auto        result = checkAbi(descriptorWith(fingerprint.c_str()), kHostAbi);
+            expect(!result.has_value()) << fingerprint;
+            if (!result.has_value()) {
+                expect(result.error().message.find("module 'gr-math'") != std::string::npos) << result.error().message;
+                expect(result.error().message.find(testCase.expectedMessage) != std::string::npos) << result.error().message;
+            }
+        }
+    };
+
+    "the first differing field is reported when several differ"_test = [] {
+        const auto result = checkAbi(descriptorWith("gr4=1.0;compiler=clang-21;stdlib=libc++-21-abi1"), kHostAbi);
+        expect(!result.has_value());
+        expect(result.error().message.find("compiler=clang-21, this host has compiler=gcc-15") != std::string::npos) << result.error().message;
+    };
+
+    "a field missing on one side is named"_test = [] {
+        const auto shorter = checkAbi(descriptorWith("gr4=1.0;compiler=gcc-15"), kHostAbi);
+        expect(!shorter.has_value());
+        expect(shorter.error().message.find("lacks field 'stdlib'") != std::string::npos) << shorter.error().message;
+
+        const auto longer = checkAbi(descriptorWith("gr4=1.0;compiler=gcc-15;extra=1"), "gr4=1.0;compiler=gcc-15");
+        expect(!longer.has_value());
+        expect(longer.error().message.find("field 'extra'") != std::string::npos) << longer.error().message;
+    };
+
+    "a wrong magic or layout version is refused before the fingerprint is read"_test = [] {
+        Descriptor wrongMagic  = descriptorWith(nullptr);
+        wrongMagic.magic       = 0xdeadbeefU;
+        const auto magicResult = checkAbi(wrongMagic);
+        expect(!magicResult.has_value());
+        expect(magicResult.error().message.find("no GR4 module descriptor") != std::string::npos) << magicResult.error().message;
+
+        Descriptor wrongLayout    = descriptorWith(nullptr);
+        wrongLayout.layoutVersion = kDescriptorLayoutVersion + 1U;
+        const auto layoutResult   = checkAbi(wrongLayout);
+        expect(!layoutResult.has_value());
+        expect(layoutResult.error().message.find("layout version 2") != std::string::npos) << layoutResult.error().message;
+    };
+
+    "a null fingerprint is refused"_test = [] { expect(!checkAbi(descriptorWith(nullptr)).has_value()); };
+
+    "the header hash of a two-file fixture equals the digest computed with sha256sum"_test = [] {
+        // cd core/test/assets/abi_hash; for f in a.hpp sub/b.hpp; do printf '%s\n%s\n' "$f" "$(sha256sum < $f | cut -d' ' -f1)"; done | sha256sum | cut -c1-16
+        expect(eq(std::string_view{GR4_ABI_FIXTURE_FIELD}, std::string_view{";headers=3fd150b9b97c48f3"}));
+    };
+
+    "the host fingerprint is the compiled fingerprint plus the generated headers field, which is empty on a clean release tag"_test = [] {
+        expect(eq(std::string_view{GR4_ABI_HEADERS_FIELD}.empty(), !hostAbiFingerprint().contains(";headers=")));
+        if (std::string_view{GR4_ABI_HEADERS_FIELD}.empty()) {
+            expect(eq(hostAbiFingerprint(), kAbiFingerprint.view()));
+        }
+    };
+
+    "the fingerprint names this compiler and standard library"_test = [] {
+        const std::string_view fingerprint = hostAbiFingerprint();
+        int                    major       = 0;
+        const std::string_view version     = CXX_COMPILER_VERSION;
+        std::from_chars(version.data(), version.data() + version.size(), major);
+        const std::string compilerId{CXX_COMPILER_ID};
+        const std::string expectedCompiler = (compilerId == "GNU" ? "gcc-" : "clang-") + std::to_string(major);
+        expect(eq(fieldValue(fingerprint, "compiler"), expectedCompiler));
+
+        const std::string stdlib = fieldValue(fingerprint, "stdlib");
+#if defined(_GLIBCXX_RELEASE)
+        expect(eq(stdlib, "libstdc++-" + std::to_string(_GLIBCXX_RELEASE)));
+#else
+        expect(stdlib.starts_with("libc++-")) << stdlib;
+#endif
+        expect(eq(fieldValue(fingerprint, "gr4"), std::string{GR4_ABI_VERSION}));
+        expect(eq(fieldValue(fingerprint, "descriptor"), std::string{"1"}));
+    };
+
+    "the layout field lists the size and alignment of each listed type"_test = [] {
+        const auto layoutOf = []<typename... Ts>() {
+            std::string layout;
+            ((layout += std::format("{}{}/{}", layout.empty() ? "" : ",", sizeof(Ts), alignof(Ts))), ...);
+            return layout;
+        };
+        const std::string expected = layoutOf.operator()<gr::BlockModel, gr::Tag, gr::property_map, gr::pmt::Value, gr::Error, gr::Message, gr::PortMetaInfo, gr::DynamicPort, gr::Edge, gr::work::Result, gr::Sequence, Tables, InstanceEntry>();
+        expect(eq(fieldValue(hostAbiFingerprint(), "layout"), expected));
+    };
+};
+
+#ifdef GR_ENABLE_BLOCK_REGISTRY
+const boost::ut::suite<"module tables"> tableTests = [] {
+    using namespace boost::ut;
+    using module_table::Plain;
+    using module_table::Scaled;
+
+    "a module table entry carries the name registerBlock registers and the type name a created block reports"_test = [] {
+        const auto expectEntry = []<typename TBlock, gr::meta::fixed_string OverrideName>(std::string_view expectedName, std::string_view expectedTypeName) {
+            const InstanceEntry entry = instanceEntry<TBlock, OverrideName>();
+            expect(eq(entry.name, expectedName));
+            expect(eq(entry.typeName, expectedTypeName));
+
+            gr::BlockRegistry registry;
+            gr::registerBlock<TBlock, OverrideName>(registry);
+            const std::shared_ptr<gr::BlockModel> registered = registry.create(expectedName, {});
+            expect(fatal(registered != nullptr)) << expectedName;
+            expect(eq(registry.typeName(registered), std::string{expectedName}));
+            expect(eq(registered->typeName(), expectedTypeName));
+
+            const auto created = entry.create({});
+            expect(fatal(created.has_value()));
+            const std::unique_ptr<gr::BlockModel> owned(*created);
+            expect(eq(owned->typeName(), entry.typeName));
+        };
+        expectEntry.operator()<Scaled<float>, "">("module_table::Scaled<float32>", "module_table::Scaled<float32>");
+        expectEntry.operator()<Scaled<float>, "CustomScaled">("CustomScaled", "module_table::Scaled<float32>");
+        expectEntry.operator()<Scaled<float>, "=custom::Scaled<float32>">("custom::Scaled<float32>", "module_table::Scaled<float32>");
+        expectEntry.operator()<Plain, "">("module_table::Plain", "module_table::Plain");
+    };
+
+    "an entry without an override name shares the text of its type name, one with an override has its own"_test = [] {
+        const InstanceEntry plain = instanceEntry<Scaled<float>>();
+        expect(plain.name.data() == plain.typeName.data());
+        const InstanceEntry renamed = instanceEntry<Scaled<float>, "CustomScaled">();
+        expect(renamed.name.data() != renamed.typeName.data());
+        expect(eq(renamed.name, std::string_view("CustomScaled")));
+    };
+
+    static constexpr std::array kEntries = {instanceEntry<Plain, "=attached::Plain">(), instanceEntry<Scaled<double>>()};
+    static constexpr std::array kUnits   = {std::span<const InstanceEntry>{kEntries}};
+    static constexpr Tables     kTables{kUnits};
+    const auto                  descriptorOf = [](const char* fingerprint) { return Descriptor{kDescriptorMagic, kDescriptorLayoutVersion, fingerprint, "attach-test", "1.0", "LGPL-3.0-or-later", "test", &kTables}; };
+
+    "an attached module's blocks are created by name and by type name, and export under the alias"_test = [&] {
+        gr::BlockRegistry registry;
+        const auto        attached = registry.attach(descriptorOf(kAbiFingerprint.c_str()));
+        expect(attached.has_value()) << (attached ? std::string{} : attached.error().message);
+
+        for (const InstanceEntry& entry : kEntries) {
+            for (const std::string_view key : {entry.name, entry.typeName}) {
+                const std::shared_ptr<gr::BlockModel> block = registry.create(key, {});
+                expect(fatal(block != nullptr)) << key;
+                expect(eq(block->typeName(), entry.typeName));
+                expect(eq(registry.typeName(block), std::string{entry.name}));
+            }
+        }
+        expect(registry.contains("attached::Plain"));
+    };
+
+    "a module with a foreign ABI fingerprint is refused and adds no block"_test = [&] {
+        gr::BlockRegistry registry;
+        const auto        keysBefore = registry.keys();
+        const std::string foreign    = "gr4=foreign;" + std::string{kAbiFingerprint.view()};
+
+        const auto attached = registry.attach(descriptorOf(foreign.c_str()));
+        expect(!attached.has_value());
+        expect(registry.keys() == keysBefore);
+        expect(!registry.contains("attached::Plain"));
+    };
+};
+#endif
+
+int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

@@ -25,35 +25,24 @@ function(gr_emscripten_configure_side_module_plugin PLUGIN_TARGET)
     PRIVATE
     "SHELL:-sSIDE_MODULE=2"
     "SHELL:-sERROR_ON_UNDEFINED_SYMBOLS=0"
-    "SHELL:-sEXPORTED_FUNCTIONS=_gr_plugin_make,_gr_plugin_free")
+    "SHELL:-sEXPORTED_FUNCTIONS=_gr_module_descriptor_v1")
 endfunction()
 
-function(gr_detail_append_file_to MERGE_OUTPUT_FILE MERGE_INPUT_FILE)
-  file(READ ${MERGE_INPUT_FILE} CONTENTS)
-  file(APPEND ${MERGE_OUTPUT_FILE} "${CONTENTS}")
-endfunction()
-
-function(gr_detail_merge_files_into MERGE_OUTPUT_FILE MERGE_INPUT_FILES)
-  file(WRITE ${MERGE_OUTPUT_FILE} "")
-  foreach(MERGE_INPUT_FILE ${MERGE_INPUT_FILES})
-    gr_detail_append_file_to(${MERGE_OUTPUT_FILE} ${MERGE_INPUT_FILE})
-  endforeach()
-endfunction()
-
+# sets GR_MODULE_CID and GR_MODULE_LICENSE in the caller's scope
 function(gr_generate_block_instantiations LIB_NAME)
   if(DEFINED GR_ENABLE_BLOCK_REGISTRY AND NOT ${GR_ENABLE_BLOCK_REGISTRY})
     message(WARNING "GR_ENABLE_BLOCK_REGISTRY is set to Off, not generating block instantiations for ${LIB_NAME}")
     return()
   endif()
 
-  set(options "SPLIT_BLOCK_INSTANTIATIONS" "HOOKS_ONLY")
+  set(options "SPLIT_BLOCK_INSTANTIATIONS")
   set(oneValueArgs
-      REGISTRY_HEADER
-      REGISTRY_INSTANCE
       MODULE_NAME_BASE
       SPLIT_BATCH
-      REGISTRY_DECLARATION)
-  set(multiValueArgs HEADERS SOURCES)
+      MODULE
+      VERSION
+      LICENSE)
+  set(multiValueArgs HEADERS)
   cmake_parse_arguments(
     CBL
     "${options}"
@@ -66,6 +55,17 @@ function(gr_generate_block_instantiations LIB_NAME)
   else()
     set(MODULE_NAME_BASE ${CBL_MODULE_NAME_BASE})
   endif()
+
+  if(NOT CBL_MODULE)
+    set(CBL_MODULE ${MODULE_NAME_BASE})
+  endif()
+  if(NOT CBL_VERSION)
+    set(CBL_VERSION ${PROJECT_VERSION})
+  endif()
+  if(NOT CBL_LICENSE)
+    set(CBL_LICENSE "LGPL-3.0-or-later")
+  endif()
+  string(MAKE_C_IDENTIFIER "${CBL_MODULE}" MODULE_CID)
 
   if(NOT TARGET ${LIB_NAME})
     message(FATAL_ERROR "${LIB_NAME} is not a target")
@@ -96,60 +96,30 @@ function(gr_generate_block_instantiations LIB_NAME)
     set(PARSER_SPLIT_BATCH_OPTION "")
   endif()
 
-  if(CBL_REGISTRY_HEADER)
-    set(PARSER_REGISTRY_HEADER_FLAG "--registry-header")
-    set(PARSER_REGISTRY_HEADER_OPTION ${CBL_REGISTRY_HEADER})
-  else()
-    set(PARSER_REGISTRY_HEADER_FLAG "")
-    set(PARSER_REGISTRY_HEADER_OPTION "")
-  endif()
-
-  if(CBL_REGISTRY_INSTANCE)
-    set(PARSER_REGISTRY_INSTANCE_FLAG "--registry-instance")
-    set(PARSER_REGISTRY_INSTANCE_OPTION ${CBL_REGISTRY_INSTANCE})
-  else()
-    set(PARSER_REGISTRY_INSTANCE_FLAG "")
-    set(PARSER_REGISTRY_INSTANCE_OPTION "")
-  endif()
-
-  if(CBL_REGISTRY_DECLARATION)
-    set(PARSER_REGISTRY_DECLARATION_FLAG "--registry-declaration")
-    set(PARSER_REGISTRY_DECLARATION_OPTION "${CBL_REGISTRY_DECLARATION}")
-  else()
-    set(PARSER_REGISTRY_DECLARATION_FLAG "")
-    set(PARSER_REGISTRY_DECLARATION_OPTION "--ignored-empty-declaration")
-  endif()
-
-  if(CBL_HOOKS_ONLY)
-    set(PARSER_HOOKS_ONLY_FLAG "--hooks-only")
-  else()
-    set(PARSER_HOOKS_ONLY_FLAG "")
-  endif()
-
   # directory where gnuradio_4_0_parse_registrations will output .cpp files.
   set(GEN_DIR "${CMAKE_BINARY_DIR}/plugins/${MODULE_NAME_BASE}")
   file(MAKE_DIRECTORY "${GEN_DIR}")
-  target_include_directories(${LIB_NAME} PUBLIC ${GEN_DIR})
   target_include_directories(${LIB_NAME} PUBLIC ${CMAKE_BINARY_DIR}/include)
 
-  set(GEN_CPP_LIST "${GEN_DIR}/integrator.cpp")
+  set(GEN_CPP_LIST "${GEN_DIR}/tables.cpp" "${GEN_DIR}/descriptor.cpp")
+  set(DECLARATIONS "")
+  set(UNIT_SPANS "")
+  set(UNIT_COUNT 0)
 
   foreach(HDR IN LISTS CBL_HEADERS)
     # Try to only run the generation when the header is newer than the last time.
-    # Key by MODULE_NAME_BASE so Shared/Static and Plugin (different GEN_DIR / registry)
-    # each run the parser once — a shared modified_<HDR> cache would skip Plugin gen.
     set(modified 0)
     file(TIMESTAMP ${HDR} modified "%s")
     string(MAKE_C_IDENTIFIER "${MODULE_NAME_BASE}_${HDR}" _gen_stamp_key)
     get_filename_component(ABS_HDR "${HDR}" ABSOLUTE)
     get_filename_component(BASENAME "${HDR}" NAME_WE)
     list(APPEND GEN_BASENAMES "${BASENAME}")
-    # the batch size is compared, not keyed on: keying would leave the previous batch's files on disk
+    # the batch size and module are compared, not keyed on: keying would leave the previous run's files on disk
+    set(_gen_options "${EFFECTIVE_SPLIT_BATCH}_${PARSER_SPLIT_FLAG}_${MODULE_CID}")
     if(NOT DEFINED modified_${_gen_stamp_key} OR "${modified}" GREATER modified_${_gen_stamp_key}
-       OR NOT "${EFFECTIVE_SPLIT_BATCH}_${CBL_HOOKS_ONLY}" STREQUAL "${batch_${_gen_stamp_key}}")
+       OR NOT "${_gen_options}" STREQUAL "${batch_${_gen_stamp_key}}")
       set(modified_${_gen_stamp_key} ${modified} CACHE STRING "Last generated time" FORCE)
-      set(batch_${_gen_stamp_key} "${EFFECTIVE_SPLIT_BATCH}_${CBL_HOOKS_ONLY}" CACHE STRING "Last generated batch size"
-                                                                                     FORCE)
+      set(batch_${_gen_stamp_key} "${_gen_options}" CACHE STRING "Last generated options" FORCE)
 
       # remove any previously generated .cpp files for this header. The pattern is anchored at
       # BASENAME and the '_' every generated name continues with, as the collecting glob below is:
@@ -172,7 +142,7 @@ function(gr_generate_block_instantiations LIB_NAME)
 
       message(
         STATUS
-          "[BlockLibMacros] Generating code for header: ${ABS_HDR} -> ${GEN_DIR} with PARSER_SPLIT_FLAG=${PARSER_SPLIT_FLAG}, other options [ ${PARSER_REGISTRY_HEADER_FLAG} ${PARSER_REGISTRY_HEADER_OPTION} ${PARSER_REGISTRY_INSTANCE_FLAG} ${PARSER_REGISTRY_INSTANCE_OPTION} ]"
+          "[BlockLibMacros] Generating code for header: ${ABS_HDR} -> ${GEN_DIR} with PARSER_SPLIT_FLAG=${PARSER_SPLIT_FLAG}"
       )
 
       # GnuRadioBlockLibConfig.cmake sets this when GnuRadioBlockLib is found via find_package
@@ -182,21 +152,9 @@ function(gr_generate_block_instantiations LIB_NAME)
       endif()
 
       # run the parser tool immediately at configuration time.
-      message(
-        STATUS
-          "[BlockLibMacros] Running: ${PARSER_EXECUTABLE} ${ABS_HDR} ${GEN_DIR}
-                    ${PARSER_SPLIT_FLAG}
-                    ${PARSER_REGISTRY_HEADER_FLAG}
-                    ${PARSER_REGISTRY_HEADER_OPTION}
-                    ${PARSER_REGISTRY_INSTANCE_FLAG}
-                    ${PARSER_REGISTRY_INSTANCE_OPTION}")
       execute_process(
-        COMMAND
-          ${PARSER_EXECUTABLE} # command
-          "${ABS_HDR}" "${GEN_DIR}" # paths
-          ${PARSER_SPLIT_FLAG} ${PARSER_SPLIT_BATCH_FLAG} ${PARSER_SPLIT_BATCH_OPTION} ${PARSER_REGISTRY_HEADER_FLAG}
-          ${PARSER_REGISTRY_HEADER_OPTION} ${PARSER_REGISTRY_INSTANCE_FLAG} ${PARSER_REGISTRY_INSTANCE_OPTION}
-          ${PARSER_REGISTRY_DECLARATION_FLAG} "${PARSER_REGISTRY_DECLARATION_OPTION}" ${PARSER_HOOKS_ONLY_FLAG}
+        COMMAND ${PARSER_EXECUTABLE} "${ABS_HDR}" "${GEN_DIR}" --module ${MODULE_CID} ${PARSER_SPLIT_FLAG}
+                ${PARSER_SPLIT_BATCH_FLAG} ${PARSER_SPLIT_BATCH_OPTION}
         RESULT_VARIABLE gen_res
         OUTPUT_VARIABLE gen_out
         ERROR_VARIABLE gen_err
@@ -209,7 +167,6 @@ function(gr_generate_block_instantiations LIB_NAME)
 
     # Glob for the generated .cpp files.
     file(GLOB GENERATED_FILES "${GEN_DIR}/${BASENAME}_*.cpp")
-    # message(STATUS "[BlockLibMacros] Globed for generated files in ${GEN_DIR} named ${BASENAME}_*.cpp got:\n${GENERATED_FILES}")
     if(NOT GENERATED_FILES)
       # If no .cpp files were generated, create a dummy file.
       set(DUMMY_CPP "${GEN_DIR}/dummy_${BASENAME}.cpp")
@@ -219,14 +176,22 @@ function(gr_generate_block_instantiations LIB_NAME)
 
     list(APPEND GEN_CPP_LIST ${GENERATED_FILES})
 
+    file(GLOB DECLARATIONS_FILES "${GEN_DIR}/${BASENAME}_*_declarations.hpp.in")
+    foreach(DECLARATIONS_FILE IN LISTS DECLARATIONS_FILES)
+      string(REPLACE "_declarations.hpp.in" "_spans.hpp.in" SPANS_FILE "${DECLARATIONS_FILE}")
+      file(READ "${DECLARATIONS_FILE}" UNIT_DECLARATION)
+      file(READ "${SPANS_FILE}" UNIT_SPAN)
+      string(APPEND DECLARATIONS "${UNIT_DECLARATION}")
+      string(APPEND UNIT_SPANS "    ${UNIT_SPAN}")
+      math(EXPR UNIT_COUNT "${UNIT_COUNT} + 1")
+    endforeach()
   endforeach()
 
-  # a header dropped from HEADERS leaves its units behind, and the unanchored merge below would then
-  # declare an init symbol nothing defines
+  # a header dropped from HEADERS leaves its units behind, which the merged tables would then declare without a definition
   file(GLOB ORPHANS "${GEN_DIR}/*.cpp" "${GEN_DIR}/*.hpp.in")
   foreach(ORPHAN IN LISTS ORPHANS)
     get_filename_component(ORPHAN_NAME "${ORPHAN}" NAME)
-    if(ORPHAN_NAME STREQUAL "integrator.cpp")
+    if(ORPHAN_NAME STREQUAL "tables.cpp" OR ORPHAN_NAME STREQUAL "descriptor.cpp")
       continue()
     endif()
     set(CLAIMED FALSE)
@@ -242,29 +207,148 @@ function(gr_generate_block_instantiations LIB_NAME)
     endif()
   endforeach()
 
-  # Merge generated declarations.hpp.in into single declarations.hpp
-  # and raw_calls.hpp.in into a single raw_calls.hpp
-  message(STATUS "[BlockLibMacros] generating ${GEN_DIR}/declarations.hpp from ${GEN_DIR}/*_declarations.hpp.in")
-  file(GLOB DECLARATIONS_FILES "${GEN_DIR}/*_declarations.hpp.in")
-  if(DECLARATIONS_FILES)
-    gr_detail_merge_files_into(${GEN_DIR}/declarations.hpp "${DECLARATIONS_FILES}")
+  file(
+    GENERATE
+    OUTPUT "${GEN_DIR}/tables.cpp"
+    CONTENT
+      "// auto-generated, do not edit.
+#include <array>
+#include <span>
+
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
+
+${DECLARATIONS}
+namespace {
+constexpr std::array<std::span<const gr::module::InstanceEntry>, ${UNIT_COUNT}> kUnits{
+${UNIT_SPANS}};
+} // namespace
+
+[[gnu::visibility(\"hidden\")]] extern constinit const gr::module::Tables gr_module_${MODULE_CID}_tables{kUnits};
+")
+
+  set(GIT_SHA unknown)
+  set(GIT_DIRTY false)
+  set(GIT_COMMIT_DATE unknown)
+  find_program(GR_GIT_EXECUTABLE git)
+  if(GR_GIT_EXECUTABLE)
+    execute_process(COMMAND ${GR_GIT_EXECUTABLE} -C ${CMAKE_CURRENT_SOURCE_DIR} rev-parse HEAD OUTPUT_VARIABLE gitSha
+                    RESULT_VARIABLE gitRes ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(gitRes EQUAL 0)
+      set(GIT_SHA ${gitSha})
+      execute_process(
+        COMMAND ${GR_GIT_EXECUTABLE} -C ${CMAKE_CURRENT_SOURCE_DIR} status --porcelain --untracked-files=no -- .
+        OUTPUT_VARIABLE gitStatus ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+      if(gitStatus)
+        set(GIT_DIRTY true)
+      endif()
+      execute_process(COMMAND ${GR_GIT_EXECUTABLE} -C ${CMAKE_CURRENT_SOURCE_DIR} log -1 --format=%cI
+                      OUTPUT_VARIABLE GIT_COMMIT_DATE ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+    endif()
+  endif()
+  if(DEFINED ENV{SOURCE_DATE_EPOCH})
+    string(TIMESTAMP BUILD_DATE "%Y-%m-%dT%H:%M:%SZ" UTC)
+  else()
+    set(BUILD_DATE "${GIT_COMMIT_DATE}")
   endif()
 
-  message(STATUS "[BlockLibMacros] generating ${GEN_DIR}/raw_calls.hpp from ${GEN_DIR}/*_raw_calls.hpp.in")
-  file(GLOB RAW_CALLS_FILES "${GEN_DIR}/*_raw_calls.hpp.in")
-  if(RAW_CALLS_FILES)
-    gr_detail_merge_files_into(${GEN_DIR}/raw_calls.hpp "${RAW_CALLS_FILES}")
+  if(GR_EMBEDDED_BUILD)
+    set(BUILD_INFO "version: ${CBL_VERSION}\ngit_sha: ${GIT_SHA}\n")
+    set(AUTO_REGISTER_LINE "")
+    set(COMPILED_BUILD_INFO "")
+  else()
+    get_target_property(TARGET_OPTIONS ${LIB_NAME} COMPILE_OPTIONS)
+    list(JOIN TARGET_OPTIONS " " TARGET_OPTIONS)
+    # generator expressions in the flags (language and build-interface conditions) would make the file differ per language
+    string(REGEX REPLACE "\\$<\\$<COMPILE_LANGUAGE:[A-Z+]+>:([^>]*)>|\\$<BUILD_INTERFACE:([^>]*)>" " \\1\\2 "
+                         FLAGS_CMAKE "${ALL_COMPILER_FLAGS} ${TARGET_OPTIONS}")
+    string(REGEX REPLACE "(^| )(-I[^ ]*|-isystem +[^ ]+|--sysroot=[^ ]*|-fmacro-prefix-map=[^ ]*)" "" FLAGS_CMAKE
+                         "${FLAGS_CMAKE}")
+    string(REGEX REPLACE " +" " " FLAGS_CMAKE "${FLAGS_CMAKE}")
+    string(STRIP "${FLAGS_CMAKE}" FLAGS_CMAKE)
+    string(REPLACE "'" "''" FLAGS_CMAKE "${FLAGS_CMAKE}")
+    set(BUILD_INFO
+        "module: ${CBL_MODULE}
+version: ${CBL_VERSION}
+git_sha: ${GIT_SHA}
+dirty: ${GIT_DIRTY}
+build_type: ${CMAKE_BUILD_TYPE}
+cmake: ${CMAKE_VERSION}
+compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}
+flags: '${FLAGS_CMAKE}'
+date: ${BUILD_DATE}
+")
+    set(AUTO_REGISTER_LINE "GR_AUTO_REGISTER_MODULE(gr_module_${MODULE_CID}_descriptor);")
+    set(COMPILED_BUILD_INFO
+        "  + \"platform: \" + gr::module::kPlatformKey + \"\\n\"
+#if defined(__cpp_rtti)
+  + gr::meta::fixed_string{\"rtti: true\\n\"}
+#else
+  + gr::meta::fixed_string{\"rtti: false\\n\"}
+#endif
+#if defined(__cpp_exceptions)
+  + gr::meta::fixed_string{\"exceptions: true\\n\"}
+#else
+  + gr::meta::fixed_string{\"exceptions: false\\n\"}
+#endif
+")
   endif()
 
-  set(GENERATED_PUBLIC_HEADER_SOURCE "${GEN_DIR}/${MODULE_NAME_BASE}.hpp")
-  if(EXISTS "${GENERATED_PUBLIC_HEADER_SOURCE}")
-    set(GENERATED_PUBLIC_HEADER_BUILD_DIR "${CMAKE_BINARY_DIR}/include/gnuradio-4.0")
-    set(GENERATED_PUBLIC_HEADER_BUILD_PATH "${GENERATED_PUBLIC_HEADER_BUILD_DIR}/${MODULE_NAME_BASE}.hpp")
-    file(MAKE_DIRECTORY "${GENERATED_PUBLIC_HEADER_BUILD_DIR}")
-    configure_file("${GENERATED_PUBLIC_HEADER_SOURCE}" "${GENERATED_PUBLIC_HEADER_BUILD_PATH}" COPYONLY)
-  endif()
+  file(
+    GENERATE
+    OUTPUT "${GEN_DIR}/descriptor.cpp"
+    CONTENT
+      "// auto-generated, do not edit.
+#include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/Export.hpp>
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
+#include <gnuradio-4.0/AbiHeadersHash.hpp>
+
+#include \"${MODULE_CID}_build_info.hpp\"
+
+[[gnu::visibility(\"hidden\")]] extern const gr::module::Tables gr_module_${MODULE_CID}_tables;
+
+namespace {
+constexpr auto kBuildInfo = gr::meta::fixed_string{\"gr4: \" GR4_ABI_VERSION \"\\n\"} + gr::meta::fixed_string{GR_MODULE_BUILD_INFO}
+${COMPILED_BUILD_INFO};
+} // namespace
+
+extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${MODULE_CID}_descriptor() noexcept {
+    static constexpr auto abiFingerprint = gr::module::kAbiFingerprint + gr::meta::fixed_string{GR4_ABI_HEADERS_FIELD};
+    static constexpr gr::module::Descriptor descriptor{gr::module::kDescriptorMagic, gr::module::kDescriptorLayoutVersion, abiFingerprint.c_str(), \"${CBL_MODULE}\", \"${CBL_VERSION}\", \"${CBL_LICENSE}\", kBuildInfo.c_str(), &gr_module_${MODULE_CID}_tables};
+    return &descriptor;
+}
+
+${AUTO_REGISTER_LINE}
+")
+
+  file(GENERATE OUTPUT "${GEN_DIR}/${MODULE_CID}_build_info.hpp"
+       CONTENT "#define GR_MODULE_BUILD_INFO R\"gr4info(${BUILD_INFO})gr4info\"
+")
+
+  file(
+    GENERATE
+    OUTPUT "${CMAKE_BINARY_DIR}/include/gnuradio-4.0/${MODULE_NAME_BASE}.hpp"
+    CONTENT
+      "#ifndef GR_BLOCKLIB_INIT_${MODULE_NAME_BASE}
+#define GR_BLOCKLIB_INIT_${MODULE_NAME_BASE}
+
+#include <cstddef>
+
+#include <gnuradio-4.0/BlockRegistry.hpp>
+
+extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${MODULE_CID}_descriptor() noexcept;
+
+namespace gr::blocklib {
+/// number of modules refused by the registry: 0 on success
+inline std::size_t init${MODULE_NAME_BASE}(gr::BlockRegistry& registry) { return registry.attach(*gr_module_${MODULE_CID}_descriptor()) ? 0UZ : 1UZ; }
+} // namespace gr::blocklib
+
+#endif
+")
 
   target_sources(${LIB_NAME} PRIVATE ${GEN_CPP_LIST})
+  set(GR_MODULE_CID ${MODULE_CID} PARENT_SCOPE)
+  set(GR_MODULE_LICENSE ${CBL_LICENSE} PARENT_SCOPE)
 endfunction()
 
 function(gr_add_block_library LIB_NAME)
@@ -273,8 +357,13 @@ function(gr_add_block_library LIB_NAME)
     return()
   endif()
 
-  set(options "SPLIT_BLOCK_INSTANTIATIONS" "MAKE_SHARED_LIBRARY" "MAKE_STATIC_LIBRARY" "MAKE_PLUGIN")
-  set(oneValueArgs REGISTRY_HEADER REGISTRY_INSTANCE SPLIT_BATCH)
+  set(options
+      "SPLIT_BLOCK_INSTANTIATIONS"
+      "MAKE_SHARED_LIBRARY"
+      "MAKE_STATIC_LIBRARY"
+      "MAKE_PLUGIN"
+      "NO_INSTALL")
+  set(oneValueArgs SPLIT_BATCH MODULE VERSION LICENSE)
   set(multiValueArgs HEADERS SOURCES LINK_LIBRARIES)
   cmake_parse_arguments(
     CBL
@@ -294,6 +383,13 @@ function(gr_add_block_library LIB_NAME)
   else()
     set(SPLIT_BATCH_ARG "")
   endif()
+
+  set(MODULE_ARGS "")
+  foreach(MODULE_ARG IN ITEMS MODULE VERSION LICENSE)
+    if(CBL_${MODULE_ARG})
+      list(APPEND MODULE_ARGS ${MODULE_ARG} ${CBL_${MODULE_ARG}})
+    endif()
+  endforeach()
 
   # Emscripten packages are exclusive:
   #   INTERNAL_ENABLE_BLOCK_PLUGINS=ON  → SIDE_MODULE *Plugin.wasm only (ci-latest-wasm)
@@ -325,15 +421,13 @@ function(gr_add_block_library LIB_NAME)
     endif()
   endif()
 
-  # only this branch creates ${LIB_NAME}Object; the Emscripten plugin-only package (_build_plugin
-  # with neither) must not assume it exists
-  set(_object_lib_exists FALSE)
-  if(_build_shared OR _build_static)
-    set(_object_lib_exists TRUE)
+  # the units compile once; Shared, Static and Plugin link these objects
+  if(_build_shared OR _build_static OR _build_plugin)
     set(OBJECT_LIB_NAME "${LIB_NAME}Object")
     add_library(${OBJECT_LIB_NAME} OBJECT ${CBL_SOURCES})
-    gr_generate_block_instantiations(${OBJECT_LIB_NAME} HEADERS ${CBL_HEADERS}
-                                     MODULE_NAME_BASE ${LIB_NAME} ${SPLIT_BLOCK_INSTANTIATIONS_ARG} ${SPLIT_BATCH_ARG})
+    gr_generate_block_instantiations(
+      ${OBJECT_LIB_NAME} HEADERS ${CBL_HEADERS} MODULE_NAME_BASE ${LIB_NAME} ${SPLIT_BLOCK_INSTANTIATIONS_ARG}
+                                                                             ${SPLIT_BATCH_ARG} ${MODULE_ARGS})
     target_link_libraries(${OBJECT_LIB_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
                                                     ${CBL_LINK_LIBRARIES})
 
@@ -388,48 +482,22 @@ function(gr_add_block_library LIB_NAME)
     set(PLUGIN_LIB_NAME "${LIB_NAME}Plugin")
     set(PLUGIN_OBJECT_NAME "${LIB_NAME}PluginObject")
     set(PLUGIN_STUB_DIR "${CMAKE_CURRENT_BINARY_DIR}/${PLUGIN_LIB_NAME}")
-    file(MAKE_DIRECTORY "${PLUGIN_STUB_DIR}")
-    set(PLUGIN_STUB_HPP "${PLUGIN_STUB_DIR}/gr_plugin_stub.hpp")
     set(PLUGIN_STUB_CPP "${PLUGIN_STUB_DIR}/gr_plugin_stub.cpp")
     file(
-      WRITE "${PLUGIN_STUB_HPP}"
-      "#pragma once\n"
-      "#include <gnuradio-4.0/Plugin.hpp>\n"
-      "\n"
-      "gr::plugin<>& grPluginInstance();\n"
-      "// lets a generated hook forward-declare BlockRegistry instead of including Plugin.hpp\n"
-      "gr::BlockRegistry& grPluginRegistry();\n")
-    file(
-      WRITE "${PLUGIN_STUB_CPP}"
-      "#include \"gr_plugin_stub.hpp\"\n"
-      "\n"
-      "GR_PLUGIN(\"${LIB_NAME}\", \"GNU Radio\", \"LGPL-3.0-or-later\", \"4.0\")\n"
-      "\n"
-      "gr::BlockRegistry& grPluginRegistry() { return grPluginInstance(); }\n")
+      GENERATE
+      OUTPUT "${PLUGIN_STUB_CPP}"
+      CONTENT
+        "#include <gnuradio-4.0/ModuleDescriptor.hpp>
+
+extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${GR_MODULE_CID}_descriptor() noexcept;
+
+extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_descriptor_v1() noexcept { return gr_module_${GR_MODULE_CID}_descriptor(); }
+")
 
     message(STATUS "[BlockLibMacros] Creating a plugin target ${PLUGIN_LIB_NAME}")
-    add_library(${PLUGIN_OBJECT_NAME} OBJECT ${CBL_SOURCES} "${PLUGIN_STUB_CPP}")
-    # bodies are compiled once by ${OBJECT_LIB_NAME} and linked in below -- except on the
-    # Emscripten plugin-only package, where ${OBJECT_LIB_NAME} was never created and this
-    # object must compile the full bodies itself
-    if(_object_lib_exists)
-      set(_PLUGIN_HOOKS_ONLY_ARG HOOKS_ONLY)
-    else()
-      set(_PLUGIN_HOOKS_ONLY_ARG "")
-    endif()
-    gr_generate_block_instantiations(
-      ${PLUGIN_OBJECT_NAME}
-      HEADERS ${CBL_HEADERS}
-      MODULE_NAME_BASE ${PLUGIN_LIB_NAME} ${SPLIT_BLOCK_INSTANTIATIONS_ARG} ${SPLIT_BATCH_ARG} ${_PLUGIN_HOOKS_ONLY_ARG}
-      REGISTRY_HEADER gnuradio-4.0/Plugin.hpp
-      REGISTRY_INSTANCE "grPluginRegistry()"
-      REGISTRY_DECLARATION "gr::BlockRegistry& grPluginRegistry()")
-    # scoped to the stub itself: force-including it target-wide would drag Plugin.hpp into every hook
-    set_source_files_properties("${PLUGIN_STUB_CPP}" PROPERTIES COMPILE_OPTIONS "-include${PLUGIN_STUB_HPP}")
+    add_library(${PLUGIN_OBJECT_NAME} OBJECT "${PLUGIN_STUB_CPP}")
     target_link_libraries(${PLUGIN_OBJECT_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
                                                        gnuradio4::gnuradio-plugin ${CBL_LINK_LIBRARIES})
-
-    # no precompiled header: building one costs more than the hooks it would precompile
 
     if(EMSCRIPTEN)
       gr_emscripten_enable_side_module_support()
@@ -441,12 +509,8 @@ function(gr_add_block_library LIB_NAME)
     endif()
     target_include_directories(${PLUGIN_LIB_NAME} PUBLIC $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/include>
                                                          $<INSTALL_INTERFACE:include>)
-    if(_object_lib_exists)
-      target_sources(${PLUGIN_LIB_NAME} PRIVATE $<TARGET_OBJECTS:${PLUGIN_OBJECT_NAME}>
-                                                $<TARGET_OBJECTS:${OBJECT_LIB_NAME}>)
-    else()
-      target_sources(${PLUGIN_LIB_NAME} PRIVATE $<TARGET_OBJECTS:${PLUGIN_OBJECT_NAME}>)
-    endif()
+    target_sources(${PLUGIN_LIB_NAME} PRIVATE $<TARGET_OBJECTS:${PLUGIN_OBJECT_NAME}>
+                                              $<TARGET_OBJECTS:${OBJECT_LIB_NAME}>)
 
     if(EMSCRIPTEN)
       # Host MAIN_MODULE provides gnuradio-core; only embed non-host static deps (e.g. exprtk).
@@ -475,8 +539,10 @@ function(gr_add_block_library LIB_NAME)
         endif()
       endforeach()
       gr_emscripten_configure_side_module_plugin(${PLUGIN_LIB_NAME})
-      # Record installed basename for share/gnuradio4/wasm_plugins.txt (host manifest).
-      set_property(GLOBAL APPEND PROPERTY GR4_WASM_PLUGIN_FILES "lib${PLUGIN_LIB_NAME}.wasm")
+      if(NOT CBL_NO_INSTALL)
+        # Record installed basename for share/gnuradio4/wasm_plugins.txt (host manifest).
+        set_property(GLOBAL APPEND PROPERTY GR4_WASM_PLUGIN_FILES "lib${PLUGIN_LIB_NAME}.wasm")
+      endif()
     else()
       # Same pattern as Shared/Static: objects via TARGET_OBJECTS above; do not
       # PUBLIC-link the OBJECT target or install(EXPORT) requires it in the set.
@@ -484,12 +550,14 @@ function(gr_add_block_library LIB_NAME)
                                                       gnuradio4::gnuradio-plugin ${CBL_LINK_LIBRARIES})
     endif()
 
-    install(
-      TARGETS ${PLUGIN_LIB_NAME}
-      EXPORT gnuradio4Targets
-      LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins
-      ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins
-      RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins)
+    if(NOT CBL_NO_INSTALL)
+      install(
+        TARGETS ${PLUGIN_LIB_NAME}
+        EXPORT gnuradio4Targets
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins
+        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins)
+    endif()
   endif()
 
   if(_build_shared OR _build_static)
@@ -499,68 +567,4 @@ function(gr_add_block_library LIB_NAME)
 
   # TODO Install pkgconfig files, CMake files for finding the package,
   # header for blocklib init
-endfunction()
-
-function(gr_add_block_plugin LIB_NAME)
-  if(DEFINED GR_ENABLE_BLOCK_REGISTRY AND NOT ${GR_ENABLE_BLOCK_REGISTRY})
-    message(WARNING "GR_ENABLE_BLOCK_REGISTRY is set to Off, not generating plugin ${LIB_NAME}")
-    return()
-  endif()
-
-  if(DEFINED INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT ${INTERNAL_ENABLE_BLOCK_PLUGINS})
-    message(WARNING "INTERNAL_ENABLE_BLOCK_PLUGINS is set to Off, not generating plugin ${LIB_NAME}")
-    return()
-  endif()
-
-  set(options "SPLIT_BLOCK_INSTANTIATIONS" "NO_INSTALL")
-  set(oneValueArgs _NO_ONE_VALUE_ARGS)
-  set(multiValueArgs HEADERS SOURCES LINK_LIBRARIES)
-  cmake_parse_arguments(
-    CBL
-    "${options}"
-    "${oneValueArgs}"
-    "${multiValueArgs}"
-    ${ARGN})
-
-  if(CBL_SPLIT_BLOCK_INSTANTIATIONS)
-    set(SPLIT_BLOCK_INSTANTIATIONS_ARG "SPLIT_BLOCK_INSTANTIATIONS")
-  else()
-    set(SPLIT_BLOCK_INSTANTIATIONS_ARG "")
-  endif()
-
-  set(OBJECT_LIB_NAME "${LIB_NAME}")
-  add_library(${OBJECT_LIB_NAME} OBJECT ${CBL_SOURCES})
-  gr_generate_block_instantiations(
-    ${OBJECT_LIB_NAME}
-    HEADERS ${CBL_HEADERS}
-    SOURCES ${CBL_SOURCES} LINK_LIBRARIES ${CBL_LINK_LIBRARIES}
-    MODULE_NAME_BASE ${LIB_NAME} ${SPLIT_BLOCK_INSTANTIATIONS_ARG}
-    REGISTRY_DECLARATION "#include <gnuradio-4.0/Plugin.hpp>\ngr::plugin<>& grPluginInstance()"
-    REGISTRY_HEADER gnuradio-4.0/Plugin.hpp
-    REGISTRY_INSTANCE "grPluginInstance()")
-  target_link_libraries(${OBJECT_LIB_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
-                                                  gnuradio4::gnuradio-plugin ${CBL_LINK_LIBRARIES})
-
-  set(PLUGIN_LIB_NAME "${LIB_NAME}Plugin")
-  message(STATUS "[BlockLibMacros] Creating a plugin target ${PLUGIN_LIB_NAME}")
-  if(EMSCRIPTEN)
-    gr_emscripten_enable_side_module_support()
-  endif()
-  add_library(${PLUGIN_LIB_NAME} SHARED)
-  target_link_libraries(${PLUGIN_LIB_NAME} ${OBJECT_LIB_NAME})
-  if(EMSCRIPTEN)
-    gr_emscripten_configure_side_module_plugin(${PLUGIN_LIB_NAME})
-    if(NOT CBL_NO_INSTALL)
-      set_property(GLOBAL APPEND PROPERTY GR4_WASM_PLUGIN_FILES "lib${PLUGIN_LIB_NAME}.wasm")
-    endif()
-  endif()
-  if(NOT CBL_NO_INSTALL)
-    install(TARGETS ${PLUGIN_LIB_NAME} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins
-            RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins)
-  endif()
-
-  # TODO Install pkgconfig files, CMake files for finding the package,
-  # header for blocklib init
-
 endfunction()

@@ -1,6 +1,7 @@
 #ifndef GNURADIO_BLOCK_REGISTRY_HPP
 #define GNURADIO_BLOCK_REGISTRY_HPP
 
+#include <expected>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -9,6 +10,7 @@
 #include <gnuradio-4.0/meta/utils.hpp>
 
 #include <gnuradio-4.0/BlockModel.hpp>
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
 #include <gnuradio-4.0/SchedulerModel.hpp>
 
 #include <gnuradio-4.0/Export.hpp>
@@ -42,17 +44,17 @@ using namespace std::string_view_literals;
 
 template<typename TModel, template<typename...> typename TWrapper>
 class GeneralRegistry {
-    using this_t = GeneralRegistry<TModel, TWrapper>;
-    static std::unique_ptr<TModel> factoryProto(property_map params);
+    using this_t  = GeneralRegistry<TModel, TWrapper>;
+    using Factory = std::expected<TModel*, Error> (*)(const property_map&) noexcept;
 
     template<typename TBlock>
-    static std::unique_ptr<TModel> defaultFactory(property_map params) { //
-        return std::make_unique<TWrapper<TBlock>>(std::move(params));
+    static std::expected<TModel*, Error> defaultFactory(const property_map& params) noexcept {
+        return new TWrapper<TBlock>(params);
     }
 
     struct TTypeHandler {
-        std::string                     alias;
-        decltype(this_t::factoryProto)* createFunction = nullptr;
+        std::string alias;
+        Factory     createFunction = nullptr;
     };
 
     std::map<std::string, TTypeHandler, std::less<>> _blockTypeHandlers;
@@ -70,42 +72,30 @@ public:
     }
     ~GeneralRegistry() = default;
 
-#ifdef GR_ENABLE_BLOCK_REGISTRY
     template<BlockLike TBlock>
     requires std::is_constructible_v<TBlock, property_map>
     bool insert(std::string_view alias = "", std::string_view aliasParameters = "") {
-        const std::string name      = std::string(gr::meta::type_name<TBlock>());
-        const std::string fullAlias = [&] {
-            if (alias.empty()) {
-                return std::string{};
-            }
-            if (alias[0] == '=') {
-                return std::string(alias.substr(1));
-            }
-            if (aliasParameters.empty()) {
-                return meta::detail::makePortableTypeName(alias);
-            }
-            return meta::detail::makePortableTypeName(std::string{alias} + "<" + std::string{aliasParameters} + ">");
-        }();
+        return insert(gr::meta::type_name<TBlock>(), module::registeredName(alias, aliasParameters), &defaultFactory<TBlock>);
+    }
 
-        auto handler = TTypeHandler{.alias = fullAlias, .createFunction = defaultFactory<TBlock>};
+#ifdef GR_ENABLE_BLOCK_REGISTRY
+    bool insert(std::string_view typeName, std::string_view alias, Factory factory) {
+        auto handler = TTypeHandler{.alias = std::string(alias), .createFunction = factory};
 
-        auto resName = _blockTypeHandlers.insert_or_assign(name, handler);
+        auto resName = _blockTypeHandlers.insert_or_assign(std::string(typeName), handler);
 
         bool aliasInserted = false;
-        if (!fullAlias.empty()) {
+        if (!alias.empty()) {
             handler.alias.clear();
-            _blockTypeHandlers[fullAlias] = handler;
-            auto resAlias                 = _blockTypeHandlers.insert_or_assign(fullAlias, handler);
-            aliasInserted                 = resAlias.second;
+            _blockTypeHandlers[std::string(alias)] = handler;
+            auto resAlias                          = _blockTypeHandlers.insert_or_assign(std::string(alias), handler);
+            aliasInserted                          = resAlias.second;
         }
 
         return resName.second || aliasInserted;
     }
 #else
-    template<BlockLike TBlock>
-    requires std::is_constructible_v<TBlock, property_map>
-    bool insert([[maybe_unused]] std::string_view alias = "", [[maybe_unused]] std::string_view aliasParameters = "") {
+    bool insert([[maybe_unused]] std::string_view typeName, [[maybe_unused]] std::string_view alias, [[maybe_unused]] Factory factory) {
         return false;
         // disables plugin system in favour of faster compile-times and when runtime or Python wrapping APIs are not requrired
         // e.g. for compile-time only flow-graphs or for CI runners
@@ -114,7 +104,8 @@ public:
 
     [[nodiscard]] std::unique_ptr<TModel> create(std::string_view blockName, property_map blockParams) const {
         if (auto blockIt = _blockTypeHandlers.find(blockName); blockIt != _blockTypeHandlers.end()) {
-            return blockIt->second.createFunction(std::move(blockParams));
+            auto created = blockIt->second.createFunction(blockParams);
+            return created ? std::unique_ptr<TModel>(*created) : nullptr;
         }
 
         return nullptr;
@@ -146,6 +137,20 @@ public:
 };
 
 class BlockRegistry : public GeneralRegistry<BlockModel, BlockWrapper> {
+public:
+    /// inserts every entry of every unit of `descriptor`; a refused ABI adds nothing and returns the checkAbi error unchanged
+    [[nodiscard]] std::expected<void, Error> attach(const module::Descriptor& descriptor) noexcept {
+        if (auto abi = module::checkAbi(descriptor); !abi) {
+            return abi;
+        }
+        for (const std::span<const module::InstanceEntry> unit : static_cast<const module::Tables*>(descriptor.tables)->units) {
+            for (const module::InstanceEntry& entry : unit) {
+                insert(entry.typeName, entry.name, entry.create);
+            }
+        }
+        return {};
+    }
+
     friend BlockRegistry& globalBlockRegistry(std::source_location location);
 };
 
@@ -159,7 +164,27 @@ BlockRegistry& globalBlockRegistry(std::source_location location = std::source_l
 GNURADIO_EXPORT
 SchedulerRegistry& globalSchedulerRegistry(std::source_location location = std::source_location::current());
 
+namespace module {
+
+/// attaches `descriptor` to `registry` and logs a refusal, naming the module id and the error
+inline bool attachLogged(BlockRegistry& registry, const Descriptor& descriptor) noexcept {
+    const std::expected<void, Error> attached = registry.attach(descriptor);
+    if (!attached) [[unlikely]] {
+        log::error("module '{}' not registered: {}", descriptor.moduleId, attached.error());
+    }
+    return attached.has_value();
+}
+
+} // namespace module
+
 } // namespace gr
+
+/// registers the module of `descriptorFn` (a `const gr::module::Descriptor*()` function) into `gr::globalBlockRegistry()` at load time
+#if defined(EMBEDDED)
+#define GR_AUTO_REGISTER_MODULE(descriptorFn) static_assert(false, "GR_AUTO_REGISTER_MODULE is not available under EMBEDDED: list the module in GR4_BUILTIN_MODULES")
+#else
+#define GR_AUTO_REGISTER_MODULE(descriptorFn) [[maybe_unused]] static const bool grAutoRegisteredModule_##descriptorFn = gr::module::attachLogged(gr::globalBlockRegistry(), *descriptorFn())
+#endif
 
 extern "C" {
 GNURADIO_EXPORT

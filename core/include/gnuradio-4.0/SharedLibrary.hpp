@@ -43,7 +43,8 @@ public:
 
     /// Opens a dynamic library and invokes done when finished.
     /// On native platforms done runs on the calling thread before loadAsync returns.
-    /// On Emscripten done runs when the side module has been fetched and linked (or on error).
+    /// On Emscripten done runs from a later event-loop turn than the dlopen callback, so it may resolve symbols;
+    /// a path whose load failed once in this process is never loaded again and returns its first error at once.
     void loadAsync(const std::filesystem::path& filePath, std::function<void(std::expected<void, Error>)> done);
 
     [[nodiscard]] std::expected<void, Error> unload();

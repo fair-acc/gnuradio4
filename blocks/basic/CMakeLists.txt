@@ -44,8 +44,12 @@ if(NOT EMSCRIPTEN)
 endif()
 
 # ConverterBlocks packs 100 registrations into one 7.2 GB unit; one each keeps them at the 1.3 GB floor
-gr_add_block_library(GrBasicBlocks SPLIT_BLOCK_INSTANTIATIONS MAKE_SHARED_LIBRARY MAKE_PLUGIN ${_basic_static_opt}
-                     HEADERS ${GrBasicBlocks_HDRS} LINK_LIBRARIES ${GrBasicBlocks_LIBS})
+gr_add_block_library(
+  GrBasicBlocks
+  MODULE gr-basic
+  SPLIT_BLOCK_INSTANTIATIONS MAKE_SHARED_LIBRARY MAKE_PLUGIN ${_basic_static_opt}
+  HEADERS ${GrBasicBlocks_HDRS}
+  LINK_LIBRARIES ${GrBasicBlocks_LIBS})
 
 # the tests use the header-only interface target, not the shared block library, so they must build wherever testing is
 # on -- including a SYCL configuration, which is BUILD_SHARED_LIBS=OFF and so has no `...Shared` target. Gating them on

@@ -4,6 +4,7 @@ set(gnuradio_core_sources
     src/Block.cpp
     src/BlockModel.cpp
     src/Logger.cpp
+    src/ModuleDescriptor.cpp
     src/Settings.cpp
     src/Graph.cpp
     src/Graph_yaml_importer.cpp
@@ -184,6 +185,29 @@ configure_file("${PROJECT_SOURCE_DIR}/cmake/config.hpp.in"
 # the user...
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/gnuradio-4.0/config.hpp"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0")
+
+# fingerprint field of the headers both sides of the module boundary compile; written only when it changes, so that only
+# the units that include it rebuild
+set(GR4_ABI_HEADERS_HASH_HEADER "${PROJECT_BINARY_DIR}/include/gnuradio-4.0/AbiHeadersHash.hpp")
+file(
+  GLOB_RECURSE
+  _gr_abi_hashed_headers
+  CONFIGURE_DEPENDS
+  "${PROJECT_SOURCE_DIR}/core/include/gnuradio-4.0/*.hpp"
+  "${PROJECT_SOURCE_DIR}/meta/include/gnuradio-4.0/meta/*.hpp")
+add_custom_command(
+  OUTPUT "${GR4_ABI_HEADERS_HASH_HEADER}"
+  COMMAND
+    ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} "-DDIRS=core/include;meta/include/gnuradio-4.0/meta"
+    -DOUTPUT=${GR4_ABI_HEADERS_HASH_HEADER} -DDISABLED=$<NOT:$<BOOL:${GR4_ABI_HASHES_HEADERS}>> -P
+    ${PROJECT_SOURCE_DIR}/cmake/AbiHeadersHash.cmake
+  DEPENDS ${_gr_abi_hashed_headers} ${PROJECT_SOURCE_DIR}/cmake/AbiHeadersHash.cmake
+  COMMENT "hashing the core and meta headers for the module ABI fingerprint"
+  VERBATIM)
+add_custom_target(gnuradio-abi-headers-hash DEPENDS "${GR4_ABI_HEADERS_HASH_HEADER}")
+add_dependencies(gnuradio-core gnuradio-abi-headers-hash)
+target_include_directories(gnuradio-core PUBLIC $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>)
+install(FILES "${GR4_ABI_HEADERS_HASH_HEADER}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0")
 
 set(_gr_core_install_targets gnuradio-core gnuradio-blocklib-core gnuradio-core-dynload)
 if(EMSCRIPTEN)

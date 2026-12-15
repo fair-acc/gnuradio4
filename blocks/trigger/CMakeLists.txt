@@ -71,8 +71,12 @@ if(TARGET gnuradio-expression)
           DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0/trigger")
 endif()
 
-gr_add_block_library(GrTriggerBlocks MAKE_SHARED_LIBRARY MAKE_PLUGIN ${_trigger_static_opt}
-                     HEADERS ${GrTriggerBlocks_HDRS} LINK_LIBRARIES gnuradio4::gr-trigger gnuradio4::gnuradio-algorithm)
+gr_add_block_library(
+  GrTriggerBlocks
+  MODULE gr-trigger
+  MAKE_SHARED_LIBRARY MAKE_PLUGIN ${_trigger_static_opt}
+  HEADERS ${GrTriggerBlocks_HDRS}
+  LINK_LIBRARIES gnuradio4::gr-trigger gnuradio4::gnuradio-algorithm)
 
 if(ENABLE_TESTING)
   add_subdirectory(test)
