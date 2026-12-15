@@ -36,7 +36,7 @@ const boost::ut::suite PluginLoaderTests = [] {
     "GoodPlugins"_test = [&] {
         expect(!context->loader.plugins().empty());
         for (const auto& plugin : context->loader.plugins()) {
-            expect(plugin->metadata.plugin_name.starts_with("Good") || plugin->metadata.plugin_name == "gr-test-goodbase");
+            expect(std::string_view(plugin.descriptor()->moduleId).starts_with("gr-test-good"));
         }
     };
 
@@ -48,6 +48,7 @@ const boost::ut::suite PluginLoaderTests = [] {
 #else
             expect(plugin.first.ends_with("bad_plugin.so"));
 #endif
+            expect(plugin.second.contains("gr-test-bad") && plugin.second.contains("gr4=0.0.0")) << "the failure names the module and the foreign ABI field: " << plugin.second;
         }
     };
 

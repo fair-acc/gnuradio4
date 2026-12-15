@@ -55,12 +55,6 @@ set(public_headers
     include/gnuradio-4.0/WaitStrategy.hpp
     include/gnuradio-4.0/YamlPmt.hpp)
 
-if(INTERNAL_ENABLE_BLOCK_PLUGINS)
-  # provide definitions for Plugin.hpp which is only used by PluginLoader.hpp if INTERNAL_ENABLE_BLOCK_PLUGINS is on
-  list(APPEND gnuradio_core_sources src/plugin.cpp)
-  list(APPEND public_headers include/gnuradio-4.0/Plugin.hpp)
-endif()
-
 if(GR_ENABLE_WEBGPU)
   list(APPEND gnuradio_core_sources src/DeviceContextWebGpu.cpp)
 endif()
@@ -159,8 +153,8 @@ if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "WASI" AND NOT EMSCRIPTEN)
 endif()
 
 # SHARED collapses to a SIDE_MODULE .wasm once TARGET_SUPPORTS_SHARED_LIBS is enabled for block plugins; keep a normal
-# static archive for Emscripten hosts.
-if(EMSCRIPTEN)
+# static archive for Emscripten hosts. `EMBEDDED` links statically, so an unused registry is not linked at all.
+if(EMSCRIPTEN OR GR_EMBEDDED_BUILD)
   add_library(gnuradio-blocklib-core STATIC src/BlockRegistry.cpp)
 else()
   add_library(gnuradio-blocklib-core SHARED src/BlockRegistry.cpp)

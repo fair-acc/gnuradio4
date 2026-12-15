@@ -295,6 +295,27 @@ const boost::ut::suite<"merge-API zero global-heap (qa-local ::operator new sent
         expect(eq(sentinel.delta(), 0UZ)) << "global new untouched";
     };
 
+#ifdef GR_ENABLE_BLOCK_REGISTRY
+    "attaching a module descriptor and looking its blocks up allocates nothing"_test = [] {
+        gr::BlockRegistry registry;
+        bool              attached  = false;
+        bool              found     = false;
+        bool              typeKnown = false;
+        std::string_view  registered;
+        GlobalNewSentinel sentinel;
+        attached  = registry.insert<CountSource<int>, "=count_source">().has_value();
+        found     = registry.contains("count_source");
+        typeKnown = registry.contains(gr::meta::type_name<CountSource<int>>());
+        {
+            const gr::BlockRegistry::Snapshot snapshot = registry.snapshot();
+            registered                                 = snapshot.registeredName(gr::meta::type_name<CountSource<int>>());
+        }
+        expect(eq(sentinel.delta(), 0UZ)) << "attach and lookup must not reach ::operator new";
+        expect(attached && found && typeKnown);
+        expect(eq(registered, std::string_view{"count_source"}));
+    };
+#endif
+
     // construction may still hit global new (Block ctor std::format) — arm the sentinel
     // only across the steady-state loop.
     "merge-API steady-state loop is heap-free (construction excluded)"_test = [] {
@@ -497,13 +518,13 @@ const boost::ut::suite<"message-driven settings (no exceptions)"> _messageSettin
 // block registry is needed to resolve typenames
 #ifdef GR_ENABLE_BLOCK_REGISTRY
 namespace {
-gr::PluginLoader makeEmbeddedLoader(gr::BlockRegistry& registry, gr::SchedulerRegistry& schedulerRegistry) {
-    expect(registry.insert<CountSource<int>>("=count_source")) << "failed to register count_source";
-    expect(registry.insert<ExpectSink<int>>("=expect_sink")) << "failed to register expect_sink";
-    expect(registry.insert<scale<int, 2>>("=scale_by_2")) << "failed to register scale_by_2";
-    expect(registry.insert<scale<int, 3>>("=scale_by_3")) << "failed to register scale_by_3";
+gr::PluginLoader makeEmbeddedLoader(gr::BlockRegistry& registry) {
+    expect(registry.insert<CountSource<int>, "=count_source">().has_value()) << "failed to register count_source";
+    expect(registry.insert<ExpectSink<int>, "=expect_sink">().has_value()) << "failed to register expect_sink";
+    expect(registry.insert<scale<int, 2>, "=scale_by_2">().has_value()) << "failed to register scale_by_2";
+    expect(registry.insert<scale<int, 3>, "=scale_by_3">().has_value()) << "failed to register scale_by_3";
     static const std::vector<std::string> noPlugins;
-    return gr::PluginLoader(registry, schedulerRegistry, noPlugins);
+    return gr::PluginLoader(registry, noPlugins);
 }
 } // namespace
 
@@ -512,9 +533,8 @@ const boost::ut::suite<"yaml import + scheduler graph-mutation (no exceptions)">
     using enum gr::lifecycle::State;
 
     "loadGrc parses a two-block graph from a raw string"_test = [] {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        PluginLoader      loader = makeEmbeddedLoader(registry, schedulerRegistry);
+        BlockRegistry registry;
+        PluginLoader  loader = makeEmbeddedLoader(registry);
 
         constexpr std::string_view yaml = R"(
 blocks:
@@ -540,9 +560,8 @@ connections:
     };
 
     "emplaceBlock message adds a block to a running externalStep scheduler"_test = [] {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        PluginLoader      loader = makeEmbeddedLoader(registry, schedulerRegistry);
+        BlockRegistry registry;
+        PluginLoader  loader = makeEmbeddedLoader(registry);
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
         sched.attachBlockLoader(loader);
@@ -604,9 +623,8 @@ connections:
 #endif
 
     "a ReplaceBlock message swaps a block in the graph of a running externalStep scheduler"_test = [] {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        PluginLoader      loader = makeEmbeddedLoader(registry, schedulerRegistry);
+        BlockRegistry registry;
+        PluginLoader  loader = makeEmbeddedLoader(registry);
 
         gr::Graph graph;
         auto&     source  = graph.emplaceBlock<CountSource<int>>();

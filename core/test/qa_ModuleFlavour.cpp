@@ -5,6 +5,7 @@
 
 #include <boost/ut.hpp>
 
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
@@ -37,6 +38,12 @@ const suite<"module flavour"> tests = [] {
     expect(fatal(descriptorFn.has_value()));
     const module::Descriptor& descriptor = *(*descriptorFn)();
 
+    const BlockRegistry registryOfCreate;
+    const auto          createFlavour = [&](std::string_view name) {
+        const module::InstanceEntry& entry = findInstance(descriptor, name);
+        return entry.create(module::CreateContext{registryOfCreate, descriptor, entry}, {});
+    };
+
     "a module of either flavour passes the ABI check of a host of the other flavour"_test = [&] { expect(module::checkAbi(descriptor).has_value()); };
 
 #if __cpp_exceptions
@@ -44,7 +51,7 @@ const suite<"module flavour"> tests = [] {
         using enum gr::lifecycle::State;
         constexpr Size_t kSamples = 16U;
 
-        std::expected<BlockModel*, Error> created = findInstance(descriptor, "flavour::Passthrough").create({});
+        std::expected<BlockModel*, Error> created = createFlavour("flavour::Passthrough");
         expect(fatal(created.has_value()));
         std::shared_ptr<BlockModel> passthrough(*created);
 
@@ -64,12 +71,12 @@ const suite<"module flavour"> tests = [] {
     };
 #else
     "a throwing work() in a module built with exceptions gives status ERROR in a host built without them"_test = [&] {
-        std::unique_ptr<BlockModel> thrower(*findInstance(descriptor, "flavour::Thrower").create({}));
+        std::unique_ptr<BlockModel> thrower(*createFlavour("flavour::Thrower"));
         expect(thrower->work(1UZ, device::hostBackend()).status == work::Status::ERROR);
     };
 
     "a throwing init() in that module leaves the block in ERROR"_test = [&] {
-        std::unique_ptr<BlockModel> thrower(*findInstance(descriptor, "flavour::Thrower").create({}));
+        std::unique_ptr<BlockModel> thrower(*createFlavour("flavour::Thrower"));
         thrower->init(std::make_shared<Sequence>(), gr::thread_pool::kDefaultIoPoolId);
         expect(thrower->state() == lifecycle::State::ERROR);
     };

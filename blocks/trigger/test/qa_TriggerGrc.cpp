@@ -31,8 +31,7 @@ connections: []
 )";
         gr::BlockRegistry          registry;
         expect(eq(gr::blocklib::initGrTriggerBlocks(registry), 0UZ)) << fatal << "the count is of units that failed to register";
-        gr::SchedulerRegistry schedulers;
-        gr::PluginLoader      loader(registry, schedulers, {});
+        gr::PluginLoader loader(registry, {});
 
         auto loaded = gr::loadGrc(loader, kGrc);
         expect(loaded.has_value()) << fatal << (loaded ? std::string{} : loaded.error().message);

@@ -40,7 +40,7 @@ const boost::ut::suite TagTests = [] {
     }
 
     "CheckAvailableBlocks"_test = [&] {
-        expect(gt(registry.keys().size(), 20UZ));
+        expect(gt(std::ranges::distance(registry.snapshot().blocks()), 20));
 
         expect(registry.contains("gr::analog::AMDemodulator<float32>"sv));
         expect(registry.contains("gr::analog::AMDemodulator<float64>"sv));
@@ -135,33 +135,33 @@ const boost::ut::suite TagTests = [] {
     };
 
     "CheckBlockInstantiations"_test = [&] {
-        expect(registry.create("gr::analog::AMDemodulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::AMModulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::AutomaticGainControl<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::FMDemodulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::FMModulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::FMDeemphasis<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::FMPreemphasis<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::FMStereoDecoder<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::PhaseLockedLoop<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::PMDemodulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::PMModulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::analog::PowerSquelch<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::ConstellationDemapper<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::ConstellationModulator<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::CostasLoop<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::DifferentialDecoder"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::DifferentialEncoder"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::ManchesterDecoder<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::ManchesterEncoder"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::RDSDecoder"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::RootRaisedCosineFilter<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::digital::SymbolSync<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::testing::Sleep<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::blocks::fileio::WavSource<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::audio::AudioSink<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::basic::DataSink<float32>"sv, {}) != nullptr);
-        expect(registry.create("gr::basic::ClockSource"sv, {}) != nullptr);
+        expect(registry.create("gr::analog::AMDemodulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::AMModulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::AutomaticGainControl<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::FMDemodulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::FMModulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::FMDeemphasis<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::FMPreemphasis<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::FMStereoDecoder<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::PhaseLockedLoop<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::PMDemodulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::PMModulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::analog::PowerSquelch<float32>"sv, {}).has_value());
+        expect(registry.create("gr::digital::ConstellationDemapper<float32>"sv, {}).has_value());
+        expect(registry.create("gr::digital::ConstellationModulator<float32>"sv, {}).has_value());
+        expect(registry.create("gr::digital::CostasLoop<float32>"sv, {}).has_value());
+        expect(registry.create("gr::digital::DifferentialDecoder"sv, {}).has_value());
+        expect(registry.create("gr::digital::DifferentialEncoder"sv, {}).has_value());
+        expect(registry.create("gr::digital::ManchesterDecoder<float32>"sv, {}).has_value());
+        expect(registry.create("gr::digital::ManchesterEncoder"sv, {}).has_value());
+        expect(registry.create("gr::digital::RDSDecoder"sv, {}).has_value());
+        expect(registry.create("gr::digital::RootRaisedCosineFilter<float32>"sv, {}).has_value());
+        expect(registry.create("gr::digital::SymbolSync<float32>"sv, {}).has_value());
+        expect(registry.create("gr::testing::Sleep<float32>"sv, {}).has_value());
+        expect(registry.create("gr::blocks::fileio::WavSource<float32>"sv, {}).has_value());
+        expect(registry.create("gr::audio::AudioSink<float32>"sv, {}).has_value());
+        expect(registry.create("gr::basic::DataSink<float32>"sv, {}).has_value());
+        expect(registry.create("gr::basic::ClockSource"sv, {}).has_value());
     };
 };
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

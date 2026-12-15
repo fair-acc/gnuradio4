@@ -110,8 +110,8 @@ bool jobListsContain(const auto& scheduler, std::string_view blockUniqueName) {
     });
 }
 
-std::string registeredSimpleSchedulerType(gr::SchedulerRegistry& schedulerRegistry) {
-    gr::registerBlock<gr::scheduler::Simple<>>(schedulerRegistry);
+std::string registeredSimpleSchedulerType(gr::BlockRegistry& registry) {
+    boost::ut::expect(registry.insert<gr::scheduler::Simple<>>().has_value());
     return std::string(gr::meta::type_name<gr::scheduler::Simple<>>());
 }
 
@@ -136,7 +136,7 @@ const boost::ut::suite TopologyGraphTests = [] {
     using namespace gr::test;
     using enum gr::message::Command;
 
-    expect(fatal(gt(context->registry.keys().size(), 0UZ))) << "didn't register any blocks";
+    expect(fatal(gt(std::ranges::distance(context->registry.snapshot().blocks()), 0))) << "didn't register any blocks";
 
     "Block addition tests"_test = [] {
         TestScheduler scheduler(gr::Graph{});
@@ -176,8 +176,8 @@ const boost::ut::suite TopologyGraphTests = [] {
         auto initialBlockCount = scheduler.graph().blocks().size(); // valid to access blocks(), scheduler thread will not write to it until EmplaceBlock below
         std::println("Initial block count: {}", initialBlockCount);
 
-        for (const auto& block : gr::globalBlockRegistry().keys()) {
-            std::println("Block {}", block);
+        for (const gr::module::InstanceEntry& entry : gr::globalBlockRegistry().snapshot().blocks()) {
+            std::println("Block {} ({})", entry.name, entry.typeName);
         }
 
         testing::sendAndWaitForReply<message::Command::Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, //
@@ -334,13 +334,12 @@ const boost::ut::suite TopologyGraphTests = [] {
     "Blocks grouped into unmanaged subgraph before start still run, multithreaded blocking"_test = [] { blocksGroupedIntoUnmanagedSubgraphBeforeSchedulerStartStillRun.operator()<ExecutionPolicy::multiThreadedBlocking>(); };
 
     constexpr static auto groupBlocksIntoManagedSubgraph = []<ExecutionPolicy policy> {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        gr::registerBlock<SlowSource, float>(registry);
-        gr::registerBlock<Copy, float>(registry);
-        gr::registerBlock<CountingSink, float>(registry);
-        const std::string subGraphType = registeredSimpleSchedulerType(schedulerRegistry);
-        PluginLoader      loader(registry, schedulerRegistry, {});
+        BlockRegistry registry;
+        expect(registry.insert<SlowSource<float>>().has_value());
+        expect(registry.insert<Copy<float>>().has_value());
+        expect(registry.insert<CountingSink<float>>().has_value());
+        const std::string subGraphType = registeredSimpleSchedulerType(registry);
+        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>();
@@ -391,13 +390,12 @@ const boost::ut::suite TopologyGraphTests = [] {
     // When grouping, edges need to stay connected. this is a regression test
     // for a bug where grouping a graph would cause some edges to disconnect
     constexpr static auto groupingDoesNotDisconnectExtraEdgesRegression = []<ExecutionPolicy policy> {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        gr::registerBlock<SlowSource, float>(registry);
-        gr::registerBlock<Copy, float>(registry);
-        gr::registerBlock<AtomicCountingSink, float>(registry);
-        const std::string subGraphType = registeredSimpleSchedulerType(schedulerRegistry);
-        PluginLoader      loader(registry, schedulerRegistry, {});
+        BlockRegistry registry;
+        expect(registry.insert<SlowSource<float>>().has_value());
+        expect(registry.insert<Copy<float>>().has_value());
+        expect(registry.insert<AtomicCountingSink<float>>().has_value());
+        const std::string subGraphType = registeredSimpleSchedulerType(registry);
+        PluginLoader      loader(registry, {});
 
         // create a graph where some edges cross the boundary between blocks put into the group and blocks that stay in the original graph
         Graph flow;
@@ -444,12 +442,11 @@ const boost::ut::suite TopologyGraphTests = [] {
     "grouping does not disconnection extra edges, multithreaded blocking"_test = [] { groupingDoesNotDisconnectExtraEdgesRegression.operator()<ExecutionPolicy::multiThreadedBlocking>(); };
 
     constexpr static auto adoptingManagedSubgraphMustNotBlock = []<ExecutionPolicy policy> {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        gr::registerBlock<SlowSource, float>(registry);
-        gr::registerBlock<CountingSink, float>(registry);
-        const std::string subGraphType = registeredSimpleSchedulerType(schedulerRegistry);
-        PluginLoader      loader(registry, schedulerRegistry, {});
+        BlockRegistry registry;
+        expect(registry.insert<SlowSource<float>>().has_value());
+        expect(registry.insert<CountingSink<float>>().has_value());
+        const std::string subGraphType = registeredSimpleSchedulerType(registry);
+        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& groupedSource = flow.emplaceBlock<SlowSource<float>>();
@@ -481,12 +478,11 @@ const boost::ut::suite TopologyGraphTests = [] {
     "Adopting a managed subgraph must not block message processing, multithreaded blocking"_test = [] { adoptingManagedSubgraphMustNotBlock.operator()<ExecutionPolicy::multiThreadedBlocking>(); };
 
     constexpr static auto requestWorkQuiesenceOnEmptySubgraphRegression = []<ExecutionPolicy policy> {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        gr::registerBlock<SlowSource, float>(registry);
-        gr::registerBlock<CountingSink, float>(registry);
-        const std::string subGraphType = registeredSimpleSchedulerType(schedulerRegistry);
-        PluginLoader      loader(registry, schedulerRegistry, {});
+        BlockRegistry registry;
+        expect(registry.insert<SlowSource<float>>().has_value());
+        expect(registry.insert<CountingSink<float>>().has_value());
+        const std::string subGraphType = registeredSimpleSchedulerType(registry);
+        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>();
@@ -687,13 +683,12 @@ const boost::ut::suite TopologyGraphTests = [] {
 
     constexpr static auto ungroupIsInverseOfGroup = []<ExecutionPolicy policy>(std::string_view subGraphType) {
         // use a loader just for this test to avoid changing global state
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        gr::registerBlock<SlowSource, float>(registry);
-        gr::registerBlock<Copy, float>(registry);
-        gr::registerBlock<CountingSink, float>(registry);
-        std::ignore = registeredSimpleSchedulerType(schedulerRegistry);
-        PluginLoader loader(registry, schedulerRegistry, {});
+        BlockRegistry registry;
+        expect(registry.insert<SlowSource<float>>().has_value());
+        expect(registry.insert<Copy<float>>().has_value());
+        expect(registry.insert<CountingSink<float>>().has_value());
+        std::ignore = registeredSimpleSchedulerType(registry);
+        PluginLoader loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>();
@@ -753,13 +748,12 @@ const boost::ut::suite TopologyGraphTests = [] {
     "Group and ungroup a *managed* subgraph is a no-op, multithreaded blocking"_test = [] { ungroupIsInverseOfGroup.operator()<ExecutionPolicy::multiThreadedBlocking>(gr::meta::type_name<gr::scheduler::Simple<>>()); };
 
     constexpr static auto repeatedGroupUngroupWhileRunning = []<ExecutionPolicy policy> {
-        BlockRegistry     registry;
-        SchedulerRegistry schedulerRegistry;
-        gr::registerBlock<SlowSource, float>(registry);
-        gr::registerBlock<Copy, float>(registry);
-        gr::registerBlock<CountingSink, float>(registry);
-        const std::string subGraphType = registeredSimpleSchedulerType(schedulerRegistry);
-        PluginLoader      loader(registry, schedulerRegistry, {});
+        BlockRegistry registry;
+        expect(registry.insert<SlowSource<float>>().has_value());
+        expect(registry.insert<Copy<float>>().has_value());
+        expect(registry.insert<CountingSink<float>>().has_value());
+        const std::string subGraphType = registeredSimpleSchedulerType(registry);
+        PluginLoader      loader(registry, {});
 
         Graph flow;
         auto& source = flow.emplaceBlock<SlowSource<float>>({{"disconnect_on_done", false}});

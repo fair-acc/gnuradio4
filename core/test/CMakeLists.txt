@@ -102,6 +102,7 @@ add_custom_command(
 add_custom_target(qa_ModuleDescriptor_fixture
                   DEPENDS ${CMAKE_BINARY_DIR}/include/gnuradio-4.0/AbiHeadersHashFixture.hpp)
 add_dependencies(qa_ModuleDescriptor qa_ModuleDescriptor_fixture)
+add_ut_test(qa_BlockRegistry)
 add_ut_test(qa_ValueHelper)
 add_ut_test(qa_ValueMap)
 add_ut_test(qa_ValueMapDevice)

@@ -18,13 +18,12 @@ int main() {
     using enum gr::lifecycle::State;
     constexpr std::size_t kSteps = 1000UZ;
 
-    gr::BlockRegistry     registry;
-    gr::SchedulerRegistry schedulerRegistry;
-    if (!registry.insert<CountSource<int>>("=count_source") || !registry.insert<scale<int, 2>>("=scale") || !registry.insert<ExpectSink<int>>("=expect_sink")) {
+    gr::BlockRegistry registry;
+    if (!registry.insert<CountSource<int>, "=count_source">() || !registry.insert<scale<int, 2>, "=scale">() || !registry.insert<ExpectSink<int>, "=expect_sink">()) {
         return EXIT_FAILURE;
     }
     const std::vector<std::string> noPlugins;
-    gr::PluginLoader               loader(registry, schedulerRegistry, noPlugins);
+    gr::PluginLoader               loader(registry, noPlugins);
 
     gr::Graph graph;
     auto&     source  = graph.emplaceBlock<CountSource<int>>();

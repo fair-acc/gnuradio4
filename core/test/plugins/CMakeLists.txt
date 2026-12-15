@@ -16,7 +16,7 @@ function(add_non_blocklib_plugin PLUGIN_NAME)
   target_include_directories(${PLUGIN_NAME} PUBLIC ${CMAKE_BINARY_DIR}/include)
   target_link_libraries(${PLUGIN_NAME} PUBLIC gnuradio-options gnuradio-core gnuradio-plugin)
   if(EMSCRIPTEN)
-    target_link_options(${PLUGIN_NAME} PRIVATE "-sSIDE_MODULE=2" "-sEXPORTED_FUNCTIONS=_gr_plugin_make,_gr_plugin_free")
+    target_link_options(${PLUGIN_NAME} PRIVATE "-sSIDE_MODULE=2" "-sEXPORTED_FUNCTIONS=_gr_module_descriptor_v1")
     set_target_properties(${PLUGIN_NAME} PROPERTIES PREFIX "lib" SUFFIX ".wasm")
   else()
     # a scheduler falls back to gnuradio-core's globalPluginLoader(), which calls into the shared gnuradio-blocklib-core

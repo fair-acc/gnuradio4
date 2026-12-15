@@ -2,8 +2,11 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/PluginLoader.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <print>
+#include <string>
+#include <vector>
 
 // This tests automatic loading of .so files that are not
 // plugins, but ordinary dynamic block libraries -- they
@@ -13,10 +16,16 @@
 // how a normal application would use the global block
 // registry in the lifetime of main
 
+using namespace std::string_literals;
+
 int main() {
     gr::globalPluginLoader();
 
-    auto known = gr::globalBlockRegistry().keys();
+    std::vector<std::string> known;
+    for (const gr::module::InstanceEntry& entry : gr::globalBlockRegistry().snapshot().blocks()) {
+        known.emplace_back(entry.name);
+        known.emplace_back(entry.typeName);
+    }
     std::ranges::sort(known);
     std::vector<std::string> desired{
         //

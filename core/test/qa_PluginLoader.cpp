@@ -2,6 +2,7 @@
 
 #include <boost/ut.hpp>
 
+using namespace std::string_view_literals;
 using gr::testing::pluginPath;
 using gr::testing::SequentialLoad;
 
@@ -18,8 +19,8 @@ const boost::ut::suite<"PluginLoader sequential loading"> sequentialTests = [] {
         expect(inOrder.loader.isBlockAvailable("good::multiply<float32>"));
         expect(inOrder.loader.isBlockAvailable("good::convert<float32, float64>"));
         expect(fatal(eq(inOrder.loader.plugins().size(), 2UZ)));
-        expect(eq(inOrder.loader.plugins()[0]->metadata.plugin_name, std::string("Good Math Plugin")));
-        expect(eq(inOrder.loader.plugins()[1]->metadata.plugin_name, std::string("Good Conversion Plugin")));
+        expect(eq(std::string_view(inOrder.loader.plugins()[0].descriptor()->moduleId), "gr-test-good-math"sv));
+        expect(eq(std::string_view(inOrder.loader.plugins()[1].descriptor()->moduleId), "gr-test-good-conversion"sv));
     };
 
     "a plugin that fails to load is reported, and the plugins after it still load"_test = [] {

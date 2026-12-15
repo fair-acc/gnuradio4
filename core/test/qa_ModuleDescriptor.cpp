@@ -1,8 +1,11 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
+#include <compare>
 #include <format>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,7 +31,7 @@ std::string fieldValue(std::string_view fingerprint, std::string_view key) {
     return std::string{fingerprint.substr(valueBegin, fingerprint.find(';', valueBegin) - valueBegin)};
 }
 
-constexpr std::string_view kHostAbi = "gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8";
+constexpr std::string_view kHostAbi = "gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:16/8";
 
 } // namespace
 
@@ -77,14 +80,15 @@ const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
             std::string_view expectedMessage;
         };
         const std::vector<Case> cases = {
-            {"gr4=2.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "gr4=2.0, this host has gr4=1.0"},
-            {"gr4=1.0;compiler=clang-21;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "built for compiler=clang-21, this host has compiler=gcc-15"},
-            {"gr4=1.0;compiler=gcc-15;stdlib=libc++-21-abi1;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "stdlib=libc++-21-abi1, this host has stdlib=libstdc++-15"},
-            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-aarch64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "target=linux-aarch64, this host has target=linux-x86_64"},
-            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=1;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:16/8", "embedded=1, this host has embedded=0"},
-            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=1;descriptor=1;layout=A:8/8,B:16/8", "glibcxx-debug=1, this host has glibcxx-debug=0"},
-            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=2;layout=A:8/8,B:16/8", "descriptor=2, this host has descriptor=1"},
-            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;layout=A:8/8,B:24/8", "layout=A:8/8,B:24/8, this host has layout=A:8/8,B:16/8"},
+            {"gr4=2.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:16/8", "gr4=2.0, this host has gr4=1.0"},
+            {"gr4=1.0;compiler=clang-21;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:16/8", "built for compiler=clang-21, this host has compiler=gcc-15"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libc++-21-abi1;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:16/8", "stdlib=libc++-21-abi1, this host has stdlib=libstdc++-15"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-aarch64;embedded=0;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:16/8", "target=linux-aarch64, this host has target=linux-x86_64"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=1;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:16/8", "embedded=1, this host has embedded=0"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=1;descriptor=1;modules=256;layout=A:8/8,B:16/8", "glibcxx-debug=1, this host has glibcxx-debug=0"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=2;modules=256;layout=A:8/8,B:16/8", "descriptor=2, this host has descriptor=1"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;modules=256;layout=A:8/8,B:24/8", "layout=A:8/8,B:24/8, this host has layout=A:8/8,B:16/8"},
+            {"gr4=1.0;compiler=gcc-15;stdlib=libstdc++-15;target=linux-x86_64;embedded=0;glibcxx-debug=0;descriptor=1;modules=16;layout=A:8/8,B:16/8", "modules=16, this host has modules=256"},
         };
         for (const Case& testCase : cases) {
             const std::string fingerprint{testCase.fingerprint};
@@ -120,11 +124,13 @@ const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
         expect(!magicResult.has_value());
         expect(magicResult.error().message.find("no GR4 module descriptor") != std::string::npos) << magicResult.error().message;
 
-        Descriptor wrongLayout    = descriptorWith(nullptr);
-        wrongLayout.layoutVersion = kDescriptorLayoutVersion + 1U;
-        const auto layoutResult   = checkAbi(wrongLayout);
-        expect(!layoutResult.has_value());
-        expect(layoutResult.error().message.find("layout version 2") != std::string::npos) << layoutResult.error().message;
+        for (const std::uint32_t wrongVersion : {1U, kDescriptorLayoutVersion + 1U}) {
+            Descriptor wrongLayout    = descriptorWith(nullptr);
+            wrongLayout.layoutVersion = wrongVersion;
+            const auto layoutResult   = checkAbi(wrongLayout);
+            expect(!layoutResult.has_value());
+            expect(layoutResult.error().message.find(std::format("layout version {}", wrongVersion)) != std::string::npos) << layoutResult.error().message;
+        }
     };
 
     "a null fingerprint is refused"_test = [] { expect(!checkAbi(descriptorWith(nullptr)).has_value()); };
@@ -157,7 +163,7 @@ const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
         expect(stdlib.starts_with("libc++-")) << stdlib;
 #endif
         expect(eq(fieldValue(fingerprint, "gr4"), std::string{GR4_ABI_VERSION}));
-        expect(eq(fieldValue(fingerprint, "descriptor"), std::string{"1"}));
+        expect(eq(fieldValue(fingerprint, "descriptor"), std::to_string(kDescriptorLayoutVersion)));
     };
 
     "the layout field lists the size and alignment of each listed type"_test = [] {
@@ -166,8 +172,72 @@ const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
             ((layout += std::format("{}{}/{}", layout.empty() ? "" : ",", sizeof(Ts), alignof(Ts))), ...);
             return layout;
         };
-        const std::string expected = layoutOf.operator()<gr::BlockModel, gr::Tag, gr::property_map, gr::pmt::Value, gr::Error, gr::Message, gr::PortMetaInfo, gr::DynamicPort, gr::Edge, gr::work::Result, gr::Sequence, Tables, InstanceEntry>();
+        const std::string expected = layoutOf.operator()<gr::BlockModel, gr::Tag, gr::property_map, gr::pmt::Value, gr::Error, gr::Message, gr::PortMetaInfo, gr::DynamicPort, gr::Edge, gr::work::Result, gr::Sequence, Tables, InstanceEntry, CreateContext, gr::ModuleRecord>();
         expect(eq(fieldValue(hostAbiFingerprint(), "layout"), expected));
+    };
+
+    "the fingerprint names the registry capacity and lists fifteen layout entries"_test = [] {
+        const std::string_view fingerprint = hostAbiFingerprint();
+#if defined(EMBEDDED)
+        expect(fingerprint.contains(";modules=16;")) << fingerprint;
+#else
+        expect(fingerprint.contains(";modules=256;")) << fingerprint;
+#endif
+        const std::string layout = fieldValue(fingerprint, "layout");
+        expect(eq(std::ranges::count(layout, ',') + 1, 15L)) << layout;
+    };
+};
+
+const boost::ut::suite<"module version precedence"> versionTests = [] {
+    using namespace boost::ut;
+
+    const auto expectAscending = [](std::span<const std::string_view> versions) {
+        for (std::size_t i = 0UZ; i < versions.size(); ++i) {
+            for (std::size_t j = i + 1UZ; j < versions.size(); ++j) {
+                expect(std::is_lt(compareVersions(versions[i], versions[j]))) << versions[i] << " < " << versions[j];
+                expect(std::is_gt(compareVersions(versions[j], versions[i]))) << versions[j] << " > " << versions[i];
+            }
+        }
+    };
+
+    "the semver.org 2.0.0 section 11 chain is strictly ascending"_test = [&] {
+        constexpr std::array<std::string_view, 8> kChain{"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0"};
+        expectAscending(kChain);
+    };
+
+    "major, minor and patch compare numerically, not as text"_test = [&] {
+        constexpr std::array<std::string_view, 3> kMinors{"1.9.0", "1.10.0", "1.11.0"};
+        constexpr std::array<std::string_view, 3> kPatches{"2.0.0", "2.1.0", "2.1.1"};
+        constexpr std::array<std::string_view, 3> kMajors{"2.0.0", "10.0.0", "10.0.1"};
+        expectAscending(kMinors);
+        expectAscending(kPatches);
+        expectAscending(kMajors);
+    };
+
+    "letters followed by digits compare the letters, then the digits numerically"_test = [&] {
+        constexpr std::array<std::string_view, 3> kReleaseCandidates{"4.0.0-RC3", "4.0.0-RC10", "4.0.0"};
+        constexpr std::array<std::string_view, 3> kMixed{"4.0.0-RC2", "4.0.0-dev", "4.0.0"};
+        expectAscending(kReleaseCandidates);
+        expectAscending(kMixed);
+    };
+
+    "pre-release numbers of any length compare numerically, leading zeros of a letter-digit run ignored"_test = [&] {
+        constexpr std::array<std::string_view, 4> kBeyond64Bits{"1.0.0-rc.9", "1.0.0-rc.18446744073709551615", "1.0.0-rc.18446744073709551616", "1.0.0-rc.99999999999999999999999"};
+        expectAscending(kBeyond64Bits);
+        expect(compareVersions("1.0.0-rc01", "1.0.0-rc1") == 0);
+        expect(compareVersions("1.0.0-rc.18446744073709551616", "1.0.0-rc.18446744073709551616") == 0);
+    };
+
+    "a pre-release ranks below its own release but above the previous release"_test = [&] {
+        constexpr std::array<std::string_view, 3> kVersions{"1.0.0", "1.0.1-alpha", "1.0.1"};
+        expectAscending(kVersions);
+    };
+
+    "build metadata and a leading v do not change the precedence"_test = [] {
+        expect(compareVersions("1.2.3+build.5", "1.2.3+other") == 0);
+        expect(compareVersions("v1.2.3", "1.2.3") == 0);
+        expect(compareVersions("1.2.3-rc.1+x", "1.2.3-rc.1") == 0);
+        expect(compareVersions("4.0.0", "4.0.0") == 0);
     };
 };
 
@@ -177,20 +247,20 @@ const boost::ut::suite<"module tables"> tableTests = [] {
     using module_table::Plain;
     using module_table::Scaled;
 
-    "a module table entry carries the name registerBlock registers and the type name a created block reports"_test = [] {
+    "a module table entry carries the name insert registers and the type name a created block reports"_test = [] {
         const auto expectEntry = []<typename TBlock, gr::meta::fixed_string OverrideName>(std::string_view expectedName, std::string_view expectedTypeName) {
             const InstanceEntry entry = instanceEntry<TBlock, OverrideName>();
             expect(eq(entry.name, expectedName));
             expect(eq(entry.typeName, expectedTypeName));
 
             gr::BlockRegistry registry;
-            gr::registerBlock<TBlock, OverrideName>(registry);
-            const std::shared_ptr<gr::BlockModel> registered = registry.create(expectedName, {});
-            expect(fatal(registered != nullptr)) << expectedName;
-            expect(eq(registry.typeName(registered), std::string{expectedName}));
-            expect(eq(registered->typeName(), expectedTypeName));
+            expect(registry.insert<TBlock, OverrideName>().has_value());
+            const auto registered = registry.create(expectedName, {});
+            expect(fatal(registered.has_value())) << expectedName;
+            expect(eq(registry.snapshot().registeredName((*registered)->typeName()), expectedName));
+            expect(eq((*registered)->typeName(), expectedTypeName));
 
-            const auto created = entry.create({});
+            const auto created = entry.create(CreateContext{registry, gr::module::detail::SingleEntryModule<TBlock, OverrideName>::kDescriptor, entry}, {});
             expect(fatal(created.has_value()));
             const std::unique_ptr<gr::BlockModel> owned(*created);
             expect(eq(owned->typeName(), entry.typeName));
@@ -207,38 +277,6 @@ const boost::ut::suite<"module tables"> tableTests = [] {
         const InstanceEntry renamed = instanceEntry<Scaled<float>, "CustomScaled">();
         expect(renamed.name.data() != renamed.typeName.data());
         expect(eq(renamed.name, std::string_view("CustomScaled")));
-    };
-
-    static constexpr std::array kEntries = {instanceEntry<Plain, "=attached::Plain">(), instanceEntry<Scaled<double>>()};
-    static constexpr std::array kUnits   = {std::span<const InstanceEntry>{kEntries}};
-    static constexpr Tables     kTables{kUnits};
-    const auto                  descriptorOf = [](const char* fingerprint) { return Descriptor{kDescriptorMagic, kDescriptorLayoutVersion, fingerprint, "attach-test", "1.0", "LGPL-3.0-or-later", "test", &kTables}; };
-
-    "an attached module's blocks are created by name and by type name, and export under the alias"_test = [&] {
-        gr::BlockRegistry registry;
-        const auto        attached = registry.attach(descriptorOf(kAbiFingerprint.c_str()));
-        expect(attached.has_value()) << (attached ? std::string{} : attached.error().message);
-
-        for (const InstanceEntry& entry : kEntries) {
-            for (const std::string_view key : {entry.name, entry.typeName}) {
-                const std::shared_ptr<gr::BlockModel> block = registry.create(key, {});
-                expect(fatal(block != nullptr)) << key;
-                expect(eq(block->typeName(), entry.typeName));
-                expect(eq(registry.typeName(block), std::string{entry.name}));
-            }
-        }
-        expect(registry.contains("attached::Plain"));
-    };
-
-    "a module with a foreign ABI fingerprint is refused and adds no block"_test = [&] {
-        gr::BlockRegistry registry;
-        const auto        keysBefore = registry.keys();
-        const std::string foreign    = "gr4=foreign;" + std::string{kAbiFingerprint.view()};
-
-        const auto attached = registry.attach(descriptorOf(foreign.c_str()));
-        expect(!attached.has_value());
-        expect(registry.keys() == keysBefore);
-        expect(!registry.contains("attached::Plain"));
     };
 };
 #endif

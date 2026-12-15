@@ -195,7 +195,7 @@ connections: []
     };
 
     "Managed subgraphs keep outer names and prefer scheduler settings"_test = [&] {
-        gr::registerBlock<gr::scheduler::Simple<>, "test::Simple">(context->schedulerRegistry);
+        expect(context->registry.insert<gr::scheduler::Simple<>, "test::Simple">().has_value());
         constexpr std::string_view yaml = R"(
 blocks:
   - id: SUBGRAPH

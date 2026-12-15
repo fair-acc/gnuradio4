@@ -223,7 +223,7 @@ constexpr std::array<std::span<const gr::module::InstanceEntry>, ${UNIT_COUNT}> 
 ${UNIT_SPANS}};
 } // namespace
 
-[[gnu::visibility(\"hidden\")]] extern constinit const gr::module::Tables gr_module_${MODULE_CID}_tables{kUnits};
+[[gnu::visibility(\"hidden\")]] extern constinit const gr::module::Tables gr_module_${MODULE_CID}_tables{kUnits, {}};
 ")
 
   set(GIT_SHA unknown)
@@ -253,7 +253,6 @@ ${UNIT_SPANS}};
 
   if(GR_EMBEDDED_BUILD)
     set(BUILD_INFO "version: ${CBL_VERSION}\ngit_sha: ${GIT_SHA}\n")
-    set(AUTO_REGISTER_LINE "")
     set(COMPILED_BUILD_INFO "")
   else()
     get_target_property(TARGET_OPTIONS ${LIB_NAME} COMPILE_OPTIONS)
@@ -277,7 +276,6 @@ compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}
 flags: '${FLAGS_CMAKE}'
 date: ${BUILD_DATE}
 ")
-    set(AUTO_REGISTER_LINE "GR_AUTO_REGISTER_MODULE(gr_module_${MODULE_CID}_descriptor);")
     set(COMPILED_BUILD_INFO
         "  + \"platform: \" + gr::module::kPlatformKey + \"\\n\"
 #if defined(__cpp_rtti)
@@ -317,8 +315,6 @@ extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${MODULE_CI
     static constexpr gr::module::Descriptor descriptor{gr::module::kDescriptorMagic, gr::module::kDescriptorLayoutVersion, abiFingerprint.c_str(), \"${CBL_MODULE}\", \"${CBL_VERSION}\", \"${CBL_LICENSE}\", kBuildInfo.c_str(), &gr_module_${MODULE_CID}_tables};
     return &descriptor;
 }
-
-${AUTO_REGISTER_LINE}
 ")
 
   file(GENERATE OUTPUT "${GEN_DIR}/${MODULE_CID}_build_info.hpp"
@@ -452,6 +448,22 @@ function(gr_add_block_library LIB_NAME)
     target_include_directories(${SHARED_LIB_NAME} PUBLIC $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/include>
                                                          $<INSTALL_INTERFACE:include>)
     target_sources(${SHARED_LIB_NAME} PRIVATE $<TARGET_OBJECTS:${OBJECT_LIB_NAME}>)
+    # only the Shared library attaches itself on load: a plugin file would leave a dangling descriptor behind once unloaded
+    if(NOT GR_EMBEDDED_BUILD)
+      set(AUTO_REGISTER_CPP "${CMAKE_CURRENT_BINARY_DIR}/${SHARED_LIB_NAME}/gr_auto_register.cpp")
+      file(
+        GENERATE
+        OUTPUT "${AUTO_REGISTER_CPP}"
+        CONTENT
+          "// auto-generated, do not edit.
+#include <gnuradio-4.0/BlockRegistry.hpp>
+
+extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${GR_MODULE_CID}_descriptor() noexcept;
+
+GR_AUTO_REGISTER_MODULE(gr_module_${GR_MODULE_CID}_descriptor);
+")
+      target_sources(${SHARED_LIB_NAME} PRIVATE "${AUTO_REGISTER_CPP}")
+    endif()
     target_link_libraries(${SHARED_LIB_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
                                                     ${CBL_LINK_LIBRARIES})
     if(EMSCRIPTEN)
