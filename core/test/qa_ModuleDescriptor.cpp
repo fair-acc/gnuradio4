@@ -418,7 +418,6 @@ const boost::ut::suite<"module version parsing"> strictVersionTests = [] {
 #endif
 };
 
-#ifdef GR_ENABLE_BLOCK_REGISTRY
 const boost::ut::suite<"module tables"> tableTests = [] {
     using namespace boost::ut;
     using module_table::Plain;
@@ -456,6 +455,5 @@ const boost::ut::suite<"module tables"> tableTests = [] {
         expect(eq(renamed.name, std::string_view("CustomScaled")));
     };
 };
-#endif
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

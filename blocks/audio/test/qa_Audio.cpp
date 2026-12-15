@@ -1349,7 +1349,6 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
         expect(eq(source.out.size(), 2UZ));
     };
 
-#ifdef GR_ENABLE_BLOCK_REGISTRY
     "legacy and multiplexed registry aliases create the expected port topology"_test = [] {
         gr::BlockRegistry registry;
         expect(registry.insert<gr::audio::AudioSource<float>, "gr::audio::AudioSource<float>">().has_value());
@@ -1402,7 +1401,6 @@ connections:
         expect(reloaded.has_value()) << fatal;
         expectStereoPorts(*reloaded.value());
     };
-#endif
 
     "a later PCM rate tag is checked only when its samples are staged"_test = [] {
         SinkTestGraph<float> fixture({{"req_sample_rate", 48000.f}});

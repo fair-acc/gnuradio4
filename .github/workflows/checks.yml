@@ -385,7 +385,9 @@ jobs:
           -DGR_BUILD_DEVTOOLS=ON -DGR4_USE_LIBCXX=OFF -DGR_BUILD_PARALLEL_LEVEL=3 -DENABLE_COVERAGE=OFF -DDISABLE_EXTERNAL_DEPS_WARNINGS=ON
 
       - name: Build the devtools
-        run: cmake --build ../build --target code-metrics naming-check qualitybot qa_CodeMetrics qa_NamingCheck qa_QualityBot
+        run: >-
+          cmake --build ../build --target code-metrics naming-check qualitybot qa_CodeMetrics qa_NamingCheck qa_QualityBot
+          gnuradio-abi-headers-hash qa_ModuleDescriptor_fixture
 
       - name: Test the devtools
         working-directory: ../build

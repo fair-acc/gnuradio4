@@ -619,8 +619,9 @@ const boost::ut::suite<"module metadata"> tests = [] {
         std::string macroB;
         gr::module::appendFamilyFacts<Scaled<float>>(macroB, "qa::Mixed<beta>");
         gr::module::appendInstanceFacts<Scaled<float>, Scaled<float>, Scaled<double>>(macroB, std::array<std::string_view, 2>{"qa::Mixed<beta>", "qa::Mixed<gamma>"}, "qa::Mixed<beta>");
-        expect(eq(macroA, "  - family: \"qa::Mixed\"\n    first: \"alpha\"\n    description: \"adds a \\\"constant\\\"\"\n"s + std::string(kPlusGlyphYaml) + "\n    shape: circle\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"
-                          "  - instances_of: \"qa::Mixed\"\n    first: \"alpha\"\n    instances:\n      - name: \"alpha\"\n        signature: \"float32 -> float32\"\n"s));
+        expect(eq(macroA, "  - family: \"qa::Mixed\"\n    first: \"alpha\"\n    description: \"adds a \\\"constant\\\"\"\n"s + std::string(kPlusGlyphYaml) +
+                              "\n    shape: circle\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"
+                              "  - instances_of: \"qa::Mixed\"\n    first: \"alpha\"\n    instances:\n      - name: \"alpha\"\n        signature: \"float32 -> float32\"\n"s));
 
         const std::string content = frameOf(macroB, kFactsMagic) + frameOf("module: mixed\nblocks:\n") + frameOf(macroA, kFactsMagic);
         TempDir           directory;

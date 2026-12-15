@@ -97,7 +97,7 @@ struct YamlBundle : Descriptor {
     Tables                                        ownTables;
 };
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
+#if defined(GR4_DYNAMIC_MODULES)
 struct LoadedFile {
     SharedLibrary     library;
     std::string       source;               // loadedFileKey of the path
@@ -109,7 +109,7 @@ using Opened = std::expected<std::shared_ptr<LoadedFile>, Error>;
 
 /// never destroyed: an opened plugin file stays mapped for the life of the process; not thread-safe: one loading thread at a time
 struct LoadedSources {
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
+#if defined(GR4_DYNAMIC_MODULES)
     std::map<std::string, std::shared_ptr<LoadedFile>, std::less<>> files;
 #endif
 };
@@ -126,7 +126,7 @@ enum class MetadataPart { headerOnly, joined };
 // `headerOnly` still checks every frame's bounds, the caps and the encoding, but reads and parses the payload of the header frame only
 std::expected<std::string, Error> readMetadataFrames(const std::filesystem::path& path, MetadataPart part);
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
+#if defined(GR4_DYNAMIC_MODULES)
 
 struct ModuleHeader {
     std::string moduleId;
@@ -243,12 +243,13 @@ void attachNextFile(const std::shared_ptr<AttachFilesState>& state) {
     });
 }
 
-#endif // INTERNAL_ENABLE_BLOCK_PLUGINS
+#endif // GR4_DYNAMIC_MODULES
 
 std::string joinUri(std::string_view base, std::string_view file) {
-    return base.empty()          ? std::string(file)                     //
-           : base.ends_with('/') ? std::string(base) + std::string(file) //
-                                 : std::string(base) + '/' + std::string(file);
+    if (base.empty()) {
+        return std::string(file);
+    }
+    return std::format("{}{}{}", base, base.ends_with('/') ? "" : "/", file);
 }
 
 // the one block of a definition, if it is a sub-graph
@@ -307,7 +308,7 @@ std::expected<BlockModel*, Error> createYamlBundleBlock(const CreateContext& con
 
 } // namespace
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
+#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__)
 
 namespace {
 
@@ -475,7 +476,7 @@ std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_v
 
 #endif
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
+#if defined(GR4_DYNAMIC_MODULES)
 
 void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> pathsOrUris, std::function<void(std::expected<void, Error>)> done) { attachNextFile(std::make_shared<AttachFilesState>(registry, std::vector<std::string>(pathsOrUris.begin(), pathsOrUris.end()), 0UZ, std::nullopt, std::move(done))); }
 

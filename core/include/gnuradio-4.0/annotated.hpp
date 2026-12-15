@@ -266,7 +266,7 @@ enum class BlockShape : std::uint8_t { rectangle, circle, triangle, trapezoid, p
 /// one `<svg>` element without text (GR4 ships no fonts), scripts, event handlers or links, or empty
 [[nodiscard]] constexpr bool isInertSvg(std::string_view svg) noexcept {
     constexpr std::array<std::string_view, 5> kRefused{"<text", "<script", "<foreignObject", "href=", " on"};
-    const auto                                 contains = [svg](std::string_view refused) { return svg.contains(refused); };
+    const auto                                contains = [svg](std::string_view refused) { return svg.contains(refused); };
     return svg.empty() || (svg.starts_with("<svg") && svg.ends_with("</svg>") && std::ranges::none_of(kRefused, contains));
 }
 

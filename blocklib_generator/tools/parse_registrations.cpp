@@ -20,7 +20,7 @@
 /// * --split (-s): cartesian expansion -> each batch of block-type combinations generates its own .cpp.
 /// * --module <cid>: the module id as a C identifier, part of every generated symbol name.
 /// * each unit ends with a `.gr4meta` fragment frame holding the facts of its instances (`appendFamilyFacts` in the unit of the macro's first instance, `appendInstanceFacts` in every unit),
-///   compiled under `INTERNAL_ENABLE_BLOCK_PLUGINS && !EMBEDDED`: the units are shared by `…Shared`, `…Static` and `…Plugin`, and only a plugin file adds the header frame that makes them readable.
+///   compiled under `GR4_DYNAMIC_MODULES && !EMBEDDED`: the units are shared by `…Shared`, `…Static` and `…Plugin`, and only a plugin file adds the header frame that makes them readable.
 ///   the facts are written once per registration macro, not once per family: every batch passes the macro's first instance name, which with the family name is the key joining its items.
 /// * a GR_REGISTER_SCHEDULER or GR_REGISTER_SUBGRAPH macro writes no unit, but `<stem>_<macro>_<scheduler|subgraph>_entries|checks|names.hpp.in`:
 ///   the entries of the module's flat table, the `static_assert` that the types are of that kind, and the `appendFamilyFacts`/`appendInstanceFacts` lines.
@@ -382,7 +382,7 @@ constexpr auto kFactsPacked = gr::compression::gzip<kFactsText, gr::compression:
                                                                               : R"frame([[gnu::section(".gr4meta"), gnu::used, gnu::retain]] constexpr gr::module::MetadataFrame<kFactsSize> kFacts{.magic = gr::module::kFactsMagic, .payload = gr::module::payloadBytes<kFactsSize>(factsYaml())};
 )frame";
             unit << std::format(R"fragment(
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(EMBEDDED)
+#if defined(GR4_DYNAMIC_MODULES) && !defined(EMBEDDED)
 #include <gnuradio-4.0/ModuleMetadata.hpp>
 {}namespace {{
 constexpr std::string factsYaml() {{

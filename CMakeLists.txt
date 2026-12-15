@@ -205,11 +205,6 @@ set_property(
            RelWithDebInfo
            MinSizeRel)
 
-set(REGISTRY_DEFAULT ON)
-if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  set(REGISTRY_DEFAULT OFF)
-endif()
-
 # Determine if GR4 is built as a subproject (via add_subdirectory) or as the master project. Backed by CMake's built-in
 # PROJECT_IS_TOP_LEVEL (3.21+); kept as named variable for downstream overrides and pre-existing references throughout
 # the tree.
@@ -245,9 +240,6 @@ if(CMAKE_CXX_COMPILER MATCHES ".*acpp.*" OR CMAKE_CXX_COMPILER MATCHES ".*adapti
   endif()
 endif()
 
-# Option affects GR4 build, as well as the behaviour of BlockLib cmake functions that are used in out-of-tree modules
-option(GR_ENABLE_BLOCK_REGISTRY "Enable building the block registry" ${REGISTRY_DEFAULT})
-
 # The CUDA DeviceContext uses the CUDA RUNTIME api only, which is plain C: no nvcc, and no enable_language(CUDA) (which
 # would be project-scoped once called). It proves the device contract carries a second backend; it does NOT make
 # existing device blocks run on CUDA, which additionally needs every kernel body annotated and every device-block
@@ -278,7 +270,7 @@ option(GR4_USE_PRECOMPILED_HEADERS "Precompile the registry header for generated
 # 8 keeps most of the win; 16 would put six concurrent units over a 16 GB runner. A block library whose instantiations
 # are unusually heavy can pass SPLIT_BATCH to gr_add_block_library() instead.
 set(GR_SPLIT_BATCH "8" CACHE STRING "Block instantiations per generated translation unit (1 = one each)")
-option(INTERNAL_ENABLE_BLOCK_PLUGINS "Enable building the plugin system" ${REGISTRY_DEFAULT})
+option(GR4_DYNAMIC_MODULES "Load block modules from plugin files at run time" ON)
 option(
   GR4_COMPRESS_MODULE_METADATA
   "Store the metadata frames of plugin files as gzip members (smaller files, no readelf -p; the reader accepts either)"
@@ -292,6 +284,9 @@ option(ENABLE_TBB "Enable the TBB dependency for std::execution::par in gcc" OFF
 set(GR_EMBEDDED_BUILD OFF)
 if(NOT MSVC AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
   set(GR_EMBEDDED_BUILD ON)
+endif()
+if(GR_EMBEDDED_BUILD)
+  set(GR4_DYNAMIC_MODULES OFF)
 endif()
 if(GR_EMBEDDED_BUILD AND (GR_USE_ADAPTIVE_CPP OR EMSCRIPTEN))
   message(
@@ -390,10 +385,6 @@ endif()
 # Runtime plugins are available on native and Emscripten (WASM side modules). Apps that load plugins on Emscripten must
 # link gnuradio4::gnuradio-core-dynload (MAIN_MODULE=1, --export-all, WHOLE_ARCHIVE core, dynlink post-js); plain
 # gnuradio-core stays free of that cost.
-if(NOT GR_ENABLE_BLOCK_REGISTRY)
-  set(INTERNAL_ENABLE_BLOCK_PLUGINS OFF)
-endif()
-
 if(THREAD_SANITIZER AND (ADDRESS_SANITIZER OR UB_SANITIZER))
   message(FATAL_ERROR "THREAD_SANITIZER cannot be combined with ADDRESS_SANITIZER or UB_SANITIZER.")
 endif()
@@ -457,11 +448,7 @@ if(NOT GR_ENABLE_EXCEPTIONS)
   string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-exceptions")
 endif()
 
-message(
-  STATUS
-    "Is block registry enabled? (faster compile-times and when runtime or Python wrapping APIs are not required) ${GR_ENABLE_BLOCK_REGISTRY}"
-)
-message(STATUS "Is plugin system enabled? ${INTERNAL_ENABLE_BLOCK_PLUGINS}")
+message(STATUS "Is plugin system enabled? ${GR4_DYNAMIC_MODULES}")
 
 # clang-scan-deps in required by ccache
 if(CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
@@ -721,9 +708,9 @@ if(EMSCRIPTEN)
     "SHELL:-s ENVIRONMENT=web,worker,node"
     "SHELL:--pre-js ${PROJECT_SOURCE_DIR}/core/src/BlockingNodeStdio.js")
 
-  # Exclusive WASM packages: plugins (INTERNAL_ENABLE_BLOCK_PLUGINS=ON)  → SIDE_MODULE *Plugin.wasm only static
-  # (INTERNAL_ENABLE_BLOCK_PLUGINS=OFF) → Gr*Blocks*.a only (SHARED collapses to .a)
-  if(INTERNAL_ENABLE_BLOCK_PLUGINS)
+  # Exclusive WASM packages: plugins (GR4_DYNAMIC_MODULES=ON)  → SIDE_MODULE *Plugin.wasm only static
+  # (GR4_DYNAMIC_MODULES=OFF) → Gr*Blocks*.a only (SHARED collapses to .a)
+  if(GR4_DYNAMIC_MODULES)
     set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS TRUE)
     set(CMAKE_SHARED_LIBRARY_PREFIX "lib")
     set(CMAKE_SHARED_LIBRARY_SUFFIX ".wasm")
@@ -1005,7 +992,7 @@ if(GR_BUILD_DEVTOOLS AND NOT EMSCRIPTEN)
 endif()
 
 # Manifest of SIDE_MODULE plugin basenames for Emscripten hosts (plugin loading / packaging).
-if(EMSCRIPTEN AND INTERNAL_ENABLE_BLOCK_PLUGINS)
+if(EMSCRIPTEN AND GR4_DYNAMIC_MODULES)
   get_property(_gr4_wasm_plugin_files GLOBAL PROPERTY GR4_WASM_PLUGIN_FILES)
   if(_gr4_wasm_plugin_files)
     set(_gr4_wasm_plugins_txt "${CMAKE_CURRENT_BINARY_DIR}/wasm_plugins.txt")
@@ -1154,8 +1141,7 @@ message(STATUS "GR4 build configuration")
 message(STATUS "------------------------------------------------")
 message(STATUS "GR_TOPLEVEL_PROJECT          : ${GR_TOPLEVEL_PROJECT}")
 message(STATUS "GR_DEPENDENCY_MODE           : ${GR4_DEPENDENCY_MODE}")
-message(STATUS "GR_ENABLE_BLOCK_REGISTRY     : ${GR_ENABLE_BLOCK_REGISTRY}")
-message(STATUS "INTERNAL_ENABLE_BLOCK_PLUGINS: ${INTERNAL_ENABLE_BLOCK_PLUGINS}")
+message(STATUS "GR4_DYNAMIC_MODULES         : ${GR4_DYNAMIC_MODULES}")
 message(STATUS "USE_CCACHE                   : ${USE_CCACHE}")
 message(STATUS "WARNINGS_AS_ERRORS           : ${WARNINGS_AS_ERRORS}")
 message(STATUS "TIMETRACE                    : ${TIMETRACE}")

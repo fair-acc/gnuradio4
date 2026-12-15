@@ -63,7 +63,7 @@ if(NOT EMSCRIPTEN)
                                                                     ${CMAKE_CURRENT_BINARY_DIR}/lifetime_provider)
 endif()
 
-if(GR_ENABLE_EXCEPTIONS AND NOT GR_USE_ADAPTIVE_CPP AND NOT THREAD_SANITIZER)
+if(NOT EMSCRIPTEN AND GR_ENABLE_EXCEPTIONS AND NOT GR_USE_ADAPTIVE_CPP AND NOT THREAD_SANITIZER)
   foreach(FLAVOUR_PLUGIN flavour_plugin flavour_plugin_nortti)
     add_library(${FLAVOUR_PLUGIN} MODULE flavour_plugin.cpp)
     target_compile_options(${FLAVOUR_PLUGIN} PRIVATE -Wall)

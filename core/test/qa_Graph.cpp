@@ -1198,7 +1198,7 @@ std::string registeredSimpleSchedulerType() {
         const std::string type  = registeredSimpleSchedulerType();
         const bool        found = gr::globalBlockRegistry().containsScheduler(type);
         if (!found) {
-            std::println(stderr, "qa_Graph: no scheduler can be spawned by name -- skipping the managed sub-graph tests. Build with GR_ENABLE_BLOCK_REGISTRY to run them.");
+            std::println(stderr, "qa_Graph: no scheduler can be spawned by name -- skipping the managed sub-graph tests.");
         }
         return found;
     }();
