@@ -322,7 +322,7 @@ const boost::ut::suite AssetsLoadingTests = [] {
     };
 #endif
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
+#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__)
     "a flow graph using a YAML-defined block delivers the input scaled by the product of its factors"_test = [] {
         constexpr std::string_view kGrc = R"(
 blocks:

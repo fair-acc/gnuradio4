@@ -73,7 +73,7 @@
                 "ENABLE_EXAMPLES": "OFF",
                 "ENABLE_TESTING": "OFF",
                 "ENABLE_COVERAGE": "OFF",
-                "INTERNAL_ENABLE_BLOCK_PLUGINS": "ON",
+                "GR4_DYNAMIC_MODULES": "ON",
                 "CMAKE_CROSSCOMPILING_EMULATOR": "$env{SYSTEM_NODE}",
                 "GNURADIO_PARSE_REGISTRATIONS_TOOL_CXX_COMPLILER": "g++-15"
             }
@@ -98,7 +98,7 @@
                 "ENABLE_EXAMPLES": "OFF",
                 "ENABLE_TESTING": "OFF",
                 "ENABLE_COVERAGE": "OFF",
-                "INTERNAL_ENABLE_BLOCK_PLUGINS": "OFF",
+                "GR4_DYNAMIC_MODULES": "OFF",
                 "CMAKE_CROSSCOMPILING_EMULATOR": "$env{SYSTEM_NODE}",
                 "GNURADIO_PARSE_REGISTRATIONS_TOOL_CXX_COMPLILER": "g++-15"
             }
@@ -124,6 +124,23 @@
             "environment": {
                 "CC": "gcc-15",
                 "CXX": "g++-15"
+            }
+        },
+        {
+            "name": "mcu-minsizerel",
+            "displayName": "Microcontroller image (MinSizeRel)",
+            "description": "Host-compiled size build: no RTTI, no exceptions, no dynamic modules, built-in modules basic, math and filter",
+            "binaryDir": "${sourceDir}/build-${presetName}",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "MinSizeRel",
+                "GR4_BUILTIN_MODULES": "basic;math;filter",
+                "ENABLE_EXAMPLES": "ON",
+                "ENABLE_TESTING": "ON",
+                "USE_CCACHE": "ON"
+            },
+            "environment": {
+                "CC": "gcc-16",
+                "CXX": "g++-16"
             }
         }
     ],
@@ -169,6 +186,12 @@
             "displayName": "Linux ASan + UBSan build",
             "description": "Build the ASan/UBSan Debug configuration",
             "configurePreset": "ci-linux-asan"
+        },
+        {
+            "name": "mcu-minsizerel",
+            "displayName": "Microcontroller image build",
+            "description": "Build the MinSizeRel microcontroller configuration",
+            "configurePreset": "mcu-minsizerel"
         }
     ],
     "testPresets": [

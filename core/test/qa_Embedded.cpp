@@ -294,7 +294,6 @@ const boost::ut::suite<"merge-API zero global-heap (qa-local ::operator new sent
         expect(eq(sentinel.delta(), 0UZ)) << "global new untouched";
     };
 
-#ifdef GR_ENABLE_BLOCK_REGISTRY
     "attaching a module descriptor and looking its blocks up allocates nothing"_test = [] {
         gr::BlockRegistry registry;
         bool              attached  = false;
@@ -313,7 +312,6 @@ const boost::ut::suite<"merge-API zero global-heap (qa-local ::operator new sent
         expect(attached && found && typeKnown);
         expect(eq(registered, std::string_view{"count_source"}));
     };
-#endif
 
     // construction may still hit global new (Block ctor std::format) — arm the sentinel
     // only across the steady-state loop.
@@ -513,7 +511,6 @@ const boost::ut::suite<"message-driven settings (no exceptions)"> _messageSettin
 };
 
 // block registry is needed to resolve typenames
-#ifdef GR_ENABLE_BLOCK_REGISTRY
 namespace {
 void registerEmbeddedBlocks(gr::BlockRegistry& registry) {
     expect(registry.insert<CountSource<int>, "=count_source">().has_value()) << "failed to register count_source";
@@ -655,6 +652,5 @@ connections:
         std::ignore = sched.changeStateTo(STOPPED);
     };
 };
-#endif
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

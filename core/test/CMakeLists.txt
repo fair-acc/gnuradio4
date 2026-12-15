@@ -227,6 +227,9 @@ if(NOT THREAD_SANITIZER)
   add_ut_test(qa_Embedded)
   if(NOT GR_USE_ADAPTIVE_CPP)
     target_compile_options(qa_Embedded PRIVATE -fno-rtti -fno-exceptions)
+    if(GR_EMBEDDED_BUILD AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      target_link_options(qa_Embedded PRIVATE "LINKER:-Map=$<TARGET_FILE:qa_Embedded>.map")
+    endif()
   endif()
 else()
   message(
@@ -251,14 +254,14 @@ if(NOT GR_EMBEDDED_BUILD)
   else()
     target_link_libraries(qa_SubGraphAssets PRIVATE httplib::httplib)
   endif()
-  if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
+  if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
     add_dependencies(qa_SubGraphAssets GoodBasePlugin)
   endif()
 endif()
 
 # Native plugin tests: sync directory scan + shared blocklibs. Emscripten: SIDE_MODULE artefacts are built under
 # core/test/plugins and loaded asynchronously by qa_ModuleSources (MAIN_MODULE + gnuradio-core-dynload).
-if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
+if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
   add_ut_test(qa_Settings)
 
   add_app_test(qa_grc)
@@ -342,7 +345,7 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
     target_compile_definitions(qa_ModuleFlavour_nortti PRIVATE FLAVOUR_PLUGIN_PATH="$<TARGET_FILE:flavour_plugin>")
     target_compile_options(qa_ModuleFlavour_nortti PRIVATE -fno-rtti -fno-exceptions)
   endif()
-elseif(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND EMSCRIPTEN)
+elseif(GR4_DYNAMIC_MODULES AND EMSCRIPTEN)
   add_subdirectory(plugins)
 
   add_ut_test(qa_ModuleSources)

@@ -22,7 +22,7 @@ static_assert(false, "ModuleSources.hpp is not available under EMBEDDED: attach 
 /// One loading thread at a time: callers serialise the source functions; any thread natively, the main runtime thread on Emscripten.
 namespace gr::module {
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
+#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__)
 /// opens `path` (keyed by its canonical path) unless it is already open and attaches its module with `ModuleOrigin::file`; one open file serves every registry; a file whose metadata frame names a foreign ABI is refused without being opened;
 /// a plain block library without `gr_module_descriptor_v1` stays loaded, attaches itself to the global registry and returns an empty `ModuleRef`
 [[nodiscard]] std::expected<ModuleRef, Error> attachFile(BlockRegistry& registry, const std::filesystem::path& path);
@@ -41,7 +41,7 @@ namespace gr::module {
 [[nodiscard]] std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_view grcYaml, std::span<const std::string> directories);
 #endif
 
-#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS)
+#if defined(GR4_DYNAMIC_MODULES)
 /// attaches the files one after the other, each open finishing before the next starts (a browser main thread must not instantiate several side modules at once);
 /// `done` runs once after the last file, with the first error naming its file (`registry` must outlive it); files after a failure still load, a failed path is not retried
 void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> pathsOrUris, std::function<void(std::expected<void, Error>)> done);

@@ -30,11 +30,6 @@ endfunction()
 
 # sets GR_MODULE_CID, GR_MODULE_ID and GR_MODULE_METADATA_CPP in the caller's scope
 function(gr_generate_block_instantiations LIB_NAME)
-  if(DEFINED GR_ENABLE_BLOCK_REGISTRY AND NOT ${GR_ENABLE_BLOCK_REGISTRY})
-    message(WARNING "GR_ENABLE_BLOCK_REGISTRY is set to Off, not generating block instantiations for ${LIB_NAME}")
-    return()
-  endif()
-
   set(options "SPLIT_BLOCK_INSTANTIATIONS")
   set(oneValueArgs
       MODULE_NAME_BASE
@@ -64,6 +59,18 @@ function(gr_generate_block_instantiations LIB_NAME)
     set(CBL_VERSION ${PROJECT_VERSION})
   endif()
   if(NOT CBL_LICENSE)
+    # modules below the GR4 source root may omit LICENSE; the root is recorded when this file is configured
+    set(_gr4_source_tree "@CMAKE_CURRENT_SOURCE_DIR@/..")
+    cmake_path(NORMAL_PATH _gr4_source_tree)
+    cmake_path(
+      IS_PREFIX
+      _gr4_source_tree
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      NORMALIZE
+      _inside_gr4_tree)
+    if(NOT _inside_gr4_tree)
+      message(FATAL_ERROR "module ${CBL_MODULE}: LICENSE <SPDX identifier> is required")
+    endif()
     set(CBL_LICENSE "LGPL-3.0-or-later")
   endif()
   if(CBL_LICENSE MATCHES "[\"\n\\\\]")
@@ -448,8 +455,8 @@ inline std::size_t init${MODULE_NAME_BASE}(gr::BlockRegistry& registry) { return
 endfunction()
 
 function(gr_add_block_library LIB_NAME)
-  if(DEFINED GR_ENABLE_BLOCK_REGISTRY AND NOT ${GR_ENABLE_BLOCK_REGISTRY})
-    message(WARNING "GR_ENABLE_BLOCK_REGISTRY is set to Off, not generating libraries for ${LIB_NAME}")
+  get_filename_component(MODULE_DIRECTORY_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+  if(GR_EMBEDDED_BUILD AND NOT MODULE_DIRECTORY_NAME IN_LIST GR4_BUILTIN_MODULES)
     return()
   endif()
 
@@ -493,30 +500,30 @@ function(gr_add_block_library LIB_NAME)
   endforeach()
 
   # Emscripten packages are exclusive:
-  #   INTERNAL_ENABLE_BLOCK_PLUGINS=ON  → SIDE_MODULE *Plugin.wasm only (ci-latest-wasm)
-  #   INTERNAL_ENABLE_BLOCK_PLUGINS=OFF → Gr*Blocks*.a only (ci-latest-wasm-static)
+  #   GR4_DYNAMIC_MODULES=ON  → SIDE_MODULE *Plugin.wasm only (ci-latest-wasm)
+  #   GR4_DYNAMIC_MODULES=OFF → Gr*Blocks*.a only (ci-latest-wasm-static)
   # Native builds may still produce Shared/Static and Plugin together.
   set(_build_shared FALSE)
   set(_build_static FALSE)
   set(_build_plugin FALSE)
 
   if(CBL_MAKE_SHARED_LIBRARY)
-    if(EMSCRIPTEN AND INTERNAL_ENABLE_BLOCK_PLUGINS)
+    if(EMSCRIPTEN AND GR4_DYNAMIC_MODULES)
       message(STATUS "[BlockLibMacros] Skipping ${LIB_NAME}Shared on Emscripten plugins package")
     else()
       set(_build_shared TRUE)
     endif()
   endif()
   if(CBL_MAKE_STATIC_LIBRARY)
-    if(EMSCRIPTEN AND INTERNAL_ENABLE_BLOCK_PLUGINS)
+    if(EMSCRIPTEN AND GR4_DYNAMIC_MODULES)
       message(STATUS "[BlockLibMacros] Skipping ${LIB_NAME}Static on Emscripten plugins package")
     else()
       set(_build_static TRUE)
     endif()
   endif()
   if(CBL_MAKE_PLUGIN)
-    if(DEFINED INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT INTERNAL_ENABLE_BLOCK_PLUGINS)
-      message(STATUS "[BlockLibMacros] Skipping ${LIB_NAME}Plugin (INTERNAL_ENABLE_BLOCK_PLUGINS=OFF)")
+    if(DEFINED GR4_DYNAMIC_MODULES AND NOT GR4_DYNAMIC_MODULES)
+      message(STATUS "[BlockLibMacros] Skipping ${LIB_NAME}Plugin (GR4_DYNAMIC_MODULES=OFF)")
     else()
       set(_build_plugin TRUE)
     endif()
@@ -526,6 +533,7 @@ function(gr_add_block_library LIB_NAME)
   if(_build_shared OR _build_static OR _build_plugin)
     set(OBJECT_LIB_NAME "${LIB_NAME}Object")
     add_library(${OBJECT_LIB_NAME} OBJECT ${CBL_SOURCES})
+    set_target_properties(${OBJECT_LIB_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     gr_generate_block_instantiations(
       ${OBJECT_LIB_NAME} HEADERS ${CBL_HEADERS} MODULE_NAME_BASE ${LIB_NAME} ${SPLIT_BLOCK_INSTANTIATIONS_ARG}
                                                                              ${SPLIT_BATCH_ARG} ${MODULE_ARGS})
@@ -575,8 +583,7 @@ GR_AUTO_REGISTER_MODULE(gr_module_${GR_MODULE_CID}_descriptor);
     if(EMSCRIPTEN)
       install(TARGETS ${SHARED_LIB_NAME} EXPORT gnuradio4Targets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
     else()
-      install(TARGETS ${SHARED_LIB_NAME} EXPORT gnuradio4Targets
-              LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins)
+      install(TARGETS ${SHARED_LIB_NAME} EXPORT gnuradio4Targets LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
     endif()
   endif()
 
@@ -604,8 +611,7 @@ GR_AUTO_REGISTER_MODULE(gr_module_${GR_MODULE_CID}_descriptor);
     target_sources(${STATIC_LIB_NAME} PRIVATE $<TARGET_OBJECTS:${OBJECT_LIB_NAME}>)
     target_link_libraries(${STATIC_LIB_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
                                                     ${CBL_LINK_LIBRARIES})
-    install(TARGETS ${STATIC_LIB_NAME} EXPORT gnuradio4Targets
-            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/gnuradio-4/plugins)
+    install(TARGETS ${STATIC_LIB_NAME} EXPORT gnuradio4Targets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
   endif()
 
   if(_build_plugin)
@@ -626,6 +632,7 @@ extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_descriptor_
 
     message(STATUS "[BlockLibMacros] Creating a plugin target ${PLUGIN_LIB_NAME}")
     add_library(${PLUGIN_OBJECT_NAME} OBJECT "${PLUGIN_STUB_CPP}" "${GR_MODULE_METADATA_CPP}")
+    set_target_properties(${PLUGIN_OBJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     cmake_path(GET GR_MODULE_METADATA_CPP PARENT_PATH PLUGIN_GENERATED_DIR)
     target_include_directories(${PLUGIN_OBJECT_NAME} PRIVATE "${PLUGIN_GENERATED_DIR}")
     target_link_libraries(${PLUGIN_OBJECT_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core

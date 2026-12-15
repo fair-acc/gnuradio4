@@ -265,7 +265,7 @@ jobs:
             -DENABLE_EXAMPLES=OFF \
             -DENABLE_TESTING=OFF \
             -DENABLE_COVERAGE=OFF \
-            -DINTERNAL_ENABLE_BLOCK_PLUGINS=${{ matrix.enable_plugins }} \
+            -DGR4_DYNAMIC_MODULES=${{ matrix.enable_plugins }} \
             -DCMAKE_CROSSCOMPILING_EMULATOR=${SYSTEM_NODE} \
             -DGNURADIO_PARSE_REGISTRATIONS_TOOL_CXX_COMPLILER=g++-15
 

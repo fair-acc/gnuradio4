@@ -5,6 +5,7 @@
 #include <print>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace good {
 

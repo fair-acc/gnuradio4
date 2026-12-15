@@ -74,7 +74,7 @@ cd gnuradio4
 sudo ./enableZRAM.sh
 
 mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=RelWithAssert -DGR_ENABLE_BLOCK_REGISTRY=ON ..
+cmake -DCMAKE_BUILD_TYPE=RelWithAssert ..
 cmake --build . -- -j$(nproc)
 ```
 
@@ -87,8 +87,9 @@ echo 1 | sudo tee /sys/block/zram0/reset
 
 ### Key CMake Flags `-D...=<ON|OFF>`
 
-- **`GR_ENABLE_BLOCK_REGISTRY`** (default: ON): enables a runtime registry of blocks.
-  Turning this off gives fully static builds.
+- **`GR4_DYNAMIC_MODULES`** (default: ON): loads block modules from plugin files at run time; OFF gives fully static builds, and MinSizeRel forces it OFF.
+- **`GR4_BUILTIN_MODULES`** (default: `basic;testing;math;fourier;filter;analog`, plus `core;audio;fileio;http` unless MinSizeRel): the block modules linked into `gnuradio-builtin-modules` and attached by `attachBuiltinModules()`.
+  Under MinSizeRel, only these modules get a block library.
 - **`WARNINGS_AS_ERRORS`** (default: ON): treats all compiler warnings as errors (`-Werror`).
 - **`GR_ENABLE_RTTI`** (default: ON): compiles with run-time type information.
   Consumers inherit the setting, as a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a GR4 built without it does not provide: code using `dynamic_cast` or `typeid` together with GR4 types needs a GR4 built with `-DGR_ENABLE_RTTI=ON`.
@@ -106,7 +107,6 @@ echo 1 | sudo tee /sys/block/zram0/reset
 ```bash
 cmake -B build -S . \
   -DCMAKE_BUILD_TYPE=RelWithAssert \
-  -DGR_ENABLE_BLOCK_REGISTRY=ON \
   -DWARNINGS_AS_ERRORS=ON \
   -DTIMETRACE=OFF \
   -DADDRESS_SANITIZER=OFF \

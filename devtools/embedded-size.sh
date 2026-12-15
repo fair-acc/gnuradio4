@@ -1,10 +1,29 @@
 #!/usr/bin/env bash
 # embedded size gate: per binary the text and static RAM (`size -A`), peak heap and peak RSS of one run, and the
-# hosted-runtime symbols an MCU build cannot provide (threads, mutexes, mmap, dlopen, locale); exits 1 when one is linked or a binary exits non-zero
-# usage: embedded-size.sh <binary>...
+# hosted-runtime symbols an MCU build cannot provide (threads, mutexes, mmap, dlopen, locale), and the registry symbols and registry-archive
+# `.init_array` entries in its link map; exits 1 when a hosted symbol or a registry-archive `.init_array` entry is linked, a binary exits non-zero,
+# or a `--registry-free` binary links registry code
+# usage: embedded-size.sh [--registry-free <binary>]... <binary>...
 set -euo pipefail
-(($# > 0)) || {
-    echo "usage: $0 <binary>..." >&2
+usage="usage: $0 [--registry-free <binary>]... <binary>..."
+registryFree=()
+binaries=()
+while (($# > 0)); do
+    if [[ $1 == --registry-free ]]; then
+        (($# > 1)) || {
+            echo "$usage" >&2
+            exit 2
+        }
+        registryFree+=("$2")
+        binaries+=("$2")
+        shift 2
+    else
+        binaries+=("$1")
+        shift
+    fi
+done
+((${#binaries[@]} > 0)) || {
+    echo "$usage" >&2
     exit 2
 }
 workDir=$(mktemp -d)
@@ -56,11 +75,13 @@ cc -O2 -shared -fPIC -o "$workDir/peak-heap.so" "$workDir/peak-heap.c"
 
 kHostedSymbols='^(pthread_create|pthread_mutex_lock|pthread_cond_wait|mmap|mmap64|dlopen)$|^std::(locale|thread)\b'
 kHostedMembers='\((locale_init|ios_init|fs_path|thread)\.o\)'
+kRegistrySymbols='gr::BlockRegistry|globalBlockRegistry|gr::module::'
+kRegistryInitArray='lib(Gr[A-Za-z]*Blocks[A-Za-z]*|gnuradio-blocklib-core|gnuradio-builtin-modules)\.a[^ ]*:\(\.(init_array|ctors)[^ ]*\)'
 kExceptionMembers='\((eh_throw|eh_personality|unwind-dw2)\.o\)'
-echo "| binary | .text | .rodata | unwind | static RAM | peak heap | peak RSS | hosted symbols | exception runtime |"
-echo "| ------ | ----: | ------: | -----: | ---------: | --------: | -------: | -------------- | ----------------- |"
+echo "| binary | .text | .rodata | unwind | static RAM | peak heap | peak RSS | hosted symbols | exception runtime | registry symbols | init_array (registry) |"
+echo "| ------ | ----: | ------: | -----: | ---------: | --------: | -------: | -------------- | ----------------- | ---------------: | --------------------: |"
 status=0
-for binary in "$@"; do
+for binary in "${binaries[@]}"; do
     sections=$(size -A "$binary")
     sectionBytes() { awk -v wanted="$*" 'BEGIN { split(wanted, names, " "); for (i in names) keep[names[i]] = 1 } ($1 in keep) { sum += $2 } END { print sum + 0 }' <<<"$sections"; }
     /usr/bin/time -f "peak-rss-kb %M" env LD_PRELOAD="$workDir/peak-heap.so" "$binary" >/dev/null 2>"$workDir/run.log" || { echo "error: $binary exits non-zero, so its peak heap and RSS are not measured" >&2; status=1; }
@@ -73,7 +94,16 @@ for binary in "$@"; do
     } | sort -u | paste -sd, || true)
     exceptionRuntime=$(linkedMembers "$kExceptionMembers" | sort -u | paste -sd, || true)
     [[ -z $hosted ]] || status=1
-    printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' "$(basename "$binary")" "$(sectionBytes .text)" "$(sectionBytes .rodata)" \
-        "$(sectionBytes .eh_frame .eh_frame_hdr .gcc_except_table)" "$(sectionBytes .data .bss .tdata .tbss)" "${peakHeap:-?}" "${peakRss:-?}" "${hosted:-none}" "${exceptionRuntime:-none}"
+    registrySymbols=$(linkedMembers ".*($kRegistrySymbols).*" | sort -u || true)
+    registrySymbolCount=$(grep -c . <<<"$registrySymbols" || true)
+    initArrayRegistry=$(linkedMembers "$kRegistryInitArray" | grep -c . || true)
+    [[ $initArrayRegistry == 0 ]] || status=1
+    if [[ " ${registryFree[*]} " == *" $binary "* && $registrySymbolCount != 0 ]]; then
+        echo "error: $binary must link no registry code, but its map names:" >&2
+        head -n 20 <<<"$registrySymbols" >&2
+        status=1
+    fi
+    printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' "$(basename "$binary")" "$(sectionBytes .text)" "$(sectionBytes .rodata)" \
+        "$(sectionBytes .eh_frame .eh_frame_hdr .gcc_except_table)" "$(sectionBytes .data .bss .tdata .tbss)" "${peakHeap:-?}" "${peakRss:-?}" "${hosted:-none}" "${exceptionRuntime:-none}" "$registrySymbolCount" "$(($(sectionBytes .init_array) / 8)) ($initArrayRegistry)"
 done
 exit $status
