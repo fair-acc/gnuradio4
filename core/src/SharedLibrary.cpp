@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #if defined(__wasi__)
@@ -13,6 +14,7 @@
 // compiled only into gnuradio-core-dynload. A weak function pointer is the
 // null fallback when that object file is not linked.
 #include <dlfcn.h>
+#include <emscripten/emscripten.h>
 #elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -221,26 +223,54 @@ void SharedLibrary::loadAsync(const std::filesystem::path& filePath, std::functi
         return;
     }
 
+    // a failed side-module path stays "loading" in Emscripten's library record, and emscripten_dlopen of an already
+    // opened path leaks its lock (emsdk 5.0.2): each path is opened at most once per process
+    static std::unordered_map<std::string, std::expected<void*, Error>> openedPaths;
+    if (const auto opened = openedPaths.find(filePath.string()); opened != openedPaths.end()) {
+        if (!opened->second) {
+            _lastError = opened->second.error();
+            done(std::unexpected(_lastError));
+            return;
+        }
+        _handle = *opened->second;
+        done({});
+        return;
+    }
+
     struct Request {
         SharedLibrary*                                  self;
+        std::string                                     path;
         std::function<void(std::expected<void, Error>)> done;
     };
 
-    auto* req = new Request{this, std::move(done)};
+    auto* req = new Request{this, filePath.string(), std::move(done)};
 
     detail::s_emscriptenAsyncOpen(
         filePath.c_str(), req, //
         [](void* userData, void* handle) {
-            std::unique_ptr<Request> r(static_cast<Request*>(userData));
+            auto* r          = static_cast<Request*>(userData);
             r->self->_handle = handle;
-            r->done({});
+            openedPaths.emplace(r->path, handle);
+            // dlsym inside the emscripten_dlopen callback deadlocks, so done runs from a later event-loop turn
+            emscripten_async_call(
+                [](void* u) {
+                    std::unique_ptr<Request> req(static_cast<Request*>(u));
+                    req->done({});
+                },
+                r, 0);
         },
         [](void* userData) {
-            std::unique_ptr<Request> r(static_cast<Request*>(userData));
-            const char*              msg = dlerror();
-            r->self->_handle             = nullptr;
-            r->self->_lastError          = Error{msg ? msg : "Unknown emscripten_dlopen error."};
-            r->done(std::unexpected(r->self->_lastError));
+            auto*       r       = static_cast<Request*>(userData);
+            const char* msg     = dlerror();
+            r->self->_handle    = nullptr;
+            r->self->_lastError = Error{msg ? msg : "Unknown emscripten_dlopen error."};
+            openedPaths.emplace(r->path, std::unexpected(r->self->_lastError));
+            emscripten_async_call(
+                [](void* u) {
+                    std::unique_ptr<Request> req(static_cast<Request*>(u));
+                    req->done(std::unexpected(req->self->_lastError));
+                },
+                r, 0);
         });
 #else
     done(load(filePath));

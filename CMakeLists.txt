@@ -7,6 +7,30 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(GR4_PKG_VERSION "${PROJECT_VERSION}-git" CACHE STRING "Version string used in gnuradio4.pc")
 
+set(GR4_ABI_VERSION "${PROJECT_VERSION}-dev")
+set(GR4_ABI_HASHES_HEADERS ON) # a clean release tag keeps the fingerprint of the tagged version, without `;headers=`
+find_package(Git QUIET)
+if(GIT_FOUND)
+  execute_process(
+    COMMAND ${GIT_EXECUTABLE} describe --tags --exact-match --match "[0-9]*" --match "v[0-9]*"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE _gr4_tag
+    RESULT_VARIABLE _gr4_tag_result
+    ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+  execute_process(
+    COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE _gr4_dirty ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(_gr4_tag_result EQUAL 0 AND NOT _gr4_dirty)
+    if(_gr4_tag MATCHES "^v?([0-9]+\\.[0-9]+)\\.[0-9]+$")
+      set(GR4_ABI_VERSION "${CMAKE_MATCH_1}")
+      set(GR4_ABI_HASHES_HEADERS OFF)
+    elseif(_gr4_tag MATCHES "^v?([0-9]+\\.[0-9]+\\.[0-9]+-.+)$")
+      set(GR4_ABI_VERSION "${CMAKE_MATCH_1}")
+      set(GR4_ABI_HASHES_HEADERS OFF)
+    endif()
+  endif()
+endif()
+
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 

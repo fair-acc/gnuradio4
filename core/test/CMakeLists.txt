@@ -91,6 +91,17 @@ add_ut_test(qa_CRC)
 add_ut_test(qa_Compression)
 add_ut_test(qa_WireFormat)
 add_ut_test(qa_Value)
+add_ut_test(qa_ModuleDescriptor)
+add_custom_command(
+  OUTPUT ${CMAKE_BINARY_DIR}/include/gnuradio-4.0/AbiHeadersHashFixture.hpp
+  COMMAND
+    ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/abi_hash -DDIRS=. -DMACRO=GR4_ABI_FIXTURE_FIELD
+    -DOUTPUT=${CMAKE_BINARY_DIR}/include/gnuradio-4.0/AbiHeadersHashFixture.hpp -P
+    ${PROJECT_SOURCE_DIR}/cmake/AbiHeadersHash.cmake
+  DEPENDS assets/abi_hash/a.hpp assets/abi_hash/sub/b.hpp ${PROJECT_SOURCE_DIR}/cmake/AbiHeadersHash.cmake)
+add_custom_target(qa_ModuleDescriptor_fixture
+                  DEPENDS ${CMAKE_BINARY_DIR}/include/gnuradio-4.0/AbiHeadersHashFixture.hpp)
+add_dependencies(qa_ModuleDescriptor qa_ModuleDescriptor_fixture)
 add_ut_test(qa_ValueHelper)
 add_ut_test(qa_ValueMap)
 add_ut_test(qa_ValueMapDevice)
@@ -249,12 +260,12 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
 endif()
 
 # Native plugin tests: sync directory scan + shared blocklibs. Emscripten: SIDE_MODULE artefacts are built under
-# core/test/plugins; host async load is covered by packaging consumers (MAIN_MODULE + gnuradio-core-dynload).
+# core/test/plugins and loaded asynchronously by qa_PluginLoader (MAIN_MODULE + gnuradio-core-dynload).
 if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN)
   add_ut_test(qa_Settings)
 
   add_app_test(qa_grc)
-  gr_generate_block_instantiations(qa_grc HEADERS CollectionTestBlocks.hpp)
+  gr_generate_block_instantiations(qa_grc MODULE gr-test-grc HEADERS CollectionTestBlocks.hpp)
   target_link_libraries(qa_grc PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared
                                       gnuradio4::GrFilterBlocksShared)
 
@@ -271,8 +282,36 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
   add_app_test(qa_plugin_schedulers_test)
   target_link_libraries(qa_plugin_schedulers_test PUBLIC gnuradio4::GrBasicBlocksShared
                                                          gnuradio4::GrTestingBlocksShared)
+
+  add_ut_test(qa_PluginLoader)
+  add_dependencies(qa_PluginLoader good_math_plugin good_conversion_plugin)
+
+  add_ut_test(qa_ModuleLoading)
+  add_dependencies(qa_ModuleLoading GoodBasePlugin)
+
+  if(GR_ENABLE_EXCEPTIONS AND NOT GR_USE_ADAPTIVE_CPP AND NOT THREAD_SANITIZER)
+    add_ut_test(qa_ModuleFlavour)
+    add_dependencies(qa_ModuleFlavour flavour_plugin_nortti)
+    target_compile_definitions(qa_ModuleFlavour PRIVATE FLAVOUR_PLUGIN_PATH="$<TARGET_FILE:flavour_plugin_nortti>")
+
+    add_executable(qa_ModuleFlavour_nortti qa_ModuleFlavour.cpp)
+    setup_test(qa_ModuleFlavour_nortti)
+    add_dependencies(qa_ModuleFlavour_nortti flavour_plugin)
+    target_compile_definitions(qa_ModuleFlavour_nortti PRIVATE FLAVOUR_PLUGIN_PATH="$<TARGET_FILE:flavour_plugin>")
+    target_compile_options(qa_ModuleFlavour_nortti PRIVATE -fno-rtti -fno-exceptions)
+  endif()
 elseif(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND EMSCRIPTEN)
   add_subdirectory(plugins)
+
+  add_ut_test(qa_PluginLoader)
+  target_link_libraries(qa_PluginLoader PRIVATE gnuradio-core-dynload)
+  target_link_options(qa_PluginLoader PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
+  add_dependencies(qa_PluginLoader good_math_plugin good_conversion_plugin)
+
+  add_ut_test(qa_ModuleLoading)
+  target_link_libraries(qa_ModuleLoading PRIVATE gnuradio-core-dynload)
+  target_link_options(qa_ModuleLoading PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
+  add_dependencies(qa_ModuleLoading GoodBasePlugin)
 endif()
 
 if(GR_USE_ADAPTIVE_CPP)

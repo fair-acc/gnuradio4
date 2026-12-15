@@ -444,8 +444,11 @@ else()
 endif()
 
 gr_add_block_library(
-  GrOnnxBlocks MAKE_SHARED_LIBRARY HEADERS include/gnuradio-4.0/onnx/OnnxInference.hpp
-                                           include/gnuradio-4.0/onnx/OnnxPeakDetector.hpp LINK_LIBRARIES gr-onnx)
+  GrOnnxBlocks
+  MODULE gr-onnx
+  MAKE_SHARED_LIBRARY
+  HEADERS include/gnuradio-4.0/onnx/OnnxInference.hpp include/gnuradio-4.0/onnx/OnnxPeakDetector.hpp
+  LINK_LIBRARIES gr-onnx)
 
 if(ENABLE_EXAMPLES AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_subdirectory(src)

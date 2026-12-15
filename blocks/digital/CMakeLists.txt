@@ -9,6 +9,7 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/digital"
 
 gr_add_block_library(
   GrDigitalBlocks
+  MODULE gr-digital
   MAKE_SHARED_LIBRARY MAKE_PLUGIN
   HEADERS include/gnuradio-4.0/digital/Constellation.hpp
           include/gnuradio-4.0/digital/CostasLoop.hpp
