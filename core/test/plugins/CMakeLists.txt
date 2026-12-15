@@ -44,6 +44,17 @@ if(NOT EMSCRIPTEN)
                                                                 ${CMAKE_CURRENT_BINARY_DIR}/lifetime_v${LIFETIME_MAJOR})
   endforeach()
 
+  # module `gr-test-versioned` with a metadata frame, one file per version, so that a directory scan can choose among them
+  foreach(VERSIONED_VERSION 1.2.0 1.5.0 2.0.0)
+    set(VERSIONED_TARGET versioned_frame_plugin_${VERSIONED_VERSION})
+    add_non_blocklib_plugin(${VERSIONED_TARGET} versioned_frame_plugin.cpp)
+    target_compile_definitions(${VERSIONED_TARGET} PRIVATE VERSIONED_FRAME_VERSION="${VERSIONED_VERSION}")
+    set_target_properties(
+      ${VERSIONED_TARGET}
+      PROPERTIES OUTPUT_NAME versioned_frame_plugin LIBRARY_OUTPUT_DIRECTORY
+                                                    ${CMAKE_CURRENT_BINARY_DIR}/versioned_${VERSIONED_VERSION})
+  endforeach()
+
   # version 1 whose static initialiser registers a compute provider process-wide
   add_non_blocklib_plugin(lifetime_plugin_provider lifetime_plugin.cpp)
   target_compile_definitions(lifetime_plugin_provider PRIVATE LIFETIME_VERSION="1.0.0" LIFETIME_REGISTERS_PROVIDER)

@@ -139,6 +139,11 @@ public:
             return heldIndices() | std::views::transform([this](std::size_t i) { return recordAt(i); });
         }
 
+        /// the record `create` uses for `moduleId`: the pinned one, else the highest version; `descriptor` is null if none or `moduleId` is empty
+        [[nodiscard]] ModuleRecord visibleModule(std::string_view moduleId) const noexcept;
+        /// the record whose block entry, else scheduler entry, `create` and `createScheduler` use for `nameOrTypeName`; `descriptor` is null if none
+        [[nodiscard]] ModuleRecord moduleOf(std::string_view nameOrTypeName) const noexcept;
+
         /// the registered name of the block or scheduler of C++ type `typeName`, else `typeName`
         [[nodiscard]] std::string_view registeredName(std::string_view typeName) const noexcept;
     };

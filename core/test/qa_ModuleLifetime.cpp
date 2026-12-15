@@ -9,6 +9,7 @@
 #include <boost/ut.hpp>
 
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/SchedulerModel.hpp>
 
@@ -197,6 +198,28 @@ const boost::ut::suite<"module lifetime"> tests = [] {
         expect(registry.detach(*newer).has_value());
         newBlock.reset();
         expectStillMapped(kV2, before);
+    };
+
+    "a requires range below the newest attached version, pinned, creates the blocks of the older version"_test = [] {
+        gr::BlockRegistry registry;
+        std::ignore                           = attach(registry, kV1);
+        std::ignore                           = attach(registry, kV2);
+        constexpr std::string_view kGraphYaml = R"(
+requires:
+  - module: lifetime
+    version: "<2"
+blocks:
+  - id: lifetime::Probe
+    parameters:
+      name: probe
+connections: []
+)";
+        expect(!gr::loadGrc(kGraphYaml, registry).has_value()) << "the visible version 2.0.0 is outside the range";
+        expect(fatal(registry.pin("lifetime", "1.0.0").has_value()));
+        const auto graph = gr::loadGrc(kGraphYaml, registry);
+        expect(fatal(graph.has_value())) << [&] { return graph ? std::string() : graph.error().message; };
+        expect(fatal(eq((*graph)->blocks().size(), 1UZ)));
+        expect(eq(versionOf(*(*graph)->blocks().front()), std::string("1.0.0")));
     };
 
     "a module attached again after its detach is served from the same mapped file"_test = [] {

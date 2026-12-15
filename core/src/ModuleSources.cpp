@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <tuple>
 
 #if defined(__linux__) || defined(__EMSCRIPTEN__)
 #include <elf.h>
@@ -85,6 +86,7 @@ std::string uriToCacheFilename(std::string_view uri) {
 namespace {
 
 struct YamlBundle : Descriptor {
+    std::string                                   source; // a local path made absolute, a URI kept verbatim
     std::string                                   moduleIdText;
     std::string                                   versionText;
     std::string                                   licenseText;
@@ -326,27 +328,36 @@ std::expected<ModuleRef, Error> attachFile(BlockRegistry& registry, const std::f
     return attachOpened(registry, pathText, opened);
 }
 
+namespace {
+
+std::vector<std::filesystem::path> pluginFilesOf(const std::string& directory) {
+    std::vector<std::filesystem::path> files;
+    std::error_code                    ec;
+    for (std::filesystem::directory_iterator entry{directory, ec}; !ec && entry != std::filesystem::directory_iterator{}; entry.increment(ec)) {
+        if (entry->is_regular_file(ec) && gr::detail::isPluginFileExtension(entry->path())) {
+            files.push_back(entry->path());
+        }
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+} // namespace
+
 std::vector<Error> attachDirectories(BlockRegistry& registry, std::span<const std::string> directories) {
     std::vector<Error> refusals;
     for (const std::string& directory : directories) {
-        std::vector<std::filesystem::path> files;
-        std::error_code                    ec;
-        for (std::filesystem::directory_iterator entry{directory, ec}; !ec && entry != std::filesystem::directory_iterator{}; entry.increment(ec)) {
-            if (entry->is_regular_file(ec) && gr::detail::isPluginFileExtension(entry->path())) {
-                files.push_back(entry->path());
-            }
-        }
-        std::ranges::sort(files);
-        for (const std::filesystem::path& file : files) {
+        for (const std::filesystem::path& file : pluginFilesOf(directory)) {
             const auto header = readModuleHeader(file);
             if (!header) {
                 refusals.push_back(header.error());
                 continue;
             }
-            const std::optional<std::string> twinSource = [&]() -> std::optional<std::string> { // the snapshot is released before `attachFile`
+            const bool                       hasVersion = module::checkVersion(header->version).has_value();
+            const std::optional<std::string> twinSource = [&] { // the snapshot is released before `attachFile`
                 const BlockRegistry::Snapshot snapshot = registry.snapshot();
                 auto                          modules  = snapshot.modules();
-                const auto                    isTwin   = [&](const ModuleRecord& record) { return record.descriptor->moduleId == header->moduleId && module::compareVersions(record.descriptor->version, header->version) == 0; };
+                const auto                    isTwin   = [&](const ModuleRecord& record) { return hasVersion && record.descriptor->moduleId == header->moduleId && module::compareVersions(record.descriptor->version, header->version) == 0; };
                 const auto                    twin     = std::ranges::find_if(modules, isTwin);
                 return twin == std::ranges::end(modules) ? std::nullopt : std::optional<std::string>(std::string((*twin).sourceUri));
             }();
@@ -374,6 +385,92 @@ std::vector<std::string> pluginDirectories(std::string_view overridePath, std::s
     }
     directories.insert(directories.end(), systemDirectories.begin(), systemDirectories.end());
     return directories;
+}
+
+std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_view grcYaml, std::span<const std::string> directories) {
+    const auto requirements = parseRequires(grcYaml);
+    if (!requirements) {
+        return std::unexpected(requirements.error());
+    }
+
+    for (const Requirement& requirement : *requirements) {
+        const auto inRange = [&requirement](std::string_view version) { return module::checkVersion(version).has_value() && (requirement.versionRange.empty() || module::satisfies(version, requirement.versionRange).value_or(false)); };
+        const auto isMet   = [&] {
+            const BlockRegistry::Snapshot snapshot = registry.snapshot();
+            return std::ranges::any_of(snapshot.modules(), [&](const ModuleRecord& record) { return requirement.id == record.descriptor->moduleId && inRange(record.descriptor->version); });
+        };
+        if (isMet()) {
+            continue;
+        }
+
+        // the frame of `file` must name this entry's module in range and the host's ABI; returns its version
+        const auto frameVersion = [&](const std::filesystem::path& file) -> std::expected<std::string, Error> {
+            const auto header = readModuleHeader(file);
+            if (!header) {
+                return std::unexpected(header.error());
+            }
+            if (header->moduleId != requirement.id) {
+                return refuse(std::format("plugin file '{}': names module '{}'", file.string(), header->moduleId));
+            }
+            if (!inRange(header->version)) {
+                return refuse(std::format("plugin file '{}': version '{}' is outside the range", file.string(), header->version));
+            }
+            if (const auto compatible = checkAbiFingerprint(header->moduleId, header->abi); !compatible) {
+                return std::unexpected(compatible.error());
+            }
+            return header->version;
+        };
+
+        std::vector<std::string> reasons;
+        bool                     attached = false;
+        if (gr::algorithm::fileio::detail::isHttpUri(requirement.uri)) {
+            reasons.push_back(std::format("uri '{}' is not fetched by this build", requirement.uri));
+        } else if (requirement.kind == RequirementKind::bundle) {
+            if (requirement.uri.empty()) {
+                reasons.push_back("a bundle is attached from a local uri only");
+            } else if (const auto bundle = attachYamlBundle(registry, requirement.uri); !bundle) {
+                reasons.push_back(bundle.error().message);
+            } else if ((*bundle)->moduleId != requirement.id || !inRange((*bundle)->version)) {
+                reasons.push_back(std::format("uri '{}' is bundle '{}' {}", requirement.uri, (*bundle)->moduleId, (*bundle)->version));
+                std::ignore = registry.detach(**bundle);
+            } else {
+                attached = true;
+            }
+        } else if (!requirement.uri.empty()) {
+            if (const auto version = frameVersion(requirement.uri); !version) {
+                reasons.push_back(version.error().message);
+            } else if (const auto file = attachFile(registry, requirement.uri); !file) {
+                reasons.push_back(file.error().message);
+            } else {
+                attached = true;
+            }
+        }
+
+        if (!attached && requirement.kind == RequirementKind::module) {
+            std::filesystem::path chosen;
+            std::string           chosenVersion;
+            for (const std::string& directory : directories) {
+                for (const std::filesystem::path& file : pluginFilesOf(directory)) {
+                    const auto version = frameVersion(file);
+                    if (version && (chosen.empty() || module::compareVersions(*version, chosenVersion) > 0)) {
+                        chosen        = file;
+                        chosenVersion = *version;
+                    }
+                }
+            }
+            if (chosen.empty()) {
+                reasons.push_back(std::format("no plugin file in range in {}", directories.empty() ? std::string("no directory") : directories | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>()));
+            } else if (const auto file = attachFile(registry, chosen); !file) {
+                reasons.push_back(file.error().message);
+            } else {
+                attached = true;
+            }
+        }
+        if (!attached) {
+            return refuse(std::format("{}: not met: {}", requirement, reasons | std::views::join_with(std::string_view{"; "}) | std::ranges::to<std::string>()));
+        }
+    }
+    return {};
 }
 
 #endif
@@ -599,7 +696,15 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
         return refuse(std::format("YAML bundle '{}': malformed '{}': {} (line {})", uri, indexUri, indexMap.error().message, indexMap.error().line));
     }
 
-    auto bundle          = std::make_shared<YamlBundle>();
+    auto bundle    = std::make_shared<YamlBundle>();
+    bundle->source = std::string(uri);
+    if (gr::algorithm::fileio::detail::classifyUri(uri) == gr::algorithm::fileio::detail::UriKind::LocalPath) {
+        std::error_code             absoluteEc;
+        const std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(uri), absoluteEc);
+        if (!absoluteEc) {
+            bundle->source = absolute.string();
+        }
+    }
     bundle->moduleIdText = indexMap->value_or<std::string>("bundle", std::string());
     bundle->versionText  = indexMap->value_or<std::string>("version", std::string());
     bundle->licenseText  = indexMap->value_or<std::string>("license", std::string());
@@ -608,6 +713,9 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
     }
     if (bundle->versionText.empty()) {
         return refuse(std::format("YAML bundle '{}': '{}' has no 'version'", uri, indexUri));
+    }
+    if (const auto version = module::checkVersion(bundle->versionText); !version) {
+        return refuse(std::format("YAML bundle '{}': '{}': {}", uri, indexUri, version.error().message));
     }
     if (indexMap->find("assets") == indexMap->cend()) {
         return refuse(std::format("YAML bundle '{}': '{}' has no 'assets' list", uri, indexUri));
@@ -680,7 +788,7 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
     static_cast<Descriptor&>(*bundle) = makeDescriptor(bundle->moduleIdText.c_str(), bundle->versionText.c_str(), bundle->licenseText.c_str(), bundle->ownTables);
 
     const ModuleRef module = bundle;
-    if (const std::expected<void, Error> attached = registry.attach(module, ModuleOrigin::yamlBundle); !attached) {
+    if (const std::expected<void, Error> attached = registry.attach(module, ModuleOrigin::yamlBundle, bundle->source); !attached) {
         return refuse(std::format("YAML bundle '{}': {}", uri, attached.error().message));
     }
     return module;

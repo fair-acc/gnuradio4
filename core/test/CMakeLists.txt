@@ -289,10 +289,19 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND NOT EMSCRIPTEN
     good_conversion_plugin
     bad_plugin
     foreign_frame_plugin
-    GoodBasePlugin)
+    GoodBasePlugin
+    gnuradio4::GrBasicBlocksShared)
+  target_compile_definitions(qa_ModuleSources
+                             PRIVATE PLAIN_BLOCKLIB_PATH="$<TARGET_FILE:gnuradio4::GrBasicBlocksShared>")
 
   add_ut_test(qa_ModuleLoading)
-  add_dependencies(qa_ModuleLoading GoodBasePlugin)
+  add_dependencies(
+    qa_ModuleLoading
+    GoodBasePlugin
+    versioned_frame_plugin_1.2.0
+    versioned_frame_plugin_1.5.0
+    versioned_frame_plugin_2.0.0)
+  target_compile_definitions(qa_ModuleLoading PRIVATE GR_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
 
   add_ut_test(qa_ModuleMetadata)
   add_dependencies(qa_ModuleMetadata GoodBasePlugin good_math_plugin)
@@ -349,6 +358,7 @@ elseif(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS AND EMSCRIPTEN
   add_ut_test(qa_ModuleLoading)
   target_link_libraries(qa_ModuleLoading PRIVATE gnuradio-core-dynload)
   target_link_options(qa_ModuleLoading PRIVATE "SHELL:-s PROXY_TO_PTHREAD=1")
+  target_compile_definitions(qa_ModuleLoading PRIVATE GR_TEST_PROJECT_VERSION="${PROJECT_VERSION}")
   add_dependencies(qa_ModuleLoading GoodBasePlugin)
 
   # the reader scans the side module's bytes, so the file travels inside the test

@@ -478,6 +478,47 @@ const boost::ut::suite<"BlockRegistry lookup"> lookupTests = [] {
         expect(registry.moduleOf("registry_test::Unknown") == nullptr);
     };
 
+    "visibleModule returns the record create uses: the highest version, the pinned one, none for an unknown or empty id"_test = [] {
+        BlockRegistry registry;
+        expect(registry.attach(FirstMinor9::kDescriptor, ModuleOrigin::file).has_value());
+        expect(registry.attach(SecondMinor10::kDescriptor, ModuleOrigin::file).has_value());
+        expect(registry.attach(ThirdMinor11::kDescriptor, ModuleOrigin::file).has_value());
+        const auto visible = [&registry](std::string_view id) { return registry.snapshot().visibleModule(id); };
+
+        expect(visible("versioned").descriptor == &ThirdMinor11::kDescriptor) << "the highest";
+        expect(visible("versioned").origin == ModuleOrigin::file);
+        expect(!visible("versioned").pinned);
+        expect(registry.pin("versioned", "1.9.0").has_value());
+        expect(visible("versioned").descriptor == &FirstMinor9::kDescriptor) << "the pinned one";
+        expect(visible("versioned").pinned);
+        expect(registry.detach(FirstMinor9::kDescriptor).has_value());
+        expect(visible("versioned").descriptor == &ThirdMinor11::kDescriptor) << "the highest again once the pinned one is gone";
+        expect(visible("unknown").descriptor == nullptr);
+        expect(visible("").descriptor == nullptr);
+    };
+
+    "Snapshot::moduleOf gives the record of the visible module of a block or scheduler name, none for a shadowed one"_test = [] {
+        BlockRegistry registry;
+        expect(registry.attach(FirstMinor9::kDescriptor, ModuleOrigin::file).has_value());
+        expect(registry.attach(SecondMinor10::kDescriptor, ModuleOrigin::yamlBundle).has_value());
+        expect(registry.attach(SchedulerModule::kDescriptor, ModuleOrigin::file).has_value());
+        expect(registry.insert<Third>().has_value());
+        const BlockRegistry::Snapshot snapshot = registry.snapshot();
+
+        const ModuleRecord byName = snapshot.moduleOf(kSharedName);
+        expect(byName.descriptor == &SecondMinor10::kDescriptor);
+        expect(byName.origin == ModuleOrigin::yamlBundle);
+        expect(snapshot.moduleOf("registry_test::Second").descriptor == &SecondMinor10::kDescriptor) << "by type name";
+        expect(snapshot.moduleOf("registry_test::First").descriptor == nullptr) << "the name only the shadowed version has";
+        expect(snapshot.moduleOf("registry_test::Scheduler").descriptor == &SchedulerModule::kDescriptor) << "a scheduler entry";
+        expect(snapshot.moduleOf("registry_test::Scheduler").origin == ModuleOrigin::file);
+        expect(snapshot.moduleOf("registry_test::Unknown").descriptor == nullptr);
+
+        const ModuleRecord inserted = snapshot.moduleOf("registry_test::Third");
+        expect(inserted.descriptor != nullptr);
+        expect(inserted.descriptor != nullptr && std::string_view{inserted.descriptor->moduleId}.empty()) << "an insert<> block has no module id";
+    };
+
     "a created scheduler has one owner and is destroyed with it"_test = [] {
         BlockRegistry registry;
         expect(registry.attach(CountedSchedulerModule::kDescriptor).has_value());
@@ -809,6 +850,8 @@ static_assert(noexcept(declval<const BlockRegistry&>().containsSubGraph(declval<
 static_assert(noexcept(declval<const BlockRegistry&>().snapshot()));
 static_assert(noexcept(declval<const BlockRegistry&>().moduleOf(declval<std::string_view&>())));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().registeredName(declval<std::string_view&>())));
+static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().visibleModule(declval<std::string_view&>())));
+static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().moduleOf(declval<std::string_view&>())));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().blocks()));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().schedulers()));
 static_assert(noexcept(declval<const BlockRegistry::Snapshot&>().subgraphs()));
