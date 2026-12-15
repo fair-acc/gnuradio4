@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -72,6 +73,60 @@ GR_REGISTER_BLOCK("gr::blocks::measurement::Frequency", gr::blocks::measurement:
 GR_REGISTER_BLOCK("gr::blocks::measurement::Delay", gr::blocks::measurement::Measure, ([T], gr::blocks::measurement::Quantity::delay), [ float, double ])
 GR_REGISTER_BLOCK("gr::blocks::measurement::Phase", gr::blocks::measurement::Measure, ([T], gr::blocks::measurement::Quantity::phase), [ float, double ])
 
+/// the icon of a `Quantity`: its symbol where it has a well-known one, none otherwise
+template<Quantity quantity>
+struct MeasureIcon {
+    using type = gr::BlockIcon<>;
+};
+template<>
+struct MeasureIcon<Quantity::maximum> {
+    using type = gr::BlockIcon<gr::glyph::kMaximum>;
+};
+template<>
+struct MeasureIcon<Quantity::minimum> {
+    using type = gr::BlockIcon<gr::glyph::kMinimum>;
+};
+template<>
+struct MeasureIcon<Quantity::mean> {
+    using type = gr::BlockIcon<gr::glyph::kMean>;
+};
+template<>
+struct MeasureIcon<Quantity::rms> {
+    using type = gr::BlockIcon<gr::glyph::kSquareRoot>;
+};
+template<>
+struct MeasureIcon<Quantity::acRms> {
+    using type = gr::BlockIcon<gr::glyph::kSquareRoot>;
+};
+template<>
+struct MeasureIcon<Quantity::area> {
+    using type = gr::BlockIcon<gr::glyph::kIntegral>;
+};
+template<>
+struct MeasureIcon<Quantity::sampleStdDev> {
+    using type = gr::BlockIcon<gr::glyph::kStdDev>;
+};
+template<>
+struct MeasureIcon<Quantity::populationStdDev> {
+    using type = gr::BlockIcon<gr::glyph::kStdDev>;
+};
+template<>
+struct MeasureIcon<Quantity::period> {
+    using type = gr::BlockIcon<gr::glyph::kPeriod>;
+};
+template<>
+struct MeasureIcon<Quantity::frequency> {
+    using type = gr::BlockIcon<gr::glyph::kFrequency>;
+};
+template<>
+struct MeasureIcon<Quantity::delay> {
+    using type = gr::BlockIcon<gr::glyph::kTimeDelay>;
+};
+template<>
+struct MeasureIcon<Quantity::phase> {
+    using type = gr::BlockIcon<gr::glyph::kPhase>;
+};
+
 template<typename T, Quantity quantity>
 requires std::is_floating_point_v<T>
 struct Measure : gr::Block<Measure<T, quantity>, gr::NoTagPropagation> {
@@ -85,6 +140,7 @@ Times are in seconds where `sample_rate` is known, else in samples.
 
  [1] specification: IEEE Std 181-2011, transition and pulse parameters
 )">;
+    using Icon        = typename MeasureIcon<quantity>::type;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

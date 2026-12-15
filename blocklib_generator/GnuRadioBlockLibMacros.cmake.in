@@ -28,7 +28,7 @@ function(gr_emscripten_configure_side_module_plugin PLUGIN_TARGET)
     "SHELL:-sEXPORTED_FUNCTIONS=_gr_module_descriptor_v1")
 endfunction()
 
-# sets GR_MODULE_CID and GR_MODULE_LICENSE in the caller's scope
+# sets GR_MODULE_CID, GR_MODULE_ID and GR_MODULE_METADATA_CPP in the caller's scope
 function(gr_generate_block_instantiations LIB_NAME)
   if(DEFINED GR_ENABLE_BLOCK_REGISTRY AND NOT ${GR_ENABLE_BLOCK_REGISTRY})
     message(WARNING "GR_ENABLE_BLOCK_REGISTRY is set to Off, not generating block instantiations for ${LIB_NAME}")
@@ -41,7 +41,8 @@ function(gr_generate_block_instantiations LIB_NAME)
       SPLIT_BATCH
       MODULE
       VERSION
-      LICENSE)
+      LICENSE
+      DESCRIPTION)
   set(multiValueArgs HEADERS)
   cmake_parse_arguments(
     CBL
@@ -64,6 +65,9 @@ function(gr_generate_block_instantiations LIB_NAME)
   endif()
   if(NOT CBL_LICENSE)
     set(CBL_LICENSE "LGPL-3.0-or-later")
+  endif()
+  if(CBL_LICENSE MATCHES "[\"\n\\\\]")
+    message(FATAL_ERROR "module ${CBL_MODULE}: the licence must not contain a double quote, a backslash or a newline")
   endif()
   string(MAKE_C_IDENTIFIER "${CBL_MODULE}" MODULE_CID)
 
@@ -96,14 +100,38 @@ function(gr_generate_block_instantiations LIB_NAME)
     set(PARSER_SPLIT_BATCH_OPTION "")
   endif()
 
+  if(GR4_COMPRESS_MODULE_METADATA)
+    set(PARSER_COMPRESS_FLAG "--compress")
+    set(METADATA_COMPRESSION_INCLUDE "#include <gnuradio-4.0/Compression.hpp>\n")
+    set(METADATA_FRAME_LINES
+        "constexpr auto kMetadataText = gr::module::payloadBytes<kMetadataYamlSize>(metadataYaml());
+constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compression::CompressionLevel::best>();
+[[gnu::section(\".gr4meta\"), gnu::used, gnu::retain]] constexpr gr::module::MetadataFrame<kMetadataPacked.size()> kMetadata{.magic = gr::module::kMetadataCompressedMagic, .payload = kMetadataPacked};
+")
+  else()
+    set(PARSER_COMPRESS_FLAG "")
+    set(METADATA_COMPRESSION_INCLUDE "")
+    set(METADATA_FRAME_LINES
+        "[[gnu::section(\".gr4meta\"), gnu::used, gnu::retain]] constexpr gr::module::MetadataFrame<kMetadataYamlSize> kMetadata{.payload = gr::module::payloadBytes<kMetadataYamlSize>(metadataYaml())};
+")
+  endif()
+
   # directory where gnuradio_4_0_parse_registrations will output .cpp files.
   set(GEN_DIR "${CMAKE_BINARY_DIR}/plugins/${MODULE_NAME_BASE}")
   file(MAKE_DIRECTORY "${GEN_DIR}")
   target_include_directories(${LIB_NAME} PUBLIC ${CMAKE_BINARY_DIR}/include)
 
+  # GnuRadioBlockLibConfig.cmake sets this when GnuRadioBlockLib is found via find_package
+  # However when FetchContent is used that doesn't happen, so fall back to the build path
+  if(NOT PARSER_EXECUTABLE)
+    set(PARSER_EXECUTABLE @PROJECT_BINARY_DIR@/tools_build/gnuradio_4_0_parse_registrations)
+  endif()
+  file(TIMESTAMP "${PARSER_EXECUTABLE}" PARSER_MODIFIED "%s")
+
   set(GEN_CPP_LIST "${GEN_DIR}/tables.cpp" "${GEN_DIR}/descriptor.cpp")
   set(DECLARATIONS "")
   set(UNIT_SPANS "")
+  set(METADATA_INCLUDES "")
   set(UNIT_COUNT 0)
 
   foreach(HDR IN LISTS CBL_HEADERS)
@@ -114,8 +142,9 @@ function(gr_generate_block_instantiations LIB_NAME)
     get_filename_component(ABS_HDR "${HDR}" ABSOLUTE)
     get_filename_component(BASENAME "${HDR}" NAME_WE)
     list(APPEND GEN_BASENAMES "${BASENAME}")
-    # the batch size and module are compared, not keyed on: keying would leave the previous run's files on disk
-    set(_gen_options "${EFFECTIVE_SPLIT_BATCH}_${PARSER_SPLIT_FLAG}_${MODULE_CID}")
+    # the batch size, module and generator are compared, not keyed on: keying would leave the previous run's files on disk
+    set(_gen_options
+        "${EFFECTIVE_SPLIT_BATCH}_${PARSER_SPLIT_FLAG}_${PARSER_COMPRESS_FLAG}_${MODULE_CID}_${PARSER_MODIFIED}")
     if(NOT DEFINED modified_${_gen_stamp_key} OR "${modified}" GREATER modified_${_gen_stamp_key}
        OR NOT "${_gen_options}" STREQUAL "${batch_${_gen_stamp_key}}")
       set(modified_${_gen_stamp_key} ${modified} CACHE STRING "Last generated time" FORCE)
@@ -145,16 +174,10 @@ function(gr_generate_block_instantiations LIB_NAME)
           "[BlockLibMacros] Generating code for header: ${ABS_HDR} -> ${GEN_DIR} with PARSER_SPLIT_FLAG=${PARSER_SPLIT_FLAG}"
       )
 
-      # GnuRadioBlockLibConfig.cmake sets this when GnuRadioBlockLib is found via find_package
-      # However when FetchContent is used that doesn't happen, so fall back to the build path
-      if(NOT PARSER_EXECUTABLE)
-        set(PARSER_EXECUTABLE @PROJECT_BINARY_DIR@/tools_build/gnuradio_4_0_parse_registrations)
-      endif()
-
       # run the parser tool immediately at configuration time.
       execute_process(
         COMMAND ${PARSER_EXECUTABLE} "${ABS_HDR}" "${GEN_DIR}" --module ${MODULE_CID} ${PARSER_SPLIT_FLAG}
-                ${PARSER_SPLIT_BATCH_FLAG} ${PARSER_SPLIT_BATCH_OPTION}
+                ${PARSER_SPLIT_BATCH_FLAG} ${PARSER_SPLIT_BATCH_OPTION} ${PARSER_COMPRESS_FLAG}
         RESULT_VARIABLE gen_res
         OUTPUT_VARIABLE gen_out
         ERROR_VARIABLE gen_err
@@ -188,10 +211,11 @@ function(gr_generate_block_instantiations LIB_NAME)
   endforeach()
 
   # a header dropped from HEADERS leaves its units behind, which the merged tables would then declare without a definition
+  set(MODULE_UNIT_NAMES tables.cpp descriptor.cpp metadata.cpp)
   file(GLOB ORPHANS "${GEN_DIR}/*.cpp" "${GEN_DIR}/*.hpp.in")
   foreach(ORPHAN IN LISTS ORPHANS)
     get_filename_component(ORPHAN_NAME "${ORPHAN}" NAME)
-    if(ORPHAN_NAME STREQUAL "tables.cpp" OR ORPHAN_NAME STREQUAL "descriptor.cpp")
+    if(ORPHAN_NAME IN_LIST MODULE_UNIT_NAMES)
       continue()
     endif()
     set(CLAIMED FALSE)
@@ -305,20 +329,54 @@ date: ${BUILD_DATE}
 
 [[gnu::visibility(\"hidden\")]] extern const gr::module::Tables gr_module_${MODULE_CID}_tables;
 
-namespace {
-constexpr auto kBuildInfo = gr::meta::fixed_string{\"gr4: \" GR4_ABI_VERSION \"\\n\"} + gr::meta::fixed_string{GR_MODULE_BUILD_INFO}
-${COMPILED_BUILD_INFO};
-} // namespace
-
 extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_${MODULE_CID}_descriptor() noexcept {
     static constexpr auto abiFingerprint = gr::module::kAbiFingerprint + gr::meta::fixed_string{GR4_ABI_HEADERS_FIELD};
-    static constexpr gr::module::Descriptor descriptor{gr::module::kDescriptorMagic, gr::module::kDescriptorLayoutVersion, abiFingerprint.c_str(), \"${CBL_MODULE}\", \"${CBL_VERSION}\", \"${CBL_LICENSE}\", kBuildInfo.c_str(), &gr_module_${MODULE_CID}_tables};
+    static constexpr gr::module::Descriptor descriptor{gr::module::kDescriptorMagic, gr::module::kDescriptorLayoutVersion, abiFingerprint.c_str(), \"${CBL_MODULE}\", \"${CBL_VERSION}\", \"${CBL_LICENSE}\", kGrModuleBuildInfo.c_str(), &gr_module_${MODULE_CID}_tables};
     return &descriptor;
 }
 ")
 
-  file(GENERATE OUTPUT "${GEN_DIR}/${MODULE_CID}_build_info.hpp"
-       CONTENT "#define GR_MODULE_BUILD_INFO R\"gr4info(${BUILD_INFO})gr4info\"
+  file(
+    GENERATE
+    OUTPUT "${GEN_DIR}/${MODULE_CID}_build_info.hpp"
+    CONTENT
+      "// auto-generated, do not edit; included by descriptor.cpp and, in a plugin, by its metadata unit.
+#include <gnuradio-4.0/ModuleDescriptor.hpp>
+
+#define GR_MODULE_BUILD_INFO R\"gr4info(${BUILD_INFO})gr4info\"
+
+namespace {
+constexpr auto kGrModuleBuildInfo = gr::meta::fixed_string{\"gr4: \" GR4_ABI_VERSION \"\\n\"} + gr::meta::fixed_string{GR_MODULE_BUILD_INFO}
+${COMPILED_BUILD_INFO};
+} // namespace
+")
+
+  file(
+    GENERATE
+    OUTPUT "${GEN_DIR}/metadata.cpp"
+    CONTENT
+      "// auto-generated, do not edit.
+#include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/ModuleMetadata.hpp>
+#include <gnuradio-4.0/AbiHeadersHash.hpp>
+${METADATA_COMPRESSION_INCLUDE}
+#include \"${MODULE_CID}_build_info.hpp\"
+
+${METADATA_INCLUDES}
+namespace {
+constexpr std::string metadataYaml() {
+    std::string out{kGrModuleBuildInfo.view()};
+    out += \"description: \";
+    gr::module::appendYamlString(out, R\"gr4info(${CBL_DESCRIPTION})gr4info\");
+    out += \"\\nlicense: ${CBL_LICENSE}\\nabi: \\\"\";
+    out += gr::module::kAbiFingerprint.view();
+    out += GR4_ABI_HEADERS_FIELD;
+    out += \"\\\"\\nblocks:\\n\";
+    return out;
+}
+constexpr std::size_t kMetadataYamlSize = metadataYaml().size();
+static_assert(kMetadataYamlSize <= gr::module::kMaxMetadataSize, \"the module header exceeds gr::module::kMaxMetadataSize\");
+${METADATA_FRAME_LINES}} // namespace
 ")
 
   file(
@@ -345,7 +403,7 @@ inline std::size_t init${MODULE_NAME_BASE}(gr::BlockRegistry& registry) { return
   target_sources(${LIB_NAME} PRIVATE ${GEN_CPP_LIST})
   set(GR_MODULE_CID ${MODULE_CID} PARENT_SCOPE)
   set(GR_MODULE_ID ${CBL_MODULE} PARENT_SCOPE)
-  set(GR_MODULE_LICENSE ${CBL_LICENSE} PARENT_SCOPE)
+  set(GR_MODULE_METADATA_CPP "${GEN_DIR}/metadata.cpp" PARENT_SCOPE)
 endfunction()
 
 function(gr_add_block_library LIB_NAME)
@@ -360,7 +418,12 @@ function(gr_add_block_library LIB_NAME)
       "MAKE_STATIC_LIBRARY"
       "MAKE_PLUGIN"
       "NO_INSTALL")
-  set(oneValueArgs SPLIT_BATCH MODULE VERSION LICENSE)
+  set(oneValueArgs
+      SPLIT_BATCH
+      MODULE
+      VERSION
+      LICENSE
+      DESCRIPTION)
   set(multiValueArgs HEADERS SOURCES LINK_LIBRARIES)
   cmake_parse_arguments(
     CBL
@@ -382,9 +445,9 @@ function(gr_add_block_library LIB_NAME)
   endif()
 
   set(MODULE_ARGS "")
-  foreach(MODULE_ARG IN ITEMS MODULE VERSION LICENSE)
+  foreach(MODULE_ARG IN ITEMS MODULE VERSION LICENSE DESCRIPTION)
     if(CBL_${MODULE_ARG})
-      list(APPEND MODULE_ARGS ${MODULE_ARG} ${CBL_${MODULE_ARG}})
+      list(APPEND MODULE_ARGS ${MODULE_ARG} "${CBL_${MODULE_ARG}}")
     endif()
   endforeach()
 
@@ -521,7 +584,9 @@ extern \"C\" GNURADIO_EXPORT const gr::module::Descriptor* gr_module_descriptor_
 ")
 
     message(STATUS "[BlockLibMacros] Creating a plugin target ${PLUGIN_LIB_NAME}")
-    add_library(${PLUGIN_OBJECT_NAME} OBJECT "${PLUGIN_STUB_CPP}")
+    add_library(${PLUGIN_OBJECT_NAME} OBJECT "${PLUGIN_STUB_CPP}" "${GR_MODULE_METADATA_CPP}")
+    cmake_path(GET GR_MODULE_METADATA_CPP PARENT_PATH PLUGIN_GENERATED_DIR)
+    target_include_directories(${PLUGIN_OBJECT_NAME} PRIVATE "${PLUGIN_GENERATED_DIR}")
     target_link_libraries(${PLUGIN_OBJECT_NAME} PUBLIC gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
                                                        gnuradio4::gnuradio-plugin ${CBL_LINK_LIBRARIES})
 

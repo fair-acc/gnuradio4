@@ -9,6 +9,7 @@
 #include <limits>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/BlockingSync.hpp>
 #include <gnuradio-4.0/algorithm/filter/DifferenceEquation.hpp>
@@ -27,6 +28,7 @@ Approximates the long-term average speech spectrum (LTASS) of ITU-T Recommendati
 D. Byrne et al., "An international comparison of long-term average speech spectra", J. Acoust. Soc. Am., vol. 96, no. 4, pp. 2108-2120, 1994;
 section corners after T. Renz, P. Leistner and A. Liebl, J. Acoust. Soc. Am., vol. 143, pp. EL212-EL217, 2018, doi:10.1121/1.5027765.
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kNoise, gr::BlockShape::circle>;
 
     static constexpr std::size_t kSections               = 3UZ;
     static constexpr std::size_t kCoefficientsPerSection = 3UZ;

@@ -17,6 +17,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
+#include "PluginLoadingFixture.hpp"
 #include "TestBlockRegistryContext.hpp"
 
 using namespace std::chrono_literals;
@@ -24,9 +25,9 @@ using namespace std::chrono_literals;
 namespace ut = boost::ut;
 
 auto makeTestContext() {
-    return std::make_unique<TestContext>(                      //
-        paths{"core/test/plugins", "test/plugins", "plugins"}, // plugin paths
-        gr::blocklib::initGrBasicBlocks,                       //
+    return std::make_unique<TestContext>(                                                                                                                 //
+        paths{gr::testing::pluginPath("GoodBasePlugin"), gr::testing::pluginPath("good_math_plugin"), gr::testing::pluginPath("good_conversion_plugin")}, // plugin files
+        gr::blocklib::initGrBasicBlocks,                                                                                                                  //
         gr::blocklib::initGrTestingBlocks);
 }
 

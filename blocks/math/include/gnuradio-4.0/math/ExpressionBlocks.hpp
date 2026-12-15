@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 #include <gnuradio-4.0/algorithm/Expression.hpp>
@@ -30,6 +31,7 @@ For full syntax, conditionals, loops, and advanced features:
 @see https://www.partow.net/programming/exprtk/index.html
 @see https://github.com/ArashPartow/exprtk
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
     template<typename U, fixed_string description = "", typename... Arguments>
     using A = Annotated<U, description, Arguments...>;
 
@@ -101,6 +103,7 @@ For full syntax, conditionals, loops, and advanced features:
 @see https://www.partow.net/programming/exprtk/index.html
 @see https://github.com/ArashPartow/exprtk
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
     template<typename U, fixed_string description = "", typename... Arguments>
     using A = Annotated<U, description, Arguments...>;
 
@@ -176,6 +179,7 @@ For full syntax, conditionals, loops, and advanced features:
 @see https://www.partow.net/programming/exprtk/index.html
 @see https://github.com/ArashPartow/exprtk
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
     template<typename U, fixed_string description = "", typename... Arguments>
     using A = Annotated<U, description, Arguments...>;
 

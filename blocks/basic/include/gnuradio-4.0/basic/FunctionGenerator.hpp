@@ -2,6 +2,7 @@
 #define GNURADIO_FUNCTION_GENERATOR_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/BlockingSync.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -120,6 +121,7 @@ Operating modes:
   clk connected: generates one sample per clock input sample
   clk disconnected: free-running mode synchronised to wall-clock time
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSine, gr::BlockShape::circle>;
 
     PortIn<std::uint8_t, Optional> clk;
     PortOut<T>                     out;

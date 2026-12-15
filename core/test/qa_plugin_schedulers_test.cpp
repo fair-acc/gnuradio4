@@ -1,3 +1,4 @@
+#include "PluginLoadingFixture.hpp"
 #include "TestBlockRegistryContext.hpp"
 #include "message_utils.hpp"
 
@@ -16,7 +17,7 @@ namespace ut = boost::ut;
 
 auto makeTestContext() {
     return std::make_unique<TestContext>( //
-        paths{"core/test/plugins", "test/plugins", "plugins"});
+        paths{gr::testing::pluginPath("GoodBasePlugin"), gr::testing::pluginPath("good_math_plugin"), gr::testing::pluginPath("good_conversion_plugin")});
 }
 
 const boost::ut::suite PluginSchedulerTests = [] {

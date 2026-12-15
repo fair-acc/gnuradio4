@@ -4,13 +4,15 @@
 
 #include <algorithm>
 #include <cassert>
+#include <filesystem>
 #include <print>
 #include <string>
 #include <vector>
 
-// This tests automatic loading of .so files that are not
+// This tests loading of .so files that are not
 // plugins, but ordinary dynamic block libraries -- they
-// just need to be in a directory the application attaches.
+// are attached by path, a directory scan opens only
+// files with a plugin metadata frame.
 //
 // This is intentionally not a ut test as it tests
 // how a normal application would use the global block
@@ -19,9 +21,9 @@
 using namespace std::string_literals;
 
 int main() {
-    const std::vector<std::string> directories{PLAIN_BLOCKLIB_DIRECTORY};
-    for (const gr::Error& refused : gr::module::attachDirectories(gr::globalBlockRegistry(), directories)) {
-        std::println("plugin file refused: {}", refused.message);
+    const std::filesystem::path blocklib = std::filesystem::path(PLAIN_BLOCKLIB_DIRECTORY) / "libGrBasicBlocksShared.so";
+    if (const auto attached = gr::module::attachFile(gr::globalBlockRegistry(), blocklib); !attached) {
+        std::println("plain block library refused: {}", attached.error().message);
     }
 
     std::vector<std::string> known;

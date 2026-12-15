@@ -140,6 +140,21 @@ const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
         expect(eq(std::string_view{GR4_ABI_FIXTURE_FIELD}, std::string_view{";headers=3fd150b9b97c48f3"}));
     };
 
+    "a module whose headers field differs from the host's is refused, and the error names headers"_test = [] {
+        const auto result = checkAbiFingerprint("gr-math", "gr4=1.0;compiler=gcc-15;headers=0123456789abcdef", "gr4=1.0;compiler=gcc-15;headers=fedcba9876543210");
+        expect(!result.has_value());
+        expect(result.error().message.contains("headers=0123456789abcdef, this host has headers=fedcba9876543210")) << result.error().message;
+    };
+
+    "a descriptor without a headers field is accepted by a host that has one"_test = [] {
+        expect(checkAbiFingerprint("gr-math", "gr4=1.0;compiler=gcc-15", "gr4=1.0;compiler=gcc-15;headers=fedcba9876543210").has_value());
+        expect(!checkAbiFingerprint("gr-math", "gr4=1.0;compiler=clang-21", "gr4=1.0;compiler=gcc-15;headers=fedcba9876543210").has_value());
+        expect(checkAbi(descriptorWith(kAbiFingerprint.c_str())).has_value());
+
+        gr::BlockRegistry registry;
+        expect(registry.insert<module_table::Plain, "">().has_value());
+    };
+
     "the host fingerprint is the compiled fingerprint plus the generated headers field, which is empty on a clean release tag"_test = [] {
         expect(eq(std::string_view{GR4_ABI_HEADERS_FIELD}.empty(), !hostAbiFingerprint().contains(";headers=")));
         if (std::string_view{GR4_ABI_HEADERS_FIELD}.empty()) {

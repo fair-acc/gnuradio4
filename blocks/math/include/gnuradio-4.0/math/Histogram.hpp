@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -44,6 +45,7 @@ auto& jitter = graph.emplaceBlock<Histogram<double>>({{"bin_min", 0.}, {"bin_max
                                                      {"n_samples", 1000U}, {"axis_name", gr::Tensor<gr::pmt::Value>(gr::data_from, {gr::pmt::Value("interval")})}, {"axis_unit", gr::Tensor<gr::pmt::Value>(gr::data_from, {gr::pmt::Value("s")})}});
 @endcode
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kHistogram>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -199,6 +201,7 @@ A pair outside `[x_min, x_max) x [y_min, y_max)`, or with a NaN coordinate, is c
 With `time_constant` > 0 the map forgets exponentially, by exp(-dt / time_constant) over the wall-clock time dt; 0 accumulates forever.
 A snapshot is published on an event, every `n_samples` pairs, or after `timeout` -- whichever comes first -- and, with `reset_on_publish`, the next one starts empty.
 Its axes go out as `gr:axis_*` tags, y first, at the bin centres, with the first map and after each settings change.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kHistogram>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

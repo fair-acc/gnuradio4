@@ -1,6 +1,9 @@
 #ifndef GNURADIO_ANNOTATED_HPP
 #define GNURADIO_ANNOTATED_HPP
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <format>
 #include <memory_resource>
 #include <ostream>
@@ -256,6 +259,37 @@ using NotDrawable = Drawable<UICategory::None, "">; // nomen-est-omen
 static_assert(is_drawable<NotDrawable>::value);
 static_assert(is_drawable<Drawable<UICategory::Content, "console">>::value);
 static_assert(!is_drawable<int>::value);
+
+/// the common outlines of a block in a graph editor, drawn by the application
+enum class BlockShape : std::uint8_t { rectangle, circle, triangle, trapezoid, pill, cylinder, diamond };
+
+/// one `<svg>` element without text (GR4 ships no fonts), scripts, event handlers or links, or empty
+[[nodiscard]] constexpr bool isInertSvg(std::string_view svg) noexcept {
+    constexpr std::array<std::string_view, 5> kRefused{"<text", "<script", "<foreignObject", "href=", " on"};
+    const auto                                 contains = [svg](std::string_view refused) { return svg.contains(refused); };
+    return svg.empty() || (svg.starts_with("<svg") && svg.ends_with("</svg>") && std::ranges::none_of(kRefused, contains));
+}
+
+[[nodiscard]] constexpr bool isBlockOutline(BlockShape) noexcept { return true; }
+
+template<std::size_t N>
+[[nodiscard]] constexpr bool isBlockOutline(const gr::meta::fixed_string<N>& svg) noexcept {
+    return N > 0UZ && isInertSvg(svg.view());
+}
+
+/**
+ * the default icon of a block in a graph editor, read only when a plugin's metadata is generated:
+ * `glyph` an SVG the application centres in the outline's symbol box (empty: none);
+ * `outline` a common `BlockShape`, or the block's own SVG carrying the outline and its port layout (`gr-layout`);
+ * `using Icon = gr::BlockIcon<gr::glyph::kSum, gr::BlockShape::circle>;`
+ */
+template<gr::meta::fixed_string glyph = "", auto outline = BlockShape::rectangle>
+struct BlockIcon {
+    static_assert(isInertSvg(glyph.view()), "a glyph is one <svg> element without text, scripts or links, or empty");
+    static_assert(isBlockOutline(outline), "an outline is a gr::BlockShape or one <svg> element without text, scripts or links");
+    static constexpr gr::meta::fixed_string kGlyph   = glyph;
+    static constexpr auto                   kOutline = outline;
+};
 
 /**
  * @brief Annotates templated block, indicating which port data types are supported.

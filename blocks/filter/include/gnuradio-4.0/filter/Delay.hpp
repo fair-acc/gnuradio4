@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/DeviceContext.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
@@ -25,6 +26,7 @@ struct Delay : Block<Delay<T>, NoTagPropagation> {
 
 Raising `delay` by k inserts k zeros where it is set; lowering it drops the k samples due next.
 Tags move with their samples, and those on dropped samples are dropped; the last `delay` samples of a stream, and their tags, are not emitted.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     static constexpr gr::Size_t kMaxDelay = 1U << 24U;
 

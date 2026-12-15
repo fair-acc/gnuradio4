@@ -6,6 +6,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/BlockingSync.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -24,6 +25,7 @@ GR_REGISTER_BLOCK("gr::basic::ClockSource", gr::basic::DefaultClockSource)
 template<typename T, typename ClockSourceType = std::chrono::system_clock>
 struct ClockSource : Block<ClockSource<T, ClockSourceType>>, BlockingSync<ClockSource<T, ClockSourceType>, ClockSourceType> {
     using Description = Doc<R""(@brief generates clock signals with specified timing intervals.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kClock, gr::BlockShape::circle>;
 
     using TimePoint = std::chrono::time_point<ClockSourceType>;
 

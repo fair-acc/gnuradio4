@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/WindowGeometry.hpp>
 #include <gnuradio-4.0/algorithm/filter/FastConvolution.hpp>
@@ -37,6 +38,7 @@ need.
 
  * T. G. Stockham, "High-speed convolution and correlation", in Proc. AFIPS Spring Joint Computer Conf., vol. 28,
    1966, pp. 229-233.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConvolution>;
 
     PortIn<T>  in;
     PortOut<T> out;

@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::blocks::math {
@@ -20,6 +21,7 @@ struct Comparator : Block<Comparator<T, TOut>> {
 
 A complex sample is compared by its magnitude; NaN keeps the previous output; a reversed band is swapped.
 The output is the real sample type, or `uint8_t` to drive a `clk`.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kHysteresis>;
     using R           = meta::fundamental_base_value_type_t<T>;
 
     PortIn<T>     in;

@@ -279,6 +279,10 @@ option(GR4_USE_PRECOMPILED_HEADERS "Precompile the registry header for generated
 # are unusually heavy can pass SPLIT_BATCH to gr_add_block_library() instead.
 set(GR_SPLIT_BATCH "8" CACHE STRING "Block instantiations per generated translation unit (1 = one each)")
 option(INTERNAL_ENABLE_BLOCK_PLUGINS "Enable building the plugin system" ${REGISTRY_DEFAULT})
+option(
+  GR4_COMPRESS_MODULE_METADATA
+  "Store the metadata frames of plugin files as gzip members (smaller files, no readelf -p; the reader accepts either)"
+  OFF)
 option(WARNINGS_AS_ERRORS "Enable -Werror flags" ON)
 option(TIMETRACE "Enable clang's -ftime-trace" OFF)
 option(ADDRESS_SANITIZER "Enable address sanitizer" OFF)

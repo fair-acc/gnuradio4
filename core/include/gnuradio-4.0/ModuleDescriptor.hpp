@@ -279,8 +279,10 @@ struct SingleEntryModule {
 /// a pre-release identifier of letters and digits compares its letters in ASCII, then its digits numerically: 4.0.0-RC3 < 4.0.0-RC10 < 4.0.0
 [[nodiscard]] std::strong_ordering compareVersions(std::string_view a, std::string_view b) noexcept;
 
-/// refuses a wrong magic or layoutVersion before reading `abiFingerprint`, then names the first fingerprint field that differs;
-/// a fingerprint equal to `hostAbi` is accepted without allocating
+/// names the first field of `moduleAbi` that differs from `hostAbi`; an equal fingerprint is accepted without allocating
+[[nodiscard]] std::expected<void, Error> checkAbiFingerprint(std::string_view moduleName, std::string_view moduleAbi, std::string_view hostAbi = hostAbiFingerprint()) noexcept;
+
+/// refuses a wrong magic or layoutVersion before reading `abiFingerprint`, then `checkAbiFingerprint`
 [[nodiscard]] std::expected<void, Error> checkAbi(const Descriptor& module, std::string_view hostAbi = hostAbiFingerprint()) noexcept;
 
 } // namespace gr::module

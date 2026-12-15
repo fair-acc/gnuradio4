@@ -12,12 +12,15 @@
 /// * the GR_REGISTER_BLOCK macros must be each be on a single line (no multi-line support).
 ///
 /// Usage:
-///   parse_registrations <headerFile.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>]
+///   parse_registrations <headerFile.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>] [--compress]
 ///   e.g. parse_registrations block0.hpp build/generated --module gr_basic
 ///        parse_registrations blockN.hpp build/generated --module gr_basic --split
 /// * default: each macro line => one .cpp file holding one `gr_module_<cid>_unit_<stem>_<macro>[_<batch>]` instance table.
 /// * --split (-s): cartesian expansion -> each batch of block-type combinations generates its own .cpp.
 /// * --module <cid>: the module id as a C identifier, part of every generated symbol name.
+/// * each unit ends with a `.gr4meta` fragment frame holding the facts of its instances (`appendFamilyFacts` in the unit of the macro's first instance, `appendInstanceFacts` in every unit),
+///   compiled under `INTERNAL_ENABLE_BLOCK_PLUGINS && !EMBEDDED`: the units are shared by `…Shared`, `…Static` and `…Plugin`, and only a plugin file adds the header frame that makes them readable.
+///   the facts are written once per registration macro, not once per family: every batch passes the macro's first instance name, which with the family name is the key joining its items.
 
 #include <algorithm>
 #include <cstdlib>
@@ -86,6 +89,7 @@ struct Options {
 
     bool        expansionsSplit = false; // true: each block instantiation creates its own file
     std::size_t expansionsBatch = 1UZ;   // instantiations per generated file when splitting
+    bool        compressFacts   = false; // true: the facts fragment of a unit is one gzip member (`GR4_COMPRESS_MODULE_METADATA`)
 
     Options(int argc, char** argv) {
         headerPath = argv[1];
@@ -93,6 +97,8 @@ struct Options {
         for (int index = 3; index < argc; index++) {
             if ((std::strcmp(argv[index], "--split") == 0) || (std::strcmp(argv[index], "-s") == 0)) {
                 expansionsSplit = true;
+            } else if (std::strcmp(argv[index], "--compress") == 0) {
+                compressFacts = true;
             } else if (argc > index + 1 && (std::strcmp(argv[index], "--split-batch") == 0)) {
                 expansionsBatch = std::max(1UL, std::strtoul(argv[index + 1], nullptr, 10));
             } else if (argc > index + 1 && (std::strcmp(argv[index], "--module") == 0)) {
@@ -236,7 +242,7 @@ static std::string replacePlaceholders(std::string param, const std::vector<std:
 int main(int argc, char** argv) try {
     std::filesystem::path commandPath = argv[0];
     if (argc < 3) {
-        std::cerr << std::format("Usage: {} <header.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>]\n", commandPath.string());
+        std::cerr << std::format("Usage: {} <header.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>] [--compress]\n", commandPath.string());
         return 1;
     }
 
@@ -282,15 +288,37 @@ int main(int argc, char** argv) try {
         }
         auto& info = *maybe;
 
-        const auto entryFor = [&info](const std::vector<std::string_view>& vars) {
+        const auto typeAndNameFor = [&info](const std::vector<std::string_view>& vars) {
             const auto        replaced     = replacePlaceholders(std::string(info.paramPack), vars);
             const std::string finalName    = (!info.baseName.empty() && !replaced.empty()) ? std::format("{}<{}>", info.baseName, replaced) : std::string(info.baseName);
             const std::string templateName = std::format("{}{}", info.templateName, replaced.empty() ? "" : std::format("<{}>", replaced));
+            return std::pair{templateName, finalName};
+        };
+        const auto entryFor = [&typeAndNameFor](const std::vector<std::string_view>& vars) {
+            const auto [templateName, finalName] = typeAndNameFor(vars);
             return std::format("gr::module::instanceEntry<{}, \"{}\">()", templateName, finalName);
         };
 
+        const auto combos = cartesianProduct(info.expansions);
+        // the facts lines of the combos [batchBegin, batchEnd): the family item (first instance of the macro) and the item of these instances
+        const auto factsLines = [&](std::size_t batchBegin, std::size_t batchEnd) {
+            std::string names;
+            std::string types;
+            for (std::size_t comboIdx = batchBegin; comboIdx < batchEnd; ++comboIdx) {
+                const auto [templateName, finalName] = typeAndNameFor(combos[comboIdx]);
+                names += std::format("{}gr::module::instanceName<{}, \"{}\">()", names.empty() ? "" : ", ", templateName, finalName);
+                types += std::format(", {}", templateName);
+            }
+            const auto [firstType, firstName] = typeAndNameFor(combos.front());
+            const auto  firstRegisteredName   = std::format("gr::module::instanceName<{}, \"{}\">()", firstType, firstName);
+            std::string lines;
+            if (batchBegin == 0UZ) {
+                lines += std::format("    gr::module::appendFamilyFacts<{}>(out, {});\n", firstType, firstRegisteredName);
+            }
+            return lines + std::format("    gr::module::appendInstanceFacts<{}{}>(out, std::array<std::string_view, {}>{{{}}}, {});\n", firstType, types, batchEnd - batchBegin, names, firstRegisteredName);
+        };
+
         // one unit per macro, or per batch of expansions when splitting
-        const auto        combos    = cartesianProduct(info.expansions);
         const std::size_t batchSize = options.expansionsSplit ? options.expansionsBatch : combos.size();
         for (std::size_t batchStart = 0UZ, batchIdx = 0UZ; batchStart < combos.size(); batchStart += batchSize, ++batchIdx) {
             const auto        unitSuffix  = options.expansionsSplit ? std::format("{}_{}_{}", stem, macroCount, batchIdx) : std::format("{}_{}", stem, macroCount);
@@ -307,6 +335,27 @@ int main(int argc, char** argv) try {
                 unit << std::format("    {},\n", entryFor(combos[comboIdx]));
             }
             unit << "};\n";
+            const std::string_view compressionInclude = options.compressFacts ? "#include <gnuradio-4.0/Compression.hpp>\n" : "";
+            const std::string_view factsFrame         = options.compressFacts ? R"frame(constexpr auto kFactsText   = gr::module::payloadBytes<kFactsSize>(factsYaml());
+constexpr auto kFactsPacked = gr::compression::gzip<kFactsText, gr::compression::CompressionLevel::best>();
+[[gnu::section(".gr4meta"), gnu::used, gnu::retain]] constexpr gr::module::MetadataFrame<kFactsPacked.size()> kFacts{.magic = gr::module::kFactsCompressedMagic, .payload = kFactsPacked};
+)frame"
+                                                                              : R"frame([[gnu::section(".gr4meta"), gnu::used, gnu::retain]] constexpr gr::module::MetadataFrame<kFactsSize> kFacts{.magic = gr::module::kFactsMagic, .payload = gr::module::payloadBytes<kFactsSize>(factsYaml())};
+)frame";
+            unit << std::format(R"fragment(
+#if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(EMBEDDED)
+#include <gnuradio-4.0/ModuleMetadata.hpp>
+{}namespace {{
+constexpr std::string factsYaml() {{
+    std::string out;
+{}    return out;
+}}
+constexpr std::size_t kFactsSize = factsYaml().size();
+static_assert(kFactsSize <= gr::module::kMaxMetadataSize, "the facts of this unit exceed gr::module::kMaxMetadataSize");
+{}}} // namespace
+#endif
+)fragment",
+                compressionInclude, factsLines(batchStart, batchEnd), factsFrame);
 
             std::ofstream{outFileBase + "_declarations.hpp.in"} << std::format("[[gnu::visibility(\"hidden\")]] extern const {} {};\n", arrayType, unitSymbol);
             std::ofstream{outFileBase + "_spans.hpp.in"} << std::format("std::span<const gr::module::InstanceEntry>{{{}}},\n", unitSymbol);

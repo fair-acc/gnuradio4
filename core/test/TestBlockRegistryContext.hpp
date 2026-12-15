@@ -27,9 +27,11 @@ struct TestContext {
     gr::BlockRegistry registry;
 
     template<typename... Args>
-    TestContext(const std::vector<std::string>& pluginPaths, Args*... args) {
+    TestContext(const std::vector<std::string>& pluginFiles, Args*... args) {
         ((std::ignore = args(registry)), ...);
-        std::ignore = gr::module::attachDirectories(registry, pluginPaths);
+        for (const std::string& file : pluginFiles) {
+            std::ignore = gr::module::attachFile(registry, file);
+        }
     }
 };
 #endif

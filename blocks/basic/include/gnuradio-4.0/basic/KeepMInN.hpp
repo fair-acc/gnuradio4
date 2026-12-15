@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/basic/PortCollection.hpp>
@@ -32,6 +33,7 @@ struct KeepMInN : Block<KeepMInN<T>, NoTagPropagation, Resampling<1UZ, 1UZ, fals
     using Description = Doc<R""(keeps m of every n samples: sample i when (i - offset) mod n < m; the output rate is m/n of the input rate.
 
 A tag on a dropped sample moves to the next kept one; a new m, n or offset applies from the next chunk of n samples; an incomplete last chunk is dropped.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kDownsample>;
 
     static constexpr std::string_view kSampleRateKey = gr::tag::kSampleRate.key();
 

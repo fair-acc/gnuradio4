@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::filter {
@@ -28,6 +29,7 @@ Deliberately unfiltered, for a stream already band-limited or one where the alia
 
  * R. E. Crochiere and L. R. Rabiner, "Interpolation and decimation of digital signals - a tutorial review",
    Proc. IEEE, vol. 69, no. 3, pp. 300-331, 1981.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kDownsample>;
 
     PortIn<T>  in;
     PortOut<T> out;

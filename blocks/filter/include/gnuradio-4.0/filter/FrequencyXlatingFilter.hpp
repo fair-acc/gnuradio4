@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 #include <gnuradio-4.0/WindowGeometry.hpp>
@@ -61,6 +62,7 @@ struct FrequencyXlatingFilter : Block<FrequencyXlatingFilter<T>, Resampling<>, S
 One band at a time: for many adjacent bands at once a polyphase channelizer costs far less per channel.
 
  * f. j. harris, "Multirate Signal Processing for Communication Systems". Upper Saddle River, NJ: Prentice Hall, 2004, ch. 6.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimes, gr::BlockShape::circle>;
 
     PortIn<T>                                                                                                                                                                                                                                              in;
     PortOut<T>                                                                                                                                                                                                                                             out;

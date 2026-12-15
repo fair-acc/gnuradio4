@@ -10,6 +10,7 @@
 #include <variant>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/WindowGeometry.hpp>
@@ -56,6 +57,7 @@ is the same transform with the frame pinned rather than inferred.
    Prentice Hall, 2009, ch. 6.
  * T. G. Stockham, "High-speed convolution and correlation", in Proc. AFIPS Spring Joint Computer Conf., vol. 28,
    1966, pp. 229-233.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFir>;
 
     /// where `Auto` switches on the host, in taps. On a device `Auto` takes the transform whatever the tap count.
     static constexpr std::size_t kFrequencyDomainFromTaps = Convolution::kFrequencyDomainFromTaps;
@@ -342,6 +344,7 @@ residency rather than for speed.
 
  * A. V. Oppenheim and R. W. Schafer, "Discrete-Time Signal Processing", 3rd ed. Upper Saddle River, NJ:
    Prentice Hall, 2009, ch. 6.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kIir>;
     using Recursion   = gr::algorithm::filter::Iir<T, form>;
 
     PortIn<T>  in;
@@ -786,6 +789,7 @@ Deliberately unfiltered; where the aliases matter use `RationalResampler`, which
 
  * R. E. Crochiere and L. R. Rabiner, "Interpolation and decimation of digital signals - a tutorial review",
    Proc. IEEE, vol. 69, no. 3, pp. 300-331, 1981.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kDownsample>;
 
     PortIn<T>  in;
     PortOut<T> out;

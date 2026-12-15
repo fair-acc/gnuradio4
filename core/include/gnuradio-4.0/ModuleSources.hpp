@@ -23,11 +23,11 @@ static_assert(false, "ModuleSources.hpp is not available under EMBEDDED: attach 
 namespace gr::module {
 
 #if defined(INTERNAL_ENABLE_BLOCK_PLUGINS) && !defined(__EMSCRIPTEN__)
-/// opens `path` (keyed by its canonical path) unless it is already open and attaches its module with `ModuleOrigin::file`; one open file serves every registry;
+/// opens `path` (keyed by its canonical path) unless it is already open and attaches its module with `ModuleOrigin::file`; one open file serves every registry; a file whose metadata frame names a foreign ABI is refused without being opened;
 /// a plain block library without `gr_module_descriptor_v1` stays loaded, attaches itself to the global registry and returns an empty `ModuleRef`
 [[nodiscard]] std::expected<ModuleRef, Error> attachFile(BlockRegistry& registry, const std::filesystem::path& path);
 
-/// attaches every plugin file of each directory, in file-name order; one `Error` per refused file
+/// attaches every plugin file of each directory, in file-name order; a file whose metadata frame cannot be read is not opened (a plain block library goes through `attachFile`); one `Error` per refused or skipped file
 [[nodiscard]] std::vector<Error> attachDirectories(BlockRegistry& registry, std::span<const std::string> directories);
 
 /// the search order for `attachDirectories`: the non-empty ':'-separated entries of `overridePath`, `<home>/.local/lib/gnuradio-4/plugins` (UAPI.9 user libraries) unless `home` is empty, then `systemDirectories`;
@@ -40,6 +40,12 @@ namespace gr::module {
 /// `done` runs once after the last file, with the first error naming its file (`registry` must outlive it); files after a failure still load, a failed path is not retried
 void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> pathsOrUris, std::function<void(std::expected<void, Error>)> done);
 #endif
+
+/// the metadata frame of the plugin file `path` (the `.gr4meta` section of an ELF64 file, or the data section of a WASM module) as one YAML document: the module keys, then `blocks:`;
+/// the file is read, never loaded: the header frame and the fragment frames, joined in byte order, are one document; every offset is checked against the file size,
+/// the section, the sum of the stored payloads and the sum of the inflated payloads are each capped at kMaxMetadataSize (a WASM data section holds all static data and is scanned in chunks),
+/// frames of plain and compressed encoding in one file are refused; an `Error` names the file and the reason
+[[nodiscard]] std::expected<std::string, Error> readModuleMetadata(const std::filesystem::path& path);
 
 /// attaches the sub-graph definitions listed by `<uri>/index.yaml` (file or http, `uri` without trailing slash is joined with '/') as one module of `ModuleOrigin::yamlBundle`;
 /// the index names the module with `bundle:` and `version:`, may name a `license:` and lists `assets:` (`file:`, `modified:`); the bundle is rebuilt, not reused, by each call

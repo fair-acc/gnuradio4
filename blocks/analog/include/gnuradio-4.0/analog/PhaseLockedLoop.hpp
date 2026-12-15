@@ -8,6 +8,7 @@
 #include <numbers>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/signal/PhaseLockedLoopCore.hpp>
 
@@ -25,6 +26,7 @@ The loop frequency stays between min_frequency and max_frequency, and within +/-
 The carrier output exp(j p[n]) and the frequency output in Hz may stay unconnected.
 
  * M. Rice, "Digital Communications: A Discrete-Time Approach". Upper Saddle River, NJ: Pearson Prentice Hall, 2009, app. C.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPhase>;
 
     PortIn<std::complex<T>>            in;
     PortOut<std::complex<T>>           out;

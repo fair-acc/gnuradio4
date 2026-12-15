@@ -2,6 +2,7 @@
 #define GNURADIO_SELECTOR_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 #include <gnuradio-4.0/meta/utils.hpp>
@@ -75,6 +76,7 @@ to any output port (thus reading and ignoring all the values from the input),
 you can set the `backPressure` property to false.
 
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCrossbar, gr::BlockShape::trapezoid>;
     // optional shortening
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = Annotated<U, description, Arguments...>;

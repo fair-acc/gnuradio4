@@ -10,6 +10,7 @@
 #include <utility>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
@@ -72,6 +73,7 @@ emits one windowed magnitude/phase `DataSet` per transform instead of the raw bi
 
  * J. W. Cooley and J. W. Tukey, "An algorithm for the machine calculation of complex Fourier series",
    Math. Comput., vol. 19, no. 90, pp. 297-301, 1965.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFourier>;
 
     using ComplexType = std::complex<T>;
 
@@ -205,6 +207,7 @@ streaming form, which emits the bins themselves and applies no window.
    Math. Comput., vol. 19, no. 90, pp. 297-301, 1965.
  * f. j. harris, "On the use of windows for harmonic analysis with the discrete Fourier transform",
    Proc. IEEE, vol. 66, no. 1, pp. 51-83, 1978.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFourier>;
 
     using U           = DataSet<P>;
     using value_type  = P;

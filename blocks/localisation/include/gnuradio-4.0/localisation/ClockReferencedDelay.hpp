@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <limits>
 
@@ -18,6 +19,7 @@ GR_REGISTER_BLOCK(gr::localisation::ClockReferencedDelay, [T], [ float, double ]
 template<std::floating_point T>
 struct ClockReferencedDelay : Block<ClockReferencedDelay<T>, NoTagPropagation> {
     using Description = Doc<"Delay of each arrival trigger_time tag on `in` after the latest emission trigger_time on `clk`, less interface_latency; first arrival per sample wins.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     PortIn<T>            in;
     PortIn<std::uint8_t> clk;

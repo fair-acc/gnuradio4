@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
 #include <gnuradio-4.0/filter/Delay.hpp>
@@ -29,6 +30,7 @@ GR_REGISTER_BLOCK(gr::filter::FractionalDelay, [T], [ float, double, std::comple
 template<typename T>
 struct FractionalDelay : Block<FractionalDelay<T>, NoTagPropagation> {
     using Description = Doc<"Delays samples by a nonnegative fractional sample count (third-order Lagrange); zero initial history, no tail; tags move by the rounded delay.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     PortIn<T>  in;
     PortOut<T> out;

@@ -23,6 +23,7 @@
 #include <gnuradio-4.0/filter/time_domain_filter.hpp>
 #include <gnuradio-4.0/qa_grc.hpp>
 
+#include "PluginLoadingFixture.hpp"
 #include "TestBlockRegistryContext.hpp"
 #include <gnuradio-4.0/BlockModel.hpp>
 
@@ -37,11 +38,11 @@ gr::meta::indirect<gr::Graph> loadGrcOrFail(const gr::BlockRegistry& registry, s
 }
 
 auto makeTestContext() {
-    return std::make_unique<TestContext>(                      //
-        paths{"core/test/plugins", "test/plugins", "plugins"}, // plugin paths
-        gr::blocklib::initGrBasicBlocks,                       //
-        gr::blocklib::initGrTestingBlocks,                     //
-        gr::blocklib::initGrFilterBlocks,                      //
+    return std::make_unique<TestContext>(                                                                                                                 //
+        paths{gr::testing::pluginPath("GoodBasePlugin"), gr::testing::pluginPath("good_math_plugin"), gr::testing::pluginPath("good_conversion_plugin")}, // plugin files
+        gr::blocklib::initGrBasicBlocks,                                                                                                                  //
+        gr::blocklib::initGrTestingBlocks,                                                                                                                //
+        gr::blocklib::initGrFilterBlocks,                                                                                                                 //
         gr::blocklib::initqa_grc);
 }
 

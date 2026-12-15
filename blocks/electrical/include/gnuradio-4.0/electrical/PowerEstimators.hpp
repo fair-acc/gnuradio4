@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
@@ -146,6 +147,7 @@ struct PowerFactor : gr::Block<PowerFactor<T, nPhases>> {
 Calculates the power factor and phase angle for each phase using active power (P) and apparent power (S) inputs.
 It computes the power factor as cos(𝜙)=P/S, and the phase angle 𝜙=arccos(P/S), ensuring values are within valid ranges.
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPhase>;
     // ports
     std::vector<PortIn<T>>  P{nPhases}; // active power
     std::vector<PortIn<T>>  S{nPhases}; // apparent power

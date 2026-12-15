@@ -8,6 +8,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::analog {
@@ -23,6 +24,7 @@ P is the larger of two mean powers, a short-term one over attack_time and a long
 So the gain drops within attack_time when the signal gets stronger; when it gets weaker, the gain rises within attack_time as far as the long-term mean allows, and from there over decay_time.
 Use it before blocks that need a known level, such as CostasLoop or ConstellationDemapper for QAM16.
 At one sample per symbol, an attack_time of at least 100 symbols keeps the level within about 1 %.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kVariable, gr::BlockShape::triangle>;
 
     PortIn<std::complex<T>>  in;
     PortOut<std::complex<T>> out;
