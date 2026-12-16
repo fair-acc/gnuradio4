@@ -55,6 +55,11 @@ void runCapture() {
         std::println(stderr, "[RTL2832] scheduler init failed");
         return;
     }
+    MsgPortIn fromScheduler;
+    if (!sched.msgOut.connect(fromScheduler).has_value()) {
+        std::println(stderr, "[RTL2832] message connection failed");
+        return;
+    }
 
     auto schedThread = std::thread([&sched] { std::ignore = sched.runAndWait(); });
 
@@ -64,6 +69,14 @@ void runCapture() {
 
     while (!stopRequested.load(std::memory_order_relaxed)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+        auto messages = fromScheduler.streamReader().get();
+        for (const Message& msg : messages) {
+            if (!msg.data.has_value()) {
+                std::println(stderr, "[RTL2832] {}", msg.data.error().message);
+            }
+        }
+        std::ignore = messages.consume(messages.size());
 
         auto now = std::chrono::steady_clock::now();
         if (now - lastReport >= kReportInterval) {
@@ -119,12 +132,7 @@ EMSCRIPTEN_KEEPALIVE void startRTL2832Capture() {
     }
     stopRequested.store(false, std::memory_order_relaxed);
     thread_pool::Manager::defaultIoPool()->execute([] {
-        while (!gr::blocks::common::DeviceRegistry::instance().isGranted(gr::blocks::sdr::WebUSBDevice::kId) && !stopRequested.load(std::memory_order_relaxed)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-        if (!stopRequested.load(std::memory_order_relaxed)) {
-            runCapture();
-        }
+        runCapture();
         graphRunning.store(false, std::memory_order_release);
         std::println("[RTL2832] capture stopped");
     });
