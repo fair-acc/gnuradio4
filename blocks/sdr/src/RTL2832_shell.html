@@ -48,7 +48,8 @@
 </head>
 <body>
 <div>
-    <button onclick="Module._gr_requestAllPermissions(); Module._startRTL2832Capture();">Connect RTL2832</button>
+    <button onclick="Module._gr_requestAllPermissions()">Connect RTL2832</button>
+    <button onclick="Module._startRTL2832Capture()">Start</button>
     <button onclick="Module._stopRTL2832Capture()">Stop</button>
     <span id="status"></span>
 </div>
@@ -67,6 +68,7 @@
         },
         onRuntimeInitialized: function () {
             document.getElementById('status').textContent = 'ready — click "Connect RTL2832"';
+            Module._startRTL2832Capture();
         }
     };
 </script>

@@ -32,6 +32,7 @@
 #include <cstring>
 #include <expected>
 #include <limits>
+#include <mutex>
 #include <print>
 #include <span>
 #include <string>
@@ -291,9 +292,9 @@ inline SpscByteQueue& iqQueue() {
 
 // thin WebUSB shims -- only raw USB primitives, no protocol logic
 
-EM_JS(int, js_rtl_check_usb_api_available, (), { return !!(navigator && navigator.usb) ? 1 : 0; });
+EM_JS(int, js_rtl_check_usb_api_available, (), { return (typeof navigator !== "undefined" && !!navigator.usb) ? 1 : 0; });
 
-EM_JS(void, js_rtl_request_device, (), {
+EM_JS(void, js_rtl_request_device, (int showDialog), {
     var request = Module._rtlRequest = {};
     (async function() {
         var device = null;
@@ -303,7 +304,9 @@ EM_JS(void, js_rtl_request_device, (), {
                 { vendorId: 0x0BDA, productId: 0x2838 },
                 { vendorId: 0x0BDA, productId: 0x2840 }
             ];
-            device = await navigator.usb.requestDevice({ filters: filters });
+            var matches = function(d) { return filters.some(function(f) { return d.vendorId === f.vendorId && d.productId === f.productId; }); };
+            device = showDialog ? await navigator.usb.requestDevice({ filters: filters }) : (await navigator.usb.getDevices()).find(matches);
+            if (!device) { if (Module._rtlError) { Module._rtlError = ""; _rtl2832_openFailed(); } return; }
             if (!device.opened) await device.open();
             if (device.configuration === null) await device.selectConfiguration(1);
             await device.claimInterface(0);
@@ -314,7 +317,7 @@ EM_JS(void, js_rtl_request_device, (), {
             if (owner === request || owner === null) {
                 try { if (device && device.opened) await device.close(); } catch (closeError) {}
             }
-            if (Module._rtlRequest === request) _rtl2832_deviceClosed();
+            if (Module._rtlRequest === request) { Module._rtlError = e.message; _rtl2832_openFailed(); _rtl2832_deviceClosed(); }
             return;
         }
         Module._rtlDevice = device;
@@ -348,6 +351,14 @@ EM_JS(void, js_rtl_close_device, (), {
 EM_JS(int, js_rtl_get_product_name, (char* buf, int maxLen), {
     var name = Module._rtlDevice ? (Module._rtlDevice.productName || "RTL2832") : "";
     var bytes = (typeof TextEncoder !== "undefined") ? new TextEncoder().encode(name) : [];
+    var n = Math.min(bytes.length, maxLen - 1);
+    for (var i = 0; i < n; i++) HEAP8[buf + i] = bytes[i];
+    HEAP8[buf + n] = 0;
+    return n;
+});
+
+EM_JS(int, js_rtl_get_open_error, (char* buf, int maxLen), {
+    var bytes = (typeof TextEncoder !== "undefined") ? new TextEncoder().encode(Module._rtlError || "") : [];
     var n = Math.min(bytes.length, maxLen - 1);
     for (var i = 0; i < n; i++) HEAP8[buf + i] = bytes[i];
     HEAP8[buf + n] = 0;
@@ -518,6 +529,7 @@ struct WebUSBDevice : gr::blocks::common::DeviceBase {
     std::atomic<int>           _grantedCount{0};
     std::atomic<std::uint32_t> _generation{0};
     std::string                _lastError;
+    mutable std::mutex         _lastErrorMutex;
 
     [[nodiscard]] std::string_view id() const noexcept override { return kId; }
     [[nodiscard]] std::string_view displayName() const noexcept override { return "RTL-SDR (WebUSB)"; }
@@ -529,14 +541,24 @@ struct WebUSBDevice : gr::blocks::common::DeviceBase {
 
     void requestPermission() override {
         if (!_requesting.exchange(true, std::memory_order_acq_rel)) {
-            js_rtl_request_device();
+            js_rtl_request_device(1);
         }
+    }
+
+    void openGranted() {
+        detail::runOnMainThread([](void*) {
+            const auto& usb = *gr::blocks::common::DeviceRegistry::instance().findAs<WebUSBDevice>(kId);
+            if (js_rtl_check_usb_api_available() != 0 && !usb.isRequesting() && !usb.isGranted()) {
+                js_rtl_request_device(0);
+            }
+        });
     }
 
     [[nodiscard]] bool          isRequesting() const noexcept { return _requesting.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint32_t generation() const noexcept { return _generation.load(std::memory_order_acquire); }
 
     [[nodiscard]] std::expected<int, std::string> connect(int /*portIndex*/, int /*unused*/) override {
+        std::lock_guard lock(_lastErrorMutex);
         if (!isGranted()) {
             _lastError = "WebUSB device not open -- call requestPermission() from a click first";
             return std::unexpected(_lastError);
@@ -553,6 +575,8 @@ struct WebUSBDevice : gr::blocks::common::DeviceBase {
         _generation.fetch_add(1U, std::memory_order_acq_rel);
         _grantedCount.store(1, std::memory_order_release);
         _requesting.store(false, std::memory_order_release);
+        std::lock_guard lock(_lastErrorMutex);
+        _lastError.clear();
     }
 
     void deviceClosed() {
@@ -563,7 +587,17 @@ struct WebUSBDevice : gr::blocks::common::DeviceBase {
 
     void streamFailed() { _generation.fetch_add(1U, std::memory_order_acq_rel); }
 
-    [[nodiscard]] std::string lastError() const override { return _lastError; }
+    void openFailed() {
+        std::array<char, 128> text{};
+        js_rtl_get_open_error(text.data(), static_cast<int>(text.size()));
+        std::lock_guard lock(_lastErrorMutex);
+        _lastError = text.data();
+    }
+
+    [[nodiscard]] std::string lastError() const override {
+        std::lock_guard lock(_lastErrorMutex);
+        return _lastError;
+    }
 };
 
 inline gr::blocks::common::AutoRegister autoRegWebUSB(std::make_shared<WebUSBDevice>());
@@ -582,6 +616,11 @@ EMSCRIPTEN_KEEPALIVE inline void rtl2832_deviceClosed() {
 EMSCRIPTEN_KEEPALIVE inline void rtl2832_streamFailed() {
     if (auto* usb = gr::blocks::common::DeviceRegistry::instance().findAs<WebUSBDevice>(WebUSBDevice::kId)) {
         usb->streamFailed();
+    }
+}
+EMSCRIPTEN_KEEPALIVE inline void rtl2832_openFailed() {
+    if (auto* usb = gr::blocks::common::DeviceRegistry::instance().findAs<WebUSBDevice>(WebUSBDevice::kId)) {
+        usb->openFailed();
     }
 }
 } // extern "C"
@@ -667,9 +706,14 @@ struct RTL2832Device {
         auto&               usb        = webUsb();
         const std::uint32_t generation = usb.generation();
         if (!usb.isGranted()) {
+            usb.openGranted();
+            if (std::string error = usb.lastError(); !error.empty()) {
+                return std::unexpected(error);
+            }
             return std::unexpected("device not yet authorized -- click Connect");
         }
         if (auto r = initDevice(); !r) {
+            usb.disconnect(0);
             return r;
         }
         _webUsbGeneration = generation;
