@@ -706,8 +706,8 @@ const boost::ut::suite AnnotationTests = [] {
         expect(eq(block.sample_rate.value, 48000.f));
         auto messages = fromBlock.streamReader().get(fromBlock.streamReader().available());
         expect(eq(messages.size(), 1UZ)) << fatal;
-        expect(messages[0].data.has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph";
-        const std::string reason = messages[0].data.has_value() ? messages[0].data->value_or<std::string>("error", std::string()) : std::string();
+        expect(gr::message::data(messages[0]).has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph";
+        const std::string reason = gr::message::data(messages[0]).has_value() ? gr::message::data(messages[0])->value_or<std::string>("error", std::string()) : std::string();
         expect(reason.contains("sample_rate")) << reason;
         std::ignore = messages.consume(messages.size());
     };
@@ -1627,9 +1627,9 @@ const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
 
         const std::vector<gr::Message> messages = gr::testing::consumeAllReplyMessages(errors);
         expect(eq(messages.size(), 1UZ)) << "one notice" << fatal;
-        expect(eq(messages[0].endpoint, std::string("settings")));
-        expect(messages[0].data.has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph" << fatal;
-        expect(eq(messages[0].data->value_or<std::string>("error", std::string()), std::string("accept is false; keeping the previous settings")));
+        expect(eq(gr::message::endpoint(messages[0]), std::string("settings")));
+        expect(gr::message::data(messages[0]).has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph" << fatal;
+        expect(eq(gr::message::data(messages[0])->value_or<std::string>("error", std::string()), std::string("accept is false; keeping the previous settings")));
     };
 
     "the stored set holds what was put back, so the next activation does not refuse again"_test = [] {
@@ -1749,9 +1749,9 @@ const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
         expect(block.state() == gr::lifecycle::State::ERROR);
         const std::vector<gr::Message> messages = gr::testing::consumeAllReplyMessages(errors);
         expect(eq(messages.size(), 1UZ)) << fatal;
-        expect(eq(messages[0].endpoint, std::string("reset()")));
-        expect(!messages[0].data.has_value()) << fatal;
-        expect(messages[0].data.error().message.contains("cannot reset while armed"));
+        expect(eq(gr::message::endpoint(messages[0]), std::string("reset()")));
+        expect(!gr::message::data(messages[0]).has_value()) << fatal;
+        expect(gr::message::data(messages[0]).error().message.contains("cannot reset while armed"));
     };
 };
 

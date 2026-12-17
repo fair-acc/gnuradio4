@@ -571,15 +571,15 @@ const boost::ut::suite<"EventToMessage"> _eventToMessage = [] {
         std::vector<gr::Message> sets;
         const std::size_t        available = received.streamReader().available();
         auto                     span      = received.streamReader().get(available);
-        std::ranges::copy_if(span, std::back_inserter(sets), [](const gr::Message& message) { return message.cmd == gr::message::Command::Set; });
+        std::ranges::copy_if(span, std::back_inserter(sets), [](const gr::Message& message) { return gr::message::cmd(message) == gr::message::Command::Set; });
         std::ignore = span.consume(available);
 
         expect(fatal(eq(sets.size(), 1UZ))) << "F is filtered out and the second E carries no key of fields";
-        expect(eq(sets[0].serviceName, std::string("detector")));
-        expect(eq(sets[0].endpoint, std::string(gr::block::property::kStagedSetting)));
-        expect(fatal(sets[0].data.has_value()));
-        expect(eq(sets[0].data->size(), 1UZ));
-        expect(eq(sets[0].data->value_or<double>("threshold", 0.0), 2.5));
+        expect(eq(gr::message::serviceName(sets[0]), std::string("detector")));
+        expect(eq(gr::message::endpoint(sets[0]), std::string(gr::block::property::kStagedSetting)));
+        expect(fatal(gr::message::data(sets[0]).has_value()));
+        expect(eq(gr::message::data(sets[0])->size(), 1UZ));
+        expect(eq(gr::message::data(sets[0])->value_or<double>("threshold", 0.0), 2.5));
         expect(eq(bridge.n_sent.value, gr::Size_t{1U}));
         expect(eq(bridge.n_skipped.value, gr::Size_t{1U}));
     };

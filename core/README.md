@@ -404,13 +404,13 @@ struct MyBlock : public Block<MyBlock> {
 
     std::optional<Message> propertyCallbackMyCustom(Message message) {
         using enum gr::message::Command;
-        switch (message.cmd) {
+        switch (message::cmd(message)) {
         case Set: // handle property setting
             return std::nullopt; // no reply needed
         case Get: // handle property querying
-            return Message{/* Populate reply message */};
+            return toReply(message, property_map{/* the reply payload */});
         default: // an error reply, as the core throws no exceptions
-            return toErrorReply(message, std::format("unsupported command {} for property {}", message.cmd, message.endpoint));
+            return toErrorReply(message, std::format("unsupported command {} for property {}", message::cmd(message), message::endpoint(message)));
         }
     }
 

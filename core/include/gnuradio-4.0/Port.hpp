@@ -665,7 +665,7 @@ struct Port {
     std::conditional_t<Required::kIsConst, const std::size_t, std::size_t> max_samples = Required::kMaxSamples;
 
     // Port meta-information for increased type and physical-unit safety. Uses ISO 80000-1:2022 conventions.
-    PortMetaInfo metaInfo{std::string_view(gr::meta::type_name<T>())};
+    PortMetaInfo metaInfo{portType == PortType::MESSAGE ? std::string_view("gr::Message") : std::string_view(gr::meta::type_name<T>())}; // a message port reports "gr::Message", the wire name of its data type
 
     GR_MAKE_REFLECTABLE(Port, kDirection, kPortType, kIsInput, kIsOutput, kIsSynch, kIsOptional, priority, min_samples, max_samples, metaInfo);
 

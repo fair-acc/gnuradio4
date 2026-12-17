@@ -234,7 +234,7 @@ std::expected<void, gr::Error> runWhile(gr::scheduler::Simple<>& sched, const st
 /** a client of the scheduler, as a UI is: a block's error then reaches it instead of stopping the graph */
 [[nodiscard]] bool reachedClient(gr::MsgPortIn& client, std::string_view text) {
     auto messages = client.streamReader().get(client.streamReader().available());
-    return std::ranges::any_of(messages, [text](const gr::Message& message) { return !message.data.has_value() && message.data.error().message.contains(text); });
+    return std::ranges::any_of(messages, [text](const gr::Message& message) { return !gr::message::data(message).has_value() && gr::message::data(message).error().message.contains(text); });
 }
 
 [[nodiscard]] bool becomesTrue(const std::function<bool()>& condition) {

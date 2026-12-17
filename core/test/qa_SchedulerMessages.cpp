@@ -246,8 +246,8 @@ const boost::ut::suite TopologyGraphTests = [] {
         emit<Set>(scheduler.toScheduler, {{"type", "gr::testing::Copy<float32>"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = scheduler.scheduler().unique_name});
         scheduler.processScheduledMessages();
         const std::optional<Message> emplaceReply = testing::waitForReply(scheduler.fromScheduler, ReplyChecker{.expectedEndpoint = scheduler::property::kBlockEmplaced}, 1s);
-        expect(emplaceReply.has_value() && emplaceReply->data.has_value()) << fatal << "block emplaced";
-        const std::string newBlockName(emplaceReply->data.value().value_or<std::string_view>("unique_name", std::string_view{}));
+        expect(emplaceReply.has_value() && gr::message::data(*emplaceReply).has_value()) << fatal << "block emplaced";
+        const std::string newBlockName(gr::message::data(*emplaceReply).value().value_or<std::string_view>("unique_name", std::string_view{}));
         expect(!newBlockName.empty()) << fatal;
         consumeAllReplyMessages(scheduler.fromScheduler);
 
@@ -355,7 +355,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         emit<Set>(scheduler.toScheduler, {{"type", "gr::Graph"}, {"uniqueNames", uniqueNames}}, {.endpoint = scheduler::property::kGroupBlocks, .serviceName = scheduler.scheduler().unique_name});
         scheduler.processScheduledMessages();
         auto reply = testing::waitForReply(scheduler.fromScheduler, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
-        expect(reply.has_value() && reply->data.has_value()) << fatal << "grouping succeeded";
+        expect(reply.has_value() && gr::message::data(*reply).has_value()) << fatal << "grouping succeeded";
 
         expect(jobListsContain(scheduler.scheduler(), copy.unique_name.value())) << "the grouped block must stay in the job lists that the workers will pick up on start";
 
@@ -528,9 +528,9 @@ const boost::ut::suite TopologyGraphTests = [] {
         // create an empty scheduler
         auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), //
             scheduler::property::kEmplaceBlock, property_map{{"type", subGraphType}},                                           //
-            [](const Message& msg) { return msg.endpoint == scheduler::property::kEmplaceBlock || msg.endpoint == scheduler::property::kBlockEmplaced; });
+            [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kEmplaceBlock || gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
         expect(reply.has_value()) << fatal;
-        expect(reply->data.has_value()) << fatal;
+        expect(gr::message::data(*reply).has_value()) << fatal;
 
         // group blocks because it requests work quiesence, which would block the current thread if there was an empty subgraph
         Tensor<Value> uniqueNames;
@@ -562,14 +562,14 @@ const boost::ut::suite TopologyGraphTests = [] {
         uniqueNames.emplace_back(std::string(copy.unique_name.value()));
         const std::optional<Message> outerReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
             {{"type", "gr::Graph"}, {"uniqueNames", uniqueNames}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
-        expect(outerReply.has_value() && outerReply->data.has_value()) << fatal;
-        const std::string outerSubGraphName(outerReply->data.value().value_or<std::string_view>("uniqueName", std::string_view{}));
+        expect(outerReply.has_value() && gr::message::data(*outerReply).has_value()) << fatal;
+        const std::string outerSubGraphName(gr::message::data(*outerReply).value().value_or<std::string_view>("uniqueName", std::string_view{}));
         expect(!outerSubGraphName.empty()) << fatal;
 
         // move the copy block into a doubly nested subgraph
         const auto nestedReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
             {{"type", "gr::Graph"}, {"uniqueNames", uniqueNames}, {"_targetGraph", outerSubGraphName}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
-        expect(nestedReply.has_value() && nestedReply->data.has_value()) << fatal << "nested grouping succeeded";
+        expect(nestedReply.has_value() && gr::message::data(*nestedReply).has_value()) << fatal << "nested grouping succeeded";
 
         // verify the structure of the graph and subgraphs
         const auto blocks          = scheduler.graph().blocks();
@@ -745,8 +745,8 @@ const boost::ut::suite TopologyGraphTests = [] {
         uniqueNames.emplace_back(std::string(copy4.unique_name.value()));
         const std::optional<Message> groupReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
             {{"type", std::string(subGraphType)}, {"uniqueNames", uniqueNames}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
-        expect(groupReply.has_value() && groupReply->data.has_value()) << fatal;
-        const std::string subGraphName(groupReply->data.value().value_or<std::string_view>("uniqueName", std::string_view{}));
+        expect(groupReply.has_value() && gr::message::data(*groupReply).has_value()) << fatal;
+        const std::string subGraphName(gr::message::data(*groupReply).value().value_or<std::string_view>("uniqueName", std::string_view{}));
         expect(!subGraphName.empty()) << fatal;
         expect(eq(scheduler.graph().blocks().size(), 3UZ)) << "source, sink and the subgraph";
         const std::weak_ptr<BlockModel> subGraphWeak = graph::findBlock(scheduler.graph(), std::string_view(subGraphName)).value();
@@ -809,8 +809,8 @@ const boost::ut::suite TopologyGraphTests = [] {
             uniqueNames.emplace_back(std::string(copy2.unique_name.value()));
             const std::optional<Message> groupReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
                 {{"type", subGraphType}, {"uniqueNames", uniqueNames}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
-            expect(groupReply.has_value() && groupReply->data.has_value()) << fatal << std::format("grouping succeeded in iteration {}", iteration);
-            std::string subGraphName(groupReply->data.value().value_or<std::string_view>("uniqueName", std::string_view{}));
+            expect(groupReply.has_value() && gr::message::data(*groupReply).has_value()) << fatal << std::format("grouping succeeded in iteration {}", iteration);
+            std::string subGraphName(gr::message::data(*groupReply).value().value_or<std::string_view>("uniqueName", std::string_view{}));
             expect(!subGraphName.empty()) << fatal;
 
             const auto progressAfterGroup = sink.progress->value();
@@ -988,12 +988,12 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, "", graph::property::kGraphInspect, property_map{}, //
             [](const Message& reply) {
-                if (reply.endpoint != graph::property::kGraphInspected) {
+                if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                     return false;
                 }
 
-                const auto& data  = reply.data.value();
-                const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value(serialization_fields::BLOCK_EDGES).value());
+                const gr::ValueMapView data  = gr::message::data(reply).value();
+                const auto&            edges = gr::test::getValueOrFail<property_map>(data.find_value(serialization_fields::BLOCK_EDGES).value());
                 expect(eq(edges.size(), 0UZ)) << "removed edge must not appear in the inspected graph";
                 return true;
             });
@@ -1005,10 +1005,10 @@ const boost::ut::suite TopologyGraphTests = [] {
         EdgeEndpoints endpoints;
         testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, "", graph::property::kGraphInspect, property_map{}, //
             [&endpoints](const Message& reply) {
-                if (reply.endpoint != graph::property::kGraphInspected) {
+                if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                     return false;
                 }
-                const auto& edges = gr::test::getValueOrFail<property_map>(reply.data.value().find_value(serialization_fields::BLOCK_EDGES).value());
+                const auto& edges = gr::test::getValueOrFail<property_map>(gr::message::data(reply).value().find_value(serialization_fields::BLOCK_EDGES).value());
                 for (const auto& [index, edgeValue] : edges) {
                     const auto& edge = gr::test::getValueOrFail<property_map>(edgeValue);
                     endpoints.emplace_back(gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::EDGE_SOURCE_BLOCK).value()), //
@@ -1149,13 +1149,13 @@ const boost::ut::suite TopologyGraphTests = [] {
         TestScheduler scheduler(std::move(testGraph));
 
         "get scheduler settings"_test = [&] {
-            const auto isSchedulerSettings = [&scheduler](const Message& reply) { return reply.serviceName == scheduler.unique_name() && reply.endpoint == block::property::kSetting; };
+            const auto isSchedulerSettings = [&scheduler](const Message& reply) { return gr::message::serviceName(reply) == scheduler.unique_name() && gr::message::endpoint(reply) == block::property::kSetting; };
             const auto reply               = sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, "" /* broadcast */, block::property::kSetting, property_map{}, isSchedulerSettings);
             expect(fatal(reply.has_value())) << "the scheduler answers a broadcast settings query";
-            expect(reply->cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply->cmd, Final);
-            expect(fatal(reply->data.has_value()));
-            expect(!reply->data.value().empty());
-            expect(reply->data.value().contains("timeout_ms"));
+            expect(gr::message::cmd(*reply) == Final) << std::format("mismatch between gr::message::cmd(reply) = {} and expected {} command", gr::message::cmd(*reply), Final);
+            expect(fatal(gr::message::data(*reply).has_value()));
+            expect(!gr::message::data(*reply).value().empty());
+            expect(gr::message::data(*reply).value().contains("timeout_ms"));
         };
 
         "set scheduler settings"_test = [&] {
@@ -1166,9 +1166,9 @@ const boost::ut::suite TopologyGraphTests = [] {
                 std::vector<Message> seen;
                 const bool           answered = awaitCondition(10s, [&] {
                     std::ranges::move(consumeAllReplyMessages(scheduler.fromScheduler), std::back_inserter(seen));
-                    return std::cmp_greater_equal(std::ranges::count_if(seen, [pace](const Message& reply) { return reply.clientRequestID == pace; }), scheduler.graph().blocks().size());
+                    return std::cmp_greater_equal(std::ranges::count_if(seen, [pace](const Message& reply) { return gr::message::clientRequestID(reply) == pace; }), scheduler.graph().blocks().size());
                 });
-                return answered && std::ranges::none_of(seen, [](const Message& reply) { return !reply.data.has_value(); });
+                return answered && std::ranges::none_of(seen, [](const Message& reply) { return !gr::message::data(reply).has_value(); });
             };
 
             emit<Set>(scheduler.toScheduler, {{"timeout_ms", 42}}, {.endpoint = block::property::kStagedSetting, .serviceName = ""});
@@ -1204,8 +1204,8 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         testing::sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), //
             scheduler::property::kGraphGRC, {}, [](const Message& reply) {
-                if (reply.endpoint == scheduler::property::kGraphGRC && reply.data.has_value()) {
-                    const auto& data = reply.data.value();
+                if (gr::message::endpoint(reply) == scheduler::property::kGraphGRC && gr::message::data(reply).has_value()) {
+                    const gr::ValueMapView data = gr::message::data(reply).value();
                     expect(data.contains("value")) << "Reply should contain 'value' field";
                     const auto& yaml = gr::test::getValueOrFail<std::string>(data.find_value("value").value());
                     expect(!yaml.empty()) << "YAML string should not be empty";
@@ -1238,8 +1238,8 @@ const boost::ut::suite TopologyGraphTests = [] {
         const auto getYamlString = [](TestScheduler<policy>& yamlSource) {
             std::string yaml;
             testing::sendAndWaitForReply<gr::message::Command::Get>(yamlSource.toScheduler, yamlSource.fromScheduler, yamlSource.unique_name(), scheduler::property::kGraphGRC, {}, [&yaml](const Message& reply) {
-                if (reply.endpoint == scheduler::property::kGraphGRC && reply.data.has_value()) {
-                    yaml = reply.data->value_or<std::string>("value", "NO VALUE KEY"sv);
+                if (gr::message::endpoint(reply) == scheduler::property::kGraphGRC && gr::message::data(reply).has_value()) {
+                    yaml = gr::message::data(reply)->value_or<std::string>("value", "NO VALUE KEY"sv);
                     return true;
                 }
                 return false;
@@ -1265,8 +1265,8 @@ const boost::ut::suite TopologyGraphTests = [] {
         const auto altYaml = gr::saveGrc(alternativeGraph, context->registry);
 
         testing::sendAndWaitForReply<gr::message::Command::Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGraphGRC, gr::property_map{{"value", altYaml}}, [](const Message& reply) {
-            if (reply.endpoint == scheduler::property::kGraphGRC && reply.data.has_value()) {
-                const auto oldState = static_cast<gr::lifecycle::State>(reply.data->value_or<int>("originalSchedulerState", gr::lifecycle::State::IDLE));
+            if (gr::message::endpoint(reply) == scheduler::property::kGraphGRC && gr::message::data(reply).has_value()) {
+                const auto oldState = static_cast<gr::lifecycle::State>(gr::message::data(reply)->value_or<int>("originalSchedulerState", gr::lifecycle::State::IDLE));
                 expect(oldState == gr::lifecycle::State::RUNNING) << "did not transition state from running by doing exchange()\n";
                 return true;
             }
@@ -1338,12 +1338,12 @@ const boost::ut::suite TopologyGraphTests = [] {
             auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, {}, // serviceName
                 graph::property::kGraphInspect,                                                                // endpoint
                 {},                                                                                            // data
-                [](const Message& _reply) { return _reply.data.has_value(); });
+                [](const Message& candidate) { return gr::message::data(candidate).has_value(); });
 
             expect(reply.has_value()) << "Reply should contain data";
-            expect(reply->data.has_value()) << "Reply should contain data";
-            if (reply->data.has_value()) {
-                const auto& map = reply->data.value();
+            expect(gr::message::data(*reply).has_value()) << "Reply should contain data";
+            if (gr::message::data(*reply).has_value()) {
+                const gr::ValueMapView map = gr::message::data(*reply).value();
                 expect(!map.empty()) << "Resulting map should not be empty";
 
                 const auto children = gr::getProperty<gr::property_map>(map, "children"s).value();
@@ -1403,7 +1403,7 @@ const boost::ut::suite<"scheduler watchdog"> _watchdog = [] {
         const auto stallReported = [&scheduler] {
             auto       pending = scheduler.fromScheduler.streamReader().get();
             const bool found   = std::ranges::any_of(pending, [](const Message& message) { //
-                return !message.data.has_value() && message.data.error().message.contains("no progress for");
+                return !gr::message::data(message).has_value() && gr::message::data(message).error().message.contains("no progress for");
             });
             expect(pending.consume(pending.size()));
             return found;
@@ -1452,11 +1452,11 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
     std::string graphUniqueName;
     testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, "", graph::property::kGraphInspect, property_map{}, //
         [&graphUniqueName](const Message& reply) {
-            if (reply.endpoint != graph::property::kGraphInspected) {
+            if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                 return false;
             }
 
-            const auto& data = reply.data.value();
+            const gr::ValueMapView data = gr::message::data(reply).value();
 
             graphUniqueName = gr::test::getValueOrFail<std::string>(data.find_value(serialization_fields::BLOCK_UNIQUE_NAME).value());
 
@@ -1471,12 +1471,12 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
     // Inspect the scheduler
     testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, "", scheduler::property::kSchedulerInspect, property_map{}, //
         [&graphUniqueName](const Message& reply) {
-            if (reply.endpoint != scheduler::property::kSchedulerInspected) {
+            if (gr::message::endpoint(reply) != scheduler::property::kSchedulerInspected) {
                 return false;
             }
 
-            const auto& data     = reply.data.value();
-            const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
+            const gr::ValueMapView data     = gr::message::data(reply).value();
+            const auto&            children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
             expect(eq(children.size(), 1UZ));
 
             for (const auto& [childUniqueName, child] : children) {
@@ -1535,11 +1535,11 @@ const boost::ut::suite InspectBlockTests = [] {
 
         TestScheduler scheduler(std::move(graph));
 
-        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{source.unique_name}}}, [](const Message& msg) { return msg.endpoint == graph::property::kBlockInspected; });
+        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{source.unique_name}}}, [](const Message& msg) { return gr::message::endpoint(msg) == graph::property::kBlockInspected; });
 
         expect(reply.has_value());
         if (reply) {
-            const auto& data = reply->data.value();
+            const gr::ValueMapView data = gr::message::data(*reply).value();
             expect(data.contains("id")) << "id field must be present";
             expect(data.contains("unique_name")) << "unique_name field must be present";
             expect(!data.contains("yamlData")) << "yamlData must not be present in property_map mode";
@@ -1552,11 +1552,11 @@ const boost::ut::suite InspectBlockTests = [] {
 
         TestScheduler scheduler(std::move(graph));
 
-        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{source.unique_name}}, {"serialization_format", "yaml"s}}, [](const Message& msg) { return msg.endpoint == graph::property::kBlockInspected; });
+        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{source.unique_name}}, {"serialization_format", "yaml"s}}, [](const Message& msg) { return gr::message::endpoint(msg) == graph::property::kBlockInspected; });
 
         expect(reply.has_value());
         if (reply) {
-            const auto& data = reply->data.value();
+            const gr::ValueMapView data = gr::message::data(*reply).value();
             expect(data.contains("yamlData")) << "yamlData key must be present";
             if (data.contains("yamlData")) {
                 const auto yaml = gr::test::getValueOrFail<std::string>(data.find_value("yamlData").value());
@@ -1581,21 +1581,21 @@ const boost::ut::suite EmplaceBlockFromYamlTests = [] {
         TestScheduler scheduler(std::move(graph));
 
         // First, inspect the block to get its YAML definition
-        auto inspectReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{existingBlock.unique_name}}, {"serialization_format", "yaml"s}}, [](const Message& msg) { return msg.endpoint == graph::property::kBlockInspected; });
+        auto inspectReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, property_map{{"uniqueName", std::string_view{existingBlock.unique_name}}, {"serialization_format", "yaml"s}}, [](const Message& msg) { return gr::message::endpoint(msg) == graph::property::kBlockInspected; });
 
         expect(fatal(inspectReply.has_value())) << "kInspectBlock must succeed";
-        const auto yamlDef = gr::test::getValueOrFail<std::string>(inspectReply->data.value().find_value("yamlData").value());
+        const auto yamlDef = gr::test::getValueOrFail<std::string>(gr::message::data(*inspectReply).value().find_value("yamlData").value());
 
         const auto blockCountBefore = scheduler.graph().blocks().size();
 
         // Now emplace a new block from that YAML definition
-        auto emplaceReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"yaml", yamlDef}}, [](const Message& msg) { return msg.endpoint == scheduler::property::kBlockEmplaced; });
+        auto emplaceReply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"yaml", yamlDef}}, [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(emplaceReply.has_value()) << "kEmplaceBlock with yaml must succeed";
         expect(eq(scheduler.graph().blocks().size(), blockCountBefore + 1UZ)) << "one new block must be added";
 
         if (emplaceReply) {
-            const auto& replyData = emplaceReply->data.value();
+            const gr::ValueMapView replyData = gr::message::data(*emplaceReply).value();
             expect(replyData.contains("id")) << "reply must contain id";
             const auto newId = gr::test::getValueOrFail<std::string>(replyData.find_value("id").value());
             expect(!newId.empty()) << "id must not be empty";
@@ -1606,30 +1606,30 @@ const boost::ut::suite EmplaceBlockFromYamlTests = [] {
         const std::string unknownType = "doesnt_exist::multiply<float32>";
         TestScheduler     scheduler(gr::Graph{});
 
-        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"type", unknownType}, {"properties", property_map{}}}, [](const Message& msg) { return msg.endpoint == scheduler::property::kEmplaceBlock || msg.endpoint == scheduler::property::kBlockEmplaced; });
+        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"type", unknownType}, {"properties", property_map{}}}, [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kEmplaceBlock || gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(fatal(reply.has_value())) << "the scheduler must answer the request";
-        expect(!reply->data.has_value()) << "an unknown type is refused";
-        if (!reply->data.has_value()) {
-            expect(reply->data.error().message.contains(unknownType)) << [&] { return reply->data.error().message; };
+        expect(!gr::message::data(*reply).has_value()) << "an unknown type is refused";
+        if (!gr::message::data(*reply).has_value()) {
+            expect(gr::message::data(*reply).error().message.contains(unknownType)) << [&] { return gr::message::data(*reply).error().message; };
         }
     };
 
     "kEmplaceBlock with empty yaml field returns error"_test = [] {
         TestScheduler scheduler(gr::Graph{});
 
-        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"yaml", ""s}}, [](const Message& msg) { return msg.endpoint == scheduler::property::kEmplaceBlock || msg.endpoint == scheduler::property::kBlockEmplaced; });
+        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"yaml", ""s}}, [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kEmplaceBlock || gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(reply.has_value());
         if (reply) {
-            expect(!reply->data.has_value()) << "error response must have no data";
+            expect(!gr::message::data(*reply).has_value()) << "error response must have no data";
         }
     };
 
     "kEmplaceBlock with invalid yaml field returns error"_test = [] {
         TestScheduler scheduler(gr::Graph{});
 
-        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"yaml", "id: nonexistent::BlockType<float32>\nparameters: {}\n"s}}, [](const Message& msg) { return msg.endpoint == scheduler::property::kEmplaceBlock || msg.endpoint == scheduler::property::kBlockEmplaced; });
+        auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceBlock, property_map{{"yaml", "id: nonexistent::BlockType<float32>\nparameters: {}\n"s}}, [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kEmplaceBlock || gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         // Either an error is returned or no reply (behaviour depends on emplaceBlock error handling)
         // The main check is that it doesn't crash

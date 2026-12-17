@@ -121,12 +121,12 @@ const boost::ut::suite ExportPortsTests_ = [] {
         {
             testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name /* serviceName */, //
                 graph::property::kGraphInspect /* endpoint */, property_map{} /* data */, [&](const Message& reply) {
-                    if (reply.endpoint != graph::property::kGraphInspected) {
+                    if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                         return false;
                     }
 
-                    const auto& data     = reply.data.value();
-                    const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
+                    const gr::ValueMapView data     = gr::message::data(reply).value();
+                    const auto&            children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
                     expect(eq(children.size(), 3UZ));
 
                     const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value("edges").value());
@@ -328,11 +328,11 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name,     //
             graph::property::kGraphInspect, property_map{{"serialization_format", "yaml"s}}, //
             [](const Message& reply) {
-                if (reply.endpoint != graph::property::kGraphInspected) {
+                if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                     return false;
                 }
-                const auto& data     = reply.data.value();
-                const auto  yamlData = data.find("yamlData");
+                const gr::ValueMapView data     = gr::message::data(reply).value();
+                const auto             yamlData = data.find("yamlData");
                 expect(yamlData != data.cend()) << "yamlData key must be present";
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>(yamlData->second);
@@ -378,11 +378,11 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, //
             scheduler::property::kSchedulerInspect, property_map{},                          //
             [&](const Message& reply) {
-                if (reply.endpoint != scheduler::property::kSchedulerInspected) {
+                if (gr::message::endpoint(reply) != scheduler::property::kSchedulerInspected) {
                     return false;
                 }
-                const auto& data     = reply.data.value();
-                const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
+                const gr::ValueMapView data     = gr::message::data(reply).value();
+                const auto&            children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
                 expect(eq(children.size(), 1UZ)) << "scheduler children should contain the graph";
 
                 const auto& graphData     = gr::test::getValueOrFail<property_map>(children.find_value(graph.unique_name).value());
@@ -425,11 +425,11 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name,         //
             scheduler::property::kSchedulerInspect, property_map{{"serialization_format", "yaml"s}}, //
             [](const Message& reply) {
-                if (reply.endpoint != scheduler::property::kSchedulerInspected) {
+                if (gr::message::endpoint(reply) != scheduler::property::kSchedulerInspected) {
                     return false;
                 }
-                const auto& data     = reply.data.value();
-                const auto  yamlData = data.find("yamlData");
+                const gr::ValueMapView data     = gr::message::data(reply).value();
+                const auto             yamlData = data.find("yamlData");
                 expect(yamlData != data.cend()) << "yamlData key must be present";
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>(yamlData->second);

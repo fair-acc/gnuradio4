@@ -308,8 +308,7 @@ std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message req
     std::ranges::sort(names);
     names.erase(std::ranges::unique(names).begin(), names.end());
     Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
-    request.data = property_map{{"types", types}};
-    return request;
+    return toReply(request, property_map{{"types", types}});
 }
 
 std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request) {
@@ -320,19 +319,16 @@ std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message
     std::ranges::sort(names);
     names.erase(std::ranges::unique(names).begin(), names.end());
     Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
-    request.data = property_map{{"types", types}};
-    return request;
+    return toReply(request, property_map{{"types", types}});
 }
 
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
-    gr::Message reply;
-    reply.endpoint = graph::property::kBlockInspected;
-
-    if (!request.data) {
+    Message                                  reply = message::make(message::Command::Notify, {.endpoint = graph::property::kBlockInspected});
+    const std::expected<ValueMapView, Error> data  = message::data(request);
+    if (!data.has_value()) {
         return toErrorReply(reply, "Invalid block specification");
     }
-    const auto&            data       = *request.data;
-    const std::string_view uniqueName = data.get_if<std::string_view>("uniqueName").value_or(std::string_view{});
+    const std::string_view uniqueName = data->get_if<std::string_view>("uniqueName").value_or(std::string_view{});
     if (uniqueName.empty()) {
         return toErrorReply(reply, "Invalid block specification");
     }
@@ -343,29 +339,18 @@ std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& 
         return toErrorReply(reply, gr::format("Block {} was not found in {}", uniqueName, graph.unique_name));
     }
 
-    const bool yamlSerialize = data.get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml";
-
-    if (yamlSerialize) {
-        reply.data = property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}};
-    } else {
-        reply.data = serializeBlock(*it, BlockSerializationFlags::All, registry);
+    if (data->get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml") {
+        return toReply(reply, property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}});
     }
-    return {reply};
+    return toReply(reply, serializeBlock(*it, BlockSerializationFlags::All, registry));
 }
 
 std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& graph, Message request) {
-    if (const bool yamlSerialize =
-            [&] {
-                if (!request.data) {
-                    return false;
-                }
-                if (const auto it = request.data->find("serialization_format"); it != request.data->cend()) {
-                    return (*it).second.value_or(std::string_view{}) == "yaml";
-                }
-                return false;
-            }();
-        !yamlSerialize) {
-        request.data = [&] {
+    const std::expected<ValueMapView, Error> data          = message::data(request);
+    const bool                               yamlSerialize = data.has_value() && data->get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml";
+    property_map                             payload;
+    if (!yamlSerialize) {
+        payload = [&] {
             property_map _result;
             auto&        result = _result;
 
@@ -389,11 +374,11 @@ std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& 
             return result;
         }();
     } else {
-        request.data = {{"yamlData", saveGrc(graph, registry)}};
+        payload = property_map{{"yamlData", saveGrc(graph, registry)}};
     }
 
-    request.endpoint = graph::property::kGraphInspected;
-    return request;
+    request.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(graph::property::kGraphInspected));
+    return toReply(request, std::move(payload));
 }
 } // namespace graph
 } // namespace gr

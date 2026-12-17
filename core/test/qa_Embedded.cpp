@@ -580,7 +580,7 @@ connections:
         const auto available = fromScheduler.streamReader().available();
         expect(gt(available, 0UZ)) << "scheduler must reply to the emplace request";
         ReaderSpanLike auto replies  = fromScheduler.streamReader().get(available);
-        const bool          emplaced = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kBlockEmplaced; });
+        const bool          emplaced = std::ranges::any_of(replies, [](const Message& reply) { return gr::message::endpoint(reply) == scheduler::property::kBlockEmplaced; });
         expect(replies.consume(replies.size()));
         expect(emplaced) << "reply endpoint is BlockEmplaced";
 
@@ -605,7 +605,7 @@ connections:
         expect(eq(sched.graph().blocks().size(), 0UZ));
         const auto          available = fromScheduler.streamReader().available();
         ReaderSpanLike auto replies   = fromScheduler.streamReader().get(available);
-        const bool          refused   = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kEmplaceBlock && !reply.data.has_value() && reply.data.error().message.contains("attachBlockRegistry"); });
+        const bool          refused   = std::ranges::any_of(replies, [](const Message& reply) { return gr::message::endpoint(reply) == scheduler::property::kEmplaceBlock && !gr::message::data(reply).has_value() && gr::message::data(reply).error().message.contains("attachBlockRegistry"); });
         expect(replies.consume(replies.size()));
         expect(refused) << "the requester gets an error reply instead of waiting for one";
 
@@ -640,7 +640,7 @@ connections:
         sched.processScheduledMessages();
 
         ReaderSpanLike auto replies  = fromScheduler.streamReader().get(fromScheduler.streamReader().available());
-        const bool          replaced = std::ranges::any_of(replies, [](const Message& reply) { return reply.endpoint == scheduler::property::kBlockReplaced; });
+        const bool          replaced = std::ranges::any_of(replies, [](const Message& reply) { return gr::message::endpoint(reply) == scheduler::property::kBlockReplaced; });
         expect(replies.consume(replies.size()));
         expect(replaced) << "reply endpoint is BlockReplaced";
         expect(std::ranges::none_of(sched.graph().blocks(), [&replacedName](const auto& block) { return block->uniqueName() == replacedName; })) << "the old block left the graph";

@@ -178,7 +178,7 @@ inline constexpr DefaultTag<"trigger_stop_time", uint64_t, "ns", "absolute UTC e
 inline constexpr DefaultTag<"trigger_pre", uint64_t, "ns", "window extension before trigger_time">                                         kTriggerPre;
 inline constexpr DefaultTag<"trigger_post", uint64_t, "ns", "window extension after trigger_stop_time">                                    kTriggerPost;
 inline constexpr DefaultTag<"acquisition_flags", property_map, "", "flag name → bool, inside trigger_meta_info; empty = clean">            kAcquisitionFlags;
-inline constexpr DefaultTag<"user_data", property_map, "", "opaque user-provided metadata, not interpreted as settings">                   kUserData;
+inline constexpr DefaultTag<"user_data", property_map, "", "opaque user data, tag metadata or a message payload; not settings">            kUserData;
 inline constexpr DefaultTag<"local_time", uint64_t, "ns", "host UTC time-stamp inside trigger_meta_info, for metering propagation delays"> kLocalTime;
 inline constexpr DefaultTag<"context", std::string, "", "multiplexing key selecting a settings context">                                   kContext;
 inline constexpr DefaultTag<"ctx_time", std::uint64_t, "ns", "UTC time at which the context applies">                                      kContextTime;
@@ -201,19 +201,19 @@ inline constexpr DefaultTag<"axis_name", Tensor<pmt::Value>, "", "per tensor dim
 
 inline constexpr auto kDefaultTagList = std::make_tuple(kSampleRate, kFrameRate, kFrequency, kBandwidth, kFrequencyMin, kFrequencyMax, kEstSampleRate, kEstFrameRate, kSignalName, kNumChannels, kSignalQuantity, kSignalUnit, kSignalMin, kSignalMax, kNDroppedSamples, kRxOverflow, kTriggerName, kTriggerTime, kTriggerTimeError, kTriggerOffset, kTriggerMetaInfo, kTriggerStopTime, kTriggerPre, kTriggerPost, kAcquisitionFlags, kUserData, kContext, kContextTime, kLocalTime, kResetDefaults, kStoreDefaults, kEndOfStream, kAxisOrigin, kAxisStep, kAxisPeriodic, kAxisUnit, kAxisName);
 inline constexpr auto kDefaultTags    = std::apply([](const auto&... tags) { return std::array<std::string_view, sizeof...(tags)>{tags.shortKey()...}; }, kDefaultTagList);
-static_assert(std::apply(
-                  [](const auto&... tags) {
-                      const auto matchesCanonical = []<typename TTag>(const TTag& tag) {
-                          using T                  = typename TTag::value_type;
-                          constexpr auto valueType = std::is_same_v<T, std::string> ? pmt::Value::ValueType::String : (pmt::Value::get_value_type<T>() == pmt::Value::ValueType::Monostate ? pmt::Value::ValueType::Value : pmt::Value::get_value_type<T>());
-                          const auto     it        = std::ranges::find(pmt::keys::kCanonical, std::string_view(tag), &pmt::keys::CanonicalKey::name);
-                          return it != pmt::keys::kCanonical.end() && it->unit == std::string_view(tag.unit()) && it->boundType == valueType;
-                      };
-                      return (matchesCanonical(tags) && ...);
-                  },
-                  kDefaultTagList),
-    "every DefaultTag has a canonical key of the same unit and wire type");
-static_assert(std::ranges::is_permutation(kDefaultTags, pmt::keys::kCanonical | std::views::transform([](const pmt::keys::CanonicalKey& key) { return settingsKey(key.name); })), "every standard key has a compact id");
+template<typename TTag>
+[[nodiscard]] consteval bool hasCanonicalKey(const TTag& tag) {
+    using enum pmt::Value::ValueType;
+    using T                   = typename TTag::value_type;
+    constexpr auto kHeldType  = pmt::Value::get_value_type<T>();
+    constexpr auto kBoundType = kHeldType == Monostate ? Value : kHeldType;
+    constexpr auto kValueType = std::is_same_v<T, std::string> ? String : kBoundType;
+    const auto     it         = std::ranges::find(pmt::keys::kCanonical, std::string_view(tag), &pmt::keys::CanonicalKey::name);
+    return it != pmt::keys::kCanonical.end() && it->unit == std::string_view(tag.unit()) && it->boundType == kValueType;
+}
+
+static_assert(std::apply([](const auto&... tags) { return (hasCanonicalKey(tags) && ...); }, kDefaultTagList), "every DefaultTag has a canonical key of the same unit and wire type");
+static_assert(std::ranges::is_permutation(kDefaultTags, pmt::keys::kTagKeys | std::views::transform([](const pmt::keys::CanonicalKey& key) { return settingsKey(key.name); })), "every standard key has a compact id");
 
 template<typename T>
 inline void put(property_map& map, std::string_view key, T&& value) {

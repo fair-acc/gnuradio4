@@ -787,7 +787,7 @@ const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
         expect(eq(std::string_view(sched.poolName.value), kAltPoolName)) << "poolName reflectable should reflect the new value";
 
         for (const auto& msg : gr::testing::consumeAllReplyMessages(fromScheduler)) {
-            expect(msg.data.has_value()) << std::format("unexpected error message on swap to known pool: endpoint='{}' error='{}'", msg.endpoint, msg.data.has_value() ? "" : msg.data.error().message);
+            expect(gr::message::data(msg).has_value()) << std::format("unexpected error message on swap to known pool: endpoint='{}' error='{}'", gr::message::endpoint(msg), gr::message::data(msg).has_value() ? "" : gr::message::data(msg).error().message);
         }
     };
 
@@ -806,8 +806,8 @@ const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
         const auto messages     = gr::testing::consumeAllReplyMessages(fromScheduler);
         bool       sawPoolError = false;
         for (const auto& msg : messages) {
-            if (msg.endpoint == "settings" && msg.data.has_value()) {
-                expect(msg.data->value_or<std::string>("error", std::string()).contains(kBogusPoolName)) << "the notice names the rejected pool";
+            if (gr::message::endpoint(msg) == "settings" && gr::message::data(msg).has_value()) {
+                expect(gr::message::data(msg)->value_or<std::string>("error", std::string()).contains(kBogusPoolName)) << "the notice names the rejected pool";
                 sawPoolError = true;
             }
         }
@@ -1055,8 +1055,8 @@ const boost::ut::suite<"SchedulerExchangeRestore"> SchedulerExchangeRestoreTests
 
         bool sawExchangeError = false;
         for (const auto& msg : consumeAllReplyMessages(fromScheduler)) {
-            if (msg.endpoint == "exchange(poolName)" && !msg.data.has_value()) {
-                expect(msg.data.error().message.find(kBogusPoolName) != std::string::npos) << "error message should mention the rejected pool name";
+            if (gr::message::endpoint(msg) == "exchange(poolName)" && !gr::message::data(msg).has_value()) {
+                expect(gr::message::data(msg).error().message.find(kBogusPoolName) != std::string::npos) << "error message should mention the rejected pool name";
                 sawExchangeError = true;
             }
         }

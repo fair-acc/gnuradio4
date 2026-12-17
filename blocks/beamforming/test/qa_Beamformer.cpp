@@ -126,8 +126,8 @@ template<typename TFixture>
     if (available != 0UZ) {
         auto span = fromBlock.streamReader().get(available);
         for (const gr::Message& message : span) {
-            if (!message.data.has_value()) {
-                errors += message.data.error().message + "\n";
+            if (!gr::message::data(message).has_value()) {
+                errors += gr::message::data(message).error().message + "\n";
             }
         }
         std::ignore = span.consume(available);

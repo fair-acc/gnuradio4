@@ -4,6 +4,7 @@
 // WASM:    emcmake cmake -S . -B build-wasm && cmake --build build-wasm --target serve_rtl2832
 
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
@@ -12,7 +13,7 @@
 
 #include <atomic>
 #include <chrono>
-#include <print>
+#include <cstdio>
 #include <thread>
 #include <tuple>
 
@@ -31,7 +32,7 @@ void runCapture() {
     constexpr double kSampleRate = 2.048e6;
     constexpr double kFrequency  = 100.0e6;
 
-    std::println("[RTL2832] starting capture: {:.3f} MHz @ {:.3f} MS/s", kFrequency / 1e6, kSampleRate / 1e6);
+    gr::log::info("starting capture: {:.3f} MHz @ {:.3f} MS/s", kFrequency / 1e6, kSampleRate / 1e6);
 
     Graph graph;
     auto& src  = graph.emplaceBlock<blocks::sdr::RTL2832Source<std::complex<float>>>({
@@ -46,18 +47,18 @@ void runCapture() {
     });
     auto  conn = graph.connect<"out", "in">(src, sink);
     if (!conn.has_value()) {
-        std::println(stderr, "[RTL2832] connection failed");
+        gr::log::error("connection failed");
         return;
     }
 
     scheduler::Simple sched;
     if (!sched.exchange(std::move(graph)).has_value()) {
-        std::println(stderr, "[RTL2832] scheduler init failed");
+        gr::log::error("scheduler init failed");
         return;
     }
     MsgPortIn fromScheduler;
     if (!sched.msgOut.connect(fromScheduler).has_value()) {
-        std::println(stderr, "[RTL2832] message connection failed");
+        gr::log::error("message connection failed");
         return;
     }
 
@@ -72,8 +73,8 @@ void runCapture() {
 
         auto messages = fromScheduler.streamReader().get();
         for (const Message& msg : messages) {
-            if (!msg.data.has_value()) {
-                std::println(stderr, "[RTL2832] {}", msg.data.error().message);
+            if (const auto data = message::data(msg); !data.has_value()) {
+                gr::log::error("{}", data.error().message);
             }
         }
         std::ignore = messages.consume(messages.size());
@@ -85,7 +86,7 @@ void runCapture() {
             double      elapsed = std::chrono::duration<double>(now - lastReport).count();
             double      rate    = elapsed > 0.0 ? static_cast<double>(delta) / elapsed : 0.0;
 
-            std::println("[RTL2832] samples: {}  rate: {:.3f} MS/s  tags: {}", total, rate / 1e6, sink._tags.size());
+            gr::log::info("samples: {}  rate: {:.3f} MS/s  tags: {}", total, rate / 1e6, sink._tags.size());
 
             lastSamples = total;
             lastReport  = now;
@@ -94,7 +95,7 @@ void runCapture() {
 
     sched.requestStop();
     schedThread.join();
-    std::println("[RTL2832] stopped — total samples: {}  tags: {}", sink._nSamplesProduced, sink._tags.size());
+    gr::log::info("stopped — total samples: {}  tags: {}", sink._nSamplesProduced, sink._tags.size());
 }
 
 } // namespace
@@ -127,14 +128,14 @@ EMSCRIPTEN_KEEPALIVE void gr_requestAllPermissions() { gr::blocks::common::Devic
 
 EMSCRIPTEN_KEEPALIVE void startRTL2832Capture() {
     if (graphRunning.exchange(true, std::memory_order_acq_rel)) {
-        std::println("[RTL2832] capture already running");
+        gr::log::info("capture already running");
         return;
     }
     stopRequested.store(false, std::memory_order_relaxed);
     thread_pool::Manager::defaultIoPool()->execute([] {
         runCapture();
         graphRunning.store(false, std::memory_order_release);
-        std::println("[RTL2832] capture stopped");
+        gr::log::info("capture stopped");
     });
 }
 
@@ -144,7 +145,7 @@ EMSCRIPTEN_KEEPALIVE void stopRTL2832Capture() { stopRequested.store(true, std::
 
 int main() {
     gr::blocks::common::DeviceRegistry::instance().init();
-    std::println("[RTL2832] WASM loaded. Click 'Connect RTL2832' to grant USB permission.");
+    gr::log::info("WASM loaded. Click 'Connect RTL2832' to grant USB permission.");
     return 0;
 }
 

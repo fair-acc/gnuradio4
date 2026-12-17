@@ -169,10 +169,10 @@ const boost::ut::suite ManagedSubGraph = [] {
         expect(subSchedulerBlock->state() == lifecycle::State::RUNNING) << "sub-scheduler is not running";
 
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.wrapper->uniqueName(), graph::property::kSubgraphExportPort, //
-            property_map{{"uniqueBlockName", std::string_view(demo.pass2->unique_name)}, {"portDirection", "output"}, {"portName", "out"}, {"exportedName", "outExp"}, {"exportFlag", true}}, [](const Message& reply) { return reply.endpoint == graph::property::kSubgraphExportedPort; });
+            property_map{{"uniqueBlockName", std::string_view(demo.pass2->unique_name)}, {"portDirection", "output"}, {"portName", "out"}, {"exportedName", "outExp"}, {"exportFlag", true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
 
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.wrapper->uniqueName(), graph::property::kSubgraphExportPort, //
-            property_map{{"uniqueBlockName", std::string_view(demo.pass1->unique_name)}, {"portDirection", "input"}, {"portName", "in"}, {"exportedName", "inExp"}, {"exportFlag", true}}, [](const Message& reply) { return reply.endpoint == graph::property::kSubgraphExportedPort; });
+            property_map{{"uniqueBlockName", std::string_view(demo.pass1->unique_name)}, {"portDirection", "input"}, {"portName", "in"}, {"exportedName", "inExp"}, {"exportFlag", true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
 
         expect(eq(demo.wrapper->dynamicInputPortsSize(), 1UZ));
         expect(eq(demo.wrapper->dynamicOutputPortsSize(), 1UZ));
@@ -183,10 +183,10 @@ const boost::ut::suite ManagedSubGraph = [] {
 
         // Get the whole graph
         {
-            auto msg = testing::sendAndWaitForReply<Get>(toScheduler, fromScheduler, scheduler.graph().unique_name /* serviceName */, graph::property::kGraphInspect /* endpoint */, property_map{} /* data */, [](const Message& reply) { return reply.endpoint == graph::property::kGraphInspected; });
+            auto msg = testing::sendAndWaitForReply<Get>(toScheduler, fromScheduler, scheduler.graph().unique_name /* serviceName */, graph::property::kGraphInspect /* endpoint */, property_map{} /* data */, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kGraphInspected; });
             expect(msg.has_value()) << "msg should have a value";
-            const auto& data     = msg.value().data.value();
-            const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
+            const gr::ValueMapView data     = gr::message::data(msg.value()).value();
+            const auto&            children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
             expect(eq(children.size(), 3UZ));
 
             const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value("edges").value());
@@ -361,12 +361,12 @@ const boost::ut::suite ExportPortsTests_ = [] {
         {
             testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name /* serviceName */, //
                 graph::property::kGraphInspect /* endpoint */, property_map{} /* data */, [&](const Message& reply) {
-                    if (reply.endpoint != graph::property::kGraphInspected) {
+                    if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                         return false;
                     }
 
-                    const auto& data     = reply.data.value();
-                    const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
+                    const gr::ValueMapView data     = gr::message::data(reply).value();
+                    const auto&            children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
                     expect(eq(children.size(), 3UZ));
 
                     const auto& edges = gr::test::getValueOrFail<property_map>(data.find_value("edges").value());
@@ -448,11 +448,11 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name,     //
             graph::property::kGraphInspect, property_map{{"serialization_format", "yaml"s}}, //
             [](const Message& reply) {
-                if (reply.endpoint != graph::property::kGraphInspected) {
+                if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                     return false;
                 }
-                const auto& data     = reply.data.value();
-                const auto  yamlData = data.find("yamlData");
+                const gr::ValueMapView data     = gr::message::data(reply).value();
+                const auto             yamlData = data.find("yamlData");
                 expect(yamlData != data.cend()) << "yamlData key must be present";
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>((*yamlData).second);
@@ -502,11 +502,11 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, //
             scheduler::property::kSchedulerInspect, property_map{},                          //
             [&](const Message& reply) {
-                if (reply.endpoint != scheduler::property::kSchedulerInspected) {
+                if (gr::message::endpoint(reply) != scheduler::property::kSchedulerInspected) {
                     return false;
                 }
-                const auto& data     = reply.data.value();
-                const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
+                const gr::ValueMapView data     = gr::message::data(reply).value();
+                const auto&            children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
                 expect(eq(children.size(), 1UZ)) << "scheduler children should contain the graph";
 
                 const auto& graphData     = gr::test::getValueOrFail<property_map>(children.find_value(graph.unique_name).value());
@@ -551,11 +551,11 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name,         //
             scheduler::property::kSchedulerInspect, property_map{{"serialization_format", "yaml"s}}, //
             [](const Message& reply) {
-                if (reply.endpoint != scheduler::property::kSchedulerInspected) {
+                if (gr::message::endpoint(reply) != scheduler::property::kSchedulerInspected) {
                     return false;
                 }
-                const auto& data     = reply.data.value();
-                const auto  yamlData = data.find("yamlData");
+                const gr::ValueMapView data     = gr::message::data(reply).value();
+                const auto             yamlData = data.find("yamlData");
                 expect(yamlData != data.cend()) << "yamlData key must be present";
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>((*yamlData).second);

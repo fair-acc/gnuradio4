@@ -137,12 +137,10 @@ public:
     }
 
     [[nodiscard]] std::optional<gr::Message> reply(gr::Message message) const {
-        if (message.cmd != gr::message::Command::Get) {
-            message.data = std::unexpected(gr::Error("audio_backend is read-only"));
-        } else {
-            message.data = get();
+        if (gr::message::cmd(message) != gr::message::Command::Get) {
+            return gr::toErrorReply(message, "audio_backend is read-only");
         }
-        return message;
+        return gr::toReply(message, get());
     }
 };
 

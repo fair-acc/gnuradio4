@@ -285,9 +285,9 @@ struct ErrorMessages {
         }
         auto span = port.streamReader().get(available);
         for (const gr::Message& message : span) {
-            if (!message.data.has_value()) {
-                found.push_back(message.data.error().message);
-            } else if (const auto reason = message.data->template get_if<std::string_view>(gr::blocks::trigger::detail::kErrorKey)) {
+            if (!gr::message::data(message).has_value()) {
+                found.push_back(gr::message::data(message).error().message);
+            } else if (const auto reason = gr::message::data(message)->template get_if<std::string_view>(gr::blocks::trigger::detail::kErrorKey)) {
                 found.emplace_back(*reason);
             }
         }

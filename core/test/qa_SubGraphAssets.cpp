@@ -547,14 +547,14 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
 
         auto reply = sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, scheduler::property::kEmplaceBlock, //
             property_map{{"type", "MyAlphaBlock"s}, {"properties", property_map{}}},                                                 //
-            [](const Message& msg) { return msg.endpoint == scheduler::property::kBlockEmplaced; });
+            [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(reply.has_value()) << "kEmplaceBlock must succeed";
         // valid to access blocks() here because we waited to receive the message, indicating the scheduler is done modifying the graph
         expect(eq(scheduler.graph().blocks().size(), blocksBefore + 1UZ)) << "exactly one new block must be added";
 
-        if (reply && reply->data.has_value()) {
-            const auto& data = reply->data.value();
+        if (reply && gr::message::data(*reply).has_value()) {
+            const gr::ValueMapView data = gr::message::data(*reply).value();
             expect(data.contains("id")) << "reply must contain id field";
         }
 
@@ -588,12 +588,12 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
 
         auto reply = sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, scheduler::property::kEmplaceBlock, //
             property_map{{"type", "MyAlphaBlock"s}, {"properties", property_map{}}},                                                 //
-            [](const Message& msg) { return msg.endpoint == scheduler::property::kBlockEmplaced; });
+            [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(reply.has_value()) << fatal << "kEmplaceBlock must succeed";
-        if (reply && reply->data.has_value()) {
-            const auto& data               = reply->data.value();
-            const auto  newBlockUniqueName = gr::test::getValueOrFail<std::string>(data.find_value("unique_name").value());
+        if (reply && gr::message::data(*reply).has_value()) {
+            const gr::ValueMapView data               = gr::message::data(*reply).value();
+            const auto             newBlockUniqueName = gr::test::getValueOrFail<std::string>(data.find_value("unique_name").value());
             // valid to access blocks() here because we waited for the reply to emplaceblock above, so graph modifying operations are done happening on the scheduler thread
             const auto& blocks = scheduler.graph().blocks();
             auto        it     = std::ranges::find_if(blocks, [&](const auto& b) { return b->uniqueName() == newBlockUniqueName; });

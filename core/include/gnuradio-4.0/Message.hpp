@@ -10,6 +10,8 @@
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
+#include <cassert>
+#include <chrono>
 #include <expected>
 #include <source_location>
 #include <string_view>
@@ -22,7 +24,7 @@ namespace message {
  * https://github.com/fair-acc/opencmw-cpp/blob/main/docs/Majordomo_protocol_comparison.pdf
  * derived from: https://rfc.zeromq.org/spec/7/ and https://rfc.zeromq.org/spec/18/
  */
-enum class Command : unsigned char {
+enum class Command : std::uint8_t {
     Invalid     = 0x00,
     Get         = 0x01,
     Set         = 0x02,
@@ -38,36 +40,31 @@ enum class Command : unsigned char {
 
 inline constexpr std::string_view kDefaultBlockProtocol = "MDPW03";
 
+namespace key { // the header fields of a message; its payload is `gr::tag::kUserData`
+inline constexpr DefaultTag<"cmd", std::uint8_t, "", "the gr::message::Command">                                                   kCmd;
+inline constexpr DefaultTag<"endpoint", std::string, "", "the property addressed or notified, e.g. Settings">                      kEndpoint;
+inline constexpr DefaultTag<"service_name", std::string, "", "unique name of the block addressed or replying; empty: every block"> kServiceName;
+inline constexpr DefaultTag<"client_request_id", std::string, "", "the client's request id, mirrored in the reply">                kClientRequestID;
+inline constexpr DefaultTag<"error", property_map, "", "the error of a reply, in place of a payload">                              kError;
+inline constexpr DefaultTag<"protocol", std::string, "", "protocol name and version, e.g. MDPW03; absent: the default">            kProtocol;
+inline constexpr DefaultTag<"rbac", std::string, "", "role-based access-control token; absent: none">                              kRbac;
+
+inline constexpr auto kHeaderKeyList = std::make_tuple(kCmd, kEndpoint, kServiceName, kClientRequestID, kError, kProtocol, kRbac);
+static_assert(std::apply([](const auto&... keys) { return (tag::hasCanonicalKey(keys) && ...); }, kHeaderKeyList), "every header key has a canonical key of the same unit and wire type");
+static_assert(std::ranges::is_permutation(std::apply([](const auto&... keys) { return std::array{std::string_view(keys)...}; }, kHeaderKeyList), std::span(pmt::keys::kCanonical).subspan(pmt::keys::kTagKeys.size()) | std::views::transform(&pmt::keys::CanonicalKey::name)), "the canonical ids from kFirstMessageKeyId on are exactly the header keys");
+} // namespace key
+
 } // namespace message
 
 /**
- * @brief Follows OpenCMW's Majordomo protocol frame structure.
- * https://github.com/fair-acc/opencmw-cpp/blob/main/docs/Majordomo_protocol_comparison.pdf
- * derived from: https://rfc.zeromq.org/spec/7/ and https://rfc.zeromq.org/spec/18/
+ * A message of OpenCMW's Majordomo protocol, held as a `ValueMap`: its header under `message::key`, its payload under `tag::kUserData`, or, for a failed reply, `message::key::kError` in place of the payload.
+ * Build one with `message::make`, read it with `message::cmd`, `message::endpoint`, ..., `message::data`.
  */
-struct Message {
-    using enum gr::message::Command;
-    using Error = gr::Error;
+using Message = property_map;
 
-    std::string                        protocol{message::kDefaultBlockProtocol}; ///< unique protocol name including version (e.g. 'MDPC03' or 'MDPW03')
-    message::Command                   cmd = Notify;                             ///< command type (GET, SET, SUBSCRIBE, UNSUBSCRIBE, PARTIAL, FINAL, NOTIFY, READY, DISCONNECT, HEARTBEAT)
-    std::string                        serviceName;                              ///< service/block name (normally the URI path only), or client source ID (for broker/scheduler <-> worker messages) N.B empty string is wildcard
-    std::string                        clientRequestID = "";                     ///< stateful: worker mirrors clientRequestID; stateless: worker generates unique increasing IDs (to detect packet loss)
-    std::string                        endpoint;                                 ///< URI containing at least <path> and optionally <query> parameters (e.g. property name)
-    std::expected<property_map, Error> data;                                     ///< request/reply body and/or Error containing stack-trace
-    std::string                        rbac = "";                                ///< optional RBAC meta-info -- may contain token, role, signed message hash (implementation dependent)
-};
-
-/// `request` turned into its error reply, for a property callback to return; moves from `request`
-[[nodiscard]] inline Message toErrorReply(Message& request, Error error) {
-    request.data = std::unexpected(std::move(error));
-    return std::move(request);
-}
-
-[[nodiscard]] inline Message toErrorReply(Message& request, std::string_view text, log::CallSite location = {}) { return toErrorReply(request, Error(text, location)); }
-
+/// a port of kind `MESSAGE`; `PortType` is not visible here, `Port.hpp` includes this header
 template<typename TPort>
-concept MessagePortLike = std::same_as<typename std::remove_cvref_t<TPort>::value_type, Message>;
+concept MessagePortLike = std::same_as<typename std::remove_cvref_t<TPort>::value_type, Message> && (std::remove_cvref_t<TPort>::kPortType == std::remove_cv_t<decltype(std::remove_cvref_t<TPort>::kPortType)>::MESSAGE);
 
 /** where `gr::emit` addresses a message; designated initialisers keep `endpoint` and `serviceName` from being swapped, e.g. `{.endpoint = "Settings", .serviceName = ""}` */
 struct MessageTarget {
@@ -76,23 +73,105 @@ struct MessageTarget {
     std::string_view clientRequestID = "";
 };
 
+/// the reads assert the wire type of a present field (no validation at the boundary); an absent optional field reads as the protocol's default
+namespace message {
 namespace detail {
-template<message::Command cmd>
-void emit(MessagePortLike auto& port, std::expected<property_map, Error> data, std::string_view endpoint, std::string_view serviceName, std::string_view clientRequestID) {
-    using enum gr::message::Command;
-    static_assert(std::remove_cvref_t<decltype(port)>::kIsMultiProducer, "emit() requires a multi-producer message port");
-    if (!port.isConnected()) {
-        return;
+[[nodiscard]] inline std::string_view headerText(const ValueMapView& message, std::string_view key) noexcept {
+    const std::optional<std::string_view> value = message.get_if<std::string_view>(key);
+    assert((value.has_value() || !message.contains(key)) && "a message header field is a string");
+    return value.value_or(std::string_view{});
+}
+} // namespace detail
+
+[[nodiscard]] inline Command cmd(const ValueMapView& message) noexcept {
+    const std::uint8_t* command = message.get_if<std::uint8_t>(std::string_view(key::kCmd));
+    assert(command != nullptr && *command <= std::to_underlying(Command::Heartbeat) && "a message carries its command");
+    return command != nullptr ? static_cast<Command>(*command) : Command::Invalid;
+}
+
+[[nodiscard]] inline std::string_view endpoint(const ValueMapView& message) noexcept { return detail::headerText(message, key::kEndpoint); }
+[[nodiscard]] inline std::string_view serviceName(const ValueMapView& message) noexcept { return detail::headerText(message, key::kServiceName); }
+[[nodiscard]] inline std::string_view clientRequestID(const ValueMapView& message) noexcept { return detail::headerText(message, key::kClientRequestID); }
+[[nodiscard]] inline std::string_view rbac(const ValueMapView& message) noexcept { return detail::headerText(message, key::kRbac); }
+
+[[nodiscard]] inline std::string_view protocol(const ValueMapView& message) noexcept {
+    const std::string_view name = detail::headerText(message, key::kProtocol);
+    return name.empty() ? kDefaultBlockProtocol : name;
+}
+
+inline constexpr std::string_view kErrorMessage  = "message";  // the fields of `key::kError`
+inline constexpr std::string_view kErrorLocation = "location"; // `file:line` of the sender
+inline constexpr std::string_view kErrorTime     = "time";     // ns since the epoch
+
+/// the payload, an empty map if absent; or the error of a failed reply, whose call site stays in the map as text
+[[nodiscard]] inline std::expected<ValueMapView, Error> data(const ValueMapView& message) {
+    if (const std::optional<ValueMapView> error = message.get_if<ValueMapView>(std::string_view(key::kError))) {
+        const std::uint64_t* timeNs = error->get_if<std::uint64_t>(kErrorTime);
+        const auto           time   = std::chrono::system_clock::time_point{std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::nanoseconds{timeNs != nullptr ? *timeNs : 0U})};
+        return std::unexpected(Error(error->get_if<std::string_view>(kErrorMessage).value_or(std::string_view{}), log::CallSite{0, ""}, time));
     }
+    return message.get_if<ValueMapView>(std::string_view(tag::kUserData)).value_or(ValueMapView{});
+}
 
-    Message message;
-    message.cmd             = cmd;
-    message.serviceName     = serviceName;
-    message.clientRequestID = clientRequestID;
-    message.endpoint        = endpoint;
-    message.rbac            = "";
-    message.data            = std::move(data);
+[[nodiscard]] inline property_map errorEntry(const Error& error) {
+    const auto timeNs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(error.errorTime.time_since_epoch()).count());
+    return property_map{{kErrorMessage, error.message}, {kErrorLocation, error.location()}, {kErrorTime, timeNs}};
+}
 
+namespace detail {
+inline constexpr std::uint32_t kRecordHeadroomBytes = 256U; // the header fields' record headers and alignment, beyond their text
+
+/// an empty service name or client request id is left out; reserves room for a payload of `payloadBytes`, so that building a message allocates once
+[[nodiscard]] inline Message header(Command command, const MessageTarget& target, std::uint32_t payloadBytes = 0U) {
+    constexpr std::uint32_t kEntries = 5U; // cmd, endpoint, service name, client request id, payload or error
+    Message                 message;
+    message.reserve(kEntries, kRecordHeadroomBytes + payloadBytes + static_cast<std::uint32_t>(target.endpoint.size() + target.serviceName.size() + target.clientRequestID.size()));
+    message.insert_or_assign(std::string_view(key::kCmd), std::to_underlying(command));
+    message.insert_or_assign(std::string_view(key::kEndpoint), target.endpoint);
+    if (!target.serviceName.empty()) {
+        message.insert_or_assign(std::string_view(key::kServiceName), target.serviceName);
+    }
+    if (!target.clientRequestID.empty()) {
+        message.insert_or_assign(std::string_view(key::kClientRequestID), target.clientRequestID);
+    }
+    return message;
+}
+} // namespace detail
+
+[[nodiscard]] inline Message make(Command command, const MessageTarget& target, property_map payload = {}) {
+    Message message = detail::header(command, target, static_cast<std::uint32_t>(payload.blob().size()));
+    message.insert_or_assign(std::string_view(tag::kUserData), std::move(payload));
+    return message;
+}
+
+[[nodiscard]] inline Message make(Command command, const MessageTarget& target, const Error& error) {
+    Message message = detail::header(command, target);
+    message.insert_or_assign(std::string_view(key::kError), errorEntry(error));
+    return message;
+}
+} // namespace message
+
+/// `request` turned into its reply carrying `payload`, for a property callback to return; moves from `request`
+[[nodiscard]] inline Message toReply(Message& request, property_map payload) {
+    request.erase(std::string_view(message::key::kError));
+    request.insert_or_assign(std::string_view(tag::kUserData), std::move(payload));
+    return std::move(request);
+}
+
+/// `request` turned into its error reply, for a property callback to return; moves from `request`
+[[nodiscard]] inline Message toErrorReply(Message& request, const Error& error) {
+    request.erase(std::string_view(tag::kUserData));
+    request.insert_or_assign(std::string_view(message::key::kError), message::errorEntry(error));
+    return std::move(request);
+}
+
+[[nodiscard]] inline Message toErrorReply(Message& request, std::string_view text, log::CallSite location = {}) { return toErrorReply(request, Error(text, location)); }
+
+namespace detail {
+template<message::Command cmd, MessagePortLike TPort>
+void emit(TPort& port, Message message) {
+    using enum gr::message::Command;
+    static_assert(TPort::kIsMultiProducer, "emit() requires a multi-producer message port");
     BufferWriterLike auto writer  = port.streamWriter().buffer().new_writer();
     WriterSpanLike auto   msgSpan = cmd == Notify ? writer.template tryReserve<SpanReleasePolicy::ProcessAll>(1UZ) : writer.template reserve<SpanReleasePolicy::ProcessAll>(1UZ);
     if (msgSpan.empty()) {
@@ -106,17 +185,23 @@ void emit(MessagePortLike auto& port, std::expected<property_map, Error> data, s
 /** sends a message on a multi-producer message port, from any thread; `Notify` drops when the port is full, every other command waits for space */
 template<message::Command cmd = message::Command::Notify>
 void emit(MessagePortLike auto& port, property_map data, const MessageTarget& target) {
-    detail::emit<cmd>(port, std::move(data), target.endpoint, target.serviceName, target.clientRequestID);
+    if (port.isConnected()) {
+        detail::emit<cmd>(port, message::make(cmd, target, std::move(data)));
+    }
 }
 
 template<message::Command cmd = message::Command::Notify>
 void emit(MessagePortLike auto& port, std::initializer_list<std::pair<std::string_view, Value>> data, const MessageTarget& target) {
-    detail::emit<cmd>(port, property_map(data), target.endpoint, target.serviceName, target.clientRequestID);
+    if (port.isConnected()) {
+        detail::emit<cmd>(port, message::make(cmd, target, property_map(data)));
+    }
 }
 
 template<message::Command cmd = message::Command::Notify>
-void emit(MessagePortLike auto& port, Error error, const MessageTarget& target) {
-    detail::emit<cmd>(port, std::unexpected(std::move(error)), target.endpoint, target.serviceName, target.clientRequestID);
+void emit(MessagePortLike auto& port, const Error& error, const MessageTarget& target) {
+    if (port.isConnected()) {
+        detail::emit<cmd>(port, message::make(cmd, target, error));
+    }
 }
 
 } // namespace gr
@@ -156,31 +241,5 @@ struct std::formatter<gr::message::Command> {
 };
 
 inline std::ostream& operator<<(std::ostream& os, const gr::message::Command& command) { return os << gr::meta::enumName(command).value_or(""); }
-
-namespace gr {
-inline void appendText(std::string& out, const Message& msg) { // after the `Error` and `Command` formatters, which its format strings need
-    gr::formatTo(out, "{{ protocol: '{}', cmd: {}, serviceName: '{}', clientRequestID: '{}', endpoint: '{}', ", msg.protocol, msg.cmd, msg.serviceName, msg.clientRequestID, msg.endpoint);
-    if (msg.data.has_value()) {
-        gr::formatTo(out, "data: {}", msg.data.value());
-    } else {
-        gr::formatTo(out, "error: {}", msg.data.error());
-    }
-    gr::formatTo(out, ", RBAC: '{}' }}", msg.rbac);
-}
-} // namespace gr
-
-template<>
-struct std::formatter<gr::Message> {
-    constexpr auto parse(format_parse_context& ctx) -> decltype(ctx.begin()) { return ctx.begin(); }
-
-    template<typename FormatContext>
-    auto format(const gr::Message& msg, FormatContext& ctx) const -> decltype(ctx.out()) {
-        std::string text;
-        gr::appendText(text, msg);
-        return std::ranges::copy(text, ctx.out()).out;
-    }
-};
-
-inline std::ostream& operator<<(std::ostream& os, const gr::Message& msg) { return os << std::format("{}", msg); }
 
 #endif // include guard

@@ -59,7 +59,7 @@
  *   auto  blob   = map.blob();                         // 0-copy wire / USM view
  *
  * Canonical-name registry (`gr::pmt::keys`) is internal — used by `dispatchValueType<F>`
- * and the wire-format / serialisation paths to compress the 21 well-known Tag keys to
+ * and the wire-format / serialisation paths to compress the well-known tag and message-header keys to
  * 16-bit IDs in the on-the-wire representation. Not exposed in the user-facing API.
  */
 
@@ -109,7 +109,7 @@ inline constexpr std::uint16_t kEndMarkerId  = 0xFFFF;
 
 /** Authoritative canonical key list; name, unit and wire type are tied to Tag.hpp's DefaultTags by a static_assert there. */
 // Value::ValueType is the YaS-inspired tag used in PackedEntry.valueType.
-inline constexpr std::array<CanonicalKey, 37> kCanonical = {{
+inline constexpr std::array<CanonicalKey, 44> kCanonical = {{
     {0x0001, "gr:sample_rate", Value::ValueType::Float32, "Hz"},
     {0x0002, "gr:signal_name", Value::ValueType::String, ""},
     {0x0003, "gr:num_channels", Value::ValueType::UInt32, ""},
@@ -147,7 +147,20 @@ inline constexpr std::array<CanonicalKey, 37> kCanonical = {{
     {0x0023, "gr:bandwidth", Value::ValueType::Float64, "Hz"},
     {0x0024, "gr:frequency_min", Value::ValueType::Float64, "Hz"},
     {0x0025, "gr:frequency_max", Value::ValueType::Float64, "Hz"},
+    {0x0026, "gr:cmd", Value::ValueType::UInt8, ""},
+    {0x0027, "gr:endpoint", Value::ValueType::String, ""},
+    {0x0028, "gr:service_name", Value::ValueType::String, ""},
+    {0x0029, "gr:client_request_id", Value::ValueType::String, ""},
+    {0x002A, "gr:error", Value::ValueType::Value, ""},
+    {0x002B, "gr:protocol", Value::ValueType::String, ""},
+    {0x002C, "gr:rbac", Value::ValueType::String, ""},
 }};
+
+/// ids from here on name message header fields (`gr::message::key`), which are neither settings nor stream tags
+inline constexpr std::uint16_t kFirstMessageKeyId = 0x0026;
+
+/// the keys a setting of the same short name maps to: every canonical key but the message header fields
+inline constexpr std::span<const CanonicalKey> kTagKeys = std::span(kCanonical).first(kFirstMessageKeyId - 1U);
 
 // Name → ID (compile-time). Returns kIdUnknown when the name is not in kCanonical.
 template<gr::meta::fixed_string Name>
@@ -276,14 +289,14 @@ static_assert(std::ranges::all_of(std::views::iota(0UZ, kCanonical.size()), [](s
 inline constexpr std::size_t kTagPrefixLength = std::string_view("gr:").size();
 
 [[nodiscard]] constexpr std::uint16_t lookupShortId(std::string_view shortName) noexcept {
-    const auto it = std::ranges::find_if(kCanonical, [shortName](const CanonicalKey& key) { return key.name.substr(kTagPrefixLength) == shortName; });
-    return it == kCanonical.end() ? kIdUnknown : it->id;
+    const auto it = std::ranges::find_if(kTagKeys, [shortName](const CanonicalKey& key) { return key.name.substr(kTagPrefixLength) == shortName; });
+    return it == kTagKeys.end() ? kIdUnknown : it->id;
 }
 
 template<typename TPredicate>
 [[nodiscard]] constexpr std::array<bool, kCanonical.size() + 1UZ> idFlagsWhere(TPredicate namePredicate) {
     std::array<bool, kCanonical.size() + 1UZ> flags{};
-    for (const CanonicalKey& key : kCanonical) {
+    for (const CanonicalKey& key : kTagKeys) {
         flags[key.id] = namePredicate(key.name.substr(kTagPrefixLength));
     }
     return flags;

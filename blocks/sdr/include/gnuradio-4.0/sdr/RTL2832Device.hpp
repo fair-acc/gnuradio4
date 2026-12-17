@@ -31,14 +31,15 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <format>
 #include <limits>
 #include <mutex>
-#include <print>
 #include <span>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/common/USBDevice.hpp>
 
 #if defined(__EMSCRIPTEN__)
@@ -700,7 +701,7 @@ struct RTL2832Device {
             return r;
         }
         _open.store(true, std::memory_order_release);
-        std::println("[RTL2832] opened: {}", _deviceName);
+        gr::log::info("opened: {}", _deviceName);
         return {};
 #else
         auto&               usb        = webUsb();
@@ -1217,12 +1218,11 @@ struct RTL2832Device {
                 !r) {
                 return r;
             }
-            std::println("[RTL2832] found {} tuner", _tunerType == TunerType::r820t ? "R820T/R820T2/R860" : "R828D");
+            gr::log::info("found {} tuner", _tunerType == TunerType::r820t ? "R820T/R820T2/R860" : "R828D");
         } else if (_tunerType == TunerType::e4000) {
             // E4000: zero-IF — keep initDemod() defaults (both ADCs, no spectrum inversion)
-            std::println("[RTL2832] found E4000 tuner");
+            gr::log::info("found E4000 tuner");
         } else {
-            std::println(stderr, "[RTL2832] no supported tuner found");
             return std::unexpected(std::string("no supported tuner found"));
         }
         return {};
@@ -1501,7 +1501,7 @@ struct RTL2832Device {
 
         // verify PLL lock (SYNTH1[0])
         if (auto lock = readE4kReg(kE4kRegSynth1); lock && !(*lock & 0x01)) {
-            std::println(stderr, "[RTL2832] E4000 PLL did not lock at {:.0f} Hz", freq);
+            gr::log::error("E4000 PLL did not lock at {:.0f} Hz", freq);
         }
         // gate closes I2C on return
 

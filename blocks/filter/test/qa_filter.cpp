@@ -497,7 +497,7 @@ const auto basicFilterAxisTests = [] {
         return messages;
     };
 
-    const auto sawNoticeMentioning = [](const std::vector<gr::Message>& messages, std::string_view fragment) { return std::ranges::any_of(messages, [fragment](const gr::Message& message) { return message.data.has_value() && message.data->value_or<std::string>("error", std::string{}).contains(fragment); }); };
+    const auto sawNoticeMentioning = [](const std::vector<gr::Message>& messages, std::string_view fragment) { return std::ranges::any_of(messages, [fragment](const gr::Message& message) { return gr::message::data(message).has_value() && gr::message::data(message)->value_or<std::string>("error", std::string{}).contains(fragment); }); };
 
     "designed taps take the transform route and adopt its frame geometry"_test = [] {
         BasicFilter<T> filter;

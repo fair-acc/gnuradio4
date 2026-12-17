@@ -261,8 +261,8 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         const std::vector<Message> errors = consumeAllReplyMessages(fromBlock);
         expect(eq(errors.size(), 3UZ)) << "the message the handler threw on is consumed, not handled again" << fatal;
         for (const auto& [error, endpoint, reason] : std::views::zip(errors, std::array{"work()"sv, "draw()"sv, "processMessages()"sv}, std::array{"work failed"sv, "draw failed"sv, "handler failed"sv})) {
-            expect(eq(error.endpoint, std::string(endpoint)));
-            expect(!error.data.has_value() && error.data.error().message.contains(reason)) << endpoint;
+            expect(eq(gr::message::endpoint(error), std::string_view(endpoint)));
+            expect(!gr::message::data(error).has_value() && gr::message::data(error).error().message.contains(reason)) << endpoint;
         }
     };
 

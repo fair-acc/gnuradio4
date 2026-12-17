@@ -426,11 +426,12 @@ const boost::ut::suite<"ConversionBoundaryTests"> conversionBoundaryTests = [] {
 
         gr::ReaderSpanLike auto messages     = fromScheduler.streamReader().get();
         const auto              notConnected = std::ranges::count_if(messages, [](const gr::Message& message) {
-            if (!message.data.has_value()) {
+            const auto data = gr::message::data(message);
+            if (!data.has_value()) {
                 return false;
             }
-            const auto error = message.data->find("error");
-            return error != message.data->end() && (*error).second.value_or(std::string_view{}).contains("is not connected");
+            const auto error = data->find("error");
+            return error != data->end() && (*error).second.value_or(std::string_view{}).contains("is not connected");
         });
         expect(eq(notConnected, 0)) << "both outputs are optional";
         std::ignore = messages.consume(messages.size());
