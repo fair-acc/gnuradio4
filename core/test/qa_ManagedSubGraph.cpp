@@ -169,10 +169,10 @@ const boost::ut::suite ManagedSubGraph = [] {
         expect(subSchedulerBlock->state() == lifecycle::State::RUNNING) << "sub-scheduler is not running";
 
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.wrapper->uniqueName(), graph::property::kSubgraphExportPort, //
-            property_map{{"uniqueBlockName", std::string_view(demo.pass2->unique_name)}, {"portDirection", "output"}, {"portName", "out"}, {"exportedName", "outExp"}, {"exportFlag", true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
+            property_map{{gr::message::key::kUniqueName, std::string_view(demo.pass2->unique_name)}, {gr::message::key::kPortDirection, "output"}, {gr::message::key::kPortName, "out"}, {gr::message::key::kExportedName, "outExp"}, {gr::message::key::kExportFlag, true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
 
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.wrapper->uniqueName(), graph::property::kSubgraphExportPort, //
-            property_map{{"uniqueBlockName", std::string_view(demo.pass1->unique_name)}, {"portDirection", "input"}, {"portName", "in"}, {"exportedName", "inExp"}, {"exportFlag", true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
+            property_map{{gr::message::key::kUniqueName, std::string_view(demo.pass1->unique_name)}, {gr::message::key::kPortDirection, "input"}, {gr::message::key::kPortName, "in"}, {gr::message::key::kExportedName, "inExp"}, {gr::message::key::kExportFlag, true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
 
         expect(eq(demo.wrapper->dynamicInputPortsSize(), 1UZ));
         expect(eq(demo.wrapper->dynamicOutputPortsSize(), 1UZ));
@@ -341,11 +341,11 @@ const boost::ut::suite ExportPortsTests_ = [] {
         expect(awaitCondition(scheduler, [&scheduler] { return scheduler.state() == lifecycle::State::RUNNING; })) << "scheduler thread up and running w/ timeout";
         expect(scheduler.state() == lifecycle::State::RUNNING) << "scheduler thread up and running";
 
-        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.schedulerUniqueName, graph::property::kSubgraphExportPort,                                               //
-            property_map{{"uniqueBlockName", demo.pass2->unique_name.value()}, {"portDirection", "output"}, {"portName", "out"}, {"exportedName", "outExp"}, {"exportFlag", true}}, //
+        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.schedulerUniqueName, graph::property::kSubgraphExportPort,                                                                                                                               //
+            property_map{{gr::message::key::kUniqueName, demo.pass2->unique_name.value()}, {gr::message::key::kPortDirection, "output"}, {gr::message::key::kPortName, "out"}, {gr::message::key::kExportedName, "outExp"}, {gr::message::key::kExportFlag, true}}, //
             ReplyChecker{.expectedEndpoint = graph::property::kSubgraphExportedPort});
-        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.schedulerUniqueName, graph::property::kSubgraphExportPort,                                            //
-            property_map{{"uniqueBlockName", demo.pass1->unique_name.value()}, {"portDirection", "input"}, {"portName", "in"}, {"exportedName", "inExp"}, {"exportFlag", true}}, //
+        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.schedulerUniqueName, graph::property::kSubgraphExportPort,                                                                                                                            //
+            property_map{{gr::message::key::kUniqueName, demo.pass1->unique_name.value()}, {gr::message::key::kPortDirection, "input"}, {gr::message::key::kPortName, "in"}, {gr::message::key::kExportedName, "inExp"}, {gr::message::key::kExportFlag, true}}, //
             ReplyChecker{.expectedEndpoint = graph::property::kSubgraphExportedPort});
 
         for (const auto& block : graph.blocks()) {
@@ -445,18 +445,18 @@ const boost::ut::suite GraphInspectYamlTests_ = [] {
         const auto stopAndJoinSchedulerThreadHandle = gr::test::thread_pool::stopAndJoinAtExit(scheduler, schedulerThreadHandle);
         expect(awaitCondition(scheduler, [&scheduler] { return scheduler.state() == lifecycle::State::RUNNING; })) << "scheduler running";
 
-        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name,     //
-            graph::property::kGraphInspect, property_map{{"serialization_format", "yaml"s}}, //
+        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, graph.unique_name,                     //
+            graph::property::kGraphInspect, property_map{{gr::message::key::kSerializationFormat, "yaml"s}}, //
             [](const Message& reply) {
                 if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                     return false;
                 }
                 const gr::ValueMapView data     = gr::message::data(reply).value();
-                const auto             yamlData = data.find("yamlData");
-                expect(yamlData != data.cend()) << "yamlData key must be present";
+                const auto             yamlData = data.find(gr::message::key::kYaml);
+                expect(yamlData != data.cend()) << "gr:yaml must be present";
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>((*yamlData).second);
-                    expect(!yamlStr.empty()) << "yamlData must not be empty";
+                    expect(!yamlStr.empty()) << "gr:yaml must not be empty";
                     expect(yamlStr.find("ui_constraints") != std::string::npos);
                 }
                 return true;
@@ -548,18 +548,18 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
         const auto stopAndJoinSchedulerThreadHandle = gr::test::thread_pool::stopAndJoinAtExit(scheduler, schedulerThreadHandle);
         expect(awaitCondition(scheduler, [&scheduler] { return scheduler.state() == lifecycle::State::RUNNING; })) << "scheduler running";
 
-        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name,         //
-            scheduler::property::kSchedulerInspect, property_map{{"serialization_format", "yaml"s}}, //
+        testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name,                         //
+            scheduler::property::kSchedulerInspect, property_map{{gr::message::key::kSerializationFormat, "yaml"s}}, //
             [](const Message& reply) {
                 if (gr::message::endpoint(reply) != scheduler::property::kSchedulerInspected) {
                     return false;
                 }
                 const gr::ValueMapView data     = gr::message::data(reply).value();
-                const auto             yamlData = data.find("yamlData");
-                expect(yamlData != data.cend()) << "yamlData key must be present";
+                const auto             yamlData = data.find(gr::message::key::kYaml);
+                expect(yamlData != data.cend()) << "gr:yaml must be present";
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>((*yamlData).second);
-                    expect(!yamlStr.empty()) << "yamlData must not be empty";
+                    expect(!yamlStr.empty()) << "gr:yaml must not be empty";
                     expect(yamlStr.find("ui_constraints") != std::string::npos);
                 }
                 return true;

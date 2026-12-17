@@ -40,7 +40,7 @@ enum class Command : std::uint8_t {
 
 inline constexpr std::string_view kDefaultBlockProtocol = "MDPW03";
 
-namespace key { // the header fields of a message; its payload is `gr::tag::kUserData`
+namespace key { // header fields; the payload is `gr::tag::kUserData`
 inline constexpr DefaultTag<"cmd", std::uint8_t, "", "the gr::message::Command">                                                   kCmd;
 inline constexpr DefaultTag<"endpoint", std::string, "", "the property addressed or notified, e.g. Settings">                      kEndpoint;
 inline constexpr DefaultTag<"service_name", std::string, "", "unique name of the block addressed or replying; empty: every block"> kServiceName;
@@ -50,8 +50,40 @@ inline constexpr DefaultTag<"protocol", std::string, "", "protocol name and vers
 inline constexpr DefaultTag<"rbac", std::string, "", "role-based access-control token; absent: none">                              kRbac;
 
 inline constexpr auto kHeaderKeyList = std::make_tuple(kCmd, kEndpoint, kServiceName, kClientRequestID, kError, kProtocol, kRbac);
-static_assert(std::apply([](const auto&... keys) { return (tag::hasCanonicalKey(keys) && ...); }, kHeaderKeyList), "every header key has a canonical key of the same unit and wire type");
-static_assert(std::ranges::is_permutation(std::apply([](const auto&... keys) { return std::array{std::string_view(keys)...}; }, kHeaderKeyList), std::span(pmt::keys::kCanonical).subspan(pmt::keys::kTagKeys.size()) | std::views::transform(&pmt::keys::CanonicalKey::name)), "the canonical ids from kFirstMessageKeyId on are exactly the header keys");
+
+// the payload fields of the core properties (`block::property`, `graph::property`, `scheduler::property`); settings stay keyed by setting name
+inline constexpr DefaultTag<"heartbeat", std::uint64_t, "ns", "UTC time of a block's heartbeat">                                                  kHeartbeat;
+inline constexpr DefaultTag<"state", std::string, "", "lifecycle state name, e.g. RUNNING">                                                       kState;
+inline constexpr DefaultTag<"parameters", pmt::Value, "", "setting names to read, or setting values, of a settings context">                      kParameters;
+inline constexpr DefaultTag<"failed_to_set", property_map, "", "the settings a context refused, with their values">                               kFailedToSet;
+inline constexpr DefaultTag<"contexts", pmt::Value, "", "names of a block's settings contexts">                                                   kContexts;
+inline constexpr DefaultTag<"times", pmt::Value, "ns", "activation times of a block's settings contexts">                                         kTimes;
+inline constexpr DefaultTag<"warning", std::string, "", "a refusal or loss a block reports, and went on">                                         kWarning;
+inline constexpr DefaultTag<"types", pmt::Value, "", "registered block or scheduler type names">                                                  kTypes;
+inline constexpr DefaultTag<"unique_name", std::string, "", "unique name of the block addressed, created, grouped or whose port is exported">     kUniqueName;
+inline constexpr DefaultTag<"unique_names", pmt::Value, "", "unique names of the blocks to group">                                                kUniqueNames;
+inline constexpr DefaultTag<"serialization_format", std::string, "", "yaml: the reply carries GRC YAML text; otherwise a map">                    kSerializationFormat;
+inline constexpr DefaultTag<"port_direction", std::string, "", "input or output">                                                                 kPortDirection;
+inline constexpr DefaultTag<"port_name", std::string, "", "name of the inner port to export">                                                     kPortName;
+inline constexpr DefaultTag<"export_flag", bool, "", "true: export the port; false: withdraw it">                                                 kExportFlag;
+inline constexpr DefaultTag<"exported_name", std::string, "", "name of the port on the subgraph; empty: the inner name">                          kExportedName;
+inline constexpr DefaultTag<"type", std::string, "", "registered type name of the block to create">                                               kType;
+inline constexpr DefaultTag<"properties", property_map, "", "initial settings of the block to create">                                            kProperties;
+inline constexpr DefaultTag<"yaml", std::string, "", "a block or graph as GRC YAML text; in an emplace request, in place of type and properties"> kYaml;
+inline constexpr DefaultTag<"target_graph", std::string, "", "unique name of the (sub)graph a change applies to; absent: the root graph">         kTargetGraph;
+inline constexpr DefaultTag<"source_block", std::string, "", "unique name of an edge's source block">                                             kSourceBlock;
+inline constexpr DefaultTag<"source_port", std::string, "", "name of an edge's source port">                                                      kSourcePort;
+inline constexpr DefaultTag<"destination_block", std::string, "", "unique name of an edge's destination block">                                   kDestinationBlock;
+inline constexpr DefaultTag<"destination_port", std::string, "", "name of an edge's destination port">                                            kDestinationPort;
+inline constexpr DefaultTag<"min_buffer_size", gr::Size_t, "", "minimum buffer size of an edge; undefined_Size: the default">                     kMinBufferSize;
+inline constexpr DefaultTag<"weight", std::int32_t, "", "scheduling weight of an edge">                                                           kWeight;
+inline constexpr DefaultTag<"edge_name", std::string, "", "name of an edge">                                                                      kEdgeName;
+inline constexpr DefaultTag<"original_scheduler_state", std::int32_t, "", "the scheduler's lifecycle state before the graph was exchanged">       kOriginalSchedulerState;
+inline constexpr DefaultTag<"replaced_block_unique_name", std::string, "", "unique name of the block that was replaced">                          kReplacedBlockUniqueName;
+
+inline constexpr auto kPayloadKeyList = std::make_tuple(kHeartbeat, kState, kParameters, kFailedToSet, kContexts, kTimes, kWarning, kTypes, kUniqueName, kUniqueNames, kSerializationFormat, kPortDirection, kPortName, kExportFlag, kExportedName, kType, kProperties, kYaml, kTargetGraph, kSourceBlock, kSourcePort, kDestinationBlock, kDestinationPort, kMinBufferSize, kWeight, kEdgeName, kOriginalSchedulerState, kReplacedBlockUniqueName);
+static_assert(std::apply([](const auto&... keys) { return (tag::hasCanonicalKey(keys) && ...); }, std::tuple_cat(kHeaderKeyList, kPayloadKeyList)), "every message key has a canonical key of the same unit and wire type");
+static_assert(std::ranges::is_permutation(std::apply([](const auto&... keys) { return std::array{std::string_view(keys)...}; }, std::tuple_cat(kHeaderKeyList, kPayloadKeyList)), std::span(pmt::keys::kCanonical).subspan(pmt::keys::kTagKeys.size()) | std::views::transform(&pmt::keys::CanonicalKey::name)), "the canonical ids from kFirstMessageKeyId on are exactly the message keys");
 } // namespace key
 
 } // namespace message

@@ -109,7 +109,7 @@ inline constexpr std::uint16_t kEndMarkerId  = 0xFFFF;
 
 /** Authoritative canonical key list; name, unit and wire type are tied to Tag.hpp's DefaultTags by a static_assert there. */
 // Value::ValueType is the YaS-inspired tag used in PackedEntry.valueType.
-inline constexpr std::array<CanonicalKey, 44> kCanonical = {{
+inline constexpr std::array<CanonicalKey, 72> kCanonical = {{
     {0x0001, "gr:sample_rate", Value::ValueType::Float32, "Hz"},
     {0x0002, "gr:signal_name", Value::ValueType::String, ""},
     {0x0003, "gr:num_channels", Value::ValueType::UInt32, ""},
@@ -154,13 +154,49 @@ inline constexpr std::array<CanonicalKey, 44> kCanonical = {{
     {0x002A, "gr:error", Value::ValueType::Value, ""},
     {0x002B, "gr:protocol", Value::ValueType::String, ""},
     {0x002C, "gr:rbac", Value::ValueType::String, ""},
+    {0x002D, "gr:heartbeat", Value::ValueType::UInt64, "ns"},
+    {0x002E, "gr:state", Value::ValueType::String, ""},
+    {0x002F, "gr:parameters", Value::ValueType::Value, ""},
+    {0x0030, "gr:failed_to_set", Value::ValueType::Value, ""},
+    {0x0031, "gr:contexts", Value::ValueType::Value, ""},
+    {0x0032, "gr:times", Value::ValueType::Value, "ns"},
+    {0x0033, "gr:warning", Value::ValueType::String, ""},
+    {0x0034, "gr:types", Value::ValueType::Value, ""},
+    {0x0035, "gr:unique_name", Value::ValueType::String, ""},
+    {0x0036, "gr:unique_names", Value::ValueType::Value, ""},
+    {0x0037, "gr:serialization_format", Value::ValueType::String, ""},
+    {0x0038, "gr:port_direction", Value::ValueType::String, ""},
+    {0x0039, "gr:port_name", Value::ValueType::String, ""},
+    {0x003A, "gr:export_flag", Value::ValueType::Bool, ""},
+    {0x003B, "gr:exported_name", Value::ValueType::String, ""},
+    {0x003C, "gr:type", Value::ValueType::String, ""},
+    {0x003D, "gr:properties", Value::ValueType::Value, ""},
+    {0x003E, "gr:yaml", Value::ValueType::String, ""},
+    {0x003F, "gr:target_graph", Value::ValueType::String, ""},
+    {0x0040, "gr:source_block", Value::ValueType::String, ""},
+    {0x0041, "gr:source_port", Value::ValueType::String, ""},
+    {0x0042, "gr:destination_block", Value::ValueType::String, ""},
+    {0x0043, "gr:destination_port", Value::ValueType::String, ""},
+    {0x0044, "gr:min_buffer_size", Value::ValueType::UInt32, ""},
+    {0x0045, "gr:weight", Value::ValueType::Int32, ""},
+    {0x0046, "gr:edge_name", Value::ValueType::String, ""},
+    {0x0047, "gr:original_scheduler_state", Value::ValueType::Int32, ""},
+    {0x0048, "gr:replaced_block_unique_name", Value::ValueType::String, ""},
 }};
 
-/// ids from here on name message header fields (`gr::message::key`), which are neither settings nor stream tags
+/// ids from here on name message fields (`gr::message::key`): the header, and the payloads of the core properties; neither settings nor stream tags
 inline constexpr std::uint16_t kFirstMessageKeyId = 0x0026;
 
-/// the keys a setting of the same short name maps to: every canonical key but the message header fields
+/// the keys a setting of the same short name maps to: every canonical key but the message fields
 inline constexpr std::span<const CanonicalKey> kTagKeys = std::span(kCanonical).first(kFirstMessageKeyId - 1U);
+
+/// `gr::DefaultTag`, and any key that names its `value_type`
+template<typename TKey>
+concept TypedKey = requires(const TKey& key) {
+    typename TKey::value_type;
+    { key.shortKey() } -> std::convertible_to<std::string_view>;
+    std::string_view(key);
+};
 
 // Name → ID (compile-time). Returns kIdUnknown when the name is not in kCanonical.
 template<gr::meta::fixed_string Name>
@@ -170,17 +206,42 @@ inline constexpr std::uint16_t idOf = []() consteval {
 }();
 
 // libc-free (see gr::pmt::detail::keyEquals): reachable from the device-callable find/try_emplace path
+[[nodiscard]] inline constexpr std::uint32_t nameHash(std::string_view name) noexcept { // FNV-1a (Fowler, Noll, Vo)
+    std::uint32_t hash = 2166136261U;
+    for (const char c : name) {
+        hash = (hash ^ static_cast<std::uint8_t>(c)) * 16777619U;
+    }
+    return hash;
+}
+
+inline constexpr std::size_t kIdSlots = 256UZ;
+static_assert(kCanonical.size() <= kIdSlots / 2UZ, "a half-empty slot table keeps probes short and ends every miss at an empty slot");
+
+/// open addressing over `kCanonical` by `nameHash`: a slot holds a canonical id, `kIdUnknown` when empty
+inline constexpr std::array<std::uint16_t, kIdSlots> kIdBySlot = [] {
+    std::array<std::uint16_t, kIdSlots> slots{};
+    for (const CanonicalKey& entry : kCanonical) {
+        std::size_t slot = nameHash(entry.name) % kIdSlots;
+        while (slots[slot] != kIdUnknown) {
+            slot = (slot + 1UZ) % kIdSlots;
+        }
+        slots[slot] = entry.id;
+    }
+    return slots;
+}();
+
 [[nodiscard]] inline constexpr std::uint16_t lookupId(std::string_view name) noexcept {
     if (name.size() < 3UZ || name[0] != 'g' || name[1] != 'r' || name[2] != ':') {
         return kIdUnknown;
     }
-    for (const CanonicalKey& entry : kCanonical) {
-        if (gr::pmt::detail::keyEquals(entry.name, name)) {
-            return entry.id;
+    for (std::size_t slot = nameHash(name) % kIdSlots; kIdBySlot[slot] != kIdUnknown; slot = (slot + 1UZ) % kIdSlots) {
+        if (gr::pmt::detail::keyEquals(kCanonical[kIdBySlot[slot] - 1U].name, name)) {
+            return kIdBySlot[slot];
         }
     }
     return kIdUnknown;
 }
+static_assert(std::ranges::all_of(kCanonical, [](const CanonicalKey& key) { return lookupId(key.name) == key.id; }), "every canonical key is found by its name");
 
 template<std::uint16_t Id>
 inline constexpr Value::ValueType boundTypeOf = []() consteval {
@@ -2020,6 +2081,21 @@ public:
                 }
                 return Result{};
             }
+        }
+    }
+
+    /// typed by the key (`gr::DefaultTag`): strings, maps and `Value`s as views into this map, valid until it is changed
+    template<keys::TypedKey TKey>
+    [[nodiscard]] auto get_if(const TKey& key) const {
+        using T = typename TKey::value_type;
+        if constexpr (std::same_as<T, std::string>) {
+            return get_if<std::string_view>(std::string_view(key));
+        } else if constexpr (std::same_as<T, ValueMap>) {
+            return get_if<ValueMapView>(std::string_view(key));
+        } else if constexpr (std::same_as<T, Value>) {
+            return find_value(std::string_view(key));
+        } else {
+            return get_if<T>(std::string_view(key));
         }
     }
 

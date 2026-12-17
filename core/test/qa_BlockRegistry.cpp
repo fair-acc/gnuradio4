@@ -359,7 +359,7 @@ const boost::ut::suite<"BlockRegistry attach and detach"> attachTests = [] {
 
         const auto typesOf = [](std::optional<Message> reply) {
             expect(fatal(reply.has_value()));
-            return gr::test::getValueOrFail<std::vector<std::string>>(gr::message::data(*reply).value().find_value("types").value());
+            return gr::test::getValueOrFail<std::vector<std::string>>(gr::message::data(*reply).value().find_value(gr::message::key::kTypes).value());
         };
         expect(eq(typesOf(graph::listBlockTypes(registry, Message{})), std::vector<std::string>{"registry_test::Second", "registry_test::ThreeBlock"}));
         expect(eq(typesOf(graph::listSchedulerTypes(registry, Message{})), std::vector<std::string>{"registry_test::Plain", "registry_test::ThreeScheduler"}));

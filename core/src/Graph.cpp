@@ -308,7 +308,7 @@ std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message req
     std::ranges::sort(names);
     names.erase(std::ranges::unique(names).begin(), names.end());
     Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
-    return toReply(request, property_map{{"types", types}});
+    return toReply(request, property_map{{message::key::kTypes, types}});
 }
 
 std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request) {
@@ -319,7 +319,7 @@ std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message
     std::ranges::sort(names);
     names.erase(std::ranges::unique(names).begin(), names.end());
     Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
-    return toReply(request, property_map{{"types", types}});
+    return toReply(request, property_map{{message::key::kTypes, types}});
 }
 
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
@@ -328,7 +328,7 @@ std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& 
     if (!data.has_value()) {
         return toErrorReply(reply, "Invalid block specification");
     }
-    const std::string_view uniqueName = data->get_if<std::string_view>("uniqueName").value_or(std::string_view{});
+    const std::string_view uniqueName = data->get_if(message::key::kUniqueName).value_or(std::string_view{});
     if (uniqueName.empty()) {
         return toErrorReply(reply, "Invalid block specification");
     }
@@ -339,15 +339,15 @@ std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& 
         return toErrorReply(reply, gr::format("Block {} was not found in {}", uniqueName, graph.unique_name));
     }
 
-    if (data->get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml") {
-        return toReply(reply, property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}});
+    if (data->get_if(message::key::kSerializationFormat).value_or(std::string_view{}) == "yaml") {
+        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}});
     }
     return toReply(reply, serializeBlock(*it, BlockSerializationFlags::All, registry));
 }
 
 std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& graph, Message request) {
     const std::expected<ValueMapView, Error> data          = message::data(request);
-    const bool                               yamlSerialize = data.has_value() && data->get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml";
+    const bool                               yamlSerialize = data.has_value() && data->get_if(message::key::kSerializationFormat).value_or(std::string_view{}) == "yaml";
     property_map                             payload;
     if (!yamlSerialize) {
         payload = [&] {
@@ -374,7 +374,7 @@ std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& 
             return result;
         }();
     } else {
-        payload = property_map{{"yamlData", saveGrc(graph, registry)}};
+        payload = property_map{{message::key::kYaml, saveGrc(graph, registry)}};
     }
 
     request.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(graph::property::kGraphInspected));

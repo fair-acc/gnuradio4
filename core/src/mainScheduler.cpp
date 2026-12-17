@@ -48,7 +48,7 @@ int main() {
         return EXIT_FAILURE;
     }
     gr::emit<gr::message::Command::Set>(toScheduler, gr::property_map{{"name", "sink"}}, {.endpoint = gr::block::property::kSetting, .serviceName = sinkName});
-    gr::emit<gr::message::Command::Set>(toScheduler, gr::property_map{{"uniqueName", doublerName}, {"type", "scale"}, {"properties", gr::property_map{}}}, {.endpoint = gr::scheduler::property::kReplaceBlock, .serviceName = sched.unique_name});
+    gr::emit<gr::message::Command::Set>(toScheduler, gr::property_map{{gr::message::key::kUniqueName, doublerName}, {gr::message::key::kType, "scale"}, {gr::message::key::kProperties, gr::property_map{}}}, {.endpoint = gr::scheduler::property::kReplaceBlock, .serviceName = sched.unique_name});
 
     for (std::size_t stepCount = 0UZ; stepCount < kSteps; ++stepCount) {
         std::ignore = sched.step();

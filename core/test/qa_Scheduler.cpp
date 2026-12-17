@@ -807,7 +807,7 @@ const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
         bool       sawPoolError = false;
         for (const auto& msg : messages) {
             if (gr::message::endpoint(msg) == "settings" && gr::message::data(msg).has_value()) {
-                expect(gr::message::data(msg)->value_or<std::string>("error", std::string()).contains(kBogusPoolName)) << "the notice names the rejected pool";
+                expect(gr::message::data(msg)->value_or<std::string>(gr::message::key::kWarning, std::string()).contains(kBogusPoolName)) << "the notice names the rejected pool";
                 sawPoolError = true;
             }
         }
@@ -1294,7 +1294,7 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
             scheduler::Simple<TPolicy::value> sched;
             expect(sched.exchange(std::move(flow)).has_value());
             expect(toScheduler.connect(sched.msgIn).has_value());
-            auto requestStop = [&toScheduler, &sched] { emit<Command::Set>(toScheduler, {{"state", std::string(gr::meta::enumName(REQUESTED_STOP).value_or(""))}}, {.endpoint = block::property::kLifeCycleState, .serviceName = sched.unique_name}); };
+            auto requestStop = [&toScheduler, &sched] { emit<Command::Set>(toScheduler, {{gr::message::key::kState, std::string(gr::meta::enumName(REQUESTED_STOP).value_or(""))}}, {.endpoint = block::property::kLifeCycleState, .serviceName = sched.unique_name}); };
 
             std::vector<std::future<std::expected<void, Error>>> runs; // a single-threaded run lives in the thread that started it
             const auto                                           stopAndJoinRuns = gr::test::thread_pool::stopAndJoinAtExit(sched, runs);

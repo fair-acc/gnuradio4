@@ -192,10 +192,10 @@ protected:
     static std::optional<Message> subgraphExportHandler(void* context, Message message) {
         auto*                                 wrapper             = static_cast<GraphWrapper*>(context);
         const ValueMapView                    data                = message::data(message).value_or(ValueMapView{});
-        const std::optional<std::string_view> uniqueBlockName     = data.get_if<std::string_view>("uniqueBlockName");
-        const std::optional<std::string_view> portDirectionString = data.get_if<std::string_view>("portDirection");
-        const std::optional<std::string_view> portName            = data.get_if<std::string_view>("portName");
-        const bool*                           exportFlag          = data.get_if<bool>("exportFlag");
+        const std::optional<std::string_view> uniqueBlockName     = data.get_if(message::key::kUniqueName);
+        const std::optional<std::string_view> portDirectionString = data.get_if(message::key::kPortDirection);
+        const std::optional<std::string_view> portName            = data.get_if(message::key::kPortName);
+        const bool*                           exportFlag          = data.get_if(message::key::kExportFlag);
         if (!uniqueBlockName.has_value() || !portDirectionString.has_value() || !portName.has_value() || exportFlag == nullptr) {
             return toErrorReply(message, gr::format("Invalid definition for the kSubgraphExportPort message {}", message));
         }
@@ -204,7 +204,7 @@ protected:
 
         std::string_view exportedName;
         if (*exportFlag) {
-            const std::optional<std::string_view> exportedNameText = data.get_if<std::string_view>("exportedName");
+            const std::optional<std::string_view> exportedNameText = data.get_if(message::key::kExportedName);
             if (!exportedNameText.has_value()) {
                 return toErrorReply(message, gr::format("Invalid definition for exportName in the kSubgraphExportPort message {}", message));
             }
