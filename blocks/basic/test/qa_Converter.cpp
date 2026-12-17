@@ -430,7 +430,7 @@ const boost::ut::suite<"ConversionBoundaryTests"> conversionBoundaryTests = [] {
             if (!data.has_value()) {
                 return false;
             }
-            const auto error = data->find("error");
+            const auto error = data->find(gr::message::key::kWarning);
             return error != data->end() && (*error).second.value_or(std::string_view{}).contains("is not connected");
         });
         expect(eq(notConnected, 0)) << "both outputs are optional";

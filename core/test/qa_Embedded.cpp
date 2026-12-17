@@ -568,7 +568,7 @@ connections:
         expect(sched.msgOut.connect(fromScheduler).has_value()) << "connect scheduler.msgOut -> client";
 
         gr::emit<message::Command::Set>(toScheduler, //
-            property_map{{"type", "count_source"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = sched.unique_name});
+            property_map{{gr::message::key::kType, "count_source"}, {gr::message::key::kProperties, property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = sched.unique_name});
 
         sched.processScheduledMessages();
 
@@ -599,7 +599,7 @@ connections:
         gr::MsgPortIn  fromScheduler;
         expect(toScheduler.connect(sched.msgIn).has_value());
         expect(sched.msgOut.connect(fromScheduler).has_value());
-        gr::emit<message::Command::Set>(toScheduler, property_map{{"type", "count_source"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = sched.unique_name});
+        gr::emit<message::Command::Set>(toScheduler, property_map{{gr::message::key::kType, "count_source"}, {gr::message::key::kProperties, property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = sched.unique_name});
         sched.processScheduledMessages();
 
         expect(eq(sched.graph().blocks().size(), 0UZ));
@@ -636,7 +636,7 @@ connections:
         gr::MsgPortIn  fromScheduler;
         expect(toScheduler.connect(sched.msgIn).has_value());
         expect(sched.msgOut.connect(fromScheduler).has_value());
-        gr::emit<message::Command::Set>(toScheduler, property_map{{"uniqueName", replacedName}, {"type", "scale_by_3"}, {"properties", property_map{}}}, {.endpoint = scheduler::property::kReplaceBlock, .serviceName = sched.unique_name});
+        gr::emit<message::Command::Set>(toScheduler, property_map{{gr::message::key::kUniqueName, replacedName}, {gr::message::key::kType, "scale_by_3"}, {gr::message::key::kProperties, property_map{}}}, {.endpoint = scheduler::property::kReplaceBlock, .serviceName = sched.unique_name});
         sched.processScheduledMessages();
 
         ReaderSpanLike auto replies  = fromScheduler.streamReader().get(fromScheduler.streamReader().available());

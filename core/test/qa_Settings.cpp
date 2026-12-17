@@ -707,7 +707,7 @@ const boost::ut::suite AnnotationTests = [] {
         auto messages = fromBlock.streamReader().get(fromBlock.streamReader().available());
         expect(eq(messages.size(), 1UZ)) << fatal;
         expect(gr::message::data(messages[0]).has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph";
-        const std::string reason = gr::message::data(messages[0]).has_value() ? gr::message::data(messages[0])->value_or<std::string>("error", std::string()) : std::string();
+        const std::string reason = gr::message::data(messages[0]).has_value() ? gr::message::data(messages[0])->value_or<std::string>(gr::message::key::kWarning, std::string()) : std::string();
         expect(reason.contains("sample_rate")) << reason;
         std::ignore = messages.consume(messages.size());
     };
@@ -1629,7 +1629,7 @@ const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
         expect(eq(messages.size(), 1UZ)) << "one notice" << fatal;
         expect(eq(gr::message::endpoint(messages[0]), std::string("settings")));
         expect(gr::message::data(messages[0]).has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph" << fatal;
-        expect(eq(gr::message::data(messages[0])->value_or<std::string>("error", std::string()), std::string("accept is false; keeping the previous settings")));
+        expect(eq(gr::message::data(messages[0])->value_or<std::string>(gr::message::key::kWarning, std::string()), std::string("accept is false; keeping the previous settings")));
     };
 
     "the stored set holds what was put back, so the next activation does not refuse again"_test = [] {

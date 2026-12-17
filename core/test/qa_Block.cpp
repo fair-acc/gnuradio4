@@ -1649,7 +1649,7 @@ struct ScopedLogBackend {
         if (!data.has_value()) {
             return false;
         }
-        const auto it = data->find("error");
+        const auto it = data->find(gr::message::key::kWarning);
         return it != data->end() && (*it).second.value_or(std::string_view{}).contains(text);
     }));
 }
@@ -1795,7 +1795,7 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
         const std::vector<gr::Message> firstRun = fallbacksSent();
         expect(fatal(eq(firstRun.size(), 1UZ))) << "once per run, not once per call";
         expect(gr::message::data(firstRun[0]).has_value() && gr::message::data(firstRun[0])->value_or<std::string>("compute_domain", std::string{}) == "gpu");
-        expect(gr::message::data(firstRun[0]).has_value() && gr::message::data(firstRun[0])->value_or<std::string>("reason", std::string{}) == kReason);
+        expect(gr::message::data(firstRun[0]).has_value() && gr::message::data(firstRun[0])->value_or<std::string>(gr::message::key::kWarning, std::string{}) == kReason);
 
         for (const lifecycle::State next : {lifecycle::State::REQUESTED_STOP, lifecycle::State::STOPPED, lifecycle::State::INITIALISED, lifecycle::State::RUNNING}) {
             expect(fatal(block.changeStateTo(next).has_value()));

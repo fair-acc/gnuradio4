@@ -287,7 +287,7 @@ struct ErrorMessages {
         for (const gr::Message& message : span) {
             if (!gr::message::data(message).has_value()) {
                 found.push_back(gr::message::data(message).error().message);
-            } else if (const auto reason = gr::message::data(message)->template get_if<std::string_view>(gr::blocks::trigger::detail::kErrorKey)) {
+            } else if (const auto reason = gr::message::data(message)->get_if(gr::message::key::kWarning)) {
                 found.emplace_back(*reason);
             }
         }

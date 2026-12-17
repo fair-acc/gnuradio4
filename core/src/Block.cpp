@@ -7,19 +7,13 @@ namespace {
 
 [[nodiscard]] Message missingData(const BlockBase& block, Message& message, log::CallSite location = {}) { return toErrorReply(message, gr::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), message::endpoint(message), message), location); }
 
-/// the context and its time, each under its full key or else its short key; nullopt without a context string
 [[nodiscard]] std::optional<SettingsCtx> settingsCtxOf(const ValueMapView& data) {
-    std::optional<std::string_view> context = data.get_if<std::string_view>(std::string_view{gr::tag::kContext});
-    if (!context.has_value()) {
-        context = data.get_if<std::string_view>(gr::tag::kContext.shortKey());
-    }
+    const std::optional<std::string_view> context = data.get_if(gr::tag::kContext).or_else([&data] { return data.get_if<std::string_view>(gr::tag::kContext.shortKey()); });
     if (!context.has_value()) {
         return std::nullopt;
     }
-    const std::uint64_t* time = data.get_if<std::uint64_t>(std::string_view{gr::tag::kContextTime});
-    if (time == nullptr) {
-        time = data.get_if<std::uint64_t>(gr::tag::kContextTime.shortKey());
-    }
+    const std::uint64_t* fullKeyTime = data.get_if(gr::tag::kContextTime);
+    const std::uint64_t* time        = fullKeyTime != nullptr ? fullKeyTime : data.get_if<std::uint64_t>(gr::tag::kContextTime.shortKey());
     return SettingsCtx{.time = time != nullptr ? *time : 0U, .context = std::string(*context)};
 }
 } // namespace
@@ -48,7 +42,7 @@ void BlockBase::reportRefusedSettings(const property_map& refused) noexcept {
 
 void BlockBase::reportRefusedSettings(std::string_view reason) noexcept {
     gr::log::warning("{}: {}", cbName(), reason);
-    emitMessage("settings", property_map{{"error", std::string(reason)}});
+    emitMessage("settings", property_map{{message::key::kWarning, std::string(reason)}});
 }
 
 void BlockBase::publishPendingNotifications() {
@@ -66,7 +60,7 @@ void BlockBase::publishPendingNotifications() {
     if (propertySubscriptions.contains(block::property::kHeartbeat)) {
         using namespace std::chrono;
         const auto nanosecondsCount = static_cast<uint64_t>(duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count());
-        notifyListeners(block::property::kHeartbeat, property_map{{"heartbeat", nanosecondsCount}});
+        notifyListeners(block::property::kHeartbeat, property_map{{message::key::kHeartbeat, nanosecondsCount}});
     }
 }
 
@@ -169,7 +163,7 @@ std::optional<Message> BlockBase::propertyCallbackHeartbeat(Message message) {
     using enum gr::message::Command;
     if (message::cmd(message) == Set || message::cmd(message) == Get) {
         auto nanosecondsCount = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-        return toReply(message, property_map{{"heartbeat", nanosecondsCount}});
+        return toReply(message, property_map{{message::key::kHeartbeat, nanosecondsCount}});
     }
 
     return unsupportedCommand(*this, message);
@@ -188,9 +182,9 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(Message message
     using enum gr::message::Command;
     if (message::cmd(message) == Set) {
         const std::expected<ValueMapView, Error> payload   = message::data(message);
-        const std::optional<std::string_view>    stateName = payload.has_value() ? payload->get_if<std::string_view>("state") : std::nullopt;
+        const std::optional<std::string_view>    stateName = payload.has_value() ? payload->get_if(message::key::kState) : std::nullopt;
         if (!stateName.has_value()) {
-            return toErrorReply(message, gr::format("propertyCallbackLifecycleState - cannot set block state w/o 'state' string, msg: {}", message));
+            return toErrorReply(message, gr::format("propertyCallbackLifecycleState - cannot set block state w/o '{}' string, msg: {}", std::string_view(message::key::kState), message));
         }
 
         const auto state = gr::meta::parseEnum<lifecycle::State>(*stateName);
@@ -206,7 +200,7 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(Message message
     }
 
     if (message::cmd(message) == Get) {
-        return toReply(message, property_map{{"state", std::string(gr::meta::enumName(cbState()).value_or(""))}});
+        return toReply(message, property_map{{message::key::kState, std::string(gr::meta::enumName(cbState()).value_or(""))}});
     }
 
     return unsupportedCommand(*this, message);
@@ -321,7 +315,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(Message message) {
     property_map parameters;
     if (message::cmd(message) == Get) {
         Tensor<Value> paramKeys;
-        if (const std::optional<Value> keysEntry = payload->find_value("parameters")) {
+        if (const std::optional<Value> keysEntry = payload->get_if(message::key::kParameters)) {
             if (auto keys = keysEntry->get_if<TensorView<Value>>()) {
                 paramKeys = keys->owned();
             } else {
@@ -334,15 +328,15 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(Message message) {
         if (auto params = cbSettings().getStored(paramKeyStrings, *ctx); params.has_value()) {
             parameters = params.value();
         }
-        return toReply(message, property_map{{"parameters", parameters}});
+        return toReply(message, property_map{{message::key::kParameters, parameters}});
     }
 
     if (message::cmd(message) == Set) {
-        if (const std::optional<ValueMapView> params = payload->get_if<ValueMapView>("parameters")) {
+        if (const std::optional<ValueMapView> params = payload->get_if<ValueMapView>(message::key::kParameters)) {
             parameters = property_map(*params);
         }
 
-        return toReply(message, property_map{{"failed_to_set", cbSettings().set(parameters, *ctx)}});
+        return toReply(message, property_map{{message::key::kFailedToSet, cbSettings().set(parameters, *ctx)}});
     }
 
     if (message::cmd(message) == Disconnect) {
@@ -373,7 +367,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsContexts(Message messa
             }
         }
 
-        return toReply(message, property_map{{"contexts", std::move(contexts)}, {"times", std::move(times)}});
+        return toReply(message, property_map{{message::key::kContexts, std::move(contexts)}, {message::key::kTimes, std::move(times)}});
     }
 
     return unsupportedCommand(*this, message);

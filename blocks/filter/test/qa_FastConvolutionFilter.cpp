@@ -128,7 +128,7 @@ const auto fastConvolution = [] {
         if (const std::size_t available = fromBlock.streamReader().available(); available != 0UZ) {
             auto span = fromBlock.streamReader().get(available);
             for (const gr::Message& message : span) {
-                refused = refused || (gr::message::data(message).has_value() && gr::message::data(message)->value_or<std::string>("error", std::string{}).contains("at least one tap"));
+                refused = refused || (gr::message::data(message).has_value() && gr::message::data(message)->value_or<std::string>(gr::message::key::kWarning, std::string{}).contains("at least one tap"));
             }
             std::ignore = span.consume(available);
         }

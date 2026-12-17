@@ -546,7 +546,7 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         const std::size_t blocksBefore = scheduler.graph().blocks().size();
 
         auto reply = sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, scheduler::property::kEmplaceBlock, //
-            property_map{{"type", "MyAlphaBlock"s}, {"properties", property_map{}}},                                                 //
+            property_map{{gr::message::key::kType, "MyAlphaBlock"s}, {gr::message::key::kProperties, property_map{}}},               //
             [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(reply.has_value()) << "kEmplaceBlock must succeed";
@@ -587,7 +587,7 @@ const boost::ut::suite EmplaceBlockFromYamlAssetTests = [] {
         expect(awaitCondition(scheduler, [&] { return scheduler.state() == lifecycle::State::RUNNING; })) << "scheduler must reach RUNNING";
 
         auto reply = sendAndWaitForReply<Set>(toScheduler, fromScheduler, scheduler.unique_name, scheduler::property::kEmplaceBlock, //
-            property_map{{"type", "MyAlphaBlock"s}, {"properties", property_map{}}},                                                 //
+            property_map{{gr::message::key::kType, "MyAlphaBlock"s}, {gr::message::key::kProperties, property_map{}}},               //
             [](const Message& msg) { return gr::message::endpoint(msg) == scheduler::property::kBlockEmplaced; });
 
         expect(reply.has_value()) << fatal << "kEmplaceBlock must succeed";

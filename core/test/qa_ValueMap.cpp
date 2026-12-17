@@ -26,8 +26,8 @@ const boost::ut::suite<"ValueMap - canonical key registry"> _registry_suite = []
     namespace k = gr::pmt::keys;
     using gr::pmt::Value;
 
-    "registry has 44 entries: the 37 DefaultTags of Tag.hpp, then the 7 message header keys"_test = [] {
-        expect(eq(k::kCanonical.size(), 44UZ));
+    "the registry holds the tag keys, then the message keys"_test = [] {
+        expect(eq(k::kCanonical.size(), 72UZ));
         expect(eq(k::kTagKeys.size(), 37UZ));
     };
 
@@ -79,11 +79,14 @@ const boost::ut::suite<"ValueMap - canonical key registry"> _registry_suite = []
         expect(eq(k::lookupShortId(""), k::kIdUnknown));
     };
 
-    "message header keys have canonical ids, but no setting of the same name maps to them"_test = [] {
+    "message keys have canonical ids, but no setting of the same name maps to them"_test = [] {
         expect(eq(k::idOf<"gr:cmd">, std::uint16_t{0x0026}));
         expect(eq(k::lookupId("gr:endpoint"), std::uint16_t{0x0027}));
         expect(eq(k::idOf<"gr:rbac">, std::uint16_t{0x002C}));
-        for (const std::string_view name : {"cmd"sv, "endpoint"sv, "service_name"sv, "client_request_id"sv, "error"sv, "protocol"sv, "rbac"sv}) {
+        expect(eq(k::idOf<"gr:heartbeat">, std::uint16_t{0x002D}));
+        expect(eq(k::lookupId("gr:replaced_block_unique_name"), std::uint16_t{0x0048}));
+        expect(eq(k::lookupId("gr:no_such_key"), k::kIdUnknown));
+        for (const std::string_view name : {"cmd"sv, "endpoint"sv, "service_name"sv, "client_request_id"sv, "error"sv, "protocol"sv, "rbac"sv, "state"sv, "parameters"sv, "type"sv, "value"sv, "weight"sv, "unique_name"sv}) {
             expect(eq(k::lookupShortId(name), k::kIdUnknown)) << "a setting named" << name << "is not forwarded as a tag";
         }
         const auto flags = k::idFlagsWhere([](std::string_view) { return true; });
@@ -149,7 +152,7 @@ const boost::ut::suite<"ValueMap - canonical key registry"> _registry_suite = []
 
     "boundTypeOf returns Monostate for unregistered ids"_test = [] {
         expect(eq(k::boundTypeOf<0x0000>, Value::ValueType::Monostate));
-        expect(eq(k::boundTypeOf<0x0030>, Value::ValueType::Monostate));
+        expect(eq(k::boundTypeOf<0x007F>, Value::ValueType::Monostate));
         expect(eq(k::boundTypeOf<0x7FFF>, Value::ValueType::Monostate));
     };
 

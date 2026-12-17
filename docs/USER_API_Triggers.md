@@ -19,7 +19,7 @@ The transports differ in latency and accuracy, not in meaning: a map built for o
    `Then`, `While`, `Coincidence` and `MultiChannelRecorder` take `reference = decision` (the root `trigger_time`) or `reference = start` (the start tuple in `trigger_meta_info`, the decision time where an event carries none).
    Any other consumer acts on the leading edge by composition with the trigger of that edge.
 7. **Recoverable errors are messages, not events.**
-   A refused setting, an undated or dropped event or an overflow is a warning in the log and a non-fatal `Notify` on the block's `msgOut`, carrying `{"error": reason}`; `evtOut` carries functional events only.
+   A refused setting, an undated or dropped event or an overflow is a warning in the log and a non-fatal `Notify` on the block's `msgOut`, carrying the reason under `gr::message::key::kWarning` (`gr:warning`); `evtOut` carries functional events only.
    A value outside a setting's `gr::Limits<>` and a filter that does not compile are refused and reported the same way.
    The `Error` kind is kept for a block that cannot continue.
 8. **Degrade, never drop.**
@@ -110,7 +110,7 @@ this->emitMessage("/triggers", trigger); // a Notify on the block's built-in msg
 void processMessages(gr::MsgPortIn& /*port*/, std::span<const gr::Message> messages) {
     for (const gr::Message& message : messages) {
         const auto payload = gr::message::data(message);
-        if (payload && payload->contains("error")) { /* a refusal or loss the block reports, and went on */ }
+        if (payload && payload->contains(gr::message::key::kWarning)) { /* a refusal or loss the block reports, and went on */ }
         else if (payload) { /* the same trigger map: payload->... */ }
     }
 }

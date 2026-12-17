@@ -145,7 +145,7 @@ struct Refusals {
     } name;
     std::vector<std::string> reasons;
 
-    void emitMessage(std::string_view /*endpoint*/, const gr::property_map& message) { reasons.emplace_back(gr::property_map_view{message}.value_or<std::string_view>(primitives::kErrorKey, std::string_view{})); }
+    void emitMessage(std::string_view /*endpoint*/, const gr::property_map& message) { reasons.emplace_back(gr::property_map_view{message}.get_if(gr::message::key::kWarning).value_or(std::string_view{})); }
 };
 
 struct TaggedAt {

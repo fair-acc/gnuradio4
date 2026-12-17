@@ -168,21 +168,21 @@ struct ReplyChecker {
 
 inline std::string sendAndWaitMessageEmplaceBlock(gr::MsgPortOut& toGraph, gr::MsgPortIn& fromGraph, std::string type, property_map properties, std::string serviceName = "", std::source_location sourceLocation = std::source_location::current()) {
     auto reply = testing::sendAndWaitForReply<gr::message::Command::Set>(toGraph, fromGraph, serviceName, gr::scheduler::property::kEmplaceBlock, //
-        {{"type", std::move(type)}, {"properties", std::move(properties)}},                                                                       //
+        {{gr::message::key::kType, std::move(type)}, {gr::message::key::kProperties, std::move(properties)}},                                     //
         ReplyChecker{.expectedEndpoint = gr::scheduler::property::kBlockEmplaced}, "", sourceLocation);
 
     return gr::test::getValueOrFail<std::string>(gr::message::data(reply.value()).value().find_value("unique_name").value(), sourceLocation);
 };
 
 inline void sendAndWaitMessageEmplaceEdge(gr::MsgPortOut& toGraph, gr::MsgPortIn& fromGraph, std::string sourceBlock, std::string sourcePort, std::string destinationBlock, std::string destinationPort, std::string serviceName = "", std::source_location sourceLocation = std::source_location::current()) {
-    gr::property_map data = {                                                 //
-        {gr::serialization_fields::EDGE_SOURCE_BLOCK, sourceBlock},           //
-        {gr::serialization_fields::EDGE_SOURCE_PORT, sourcePort},             //
-        {gr::serialization_fields::EDGE_DESTINATION_BLOCK, destinationBlock}, //
-        {gr::serialization_fields::EDGE_DESTINATION_PORT, destinationPort},   //
-        {gr::serialization_fields::EDGE_MIN_BUFFER_SIZE, gr::undefined_Size}, //
-        {gr::serialization_fields::EDGE_WEIGHT, 0},                           //
-        {gr::serialization_fields::EDGE_NAME, "unnamed edge"}};
+    gr::property_map data = {                                    //
+        {gr::message::key::kSourceBlock, sourceBlock},           //
+        {gr::message::key::kSourcePort, sourcePort},             //
+        {gr::message::key::kDestinationBlock, destinationBlock}, //
+        {gr::message::key::kDestinationPort, destinationPort},   //
+        {gr::message::key::kMinBufferSize, gr::undefined_Size},  //
+        {gr::message::key::kWeight, 0},                          //
+        {gr::message::key::kEdgeName, "unnamed edge"}};
     testing::sendAndWaitForReply<gr::message::Command::Set>(toGraph, fromGraph, serviceName, gr::scheduler::property::kEmplaceEdge, data, //
         ReplyChecker{.expectedEndpoint = gr::scheduler::property::kEdgeEmplaced}, "", sourceLocation);
 };

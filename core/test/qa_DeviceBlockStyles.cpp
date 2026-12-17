@@ -455,7 +455,7 @@ int main() {
             const ChainResult reported = runChainFull<gr::testing::GainInDouble>(domain, kN, [](auto&) {});
             expect(eq(reported.fallbacks.size(), 1UZ)) << "one ComputeDomainFallback message per run on " << domain;
             expect(!reported.fallbacks.empty() && reported.fallbacks[0].value_or<std::string>("compute_domain", std::string{}) == domain);
-            expect(!reported.fallbacks.empty() && !reported.fallbacks[0].value_or<std::string>("reason", std::string{}).empty()) << "it names why";
+            expect(!reported.fallbacks.empty() && !reported.fallbacks[0].value_or<std::string>(gr::message::key::kWarning, std::string{}).empty()) << "it names why";
             const auto required = runChain<gr::testing::GainInDouble>(std::string(domain) + "!", kN, [](auto&) {});
             expect(lt(required.size(), static_cast<std::size_t>(kN))) << "'!' turns the fallback into a stop on " << domain;
         }
@@ -467,7 +467,7 @@ int main() {
         const ChainResult      fallen = runChainFull<gr::styles::HostOnlyGain>(domain, kN, [](auto&) {});
         expect(sameSamples(fallen.samples, runChain<gr::styles::HostOnlyGain>("host", kN, [](auto&) {}))) << "the host answer on " << domain;
         expect(eq(fallen.fallbacks.size(), 1UZ)) << "one ComputeDomainFallback message on " << domain;
-        expect(!fallen.fallbacks.empty() && fallen.fallbacks[0].value_or<std::string>("reason", std::string{}).contains("offers no device path"));
+        expect(!fallen.fallbacks.empty() && fallen.fallbacks[0].value_or<std::string>(gr::message::key::kWarning, std::string{}).contains("offers no device path"));
     } | gr::testing::kOffloadDomains;
 
     "style 1b: pmr array settings are re-seated onto device memory and read by the kernel"_test = [syclAvailable] {

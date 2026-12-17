@@ -99,7 +99,7 @@ const boost::ut::suite GraphMessageTests = [] {
 
             if (gr::message::data(reply).has_value()) {
                 const gr::ValueMapView dataMap    = gr::message::data(reply).value();
-                auto                   foundTypes = dataMap.find("types");
+                auto                   foundTypes = dataMap.find(gr::message::key::kTypes);
                 if (foundTypes != dataMap.end()) {
                     const Value typesEntry = (*foundTypes).second; // bind to lvalue; ValueMap iter yields by value
                     if (typesEntry.holds<Tensor<Value>>()) {

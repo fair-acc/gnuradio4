@@ -80,8 +80,6 @@ struct InlineText {
     }
 };
 
-inline constexpr std::string_view kErrorKey = "error";
-
 /** the last refusal a block reported from `settingsChanged`, so that re-applying the same settings does not report it again, and whether it still waits for the message output */
 struct ErrorMemory {
     InlineText last;
@@ -90,7 +88,7 @@ struct ErrorMemory {
 
 /**
  * a recoverable failure the flow graph should see: a warning in the log and a non-fatal notify message
- * {"error": reason} on the block's message output; host only, a device kernel counts instead.
+ * {gr::message::key::kWarning: reason} on the block's message output; host only, a device kernel counts instead.
  * Initial settings are applied before the scheduler connects that output, so a block with an `_deferredError`
  * keeps a refusal made then and sends it from `sendDeferredError` when it starts
  */
@@ -112,7 +110,7 @@ void reportError(const TBlock& block, std::string_view endpoint, std::string_vie
     } else {
         gr::log::warning("{}: {}", block.name.value, reason);
     }
-    sender.emitMessage(endpoint, gr::property_map{{std::string(kErrorKey), std::string(reason)}});
+    sender.emitMessage(endpoint, gr::property_map{{gr::message::key::kWarning, std::string(reason)}});
 }
 
 /** a filter that does not compile is refused through `reportError` and leaves `into` as it was */
@@ -141,7 +139,7 @@ template<typename TBlock>
 void sendDeferredError(TBlock& block) noexcept {
     if (block._deferredError.waiting) {
         block._deferredError.waiting = false;
-        block.emitMessage("start()", gr::property_map{{std::string(kErrorKey), std::string(block._deferredError.last.view())}});
+        block.emitMessage("start()", gr::property_map{{gr::message::key::kWarning, std::string(block._deferredError.last.view())}});
     }
 }
 
