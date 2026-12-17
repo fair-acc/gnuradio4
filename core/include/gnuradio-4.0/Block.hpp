@@ -510,7 +510,7 @@ namespace block::property {
 /// as a vtable would break the aggregate initialisation of derived blocks.
 /// A derived block registers its own callbacks as member pointers: `static_cast<BlockBase::PropertyCallback>(&MyBlock::propertyCallbackX)`.
 struct BlockBase {
-    using PropertyCallback = std::optional<Message> (BlockBase::*)(std::string_view, Message);
+    using PropertyCallback = std::optional<Message> (BlockBase::*)(Message);
 
     /// how BlockBase's out-of-line code reaches the block it is part of, one table per block type
     struct Accessors {
@@ -570,26 +570,27 @@ struct BlockBase {
     void publishPendingNotifications();
 
     /// answers the messages addressed to this block, or to every block, through the matching property callback;
+    /// `Subscribe` and `Unsubscribe` of a registered property update `propertySubscriptions` here, for `notifyListeners`;
     /// a reply that does not fit into `msgOut` is dropped and counted in `_repliesDroppedOnFullMsgOut`
     void processMessages(const MsgPortInBuiltin& port, std::span<const Message> messages);
 
     /// sends `reply` as `Final` from `serviceName` on `msgOut`; dropped when `msgOut` is unconnected, dropped and counted when it is full
     void sendReply(Message reply, std::string_view serviceName);
 
-    // 12 callback implementations (compiled once, not per block type)
-    std::optional<Message> propertyCallbackHeartbeat(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackEcho(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackLifecycleState(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackSettings(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackStagedSettings(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackStoreDefaults(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackResetDefaults(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackActiveContext(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackSettingsCtx(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackSettingsContexts(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackMetaInformation(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackUiConstraints(std::string_view propertyName, Message message);
-    std::optional<Message> propertyCallbackSubgraphExport(std::string_view propertyName, Message message);
+    // compiled once, not per block type
+    std::optional<Message> propertyCallbackHeartbeat(Message message);
+    std::optional<Message> propertyCallbackEcho(Message message);
+    std::optional<Message> propertyCallbackLifecycleState(Message message);
+    std::optional<Message> propertyCallbackSettings(Message message);
+    std::optional<Message> propertyCallbackStagedSettings(Message message);
+    std::optional<Message> propertyCallbackStoreDefaults(Message message);
+    std::optional<Message> propertyCallbackResetDefaults(Message message);
+    std::optional<Message> propertyCallbackActiveContext(Message message);
+    std::optional<Message> propertyCallbackSettingsCtx(Message message);
+    std::optional<Message> propertyCallbackSettingsContexts(Message message);
+    std::optional<Message> propertyCallbackMetaInformation(Message message);
+    std::optional<Message> propertyCallbackUiConstraints(Message message);
+    std::optional<Message> propertyCallbackSubgraphExport(Message message);
 };
 
 namespace block {
@@ -701,31 +702,24 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  *
  * Implementing a Property:
  * Blocks can implement custom properties by registering them in the `propertyCallbacks` map within the `start()` method.
- * This allows the block to handle `SET`, `GET`, `SUBSCRIBE`, and `UNSUBSCRIBE` commands targeted at the property, enabling dynamic interaction with the block's functionality and configuration.
+ * The callback handles `SET` and `GET`; `SUBSCRIBE` and `UNSUBSCRIBE` of any registered property are handled for it, and the block notifies its subscribers with `notifyListeners`.
  *
  * @code
  * struct MyBlock : public Block<MyBlock> {
  *     static inline const char* kMyCustomProperty = "MyCustomProperty";
- *     std::optional<Message> propertyCallbackMyCustom(std::string_view propertyName, Message message) {
+ *     std::optional<Message> propertyCallbackMyCustom(Message message) {
  *         using enum gr::message::Command;
- *         assert(kMyCustomProperty  == propertyName); // internal check that the property-name to callback is correct
- *
  *         switch (message.cmd) {
  *           case Set: // handle property setting
- *             break;
+ *             return std::nullopt; // no reply needed
  *           case Get: // handle property querying
  *             return Message{ populate reply message };
- *           case Subscribe: // handle subscription
- *             break;
- *           case Unsubscribe: // handle unsubscription
- *             break;
- *           default: message.data = std::unexpected(Error(gr::format("unsupported command {} for property {}", message.cmd, propertyName))); return message;
+ *           default: return toErrorReply(message, gr::format("unsupported command {} for property {}", message.cmd, message.endpoint));
  *         }
- *       return std::nullopt; // no reply needed for Set, Subscribe, Unsubscribe
  *     }
  *
  *     void start() override {
- *         propertyCallbacks.emplace(kMyCustomProperty, std::mem_fn(&MyBlock::propertyCallbackMyCustom));
+ *         propertyCallbacks[kMyCustomProperty] = static_cast<BlockBase::PropertyCallback>(&MyBlock::propertyCallbackMyCustom);
  *     }
  * };
  * @endcode

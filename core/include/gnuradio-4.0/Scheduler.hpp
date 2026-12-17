@@ -1589,40 +1589,32 @@ protected:
         }
     }
 
-    std::optional<Message> propertyCallbackEmplaceBlock([[maybe_unused]] std::string_view propertyName, Message message) {
+    std::optional<Message> propertyCallbackEmplaceBlock(Message message) {
         using enum lifecycle::State;
-        assert(propertyName == scheduler::property::kEmplaceBlock);
-        using namespace std::string_literals;
         const auto& messageData = message.data.value();
 
         auto* targetGraph = findTargetSubGraph(messageData);
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{std::format("No target graph for the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         std::string  blockType;
         property_map blockProperties;
 
-        if (auto yamlIt = messageData.find("yaml"); yamlIt != messageData.end()) {
-            // YAML path: create block from a serialised block definition string
-            const auto yamlStr = (*yamlIt).second.value_or(std::string_view{});
+        const bool isYamlPath = messageData.contains("yaml");
+        if (isYamlPath) {
+            const std::string_view yamlStr = messageData.get_if<std::string_view>("yaml").value_or(std::string_view{});
             if (yamlStr.empty()) {
-                message.data = std::unexpected(Error{"yaml field is empty"s});
-                return message;
+                return toErrorReply(message, "yaml field is empty");
             }
             auto parsed = gr::detail::parseYamlMap(yamlStr);
             if (!parsed) {
-                message.data = std::unexpected(parsed.error());
-                return message;
+                return toErrorReply(message, parsed.error());
             }
 
-            if (auto idIt = parsed->find("id"); idIt != parsed->end()) {
-                blockType = std::string((*idIt).second.value_or(std::string_view{}));
-            }
+            blockType = std::string(parsed->get_if<std::string_view>("id").value_or(std::string_view{}));
             if (blockType.empty()) {
-                message.data = std::unexpected(Error{"yaml block definition is missing id field"s});
-                return message;
+                return toErrorReply(message, "yaml block definition is missing id field");
             }
 
             if (blockType == "SUBGRAPH") {
@@ -1634,14 +1626,12 @@ protected:
 
                 const std::size_t blocksBefore = targetGraph->blocks().size();
                 if (auto loadResult = gr::detail::loadGraphFromMap(*targetGraph, graphMap, blockRegistry()); !loadResult) {
-                    message.data = std::unexpected(Error{std::format("Failed to create subgraph from yaml: {}", loadResult.error().message)});
-                    return message;
+                    return toErrorReply(message, std::format("Failed to create subgraph from yaml: {}", loadResult.error().message));
                 }
 
                 const auto& blocks = targetGraph->blocks();
                 if (blocks.size() <= blocksBefore) {
-                    message.data = std::unexpected(Error{"No block was added from yaml"s});
-                    return message;
+                    return toErrorReply(message, "No block was added from yaml");
                 }
 
                 for (std::size_t i = blocksBefore; i < blocks.size(); ++i) {
@@ -1654,46 +1644,33 @@ protected:
                 return {};
             }
 
-            // Normal block from YAML: read parameters, stripping auto-generated system fields
-            if (auto it = parsed->find("parameters"); it != parsed->end()) {
-                const Value entry = (*it).second; // bind to lvalue; iter yields by value
-                if (auto p = entry.get_if<property_map>()) {
-                    blockProperties = *p;
-                    blockProperties.erase("unique_name"); // auto-generated, not user-settable
-                }
+            if (const std::optional<ValueMapView> parameters = parsed->get_if<ValueMapView>("parameters")) {
+                blockProperties = property_map(*parameters);
+                blockProperties.erase("unique_name"); // auto-generated, not user-settable
             }
         } else {
-            // Non-YAML path: read type and properties directly from the message
-            blockType = std::string(messageData.value_or<std::string_view>("type", std::string_view{}));
+            blockType = std::string(messageData.get_if<std::string_view>("type").value_or(std::string_view{}));
             if (blockType.empty()) {
-                message.data = std::unexpected(Error{std::format("No type specified for the message {}", message)});
-                return message;
+                return toErrorReply(message, std::format("No type specified for the message {}", message));
             }
-            if (auto it = messageData.find("properties"); it != messageData.end()) {
-                const Value entry = (*it).second;
-                if (auto result = entry.get_if<property_map>()) {
-                    blockProperties = *result;
-                }
+            if (const std::optional<ValueMapView> properties = messageData.get_if<ValueMapView>("properties")) {
+                blockProperties = property_map(*properties);
             }
         }
 
-        // For the YAML path, settings from the serialised block definition are applied
-        // via loadParametersFromPropertyMap after emplacement
-        const bool   isYamlPath   = messageData.contains("yaml");
+        // the YAML path applies the serialised block's settings after emplacement, via loadParametersFromPropertyMap
         property_map yamlSettings = isYamlPath ? std::exchange(blockProperties, {}) : property_map{};
 
         auto emplaceResult = targetGraph->emplaceBlock(blockType, blockProperties, blockRegistry());
         if (!emplaceResult) {
-            message.data = std::unexpected(emplaceResult.error());
-            return message;
+            return toErrorReply(message, emplaceResult.error());
         }
         auto newBlock = std::move(*emplaceResult);
 
         if (isYamlPath && !yamlSettings.empty()) {
             if (auto loaded = newBlock->settings().loadParametersFromPropertyMap(yamlSettings); !loaded) {
-                std::ignore  = targetGraph->removeBlockByName(newBlock->uniqueName());
-                message.data = std::unexpected(loaded.error());
-                return message;
+                std::ignore = targetGraph->removeBlockByName(newBlock->uniqueName());
+                return toErrorReply(message, loaded.error());
             }
         }
 
@@ -1707,16 +1684,13 @@ protected:
         return {};
     }
 
-    std::optional<Message> propertyCallbackRemoveBlock([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kRemoveBlock);
-        using namespace std::string_literals;
+    std::optional<Message> propertyCallbackRemoveBlock(Message message) {
         auto& messageData = message.data.value();
         // copy bytes into owning std::string — value_or<string_view>() aliases temp Value's storage
         // which dies at end of full expression.
         const auto uniqueName = std::string(messageData.value_or<std::string_view>("uniqueName", std::string_view{}));
         if (uniqueName.empty()) {
-            message.data = std::unexpected(Error{std::format("No uniqueName in the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No uniqueName in the message {}", message));
         }
 
         message.endpoint = scheduler::property::kBlockRemoved;
@@ -1724,8 +1698,7 @@ protected:
         auto* targetGraph = findTargetSubGraph(messageData);
 
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{std::format("No target graph for the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
@@ -1741,9 +1714,7 @@ protected:
         return {message};
     }
 
-    std::optional<Message> propertyCallbackGroupBlocks([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kGroupBlocks);
-        using namespace std::string_literals;
+    std::optional<Message> propertyCallbackGroupBlocks(Message message) {
         auto& messageData = message.data.value();
 
         message.endpoint = scheduler::property::kBlocksGrouped;
@@ -1760,14 +1731,12 @@ protected:
             }
         }
         if (uniqueNames.empty()) {
-            message.data = std::unexpected(Error{"No uniqueNames specified for the message {}"});
-            return message;
+            return toErrorReply(message, std::format("No uniqueNames specified for the message {}", message));
         }
 
         auto* targetGraph = findTargetSubGraph(messageData);
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{"No target graph specified"});
-            return message;
+            return toErrorReply(message, "No target graph specified");
         }
 
         messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
@@ -1776,8 +1745,7 @@ protected:
             WorkQuiescenceGuard quiescence(this);
             const auto          blocksToGroup = graph::findBlocks(*targetGraph, uniqueNames);
             if (!blocksToGroup) {
-                message.data = std::unexpected(blocksToGroup.error());
-                return message;
+                return toErrorReply(message, blocksToGroup.error());
             }
 
             // create the subgraph and move blocks into it
@@ -1801,36 +1769,30 @@ protected:
         return message;
     }
 
-    std::optional<Message> propertyCallbackUngroupBlocks([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kUngroupBlocks);
-        using namespace std::string_literals;
+    std::optional<Message> propertyCallbackUngroupBlocks(Message message) {
         auto& messageData = message.data.value();
 
         message.endpoint = scheduler::property::kBlocksUngrouped;
 
         const std::string uniqueName(messageData.value_or<std::string_view>("uniqueName", std::string_view{}));
         if (uniqueName.empty()) {
-            message.data = std::unexpected(Error{"No uniqueName specified"});
-            return message;
+            return toErrorReply(message, "No uniqueName specified");
         }
 
         auto* targetGraph = findTargetSubGraph(messageData);
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{"No target graph specified"});
-            return message;
+            return toErrorReply(message, "No target graph specified");
         }
         messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
 
         std::expected<std::shared_ptr<BlockModel>, Error> subGraphBlock = graph::findBlock(*targetGraph, std::string_view(uniqueName));
         if (!subGraphBlock.has_value()) {
-            message.data = std::unexpected(subGraphBlock.error());
-            return message;
+            return toErrorReply(message, subGraphBlock.error());
         }
 
         const block::Category category = subGraphBlock.value()->blockCategory();
         if (category != block::Category::TransparentBlockGroup && category != block::Category::ScheduledBlockGroup) {
-            message.data = std::unexpected(Error{std::format("block '{}' is not a sub-graph", uniqueName)});
-            return message;
+            return toErrorReply(message, std::format("block '{}' is not a sub-graph", uniqueName));
         }
 
         // if the subgraph is unmanaged, then we were already managing these blocks, this is relatively simple, just change the graph structure
@@ -1838,8 +1800,7 @@ protected:
             {
                 WorkQuiescenceGuard quiescence(this);
                 if (auto result = targetGraph->ungroupBlocks(std::shared_ptr<BlockModel>(*subGraphBlock)); !result.has_value()) {
-                    message.data = std::unexpected(result.error());
-                    return message;
+                    return toErrorReply(message, result.error());
                 }
                 if (!connectPendingEdges()) {
                     message.data = std::unexpected(Error{std::format("failed to connect pending edges after ungrouping '{}'", uniqueName)});
@@ -1862,15 +1823,13 @@ protected:
         // blocks, and then we adopt its blocks, without changing their state.
         auto* schedulerModel = detail::asSchedulerModel(**subGraphBlock);
         if (schedulerModel == nullptr) {
-            message.data = std::unexpected(Error{std::format("ScheduledBlockGroup is not a SchedulerModel {}", uniqueName)});
-            return message;
+            return toErrorReply(message, std::format("ScheduledBlockGroup is not a SchedulerModel {}", uniqueName));
         }
         assert(category == block::Category::ScheduledBlockGroup);
 
         gr::Graph* graphAboutToBeUngrouped = (*subGraphBlock)->graph();
         if (graphAboutToBeUngrouped == nullptr) {
-            message.data = std::unexpected(Error{std::format("ScheduledBlockGroup {} has no graph", uniqueName)});
-            return message;
+            return toErrorReply(message, std::format("ScheduledBlockGroup {} has no graph", uniqueName));
         }
         auto ungroupedBlocks = graphAboutToBeUngrouped->blocks() | std::ranges::to<std::vector>();
 
@@ -1882,8 +1841,7 @@ protected:
             schedulerModel->blockUntilWorking();
 
             if (auto result = targetGraph->ungroupBlocks(*subGraphBlock); !result.has_value()) {
-                message.data = std::unexpected(result.error());
-                return message;
+                return toErrorReply(message, result.error());
             }
             // some new edges had to be created, connecting ports directly instead of via exported ports.
             // we must connect those and, in the process, overwrite old port connections. These will
@@ -1907,30 +1865,18 @@ protected:
         return message;
     }
 
-    std::optional<Message> propertyCallbackRemoveEdge([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kRemoveEdge);
-        using namespace std::string_literals;
-        auto& messageData = message.data.value();
-        // bind iter-yielded Values to lvalues — string_view aliases the Value's blob storage,
-        // which dies at the end of the init expression otherwise (UAF).
-        const auto findOr = [&messageData](std::string_view key) -> Value {
-            auto it = messageData.find(key);
-            return it != messageData.end() ? (*it).second : Value{};
-        };
-        const Value sourceBlockVal      = findOr(gr::serialization_fields::EDGE_SOURCE_BLOCK);
-        const Value sourcePortVal       = findOr(gr::serialization_fields::EDGE_SOURCE_PORT);
-        const Value destinationBlockVal = findOr(gr::serialization_fields::EDGE_DESTINATION_BLOCK);
-        const Value destinationPortVal  = findOr(gr::serialization_fields::EDGE_DESTINATION_PORT);
-        const auto  sourceBlock         = sourceBlockVal.value_or(std::string_view{});
-        const auto  sourcePort          = sourcePortVal.value_or(std::string_view{});
-        const auto  destinationBlock    = destinationBlockVal.value_or(std::string_view{});
-        const auto  destinationPort     = destinationPortVal.value_or(std::string_view{});
+    std::optional<Message> propertyCallbackRemoveEdge(Message message) {
+        auto&                  messageData      = message.data.value();
+        const auto             text             = [&messageData](std::string_view key) { return messageData.get_if<std::string_view>(key).value_or(std::string_view{}); };
+        const std::string_view sourceBlock      = text(gr::serialization_fields::EDGE_SOURCE_BLOCK);
+        const std::string_view sourcePort       = text(gr::serialization_fields::EDGE_SOURCE_PORT);
+        const std::string_view destinationBlock = text(gr::serialization_fields::EDGE_DESTINATION_BLOCK);
+        const std::string_view destinationPort  = text(gr::serialization_fields::EDGE_DESTINATION_PORT);
 
         const bool hasSource      = !sourceBlock.empty() && !sourcePort.empty();
         const bool hasDestination = !destinationBlock.empty() && !destinationPort.empty();
         if (const bool hasPartialEndpoint = sourceBlock.empty() != sourcePort.empty() || destinationBlock.empty() != destinationPort.empty(); hasPartialEndpoint || (!hasSource && !hasDestination)) {
-            message.data = std::unexpected(Error{std::format("RemoveEdge needs a source block and port, a destination block and port, or both: {}", message)});
-            return message;
+            return toErrorReply(message, std::format("RemoveEdge needs a source block and port, a destination block and port, or both: {}", message));
         }
 
         message.endpoint = scheduler::property::kEdgeRemoved;
@@ -1938,11 +1884,9 @@ protected:
         auto* targetGraph = findTargetSubGraph(messageData);
 
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{std::format("No target graph for the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
-        messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         {
             WorkQuiescenceGuard quiescence(this);
             const auto          result = [targetGraph, hasSource, hasDestination, sourceBlock, sourcePort, destinationBlock, destinationPort] {
@@ -1955,42 +1899,27 @@ protected:
                 return targetGraph->removeEdgesByDestinationPort(destinationBlock, destinationPort);
             }();
             if (!result.has_value()) {
-                message.data = std::unexpected(result.error());
+                return toErrorReply(message, result.error());
             }
         }
 
+        messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
         return message;
     }
 
-    std::optional<Message> propertyCallbackEmplaceEdge([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kEmplaceEdge);
-        using namespace std::string_literals;
-        auto& messageData = message.data.value();
-        // bind iter-yielded Values to lvalues — string_view / get_if<>() pointers alias the
-        // Value's storage which dies at the end of the init expression.
-        const auto findOr = [&messageData](std::string_view key) -> Value {
-            auto it = messageData.find(key);
-            return it != messageData.end() ? (*it).second : Value{};
-        };
-        const Value sourceBlockVal      = findOr(gr::serialization_fields::EDGE_SOURCE_BLOCK);
-        const Value sourcePortVal       = findOr(gr::serialization_fields::EDGE_SOURCE_PORT);
-        const Value destinationBlockVal = findOr(gr::serialization_fields::EDGE_DESTINATION_BLOCK);
-        const Value destinationPortVal  = findOr(gr::serialization_fields::EDGE_DESTINATION_PORT);
-        const Value minBufferSizeVal    = findOr(gr::serialization_fields::EDGE_MIN_BUFFER_SIZE);
-        const Value weightVal           = findOr(gr::serialization_fields::EDGE_WEIGHT);
-        const Value edgeNameVal         = findOr(gr::serialization_fields::EDGE_NAME);
-
-        const auto  sourceBlock      = sourceBlockVal.value_or(std::string_view{});
-        const auto  sourcePort       = sourcePortVal.value_or(std::string_view{});
-        const auto  destinationBlock = destinationBlockVal.value_or(std::string_view{});
-        const auto  destinationPort  = destinationPortVal.value_or(std::string_view{});
-        const auto* minBufferSize    = minBufferSizeVal.get_if<gr::Size_t>(); // raw ptr (checked_access_ptr terminates on null)
-        const auto* weight           = weightVal.get_if<std::int32_t>();
-        const auto  edgeName         = edgeNameVal.value_or(std::string_view{});
+    std::optional<Message> propertyCallbackEmplaceEdge(Message message) {
+        auto&                  messageData      = message.data.value();
+        const auto             text             = [&messageData](std::string_view key) { return messageData.get_if<std::string_view>(key).value_or(std::string_view{}); };
+        const std::string_view sourceBlock      = text(gr::serialization_fields::EDGE_SOURCE_BLOCK);
+        const std::string_view sourcePort       = text(gr::serialization_fields::EDGE_SOURCE_PORT);
+        const std::string_view destinationBlock = text(gr::serialization_fields::EDGE_DESTINATION_BLOCK);
+        const std::string_view destinationPort  = text(gr::serialization_fields::EDGE_DESTINATION_PORT);
+        const gr::Size_t*      minBufferSize    = messageData.get_if<gr::Size_t>(gr::serialization_fields::EDGE_MIN_BUFFER_SIZE);
+        const std::int32_t*    weight           = messageData.get_if<std::int32_t>(gr::serialization_fields::EDGE_WEIGHT);
+        const std::string_view edgeName         = text(gr::serialization_fields::EDGE_NAME);
 
         if (sourceBlock.empty() || sourcePort.empty() || destinationBlock.empty() || destinationPort.empty() || minBufferSize == nullptr || weight == nullptr || edgeName.empty()) {
-            message.data = std::unexpected(Error{std::format("Message is incomplete {}", message)});
-            return message;
+            return toErrorReply(message, std::format("Message is incomplete {}", message));
         }
 
         message.endpoint = scheduler::property::kEdgeEmplaced;
@@ -1998,19 +1927,18 @@ protected:
         auto* targetGraph = findTargetSubGraph(messageData);
 
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{std::format("No target graph for the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
-        messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()});
         {
             WorkQuiescenceGuard quiescence(this);
             const std::size_t   effectiveMinBufferSize = (*minBufferSize == gr::undefined_Size) ? gr::undefined_size : static_cast<std::size_t>(*minBufferSize);
             if (auto result = targetGraph->emplaceEdge(sourceBlock, std::string(sourcePort), destinationBlock, std::string(destinationPort), effectiveMinBufferSize, *weight, edgeName); !result.has_value()) {
-                message.data = std::unexpected(result.error());
+                return toErrorReply(message, result.error());
             }
         }
 
+        messageData.insert_or_assign(std::string_view{"_targetGraph"}, std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
         return message;
     }
 
@@ -2201,9 +2129,8 @@ protected:
         this->_graph->clear();
     }
 
-    std::optional<Message> propertyCallbackGraphGRC([[maybe_unused]] std::string_view propertyName, Message message) {
+    std::optional<Message> propertyCallbackGraphGRC(Message message) {
         using enum lifecycle::State;
-        assert(propertyName == scheduler::property::kGraphGRC);
 
         const BlockRegistry& registry = blockRegistry();
         if (message.cmd == message::Command::Get) {
@@ -2233,16 +2160,14 @@ protected:
                         if (auto result = this->changeStateTo(REQUESTED_STOP); !result) {
                             auto msg = std::format("Failed to request stop: {}", result.error());
                             this->emitErrorMessage("propertyCallbackGraphGRC", msg);
-                            message.data = std::unexpected(Error{msg});
-                            return message;
+                            return toErrorReply(message, msg);
                         }
                         waitDone(); // wait for all *other* jobs to complete
 
                         if (auto result = this->changeStateTo(STOPPED); !result) {
                             auto msg = std::format("Failed to finish stopping scheduler: {}", result.error());
                             this->emitErrorMessage("propertyCallbackGraphGRC", msg);
-                            message.data = std::unexpected(Error{msg});
-                            return message;
+                            return toErrorReply(message, msg);
                         }
                     }
                     assert(this->state() == STOPPED);
@@ -2250,8 +2175,7 @@ protected:
                     if (auto result = this->exchange(std::move(newGraph)); !result) {
                         auto msg = std::format("Failed to exchange graph: {}", result.error());
                         this->emitErrorMessage("propertyCallbackGraphGRC", msg);
-                        message.data = std::unexpected(Error{msg});
-                        return message;
+                        return toErrorReply(message, msg);
                     }
 
                     message.data = property_map{{"originalSchedulerState", static_cast<int>(originalState)}};
@@ -2265,25 +2189,11 @@ protected:
         return message;
     }
 
-    std::optional<Message> propertyCallbackWithoutBlockRegistry(std::string_view propertyName, Message message) {
-        message.data = std::unexpected(Error{std::format("'{}' needs a block registry, and none is attached (attachBlockRegistry())", propertyName)});
-        return message;
-    }
+    std::optional<Message> propertyCallbackWithoutBlockRegistry(Message message) { return toErrorReply(message, std::format("'{}' needs a block registry, and none is attached (attachBlockRegistry())", message.endpoint)); }
 
-    std::optional<Message> propertyCallbackSchedulerInspect([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kSchedulerInspect);
+    std::optional<Message> propertyCallbackSchedulerInspect(Message message) {
 
-        if (const bool yamlSerialize =
-                [&] {
-                    if (!message.data) {
-                        return false;
-                    }
-                    if (const auto it = message.data->find("serialization_format"); it != message.data->cend()) {
-                        return (*it).second.value_or(std::string_view{}) == "yaml";
-                    }
-                    return false;
-                }();
-            !yamlSerialize) {
+        if (const bool yamlSerialize = message.data.has_value() && message.data->get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml"; !yamlSerialize) {
             message.data = [&] {
                 property_map result;
                 result[std::pmr::string(serialization_fields::BLOCK_NAME)]        = std::string(this->name);
@@ -2309,7 +2219,7 @@ protected:
         return message;
     }
 
-    std::optional<Message> propertyCallbackInspectBlock([[maybe_unused]] std::string_view propertyName, Message message) {
+    std::optional<Message> propertyCallbackInspectBlock(Message message) {
         auto result = graph::inspectBlock(blockRegistry(), *_graph, message);
         if (result) {
             result->serviceName = this->unique_name;
@@ -2317,16 +2227,13 @@ protected:
         return result;
     }
 
-    std::optional<Message> propertyCallbackReplaceBlock([[maybe_unused]] std::string_view propertyName, Message message) {
-        assert(propertyName == scheduler::property::kReplaceBlock);
-        using namespace std::string_literals;
+    std::optional<Message> propertyCallbackReplaceBlock(Message message) {
         const auto& messageData = message.data.value();
         // copy into owning std::string — value_or<string_view>() aliases temp Value's storage.
         const auto uniqueName = std::string(messageData.value_or<std::string_view>("uniqueName", std::string_view{}));
         const auto type       = std::string(messageData.value_or<std::string_view>("type", std::string_view{}));
         if (uniqueName.empty() || type.empty()) {
-            message.data = std::unexpected(Error{std::format("No uniqueName or type in the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No uniqueName or type in the message {}", message));
         }
         const property_map properties = [&] {
             if (auto it = messageData.find("properties"); it != messageData.end()) {
@@ -2343,15 +2250,13 @@ protected:
         auto* targetGraph = findTargetSubGraph(messageData);
 
         if (targetGraph == nullptr) {
-            message.data = std::unexpected(Error{std::format("No target graph for the message {}", message)});
-            return message;
+            return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         WorkQuiescenceGuard quiescence(this);
         auto                replaceResult = targetGraph->replaceBlock(uniqueName, type, properties, blockRegistry());
         if (!replaceResult) {
-            message.data = std::unexpected(replaceResult.error());
-            return message;
+            return toErrorReply(message, replaceResult.error());
         }
         auto& [oldBlock, newBlockRaw] = *replaceResult;
         makeZombie(std::move(oldBlock));

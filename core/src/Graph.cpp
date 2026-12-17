@@ -325,37 +325,25 @@ std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message
 }
 
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
-    using namespace std::string_literals;
-
     gr::Message reply;
     reply.endpoint = graph::property::kBlockInspected;
 
     if (!request.data) {
-        reply.data = std::unexpected(Error{"Invalid block specification"s});
-        return reply;
+        return toErrorReply(reply, "Invalid block specification");
     }
-    const auto& data = *request.data;
-    // copy bytes into owning std::string — value_or<string_view>() aliases temp Value's storage.
-    const auto uniqueName = std::string(data.value_or<std::string_view>("uniqueName", std::string_view{}));
+    const auto&            data       = *request.data;
+    const std::string_view uniqueName = data.get_if<std::string_view>("uniqueName").value_or(std::string_view{});
     if (uniqueName.empty()) {
-        reply.data = std::unexpected(Error{"Invalid block specification"s});
-        return reply;
+        return toErrorReply(reply, "Invalid block specification");
     }
 
     const auto blocks = graph.blocks();
     auto       it     = std::ranges::find_if(blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
     if (it == blocks.end()) {
-        reply.data = std::unexpected(Error{gr::format("Block {} was not found in {}", uniqueName, graph.unique_name)});
-        return reply;
+        return toErrorReply(reply, gr::format("Block {} was not found in {}", uniqueName, graph.unique_name));
     }
 
-    const bool yamlSerialize = [&] {
-        if (const auto fmt = data.find("serialization_format"); fmt != data.cend()) {
-            // value_or<string_view>: alloc-free; comparing through Value would build a temp Value(const char*).
-            return (*fmt).second.value_or(std::string_view{}) == "yaml";
-        }
-        return false;
-    }();
+    const bool yamlSerialize = data.get_if<std::string_view>("serialization_format").value_or(std::string_view{}) == "yaml";
 
     if (yamlSerialize) {
         reply.data = property_map{{"yamlData", pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}};

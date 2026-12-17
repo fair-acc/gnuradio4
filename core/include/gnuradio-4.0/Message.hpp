@@ -36,11 +36,6 @@ enum class Command : unsigned char {
     Heartbeat   = 0x0a  ///< optional for client
 };
 
-template<Command command>
-std::string commandName() noexcept {
-    return std::string(gr::meta::enumName(command).value_or(""));
-}
-
 inline constexpr std::string_view kDefaultBlockProtocol = "MDPW03";
 
 } // namespace message
@@ -61,32 +56,15 @@ struct Message {
     std::string                        endpoint;                                 ///< URI containing at least <path> and optionally <query> parameters (e.g. property name)
     std::expected<property_map, Error> data;                                     ///< request/reply body and/or Error containing stack-trace
     std::string                        rbac = "";                                ///< optional RBAC meta-info -- may contain token, role, signed message hash (implementation dependent)
-
-    constexpr void clear() noexcept {
-        protocol.clear();
-        cmd = Notify;
-        serviceName.clear();
-        clientRequestID.clear();
-        endpoint.clear();
-        data = std::expected<property_map, Error>{property_map{}};
-        rbac.clear();
-    }
-
-    void shrink_to_fit() {
-        protocol.shrink_to_fit();
-        serviceName.shrink_to_fit();
-        clientRequestID.shrink_to_fit();
-        endpoint.shrink_to_fit();
-        if (data.has_value()) {
-            data->shrink_to_fit();
-        }
-        rbac.shrink_to_fit();
-    }
 };
 
-static_assert(std::is_default_constructible_v<Message>);
-static_assert(!std::is_trivially_copyable_v<Message>); // because of the usage of std::string
-static_assert(std::is_move_assignable_v<Message>);
+/// `request` turned into its error reply, for a property callback to return; moves from `request`
+[[nodiscard]] inline Message toErrorReply(Message& request, Error error) {
+    request.data = std::unexpected(std::move(error));
+    return std::move(request);
+}
+
+[[nodiscard]] inline Message toErrorReply(Message& request, std::string_view text, log::CallSite location = {}) { return toErrorReply(request, Error(text, location)); }
 
 template<typename TPort>
 concept MessagePortLike = std::same_as<typename std::remove_cvref_t<TPort>::value_type, Message>;
@@ -171,7 +149,6 @@ template<>
 struct std::formatter<gr::message::Command> {
     constexpr auto parse(format_parse_context& ctx) -> decltype(ctx.begin()) { return ctx.begin(); }
 
-    // Formats the source_location, using 'f' for file and 'l' for line
     template<typename FormatContext>
     auto format(const gr::message::Command& command, FormatContext& ctx) const -> decltype(ctx.out()) {
         return std::format_to(ctx.out(), "{}", gr::meta::enumName(command).value_or(""));
@@ -196,7 +173,6 @@ template<>
 struct std::formatter<gr::Message> {
     constexpr auto parse(format_parse_context& ctx) -> decltype(ctx.begin()) { return ctx.begin(); }
 
-    // Formats the source_location, using 'f' for file and 'l' for line
     template<typename FormatContext>
     auto format(const gr::Message& msg, FormatContext& ctx) const -> decltype(ctx.out()) {
         std::string text;

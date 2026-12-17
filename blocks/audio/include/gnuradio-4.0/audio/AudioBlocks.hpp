@@ -267,7 +267,7 @@ struct AudioSource : gr::Block<AudioSource<T, portMode>> {
         _diagnostics.refreshCounters(_backendImpl.state());
     }
 
-    std::optional<gr::Message> propertyCallbackDiagnostics(std::string_view, gr::Message message) { return _diagnostics.reply(std::move(message)); }
+    std::optional<gr::Message> propertyCallbackDiagnostics(gr::Message message) { return _diagnostics.reply(std::move(message)); }
 
     void publishSamples(std::size_t nFrameAligned, std::size_t channelCount) {
         const std::size_t portChannels = portMode == AudioPortMode::interleaved ? channelCount : 1UZ;
@@ -632,7 +632,7 @@ struct AudioSink : gr::Block<AudioSink<T, portMode>> {
         _diagnostics.refreshCounters(_backendImpl.state());
     }
 
-    std::optional<gr::Message> propertyCallbackDiagnostics(std::string_view, gr::Message message) { return _diagnostics.reply(std::move(message)); }
+    std::optional<gr::Message> propertyCallbackDiagnostics(gr::Message message) { return _diagnostics.reply(std::move(message)); }
 
     [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan)
     requires(portMode == AudioPortMode::interleaved)
