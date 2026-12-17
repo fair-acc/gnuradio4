@@ -395,36 +395,27 @@ std::map<std::string, PropertyCallback>         propertyCallbacks {
 };
 ```
 
-These callbacks handle various commands (`SET`, `GET`, `SUBSCRIBE`, `UNSUBSCRIBE`, etc.) targeting the property:
+These callbacks handle `SET`, `GET` and any other command targeting the property;
+`SUBSCRIBE` and `UNSUBSCRIBE` of a registered property are handled for it, and the block notifies its subscribers with `notifyListeners`:
 
 ```cpp
 struct MyBlock : public Block<MyBlock> {
     inline static const char* kMyCustomProperty = "<my property name>";
 
-    std::optional<Message> MyBlock::propertyCallbackMyCustom(std::string_view propertyName, Message message) {
+    std::optional<Message> propertyCallbackMyCustom(Message message) {
         using enum gr::message::Command;
-        assert(kMyCustomProperty  == propertyName); // internal check that the property-name to callback is correct
-
         switch (message.cmd) {
-          case Set: // handle property setting
-            break;
-          case Get: // handle property querying
+        case Set: // handle property setting
+            return std::nullopt; // no reply needed
+        case Get: // handle property querying
             return Message{/* Populate reply message */};
-          case Subscribe: // handle subscription
-            break;
-         case Unsubscribe: // handle unsubscription
-           break;
-         default: { // an error reply, as the core throws no exceptions
-           Message reply{message};
-           reply.data = std::unexpected(gr::Error(std::format("unsupported command {} for property {}", message.cmd, propertyName)));
-           return reply;
-         }
-     }
-     return std::nullopt; // no reply needed for Set, Subscribe, Unsubscribe
+        default: // an error reply, as the core throws no exceptions
+            return toErrorReply(message, std::format("unsupported command {} for property {}", message.cmd, message.endpoint));
+        }
     }
 
-    start() {
-        propertyCallbacks.emplace(kMyCustomProperty, &MyBlock::propertyCallbackMyCustom);
+    void start() {
+        propertyCallbacks[kMyCustomProperty] = static_cast<BlockBase::PropertyCallback>(&MyBlock::propertyCallbackMyCustom);
     }
 };
 ```

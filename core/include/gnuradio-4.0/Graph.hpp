@@ -190,44 +190,28 @@ template<typename TSelf, typename TSubGraph = TSelf>
 class GraphWrapper : public BlockWrapper<TSelf> {
 protected:
     static std::optional<Message> subgraphExportHandler(void* context, Message message) {
-        auto*       wrapper = static_cast<GraphWrapper*>(context);
-        const auto& data    = message.data.value();
-        // Bind iter-yielded Values to lvalues so string_view / get_if<bool>() pointers
-        // remain valid past the end of each init expression. Missing keys → Monostate Value;
-        // the validity check at the bottom of this block treats `data() == nullptr` as missing.
-        const auto getValue = [&data](std::string_view key) -> Value {
-            const auto it = data.find(key);
-            return it != data.end() ? (*it).second : Value{};
-        };
-        const Value uniqueBlockNameVal     = getValue("uniqueBlockName");
-        const Value portDirectionStringVal = getValue("portDirection");
-        const Value portNameVal            = getValue("portName");
-        const Value exportFlagVal          = getValue("exportFlag");
-        const auto  uniqueBlockName        = uniqueBlockNameVal.value_or(std::string_view{});
-        const auto  portDirectionString    = portDirectionStringVal.value_or(std::string_view{});
-        const auto  portName               = portNameVal.value_or(std::string_view{});
-        const auto  exportFlag             = checked_access_ptr{exportFlagVal.get_if<bool>()};
-        if (uniqueBlockName.data() == nullptr || portDirectionString.data() == nullptr || portName.data() == nullptr || exportFlag == nullptr) {
-            message.data = std::unexpected(Error{gr::format("Invalid definition for the kSubgraphExportPort message {}", message)});
-            return message;
+        auto*                                 wrapper             = static_cast<GraphWrapper*>(context);
+        const auto&                           data                = message.data.value();
+        const std::optional<std::string_view> uniqueBlockName     = data.get_if<std::string_view>("uniqueBlockName");
+        const std::optional<std::string_view> portDirectionString = data.get_if<std::string_view>("portDirection");
+        const std::optional<std::string_view> portName            = data.get_if<std::string_view>("portName");
+        const bool*                           exportFlag          = data.get_if<bool>("exportFlag");
+        if (!uniqueBlockName.has_value() || !portDirectionString.has_value() || !portName.has_value() || exportFlag == nullptr) {
+            return toErrorReply(message, gr::format("Invalid definition for the kSubgraphExportPort message {}", message));
         }
 
-        const auto portDirection = portDirectionString == "input" ? PortDirection::INPUT : PortDirection::OUTPUT;
+        const auto portDirection = *portDirectionString == "input" ? PortDirection::INPUT : PortDirection::OUTPUT;
 
+        std::string_view exportedName;
         if (*exportFlag) {
-            const Value exportedNameVal = getValue("exportedName");
-            const auto  exportedName    = exportedNameVal.value_or(std::string_view{});
-            if (exportedName.data() == nullptr) {
-                message.data = std::unexpected(Error{gr::format("Invalid definition for exportName in the kSubgraphExportPort message {}", message)});
-                return message;
+            const std::optional<std::string_view> exportedNameText = data.get_if<std::string_view>("exportedName");
+            if (!exportedNameText.has_value()) {
+                return toErrorReply(message, gr::format("Invalid definition for exportName in the kSubgraphExportPort message {}", message));
             }
-            if (auto result = wrapper->exportPort(*exportFlag, uniqueBlockName, portDirection, portName, exportedName); !result.has_value()) {
-                message.data = std::unexpected(result.error());
-            }
-        } else {
-            if (auto result = wrapper->exportPort(*exportFlag, uniqueBlockName, portDirection, portName, {}); !result.has_value()) {
-                message.data = std::unexpected(result.error());
-            }
+            exportedName = *exportedNameText;
+        }
+        if (auto result = wrapper->exportPort(*exportFlag, *uniqueBlockName, portDirection, *portName, exportedName); !result.has_value()) {
+            message.data = std::unexpected(result.error());
         }
 
         message.endpoint = graph::property::kSubgraphExportedPort;

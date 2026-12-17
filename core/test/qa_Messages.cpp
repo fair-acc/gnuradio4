@@ -40,25 +40,6 @@ struct TestBlock : public gr::Block<TestBlock<T>> {
         }
     }
 
-    std::optional<Message> unmatchedPropertyHandler(std::string_view propertyName, Message msg) {
-        std::println("called Block's {} unmatchedPropertyHandler({}, {})", this->name, propertyName, msg);
-        if (msg.endpoint == "Unknown") {
-            // special case for the unit-test to mimic unknown properties
-            return std::nullopt;
-        }
-
-        if (msg.endpoint == "CustomEndpoint") {
-            emit(this->msgOut, property_map{{"key", "testReplyData"}}, {.endpoint = "custom_reply_kind", .serviceName = ""});
-            return std::nullopt;
-        }
-
-#if __cpp_exceptions
-        throw gr::exception(std::format("Blocks {} unsupported property in unmatchedPropertyHandler({}, {})", this->name, propertyName, msg));
-#else
-        return std::nullopt;
-#endif
-    }
-
     [[nodiscard]] constexpr auto processOne(T a) const noexcept { return a * factor; }
 };
 
@@ -170,6 +151,15 @@ static_assert(!gr::traits::block::can_processMessagesForPortStdSpan<ProcessMessa
 using namespace boost::ut;
 using namespace gr;
 
+Message consumeFinalReply(gr::MsgPortIn& fromBlock, std::string_view serviceName, std::string_view endpoint, std::string_view clientRequestID = "", const reflection::source_location& location = reflection::source_location::current()) {
+    const Message reply = gr::testing::consumeFirstReply(fromBlock);
+    expect(reply.cmd == gr::message::Command::Final, location) << std::format("reply.cmd = {}, expected Final", reply.cmd);
+    expect(eq(reply.serviceName, serviceName), location);
+    expect(eq(reply.clientRequestID, clientRequestID), location);
+    expect(eq(reply.endpoint, endpoint), location);
+    return reply;
+}
+
 const boost::ut::suite MessagesTests = [] {
     using namespace std::string_literals;
     using namespace boost::ut;
@@ -193,11 +183,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive heartbeat reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kHeartbeat)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kHeartbeat);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("heartbeat"));
             };
@@ -207,11 +193,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive heartbeat reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
-                expect(eq(reply.endpoint, std::string(block::property::kHeartbeat)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kHeartbeat, "client#42");
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("heartbeat"));
             };
@@ -261,11 +243,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kEcho)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kEcho);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("myKey"));
             };
@@ -275,11 +253,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
-                expect(eq(reply.endpoint, std::string(block::property::kEcho)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kEcho, "client#42");
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("myKey"));
             };
@@ -289,11 +263,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
-                expect(eq(reply.endpoint, std::string(block::property::kEcho)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kEcho, "client#42");
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("myKey"));
             };
@@ -317,11 +287,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
-                expect(eq(reply.endpoint, std::string(block::property::kEcho)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kEcho, "client#42");
                 expect(!reply.data.has_value());
             };
         };
@@ -364,11 +330,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, "client#42"s));
-                expect(eq(reply.endpoint, std::string(block::property::kLifeCycleState)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kLifeCycleState, "client#42");
                 expect(reply.data.has_value());
             };
 
@@ -421,10 +383,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.endpoint, std::string(block::property::kSetting)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSetting);
                 expect(reply.data.has_value());
                 expect(!reply.data.value().empty());
                 expect(reply.data.value().contains("factor"));
@@ -436,10 +395,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive staged setting reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.endpoint, std::string(block::property::kStagedSetting)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kStagedSetting);
                 expect(reply.data.has_value());
                 expect(reply.data.value().empty());
             };
@@ -530,11 +486,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(eq(allStored.size(), 1UZ));
                 expect(allStored.contains(""));
 
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kSettingsContexts)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsContexts);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("contexts"));
                 auto contexts = reply.data.value().find_value("contexts").value().value_or(Tensor<Value>{});
@@ -547,11 +499,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
                 expect(eq(""s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
@@ -565,11 +513,7 @@ const boost::ut::suite MessagesTests = [] {
                 const auto allStored = unitTestBlock.settings().getStoredAll();
                 expect(allStored.contains("test_context"s));
 
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kSettingsCtx)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsCtx);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("failed_to_set"));
                 auto failedToSet = gr::test::getValueOrFail<gr::property_map>(reply.data.value().find_value("failed_to_set").value());
@@ -584,11 +528,7 @@ const boost::ut::suite MessagesTests = [] {
                 const auto allStored = unitTestBlock.settings().getStoredAll();
                 expect(allStored.contains("new_context"s));
 
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kSettingsCtx)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsCtx);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("failed_to_set"));
                 auto failedToSet = gr::test::getValueOrFail<gr::property_map>(reply.data.value().find_value("failed_to_set").value());
@@ -603,11 +543,7 @@ const boost::ut::suite MessagesTests = [] {
                 std::string activeContext = gr::test::getValueOrFail<std::string>(unitTestBlock.settings().activeContext().context);
                 expect(eq("new_context"s, activeContext));
 
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
                 expect(reply.data.value().contains(gr::tag::kContextTime.key()));
@@ -619,11 +555,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
                 expect(reply.data.value().contains(gr::tag::kContextTime.key()));
@@ -641,11 +573,7 @@ const boost::ut::suite MessagesTests = [] {
                 expect(allStored.contains("new_context"s));
                 expect(allStored.contains("test_context"s));
 
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kSettingsContexts)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kSettingsContexts);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains("contexts"));
                 expect(reply.data.value().contains("times"));
@@ -679,11 +607,7 @@ const boost::ut::suite MessagesTests = [] {
                 unitTestBlock.processScheduledMessages();
 
                 expect(eq(fromBlock.streamReader().available(), 1UZ)) << "didn't receive reply message";
-                const Message reply = consumeFirstReply(fromBlock);
-                expect(reply.cmd == Final) << std::format("mismatch between reply.cmd = {} and expected {} command", reply.cmd, Final);
-                expect(eq(reply.serviceName, unitTestBlock.unique_name));
-                expect(eq(reply.clientRequestID, ""s));
-                expect(eq(reply.endpoint, std::string(block::property::kActiveContext)));
+                const Message reply = consumeFinalReply(fromBlock, unitTestBlock.unique_name, block::property::kActiveContext);
                 expect(reply.data.has_value());
                 expect(reply.data.value().contains(gr::tag::kContext.key()));
                 expect(eq(""s, gr::test::getValueOrFail<std::string>(reply.data.value().find_value(gr::tag::kContext.key()).value())));
@@ -799,8 +723,8 @@ const boost::ut::suite MessagesTests = [] {
             expect(unitTestBlock.settings().stagedParameters().contains("ui_constraints"));
         };
 
-        "subscribing registers the client and unsubscribing removes it"_test = [&] {
-            for (const char* endpoint : {block::property::kLifeCycleState, block::property::kSetting, block::property::kStagedSetting, block::property::kMetaInformation, block::property::kUiConstraints}) {
+        "subscribing to any registered property registers the client and the last unsubscribe removes the property's entry"_test = [&] {
+            for (const char* endpoint : {block::property::kLifeCycleState, block::property::kSetting, block::property::kStagedSetting, block::property::kMetaInformation, block::property::kUiConstraints, block::property::kEcho, block::property::kSettingsCtx}) {
                 emit<Subscribe>(toBlock, {}, {.endpoint = endpoint, .serviceName = "", .clientRequestID = "client#1"});
                 process();
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << std::format("subscribing to {} does not reply", endpoint);
@@ -811,7 +735,7 @@ const boost::ut::suite MessagesTests = [] {
                 process();
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << std::format("unsubscribing from {} does not reply", endpoint);
                 const auto unsubscribed = unitTestBlock.propertySubscriptions.find(endpoint);
-                expect(unsubscribed == unitTestBlock.propertySubscriptions.end() || !unsubscribed->second.contains("client#1")) << std::format("client is unsubscribed from {}", endpoint);
+                expect(unsubscribed == unitTestBlock.propertySubscriptions.end()) << std::format("no subscriber is left on {}", endpoint);
             }
         };
 
@@ -1540,8 +1464,6 @@ const boost::ut::suite messageFormatter = [] {
     "message::Command-Formatter"_test = [] {
         using enum gr::message::Command;
         magic_enum::enum_for_each<Command>([](Command value) { expect(eq(std::format("{}", value), std::string(magic_enum::enum_name(value)))); });
-
-        expect(eq(gr::message::commandName<Set>(), std::string(magic_enum::enum_name<Set>())));
     };
 
     "Message-Formatter"_test = [] {
