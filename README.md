@@ -7,7 +7,7 @@
 
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
 
-[![All Contributors](https://img.shields.io/badge/all_contributors-18-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-23-orange.svg?style=flat-square)](#contributors-)
 
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
@@ -187,31 +187,39 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/d
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->
 <!-- markdownlint-disable -->
+
 <table>
   <tbody>
     <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/wirew0rm"><img src="https://avatars.githubusercontent.com/u/1202371?v=4" width="100px;" alt=""/><br /><sub><b>Alexander Krimm</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/noc0lour"><img src="https://avatars.githubusercontent.com/u/4438327?v=4" width="100px;" alt=""/><br /><sub><b>Andrej Rode</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/gitXsingh"><img src="https://avatars.githubusercontent.com/u/149612072?v=4" width="100px;" alt=""/><br /><sub><b>Anmolmeet Singh</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/cafeclimber"><img src="https://avatars.githubusercontent.com/u/10188900?v=4" width="100px;" alt=""/><br /><sub><b>Bailey Campbell</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/chrisjohgorman"><img src="https://avatars.githubusercontent.com/u/29354995?v=4" width="100px;" alt=""/><br /><sub><b>Chris Gorman</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="http://destevez.net"><img src="https://avatars.githubusercontent.com/u/15093841?v=4" width="100px;" alt=""/><br /><sub><b>Daniel Estévez</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/dennisklein"><img src="https://avatars.githubusercontent.com/u/297548?v=4" width="100px;" alt=""/><br /><sub><b>Dennis Klein</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/wirew0rm"><img src="https://avatars.githubusercontent.com/u/1202371?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Alexander Krimm</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/noc0lour"><img src="https://avatars.githubusercontent.com/u/4438327?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Andrej Rode</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/gitXsingh"><img src="https://avatars.githubusercontent.com/u/149612072?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Anmolmeet Singh</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/cafeclimber"><img src="https://avatars.githubusercontent.com/u/10188900?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Bailey Campbell</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/pionpair"><img src="https://avatars.githubusercontent.com/u/218921483?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Bernd R. Schlei</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/chrisjohgorman"><img src="https://avatars.githubusercontent.com/u/29354995?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Chris Gorman</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="http://destevez.net"><img src="https://avatars.githubusercontent.com/u/15093841?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Daniel Estévez</b></sub></a></td>
     </tr>
     <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/frankosterfeld"><img src="https://avatars.githubusercontent.com/u/483854?v=4" width="100px;" alt=""/><br /><sub><b>Frank Osterfeld</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/the-argus"><img src="https://avatars.githubusercontent.com/u/70479099?v=4" width="100px;" alt=""/><br /><sub><b>Ian McFarlane</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="http://cukic.co"><img src="https://avatars.githubusercontent.com/u/90119?v=4" width="100px;" alt=""/><br /><sub><b>Ivan Čukić</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/marcusmueller"><img src="https://avatars.githubusercontent.com/u/958972?v=4" width="100px;" alt=""/><br /><sub><b>Marcus Müller</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://mattkretz.github.io/"><img src="https://avatars.githubusercontent.com/u/3306474?v=4" width="100px;" alt=""/><br /><sub><b>Matthias Kretz</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/eltos"><img src="https://avatars.githubusercontent.com/u/19860638?v=4" width="100px;" alt=""/><br /><sub><b>Philipp Niedermayer</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/RalphSteinhagen"><img src="https://avatars.githubusercontent.com/u/46007894?v=4" width="100px;" alt=""/><br /><sub><b>Ralph J. Steinhagen</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="http://dantti.wordpress.com/"><img src="https://avatars.githubusercontent.com/u/29507?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Daniel Nicoletti</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://dantalion.nl/"><img src="https://avatars.githubusercontent.com/u/5026295?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Dantali0n</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/dennisklein"><img src="https://avatars.githubusercontent.com/u/297548?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Dennis Klein</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/drslebedev"><img src="https://avatars.githubusercontent.com/u/25366186?v=4&size=100" width="100px;" alt=""/><br /><sub><b>drslebedev</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/frankosterfeld"><img src="https://avatars.githubusercontent.com/u/483854?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Frank Osterfeld</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/the-argus"><img src="https://avatars.githubusercontent.com/u/70479099?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Ian McFarlane</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="http://cukic.co"><img src="https://avatars.githubusercontent.com/u/90119?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Ivan Čukić</b></sub></a></td>
     </tr>
     <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/iamsergio"><img src="https://avatars.githubusercontent.com/u/20387?v=4" width="100px;" alt=""/><br /><sub><b>Sergio Martins</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/flynn378"><img src="https://avatars.githubusercontent.com/u/6114517?v=4" width="100px;" alt=""/><br /><sub><b>Toby Flynn</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/drslebedev"><img src="https://avatars.githubusercontent.com/u/25366186?v=4" width="100px;" alt=""/><br /><sub><b>drslebedev</b></sub></a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/mormj"><img src="https://avatars.githubusercontent.com/u/34754695?v=4" width="100px;" alt=""/><br /><sub><b>mormj</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/marcusmueller"><img src="https://avatars.githubusercontent.com/u/958972?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Marcus Müller</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://mattkretz.github.io/"><img src="https://avatars.githubusercontent.com/u/3306474?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Matthias Kretz</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/mohitt31"><img src="https://avatars.githubusercontent.com/u/250968468?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Mohit Prajapati</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/mormj"><img src="https://avatars.githubusercontent.com/u/34754695?v=4&size=100" width="100px;" alt=""/><br /><sub><b>mormj</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/eltos"><img src="https://avatars.githubusercontent.com/u/19860638?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Philipp Niedermayer</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/RalphSteinhagen"><img src="https://avatars.githubusercontent.com/u/46007894?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Ralph J. Steinhagen</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/iamsergio"><img src="https://avatars.githubusercontent.com/u/20387?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Sergio Martins</b></sub></a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/flynn378"><img src="https://avatars.githubusercontent.com/u/6114517?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Toby Flynn</b></sub></a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://zakyhermawan.medium.com/"><img src="https://avatars.githubusercontent.com/u/44158147?v=4&size=100" width="100px;" alt=""/><br /><sub><b>Zaky Hermawan</b></sub></a></td>
     </tr>
   </tbody>
   <tfoot>
@@ -224,6 +232,8 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/d
     </tr>
   </tfoot>
 </table>
+
+
 
 <!-- markdownlint-restore -->
 <!-- prettier-ignore-end -->

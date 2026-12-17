@@ -192,6 +192,52 @@
         "bug",
         "doc"
       ]
+    },
+    {
+      "login": "dantti",
+      "name": "Daniel Nicoletti",
+      "avatar_url": "https://avatars.githubusercontent.com/u/29507?v=4",
+      "profile": "http://dantti.wordpress.com/",
+      "contributions": [
+        "code",
+        "infra"
+      ]
+    },
+    {
+      "login": "pionpair",
+      "name": "Bernd R. Schlei",
+      "avatar_url": "https://avatars.githubusercontent.com/u/218921483?v=4",
+      "profile": "https://github.com/pionpair",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "mohitt31",
+      "name": "Mohit Prajapati",
+      "avatar_url": "https://avatars.githubusercontent.com/u/250968468?v=4",
+      "profile": "https://github.com/mohitt31",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "Dantali0n",
+      "name": "Dantali0n",
+      "avatar_url": "https://avatars.githubusercontent.com/u/5026295?v=4",
+      "profile": "https://dantalion.nl/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "ZakyHermawan",
+      "name": "Zaky Hermawan",
+      "avatar_url": "https://avatars.githubusercontent.com/u/44158147?v=4",
+      "profile": "https://zakyhermawan.medium.com/",
+      "contributions": [
+        "doc"
+      ]
     }
   ],
   "commitType": "docs",
