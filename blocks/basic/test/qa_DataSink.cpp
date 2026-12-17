@@ -1109,7 +1109,7 @@ const boost::ut::suite DataSinkTests = [] {
         expect(eq(nCalls, 1UZ)) << "a second stop() delivers nothing";
         const auto messages = errors.streamReader().get();
         expect(eq(messages.size(), 1UZ)) << fatal;
-        expect(!messages[0UZ].data.has_value());
+        expect(!gr::message::data(messages[0UZ]).has_value());
     } | std::vector{lifecycle::State::RUNNING, lifecycle::State::REQUESTED_STOP, lifecycle::State::INITIALISED};
 #endif
 

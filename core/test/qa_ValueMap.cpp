@@ -26,7 +26,10 @@ const boost::ut::suite<"ValueMap - canonical key registry"> _registry_suite = []
     namespace k = gr::pmt::keys;
     using gr::pmt::Value;
 
-    "registry has 37 entries covering Tag.hpp canonical DefaultTag declarations"_test = [] { expect(eq(k::kCanonical.size(), 37UZ)); };
+    "registry has 44 entries: the 37 DefaultTags of Tag.hpp, then the 7 message header keys"_test = [] {
+        expect(eq(k::kCanonical.size(), 44UZ));
+        expect(eq(k::kTagKeys.size(), 37UZ));
+    };
 
     "the estimated frame rate, bandwidth and band edges are canonical, after acquisition_flags"_test = [] {
         expect(eq(k::idOf<"gr:est_frame_rate">, std::uint16_t{0x0022}));
@@ -74,6 +77,23 @@ const boost::ut::suite<"ValueMap - canonical key registry"> _registry_suite = []
         expect(eq(k::lookupShortId("sample_rat"), k::kIdUnknown));
         expect(eq(k::lookupShortId("local_key"), k::kIdUnknown));
         expect(eq(k::lookupShortId(""), k::kIdUnknown));
+    };
+
+    "message header keys have canonical ids, but no setting of the same name maps to them"_test = [] {
+        expect(eq(k::idOf<"gr:cmd">, std::uint16_t{0x0026}));
+        expect(eq(k::lookupId("gr:endpoint"), std::uint16_t{0x0027}));
+        expect(eq(k::idOf<"gr:rbac">, std::uint16_t{0x002C}));
+        for (const std::string_view name : {"cmd"sv, "endpoint"sv, "service_name"sv, "client_request_id"sv, "error"sv, "protocol"sv, "rbac"sv}) {
+            expect(eq(k::lookupShortId(name), k::kIdUnknown)) << "a setting named" << name << "is not forwarded as a tag";
+        }
+        const auto flags = k::idFlagsWhere([](std::string_view) { return true; });
+        expect(eq(static_cast<std::size_t>(std::ranges::count(flags, true)), k::kTagKeys.size())) << "only tag keys can be flagged";
+
+        gr::pmt::ValueMap header;
+        header.insert_or_assign("gr:cmd"sv, std::uint8_t{0x02});
+        header.insert_or_assign("gr:endpoint"sv, std::string("Settings"));
+        expect(header.get_if<std::uint8_t>("gr:cmd"sv) != nullptr && *header.get_if<std::uint8_t>("gr:cmd"sv) == 0x02);
+        expect(eq(header.get_if<std::string_view>("gr:endpoint"sv).value_or(""sv), "Settings"sv));
     };
 
     "idFlagsWhere flags the ids whose setting name satisfies the predicate"_test = [] {

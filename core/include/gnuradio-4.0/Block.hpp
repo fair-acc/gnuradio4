@@ -556,10 +556,10 @@ struct BlockBase {
     void emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID = "") noexcept;
     void notifyListeners(std::string_view endpoint, const property_map& message) noexcept;
     void emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID = "", log::CallSite location = {}) noexcept;
-    void emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID = "") noexcept;
+    void emitErrorMessage(std::string_view endpoint, const Error& e, std::string_view clientRequestID = "") noexcept;
     void emitErrorMessageIfAny(std::string_view endpoint, std::expected<void, Error> e, std::string_view clientRequestID = "") noexcept {
         if (!e.has_value()) [[unlikely]] {
-            emitErrorMessage(endpoint, std::move(e.error()), clientRequestID);
+            emitErrorMessage(endpoint, e.error(), clientRequestID);
         }
     }
 
@@ -709,12 +709,12 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  *     static inline const char* kMyCustomProperty = "MyCustomProperty";
  *     std::optional<Message> propertyCallbackMyCustom(Message message) {
  *         using enum gr::message::Command;
- *         switch (message.cmd) {
+ *         switch (message::cmd(message)) {
  *           case Set: // handle property setting
  *             return std::nullopt; // no reply needed
  *           case Get: // handle property querying
- *             return Message{ populate reply message };
- *           default: return toErrorReply(message, gr::format("unsupported command {} for property {}", message.cmd, message.endpoint));
+ *             return toReply(message, property_map{ the reply payload });
+ *           default: return toErrorReply(message, gr::format("unsupported command {} for property {}", message::cmd(message), message::endpoint(message)));
  *         }
  *     }
  *

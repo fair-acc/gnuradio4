@@ -191,7 +191,7 @@ class GraphWrapper : public BlockWrapper<TSelf> {
 protected:
     static std::optional<Message> subgraphExportHandler(void* context, Message message) {
         auto*                                 wrapper             = static_cast<GraphWrapper*>(context);
-        const auto&                           data                = message.data.value();
+        const ValueMapView                    data                = message::data(message).value_or(ValueMapView{});
         const std::optional<std::string_view> uniqueBlockName     = data.get_if<std::string_view>("uniqueBlockName");
         const std::optional<std::string_view> portDirectionString = data.get_if<std::string_view>("portDirection");
         const std::optional<std::string_view> portName            = data.get_if<std::string_view>("portName");
@@ -210,12 +210,9 @@ protected:
             }
             exportedName = *exportedNameText;
         }
-        if (auto result = wrapper->exportPort(*exportFlag, *uniqueBlockName, portDirection, *portName, exportedName); !result.has_value()) {
-            message.data = std::unexpected(result.error());
-        }
-
-        message.endpoint = graph::property::kSubgraphExportedPort;
-        return message;
+        const std::expected<void, Error> exported = wrapper->exportPort(*exportFlag, *uniqueBlockName, portDirection, *portName, exportedName);
+        message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(graph::property::kSubgraphExportedPort)); // after the last read of `data`, which views `message`
+        return exported.has_value() ? std::move(message) : toErrorReply(message, exported.error());
     }
 
     void initExportPorts() {

@@ -109,8 +109,9 @@ this->emitMessage("/triggers", trigger); // a Notify on the block's built-in msg
 
 void processMessages(gr::MsgPortIn& /*port*/, std::span<const gr::Message> messages) {
     for (const gr::Message& message : messages) {
-        if (message.data && message.data->contains("error")) { /* a refusal or loss the block reports, and went on */ }
-        else if (message.data) { /* the same trigger map: message.data->... */ }
+        const auto payload = gr::message::data(message);
+        if (payload && payload->contains("error")) { /* a refusal or loss the block reports, and went on */ }
+        else if (payload) { /* the same trigger map: payload->... */ }
     }
 }
 ```

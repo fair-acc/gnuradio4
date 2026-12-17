@@ -10,6 +10,7 @@
 #include <boost/ut.hpp>
 
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
@@ -129,9 +130,9 @@ inline std::optional<Message> waitForReply(gr::MsgPortIn& fromGraph, Condition c
 
         std::this_thread::sleep_for(1ms);
         if (std::chrono::steady_clock::now() - startedAt > maxWaitTime) {
-            std::println("msg dump for failed test (message count {}):", messages.size());
+            gr::log::error("msg dump for failed test (message count {}):", messages.size());
             for (auto& msg : messages) {
-                std::println("msg: .endpoint={} .hasData={}", msg.endpoint, msg.data.has_value());
+                gr::log::error("msg: .endpoint={} .hasData={}", gr::message::endpoint(msg), gr::message::data(msg).has_value());
             }
             return std::nullopt;
         }
@@ -142,7 +143,7 @@ inline std::optional<Message> waitForReply(gr::MsgPortIn& fromGraph, Condition c
 ///
 /// This is the preferred way to send a message in a test, as it handles steps
 /// that can be either forgotten (like waiting) or that are just verbose boiler-plate
-/// Condition can be a lamdba, such as [] (const Message &reply) { return reply.endpoint == myendpoint; }
+/// Condition can be a lambda, such as [] (const Message &reply) { return gr::message::endpoint(reply) == myendpoint; }
 /// or pass a functor for convenience, like:  ReplyChecker{.expectedEndpoint = block::property::kSetting}
 template<message::Command Cmd, typename Condition>
 inline std::optional<Message> sendAndWaitForReply(auto& toPort, auto& fromPort, std::string_view serviceName, std::string_view endpoint, //
@@ -159,7 +160,7 @@ inline std::optional<Message> sendAndWaitForReply(auto& toPort, auto& fromPort, 
 }
 
 struct ReplyChecker {
-    bool operator()(const Message& reply) const { return reply.endpoint == expectedEndpoint && reply.data.has_value() == expectedHasData; }
+    bool operator()(const Message& reply) const { return gr::message::endpoint(reply) == expectedEndpoint && gr::message::data(reply).has_value() == expectedHasData; }
 
     std::string_view expectedEndpoint;
     bool             expectedHasData = true;
@@ -170,7 +171,7 @@ inline std::string sendAndWaitMessageEmplaceBlock(gr::MsgPortOut& toGraph, gr::M
         {{"type", std::move(type)}, {"properties", std::move(properties)}},                                                                       //
         ReplyChecker{.expectedEndpoint = gr::scheduler::property::kBlockEmplaced}, "", sourceLocation);
 
-    return gr::test::getValueOrFail<std::string>(reply.value().data.value().find_value("unique_name").value(), sourceLocation);
+    return gr::test::getValueOrFail<std::string>(gr::message::data(reply.value()).value().find_value("unique_name").value(), sourceLocation);
 };
 
 inline void sendAndWaitMessageEmplaceEdge(gr::MsgPortOut& toGraph, gr::MsgPortIn& fromGraph, std::string sourceBlock, std::string sourcePort, std::string destinationBlock, std::string destinationPort, std::string serviceName = "", std::source_location sourceLocation = std::source_location::current()) {

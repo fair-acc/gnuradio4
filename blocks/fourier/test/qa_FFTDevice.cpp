@@ -878,7 +878,7 @@ const auto rawWindowTests = [] {
             std::ignore                 = fft.settings().applyStagedParameters();
             const std::size_t available = fromBlock.streamReader().available();
             auto              messages  = fromBlock.streamReader().get(available);
-            const auto        errors    = std::ranges::count_if(messages, [](const gr::Message& message) { return !message.data.has_value(); });
+            const auto        errors    = std::ranges::count_if(messages, [](const gr::Message& message) { return !gr::message::data(message).has_value(); });
             std::ignore                 = messages.consume(available);
             return static_cast<std::size_t>(errors);
         };

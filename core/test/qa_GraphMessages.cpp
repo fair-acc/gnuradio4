@@ -95,11 +95,11 @@ const boost::ut::suite GraphMessageTests = [] {
 
             expect(eq(getNReplyMessages(fromScheduler), 1UZ));
             const Message reply = consumeFirstReply(fromScheduler);
-            expect(eq(reply.serviceName, std::string(scheduler.graph().unique_name))) << "the reply comes from the graph it was addressed to";
+            expect(eq(gr::message::serviceName(reply), std::string(scheduler.graph().unique_name))) << "the reply comes from the graph it was addressed to";
 
-            if (reply.data.has_value()) {
-                const auto& dataMap    = reply.data.value();
-                auto        foundTypes = dataMap.find("types");
+            if (gr::message::data(reply).has_value()) {
+                const gr::ValueMapView dataMap    = gr::message::data(reply).value();
+                auto                   foundTypes = dataMap.find("types");
                 if (foundTypes != dataMap.end()) {
                     const Value typesEntry = (*foundTypes).second; // bind to lvalue; ValueMap iter yields by value
                     if (typesEntry.holds<Tensor<Value>>()) {
@@ -119,7 +119,7 @@ const boost::ut::suite GraphMessageTests = [] {
                     expect(false) << "`types` key not found";
                 }
             } else {
-                expect(false) << std::format("data has no value - error: {}", reply.data.error());
+                expect(false) << std::format("data has no value - error: {}", gr::message::data(reply).error());
             }
         };
 

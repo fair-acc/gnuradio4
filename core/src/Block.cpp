@@ -3,12 +3,12 @@
 namespace gr {
 
 namespace {
-[[nodiscard]] Message unsupportedCommand(const BlockBase& block, Message& message, log::CallSite location = {}) { return toErrorReply(message, gr::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), message.endpoint, message.cmd, message), location); }
+[[nodiscard]] Message unsupportedCommand(const BlockBase& block, Message& message, log::CallSite location = {}) { return toErrorReply(message, gr::format("block {} property {} does not implement command {}, msg: {}", block.cbUniqueName(), message::endpoint(message), message::cmd(message), message), location); }
 
-[[nodiscard]] Message missingData(const BlockBase& block, Message& message, log::CallSite location = {}) { return toErrorReply(message, gr::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), message.endpoint, message), location); }
+[[nodiscard]] Message missingData(const BlockBase& block, Message& message, log::CallSite location = {}) { return toErrorReply(message, gr::format("block {} (aka. {}) cannot set {} w/o data msg: {}", block.cbUniqueName(), block.cbName(), message::endpoint(message), message), location); }
 
 /// the context and its time, each under its full key or else its short key; nullopt without a context string
-[[nodiscard]] std::optional<SettingsCtx> settingsCtxOf(const property_map& data) {
+[[nodiscard]] std::optional<SettingsCtx> settingsCtxOf(const ValueMapView& data) {
     std::optional<std::string_view> context = data.get_if<std::string_view>(std::string_view{gr::tag::kContext});
     if (!context.has_value()) {
         context = data.get_if<std::string_view>(gr::tag::kContext.shortKey());
@@ -37,7 +37,7 @@ void BlockBase::notifyListeners(std::string_view endpoint, const property_map& m
 
 void BlockBase::emitErrorMessage(std::string_view endpoint, std::string_view errorMsg, std::string_view clientRequestID, log::CallSite location) noexcept { emitErrorMessage(endpoint, Error(errorMsg, location), clientRequestID); }
 
-void BlockBase::emitErrorMessage(std::string_view endpoint, Error e, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), std::move(e), {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
+void BlockBase::emitErrorMessage(std::string_view endpoint, const Error& e, std::string_view clientRequestID) noexcept { emit(_accessors->messageOut(_blockSelf), e, {.endpoint = endpoint, .serviceName = cbUniqueName(), .clientRequestID = clientRequestID}); }
 
 void BlockBase::reportRefusedSettings(const property_map& refused) noexcept {
     if (refused.empty()) [[likely]] {
@@ -93,23 +93,27 @@ void BlockBase::processMessages([[maybe_unused]] const MsgPortInBuiltin& port, s
     const std::string_view uniqueName = cbUniqueName();
 
     for (const auto& message : messages) {
-        if (!message.serviceName.empty() && message.serviceName != uniqueName && message.serviceName != cbName()) {
+        if (const std::string_view serviceName = message::serviceName(message); !serviceName.empty() && serviceName != uniqueName && serviceName != cbName()) {
             continue;
         }
 
-        auto it = propertyCallbacks.find(message.endpoint);
+        const std::string_view endpoint = message::endpoint(message);
+        auto                   it       = propertyCallbacks.find(endpoint);
         if (it == propertyCallbacks.end()) {
             continue;
         }
 
-        if (message.cmd == Subscribe || message.cmd == Unsubscribe) {
-            const auto alloc = propertySubscriptions.get_allocator();
-            if (message.cmd == Subscribe) {
-                if (!message.clientRequestID.empty()) {
-                    propertySubscriptions[std::pmr::string(message.endpoint, alloc)].insert(std::pmr::string(message.clientRequestID, alloc));
+        if (const message::Command command = message::cmd(message); command == Subscribe || command == Unsubscribe) {
+            const auto             alloc           = propertySubscriptions.get_allocator();
+            const std::string_view clientRequestID = message::clientRequestID(message);
+            if (command == Subscribe) {
+                if (!clientRequestID.empty()) {
+                    propertySubscriptions[std::pmr::string(endpoint, alloc)].emplace(clientRequestID);
                 }
-            } else if (const auto subscribed = propertySubscriptions.find(message.endpoint); subscribed != propertySubscriptions.end()) {
-                subscribed->second.erase(std::pmr::string(message.clientRequestID, alloc));
+            } else if (const auto subscribed = propertySubscriptions.find(endpoint); subscribed != propertySubscriptions.end()) {
+                if (const auto client = subscribed->second.find(clientRequestID); client != subscribed->second.end()) {
+                    subscribed->second.erase(client);
+                }
                 if (subscribed->second.empty()) {
                     propertySubscriptions.erase(subscribed); // keeps `contains()` the "anyone subscribed?" check of publishPendingNotifications
                 }
@@ -123,14 +127,14 @@ void BlockBase::processMessages([[maybe_unused]] const MsgPortInBuiltin& port, s
         try {
             retMessage = (this->*callback)(message);
         } catch (const gr::exception& e) {
-            retMessage       = Message{message};
-            retMessage->data = std::unexpected(Error(e));
+            Message request{message};
+            retMessage = toErrorReply(request, Error(e));
         } catch (const std::exception& e) {
-            retMessage       = Message{message};
-            retMessage->data = std::unexpected(Error(e));
+            Message request{message};
+            retMessage = toErrorReply(request, Error(e));
         } catch (...) {
-            retMessage       = Message{message};
-            retMessage->data = std::unexpected(Error(gr::format("unknown exception in Block {} property '{}'\n request message: {} ", uniqueName, message.endpoint, message)));
+            Message request{message};
+            retMessage = toErrorReply(request, gr::format("unknown exception in Block {} property '{}'\n request message: {} ", uniqueName, endpoint, message));
         }
 #else
         retMessage = (this->*callback)(message);
@@ -145,8 +149,8 @@ void BlockBase::processMessages([[maybe_unused]] const MsgPortInBuiltin& port, s
 }
 
 void BlockBase::sendReply(Message reply, std::string_view serviceName) {
-    reply.cmd                 = message::Command::Final;
-    reply.serviceName         = serviceName;
+    reply.insert_or_assign(std::string_view(message::key::kCmd), std::to_underlying(message::Command::Final));
+    reply.insert_or_assign(std::string_view(message::key::kServiceName), serviceName);
     MsgPortOutBuiltin& msgOut = _accessors->messageOut(_blockSelf);
     if (!msgOut.isConnected()) {
         return; // an unconnected msgOut has a zero-capacity buffer: the reply is dropped
@@ -154,7 +158,7 @@ void BlockBase::sendReply(Message reply, std::string_view serviceName) {
     WriterSpanLike auto msgSpan = msgOut.streamWriter().tryReserve<SpanReleasePolicy::ProcessAll>(1UZ);
     if (msgSpan.empty()) [[unlikely]] {
         if (std::has_single_bit(++_repliesDroppedOnFullMsgOut)) { // a reader that lags is a runtime condition: warn at 1, 2, 4, … drops
-            gr::log::warning("block '{}': msgOut is full, {} replies dropped so far (latest: '{}')", cbUniqueName(), _repliesDroppedOnFullMsgOut, reply.endpoint);
+            gr::log::warning("block '{}': msgOut is full, {} replies dropped so far (latest: '{}')", cbUniqueName(), _repliesDroppedOnFullMsgOut, message::endpoint(reply));
         }
         return;
     }
@@ -163,10 +167,9 @@ void BlockBase::sendReply(Message reply, std::string_view serviceName) {
 
 std::optional<Message> BlockBase::propertyCallbackHeartbeat(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set || message.cmd == Get) {
+    if (message::cmd(message) == Set || message::cmd(message) == Get) {
         auto nanosecondsCount = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-        message.data          = property_map{{"heartbeat", nanosecondsCount}};
-        return message;
+        return toReply(message, property_map{{"heartbeat", nanosecondsCount}});
     }
 
     return unsupportedCommand(*this, message);
@@ -174,7 +177,7 @@ std::optional<Message> BlockBase::propertyCallbackHeartbeat(Message message) {
 
 std::optional<Message> BlockBase::propertyCallbackEcho(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) {
+    if (message::cmd(message) == Set) {
         return message; // mirror message as is
     }
 
@@ -183,8 +186,9 @@ std::optional<Message> BlockBase::propertyCallbackEcho(Message message) {
 
 std::optional<Message> BlockBase::propertyCallbackLifecycleState(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) {
-        const std::optional<std::string_view> stateName = message.data.has_value() ? message.data->get_if<std::string_view>("state") : std::nullopt;
+    if (message::cmd(message) == Set) {
+        const std::expected<ValueMapView, Error> payload   = message::data(message);
+        const std::optional<std::string_view>    stateName = payload.has_value() ? payload->get_if<std::string_view>("state") : std::nullopt;
         if (!stateName.has_value()) {
             return toErrorReply(message, gr::format("propertyCallbackLifecycleState - cannot set block state w/o 'state' string, msg: {}", message));
         }
@@ -201,9 +205,8 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(Message message
         return std::nullopt;
     }
 
-    if (message.cmd == Get) {
-        message.data = property_map{{"state", std::string(gr::meta::enumName(cbState()).value_or(""))}};
-        return message;
+    if (message::cmd(message) == Get) {
+        return toReply(message, property_map{{"state", std::string(gr::meta::enumName(cbState()).value_or(""))}});
     }
 
     return unsupportedCommand(*this, message);
@@ -211,14 +214,13 @@ std::optional<Message> BlockBase::propertyCallbackLifecycleState(Message message
 
 std::optional<Message> BlockBase::propertyCallbackSettings(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) { // only staged: settings are applied at the next work(...) call, which decouples real-time from non-real-time
+    if (message::cmd(message) == Set) { // only staged: settings are applied at the next work(...) call, which decouples real-time from non-real-time
         std::optional<Message> staged = propertyCallbackStagedSettings(std::move(message));
-        return staged.has_value() && !staged->data.has_value() ? std::move(staged) : std::nullopt;
+        return staged.has_value() && staged->contains(message::key::kError) ? std::move(staged) : std::nullopt;
     }
 
-    if (message.cmd == Get) {
-        message.data = cbSettings().get();
-        return message;
+    if (message::cmd(message) == Get) {
+        return toReply(message, cbSettings().get());
     }
 
     return unsupportedCommand(*this, message);
@@ -228,23 +230,22 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(Message message
     using enum gr::message::Command;
     const auto keys = [](const property_map& map) { return gr::join(map | std::views::transform([](const auto& entry) { return entry.first; })); };
 
-    if (message.cmd == Set) {
-        if (!message.data.has_value()) {
+    if (message::cmd(message) == Set) {
+        const std::expected<ValueMapView, Error> payload = message::data(message);
+        if (!payload.has_value()) {
             return missingData(*this, message);
         }
 
-        property_map notSet = cbSettings().setStaged(*message.data);
-        if (message.serviceName.empty() && !notSet.empty()) {
+        property_map notSet = cbSettings().setStaged(property_map(*payload));
+        if (message::serviceName(message).empty() && !notSet.empty()) {
             const property_map available = cbSettings().get();
             std::ignore                  = gr::pmt::erase_if(notSet, [&available](const auto& entry) { return !available.contains(entry.first); });
         }
         property_map stagedParameter = cbSettings().stagedParameters();
 
         if (notSet.empty()) {
-            if (!message.clientRequestID.empty()) {
-                message.cmd  = Final;
-                message.data = std::move(stagedParameter);
-                return message;
+            if (!message::clientRequestID(message).empty()) {
+                return toReply(message, std::move(stagedParameter));
             }
             return std::nullopt;
         }
@@ -252,9 +253,8 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(Message message
         return toErrorReply(message, gr::format("propertyCallbackStagedSettings - could not set fields: {}\nvs. available: {}", keys(notSet), keys(cbSettings().get())));
     }
 
-    if (message.cmd == Get) {
-        message.data = cbSettings().stagedParameters();
-        return message;
+    if (message::cmd(message) == Get) {
+        return toReply(message, cbSettings().stagedParameters());
     }
 
     return unsupportedCommand(*this, message);
@@ -262,7 +262,7 @@ std::optional<Message> BlockBase::propertyCallbackStagedSettings(Message message
 
 std::optional<Message> BlockBase::propertyCallbackStoreDefaults(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) {
+    if (message::cmd(message) == Set) {
         cbSettings().storeDefaults();
         return std::nullopt;
     }
@@ -272,7 +272,7 @@ std::optional<Message> BlockBase::propertyCallbackStoreDefaults(Message message)
 
 std::optional<Message> BlockBase::propertyCallbackResetDefaults(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) {
+    if (message::cmd(message) == Set) {
         cbSettings().resetDefaults();
         return std::nullopt;
     }
@@ -282,12 +282,13 @@ std::optional<Message> BlockBase::propertyCallbackResetDefaults(Message message)
 
 std::optional<Message> BlockBase::propertyCallbackActiveContext(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) {
-        if (!message.data.has_value()) {
+    if (message::cmd(message) == Set) {
+        const std::expected<ValueMapView, Error> payload = message::data(message);
+        if (!payload.has_value()) {
             return missingData(*this, message);
         }
 
-        const std::optional<SettingsCtx> ctx = settingsCtxOf(*message.data);
+        const std::optional<SettingsCtx> ctx = settingsCtxOf(*payload);
         if (!ctx.has_value()) {
             return toErrorReply(message, gr::format("propertyCallbackActiveContext - context name missing or not a string, msg: {}", message));
         }
@@ -297,13 +298,9 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(Message message)
         }
     }
 
-    if (message.cmd == Get || message.cmd == Set) {
+    if (message::cmd(message) == Get || message::cmd(message) == Set) {
         const auto& ctx = cbSettings().activeContext();
-        message.data    = property_map{
-               {std::string_view{gr::tag::kContext}, ctx.context}, //
-               {std::string_view{gr::tag::kContextTime}, ctx.time} //
-        };
-        return message;
+        return toReply(message, property_map{{std::string_view{gr::tag::kContext}, ctx.context}, {std::string_view{gr::tag::kContextTime}, ctx.time}});
     }
 
     return unsupportedCommand(*this, message);
@@ -311,23 +308,21 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(Message message)
 
 std::optional<Message> BlockBase::propertyCallbackSettingsCtx(Message message) {
     using enum gr::message::Command;
-    if (!message.data.has_value()) {
+    const std::expected<ValueMapView, Error> payload = message::data(message);
+    if (!payload.has_value()) {
         return missingData(*this, message);
     }
 
-    const property_map&              dataMap = message.data.value();
-    const std::optional<SettingsCtx> ctx     = settingsCtxOf(dataMap);
+    const std::optional<SettingsCtx> ctx = settingsCtxOf(*payload);
     if (!ctx.has_value()) {
         return toErrorReply(message, gr::format("propertyCallbackSettingsCtx - context name missing or not a string, msg: {}", message));
     }
 
     property_map parameters;
-    if (message.cmd == Get) {
+    if (message::cmd(message) == Get) {
         Tensor<Value> paramKeys;
-        auto          itParam = dataMap.find("parameters");
-        if (itParam != dataMap.end()) {
-            const Value keysEntry = (*itParam).second; // bind to lvalue; ValueMap iter yields by value
-            if (auto keys = keysEntry.get_if<TensorView<Value>>()) {
+        if (const std::optional<Value> keysEntry = payload->find_value("parameters")) {
+            if (auto keys = keysEntry->get_if<TensorView<Value>>()) {
                 paramKeys = keys->owned();
             } else {
                 gr::println("Warning: keys are not Tensor<Value>");
@@ -339,20 +334,18 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(Message message) {
         if (auto params = cbSettings().getStored(paramKeyStrings, *ctx); params.has_value()) {
             parameters = params.value();
         }
-        message.data = property_map{{"parameters", parameters}};
-        return message;
+        return toReply(message, property_map{{"parameters", parameters}});
     }
 
-    if (message.cmd == Set) {
-        if (const std::optional<ValueMapView> params = dataMap.get_if<ValueMapView>("parameters")) {
+    if (message::cmd(message) == Set) {
+        if (const std::optional<ValueMapView> params = payload->get_if<ValueMapView>("parameters")) {
             parameters = property_map(*params);
         }
 
-        message.data = property_map{{"failed_to_set", cbSettings().set(parameters, *ctx)}};
-        return message;
+        return toReply(message, property_map{{"failed_to_set", cbSettings().set(parameters, *ctx)}});
     }
 
-    if (message.cmd == Disconnect) { // removes the context
+    if (message::cmd(message) == Disconnect) {
         if (ctx->context.empty()) {
             return toErrorReply(message, gr::format("propertyCallbackSettingsCtx - cannot delete default context, msg: {}", message));
         }
@@ -368,7 +361,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsCtx(Message message) {
 
 std::optional<Message> BlockBase::propertyCallbackSettingsContexts(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Get) {
+    if (message::cmd(message) == Get) {
         const auto& stored = cbSettings().getStoredAll();
 
         Tensor<Value>         contexts;
@@ -380,11 +373,7 @@ std::optional<Message> BlockBase::propertyCallbackSettingsContexts(Message messa
             }
         }
 
-        message.data = property_map{
-            {"contexts", std::move(contexts)},
-            {"times", std::move(times)},
-        };
-        return message;
+        return toReply(message, property_map{{"contexts", std::move(contexts)}, {"times", std::move(times)}});
     }
 
     return unsupportedCommand(*this, message);
@@ -392,9 +381,8 @@ std::optional<Message> BlockBase::propertyCallbackSettingsContexts(Message messa
 
 std::optional<Message> BlockBase::propertyCallbackMetaInformation(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Get) {
-        message.data = cbMetaInformation();
-        return message;
+    if (message::cmd(message) == Get) {
+        return toReply(message, cbMetaInformation());
     }
 
     return unsupportedCommand(*this, message);
@@ -402,13 +390,12 @@ std::optional<Message> BlockBase::propertyCallbackMetaInformation(Message messag
 
 std::optional<Message> BlockBase::propertyCallbackUiConstraints(Message message) {
     using enum gr::message::Command;
-    if (message.cmd == Set) {
+    if (message::cmd(message) == Set) {
         return propertyCallbackSettings(std::move(message));
     }
 
-    if (message.cmd == Get) {
-        message.data = cbUiConstraints();
-        return message;
+    if (message::cmd(message) == Get) {
+        return toReply(message, cbUiConstraints());
     }
 
     return unsupportedCommand(*this, message);

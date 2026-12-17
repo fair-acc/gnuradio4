@@ -330,17 +330,17 @@ public:
 
         auto&      msg = span[0];
         PollResult res;
-        res.isFinal = (msg.cmd == gr::message::Command::Final);
+        res.isFinal = (gr::message::cmd(msg) == gr::message::Command::Final);
 
-        if (!msg.data.has_value()) {
-            res.data = std::unexpected(std::move(msg.data.error()));
+        const std::expected<ValueMapView, gr::Error> payload = gr::message::data(msg);
+        if (!payload.has_value()) {
+            res.data = std::unexpected(payload.error());
             std::invoke(std::forward<TCallback>(callback), std::move(res));
             std::ignore = span.consume(1);
             return;
         }
 
-        auto it = msg.data->find(detail::kMessageDataKey);
-        if (it != msg.data->end()) {
+        if (auto it = payload->find(detail::kMessageDataKey); it != payload->end()) {
             const gr::Value bytesEntry = (*it).second; // ValueMap iter yields ValueView; TensorView<u8> works on ValueView (non-Value element)
             if (auto bytes = bytesEntry.get_if<TensorView<std::uint8_t>>()) {
                 if (bytes->size() <= maxSize) {
@@ -417,11 +417,7 @@ inline void publishDataMessage(ReaderState* state, Tensor<std::uint8_t>&& values
         return;
     }
 
-    gr::Message msg;
-    msg.endpoint = state->uri;
-    msg.cmd      = gr::message::Command::Notify;
-    msg.data     = gr::property_map{{std::pmr::string(detail::kMessageDataKey), std::move(values)}};
-    publishMessage(state, std::move(msg));
+    publishMessage(state, gr::message::make(gr::message::Command::Notify, {.endpoint = state->uri}, gr::property_map{{std::pmr::string(detail::kMessageDataKey), std::move(values)}}));
 }
 
 inline void publishPendingBytes(ReaderState* state) {
@@ -492,11 +488,7 @@ inline void pushError(ReaderState* state, std::string_view msg) {
     if (state == nullptr) {
         return;
     }
-    gr::Message errorMsg;
-    errorMsg.endpoint = state->uri;
-    errorMsg.cmd      = gr::message::Command::Notify;
-    errorMsg.data     = std::unexpected(gr::Error{msg});
-    publishMessage(state, std::move(errorMsg));
+    publishMessage(state, gr::message::make(gr::message::Command::Notify, {.endpoint = state->uri}, gr::Error{msg}));
 }
 
 inline void pushFinal(ReaderState* state, bool publishPending = true) {
@@ -515,11 +507,7 @@ inline void pushFinal(ReaderState* state, bool publishPending = true) {
         gr::log::fatal("pushFinal called more than once on the same ReadState");
     }
 
-    gr::Message finalMsg;
-    finalMsg.endpoint = state->uri;
-    finalMsg.cmd      = gr::message::Command::Final;
-    finalMsg.data     = gr::property_map{};
-    publishMessage(state, std::move(finalMsg));
+    publishMessage(state, gr::message::make(gr::message::Command::Final, {.endpoint = state->uri}));
 }
 
 inline void pushErrorFinal(ReaderState* state, std::string_view msg) {

@@ -195,8 +195,8 @@ template<typename TBlock, typename TConfigure>
 
     ChainResult result;
     for (const gr::Message& message : consumeAllReplyMessages(fromScheduler)) {
-        if (message.endpoint == gr::block::property::kComputeDomainFallback && message.data.has_value()) {
-            result.fallbacks.push_back(*message.data);
+        if (gr::message::endpoint(message) == gr::block::property::kComputeDomainFallback && gr::message::data(message).has_value()) {
+            result.fallbacks.push_back(*gr::message::data(message));
         }
     }
     result.samples.resize(sink._samples.size());

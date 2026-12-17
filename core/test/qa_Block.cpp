@@ -1645,11 +1645,12 @@ struct ScopedLogBackend {
 
 [[nodiscard]] std::size_t countErrorFieldsContaining(std::span<const gr::Message> messages, std::string_view text) {
     return static_cast<std::size_t>(std::ranges::count_if(messages, [text](const gr::Message& message) {
-        if (!message.data.has_value()) {
+        const auto data = gr::message::data(message);
+        if (!data.has_value()) {
             return false;
         }
-        const auto it = message.data->find("error");
-        return it != message.data->end() && (*it).second.value_or(std::string_view{}).contains(text);
+        const auto it = data->find("error");
+        return it != data->end() && (*it).second.value_or(std::string_view{}).contains(text);
     }));
 }
 
@@ -1779,7 +1780,7 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
         const auto fallbacksSent = [&fromBlock] {
             std::vector<gr::Message> fallbacks;
             for (gr::Message& message : consumeAllReplyMessages(fromBlock)) {
-                if (message.endpoint == gr::block::property::kComputeDomainFallback) {
+                if (gr::message::endpoint(message) == gr::block::property::kComputeDomainFallback) {
                     fallbacks.push_back(std::move(message));
                 }
             }
@@ -1793,8 +1794,8 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
         }
         const std::vector<gr::Message> firstRun = fallbacksSent();
         expect(fatal(eq(firstRun.size(), 1UZ))) << "once per run, not once per call";
-        expect(firstRun[0].data.has_value() && firstRun[0].data->value_or<std::string>("compute_domain", std::string{}) == "gpu");
-        expect(firstRun[0].data.has_value() && firstRun[0].data->value_or<std::string>("reason", std::string{}) == kReason);
+        expect(gr::message::data(firstRun[0]).has_value() && gr::message::data(firstRun[0])->value_or<std::string>("compute_domain", std::string{}) == "gpu");
+        expect(gr::message::data(firstRun[0]).has_value() && gr::message::data(firstRun[0])->value_or<std::string>("reason", std::string{}) == kReason);
 
         for (const lifecycle::State next : {lifecycle::State::REQUESTED_STOP, lifecycle::State::STOPPED, lifecycle::State::INITIALISED, lifecycle::State::RUNNING}) {
             expect(fatal(block.changeStateTo(next).has_value()));
