@@ -105,19 +105,17 @@ struct LoadedFile {
 };
 
 using Opened = std::expected<std::shared_ptr<LoadedFile>, Error>;
-#endif
 
 /// never destroyed: an opened plugin file stays mapped for the life of the process; not thread-safe: one loading thread at a time
 struct LoadedSources {
-#if defined(GR4_DYNAMIC_MODULES)
     std::map<std::string, std::shared_ptr<LoadedFile>, std::less<>> files;
-#endif
 };
 
 LoadedSources& loadedSources() {
     static LoadedSources* const sources = new LoadedSources;
     return *sources;
 }
+#endif
 
 std::unexpected<Error> refuse(std::string message) { return std::unexpected(Error{std::move(message)}); }
 
