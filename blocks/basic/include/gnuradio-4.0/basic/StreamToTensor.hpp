@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
 #include <gnuradio-4.0/TimeBase.hpp>
@@ -96,6 +97,7 @@ Gated, with `evtIn` connected at start (host only): each event passing `filter`,
 opens one frame of `size` samples from `n_pre` before its sample, tagged with the event dated at the frame's first sample and the `sample_rate`.
 An event within `holdoff_samples` of the last frame's event opens none.
 An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after its sample; later, undated and unplaceable ones are counted.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTensorMerge>;
 
     static constexpr std::size_t kLateSamples = 4096UZ;
     static constexpr float       kLateSeconds = 0.5f; /// at a known sample rate: a trigger behind a matched filter lags it by the filter's length
@@ -397,6 +399,7 @@ after the tensors before it; the output chunk grows to the widest tensor seen.
 A tag on a tensor goes to every output at the tensor's first sample, each output being one channel of the same moment;
 its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams again.
 `nPorts = 0` has `n_ports` outputs, fixed once connected.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTensorSplit>;
 
     struct Fit {
         std::size_t nIn;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/algorithm/Expression.hpp>
@@ -24,6 +25,7 @@ struct PredicateSwitch : gr::Block<PredicateSwitch<T>, gr::NoTagPropagation> {
     out#0   ───5───7─▶          predicates = "x > 4", "x > 0"
     out#1   ─1───2───▶
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch, gr::BlockShape::splitting>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

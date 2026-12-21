@@ -2,6 +2,7 @@
 #define GNURADIO_BASIC_TAG_FILTER_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/TriggerMatcher.hpp>
 
@@ -12,6 +13,7 @@ GR_REGISTER_BLOCK(gr::basic::TagFilter, [T], [ uint8_t, int16_t, int32_t, float,
 template<typename T>
 struct TagFilter : Block<TagFilter<T>, NoTagPropagation> {
     using Description = Doc<"Copies samples and forwards only the tag keys matching key_filter; '*' matches any text, '!' negates, empty passes every key.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTag, gr::BlockShape::diamond>;
 
     PortIn<T>  in;
     PortOut<T> out;

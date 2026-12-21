@@ -260,15 +260,98 @@ static_assert(is_drawable<NotDrawable>::value);
 static_assert(is_drawable<Drawable<UICategory::Content, "console">>::value);
 static_assert(!is_drawable<int>::value);
 
-/// the common outlines of a block in a graph editor, drawn by the application
-enum class BlockShape : std::uint8_t { rectangle, circle, triangle, trapezoid, pill, cylinder, diamond };
+/// the common block outlines, drawn by the application
+enum class BlockShape : std::uint8_t { rectangle, circle, triangle, merging, splitting, pill, cylinder, diamond, source, sink };
 
-/// one `<svg>` element without text (GR4 ships no fonts), scripts, event handlers or links, or empty
+inline constexpr std::size_t kMaxIconSvgBytes = 4096UZ;
+
+/**
+ * one `<svg>` element of the icon allowlist, or empty: the elements svg, g, path, circle, ellipse, rect, line, polyline and polygon;
+ * attribute values that are numbers, coordinate lists, keywords, `none`, `currentColor` or the theme placeholders `#1a73e8` and `#d9480f`;
+ * the SVG namespace and `gr-` ids; nothing else (no text, style, script, link or external resource), at most kMaxIconSvgBytes;
+ * each element closed by its own name, nested at most 16 deep
+ */
 [[nodiscard]] constexpr bool isInertSvg(std::string_view svg) noexcept {
-    constexpr std::array<std::string_view, 5> kRefused{"<text", "<script", "<foreignObject", "href=", " on"};
-    const auto                                contains = [svg](std::string_view refused) { return svg.contains(refused); };
-    return svg.empty() || (svg.starts_with("<svg") && svg.ends_with("</svg>") && std::ranges::none_of(kRefused, contains));
+    using namespace std::string_view_literals;
+    using Attribute = std::pair<std::string_view, std::string_view>;
+    constexpr std::array       kElements{"svg"sv, "g"sv, "path"sv, "circle"sv, "ellipse"sv, "rect"sv, "line"sv, "polyline"sv, "polygon"sv};
+    constexpr std::array       kNumbers{"width"sv, "height"sv, "cx"sv, "cy"sv, "r"sv, "rx"sv, "ry"sv, "x"sv, "y"sv, "x1"sv, "y1"sv, "x2"sv, "y2"sv, "stroke-width"sv, "stroke-miterlimit"sv};
+    constexpr std::array       kCoordinateLists{"viewBox"sv, "points"sv, "stroke-dasharray"sv, "d"sv};
+    constexpr std::array       kColours{"none"sv, "currentColor"sv, "#1a73e8"sv, "#d9480f"sv};
+    constexpr std::array       kKeywords{Attribute{"stroke-linecap", "butt"}, Attribute{"stroke-linecap", "round"}, Attribute{"stroke-linecap", "square"}, Attribute{"stroke-linejoin", "miter"}, Attribute{"stroke-linejoin", "round"}, Attribute{"stroke-linejoin", "bevel"}, Attribute{"fill-rule", "nonzero"}, Attribute{"fill-rule", "evenodd"}, Attribute{"visibility", "hidden"}, Attribute{"visibility", "visible"}};
+    constexpr std::string_view kSpace = " \t\r\n";
+
+    const auto consistsOf         = [](std::string_view value, std::string_view allowed) { return value.find_first_not_of(allowed) == std::string_view::npos; };
+    const auto isAllowedAttribute = [&](std::string_view key, std::string_view value) {
+        if (key == "xmlns") {
+            return value == "http://www.w3.org/2000/svg";
+        }
+        if (key == "id") {
+            return value.starts_with("gr-") && value.size() > 3UZ && consistsOf(value.substr(3UZ), "abcdefghijklmnopqrstuvwxyz");
+        }
+        if (key == "fill" || key == "stroke") {
+            return std::ranges::contains(kColours, value);
+        }
+        if (std::ranges::contains(kNumbers, key)) {
+            return !value.empty() && consistsOf(value, "0123456789.-e");
+        }
+        if (std::ranges::contains(kCoordinateLists, key)) {
+            return consistsOf(value, "0123456789.eE,+- MmLlHhVvCcSsQqTtAaZz");
+        }
+        return std::ranges::contains(kKeywords, Attribute{key, value});
+    };
+
+    if (svg.empty()) {
+        return true;
+    }
+    if (svg.size() > kMaxIconSvgBytes || !svg.starts_with("<svg") || !svg.ends_with("</svg>")) {
+        return false;
+    }
+    std::array<std::string_view, 16UZ> openElements{};
+    std::size_t                        depth = 0UZ;
+    std::string_view                   rest  = svg;
+    while (!rest.empty()) {
+        const std::size_t open  = rest.find('<');
+        const std::size_t close = rest.find('>', open);
+        if (open == std::string_view::npos || close == std::string_view::npos || !consistsOf(rest.substr(0UZ, open), kSpace) || (depth == 0UZ && rest.size() != svg.size())) {
+            return false;
+        }
+        std::string_view tag = rest.substr(open + 1UZ, close - open - 1UZ);
+        rest.remove_prefix(close + 1UZ);
+        const bool isClosing        = tag.starts_with('/');
+        const bool isSelfClosing    = tag.ends_with('/');
+        tag                         = tag.substr(isClosing ? 1UZ : 0UZ, tag.size() - (isClosing ? 1UZ : 0UZ) - (isSelfClosing ? 1UZ : 0UZ));
+        const std::string_view name = tag.substr(0UZ, tag.find_first_of(kSpace));
+        if (!std::ranges::contains(kElements, name)) {
+            return false;
+        }
+        tag.remove_prefix(name.size());
+        if (isClosing) {
+            if (depth == 0UZ || openElements[depth - 1UZ] != name || !consistsOf(tag, kSpace)) {
+                return false;
+            }
+            --depth;
+            continue;
+        }
+        for (std::size_t start = tag.find_first_not_of(kSpace); start != std::string_view::npos; start = tag.find_first_not_of(kSpace)) {
+            const std::size_t equals = tag.find("=\"", start);
+            const std::size_t end    = equals == std::string_view::npos ? std::string_view::npos : tag.find('"', equals + 2UZ);
+            if (start == 0UZ || end == std::string_view::npos || !isAllowedAttribute(tag.substr(start, equals - start), tag.substr(equals + 2UZ, end - equals - 2UZ))) {
+                return false;
+            }
+            tag.remove_prefix(end + 1UZ);
+        }
+        if (!isSelfClosing) {
+            if (depth == openElements.size()) {
+                return false;
+            }
+            openElements[depth++] = name;
+        }
+    }
+    return depth == 0UZ;
 }
+
+[[nodiscard]] constexpr bool isSquareGlyph(std::string_view svg) noexcept { return svg.empty() || svg.substr(0UZ, svg.find('>')).contains(R"(viewBox="6 6 36 36")"); }
 
 [[nodiscard]] constexpr bool isBlockOutline(BlockShape) noexcept { return true; }
 
@@ -278,15 +361,16 @@ template<std::size_t N>
 }
 
 /**
- * the default icon of a block in a graph editor, read only when a plugin's metadata is generated:
+ * the default icon of a block in a graph editor, carried by the registry entry of the block's type, its plugin metadata and its serialised block data:
  * `glyph` an SVG the application centres in the outline's symbol box (empty: none);
  * `outline` a common `BlockShape`, or the block's own SVG carrying the outline and its port layout (`gr-layout`);
  * `using Icon = gr::BlockIcon<gr::glyph::kSum, gr::BlockShape::circle>;`
  */
 template<gr::meta::fixed_string glyph = "", auto outline = BlockShape::rectangle>
 struct BlockIcon {
-    static_assert(isInertSvg(glyph.view()), "a glyph is one <svg> element without text, scripts or links, or empty");
-    static_assert(isBlockOutline(outline), "an outline is a gr::BlockShape or one <svg> element without text, scripts or links");
+    static_assert(isInertSvg(glyph.view()), "a glyph is one inert <svg> element (see gr::isInertSvg), or empty");
+    static_assert(isSquareGlyph(glyph.view()), R"(a glyph has viewBox="6 6 36 36", the square inside the 48 × 48 outline frame)");
+    static_assert(isBlockOutline(outline), "an outline is a gr::BlockShape or one inert <svg> element (see gr::isInertSvg)");
     static constexpr gr::meta::fixed_string kGlyph   = glyph;
     static constexpr auto                   kOutline = outline;
 };

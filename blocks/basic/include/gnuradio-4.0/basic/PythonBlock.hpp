@@ -4,6 +4,7 @@
 #include "PythonInterpreter.hpp"
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
 
@@ -83,6 +84,7 @@ myBlock.processBulk(ins, outs);
 }
 @endcode
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPython>;
     // optional shortening
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A                 = Annotated<U, description, Arguments...>;

@@ -733,31 +733,50 @@ Reference: [`CommonBlocks.hpp`](../blocks/basic/include/gnuradio-4.0/basic/Commo
 ## Default icon and shape
 
 A block may declare how a graph editor draws it by default: a glyph, and an outline that is either a common shape or the block's own SVG.
+A flow graph is then read like a circuit or control diagram: a reader who knows the domain but not GR4 recognises a Σ junction, a gain triangle or a multiplexer trapezoid without opening the block.
+
+![the ten common outlines, each with a glyph of a block that uses it](images/block_icon_shapes.svg)
 
 ```cpp
 #include <gnuradio-4.0/BlockGlyphs.hpp>
 
 using Icon = gr::BlockIcon<gr::glyph::kSum, gr::BlockShape::circle>; // a glyph in a common outline
 using Icon = gr::BlockIcon<gr::glyph::kFourier>;                     // a glyph; the outline stays a rectangle
-using Icon = gr::BlockIcon<"", gr::BlockShape::trapezoid>;            // an outline only
+using Icon = gr::BlockIcon<"", gr::BlockShape::merging>;              // an outline only
 using Icon = gr::BlockIcon<kMyGlyph, kMyOutline>;                     // both as the block's own SVG
 ```
 
 Both parameters are optional: the glyph defaults to empty and the outline to `rectangle`; a block without `Icon` has neither.
-A glyph or outline SVG is one `<svg>` element without text, scripts, event handlers or links, checked at compile time by `gr::isInertSvg` ([`annotated.hpp`](../core/include/gnuradio-4.0/annotated.hpp)): GR4 ships no fonts, so letters are drawn as strokes.
+A glyph or outline SVG is one `<svg>` element of an allowlist, checked at compile time by `gr::isInertSvg` ([`annotated.hpp`](../core/include/gnuradio-4.0/annotated.hpp)), at most 4 KiB:
+the elements `svg`, `g`, `path`, `circle`, `ellipse`, `rect`, `line`, `polyline` and `polygon`, presentation attributes with numbers, coordinates or keywords, and the colours of the next section; each element is closed by its own name, nested at most 16 deep.
+There is no text (GR4 ships no fonts, so letters are drawn), no `style`, script, link or reference to another resource.
 
-| `gr::BlockShape` | meant for                                                                  |
-| ---------------- | -------------------------------------------------------------------------- |
-| `rectangle`      | the default                                                                |
-| `circle`         | arithmetic junctions, oscillators                                          |
-| `triangle`       | gain, amplifier; the apex on the output side                               |
-| `trapezoid`      | `Mux`, `Demux`, `Selector`; the wide side towards the side with more ports |
-| `pill`           | a source or sink: ports on one side only                                   |
-| `cylinder`       | storage                                                                    |
-| `diamond`        | a decision; one port per corner                                            |
+| `gr::BlockShape` | meant for                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `rectangle`      | the default: glyph and name in a header row, the main settings beneath                                                             |
+| `circle`         | arithmetic junctions, clocks and time references only                                                                              |
+| `triangle`       | gain, amplifier; the apex on the output side                                                                                       |
+| `merging`        | routing only: a trapezoid wide at the inputs, `Mux`                                                                                |
+| `splitting`      | routing only: a trapezoid wide at the outputs, `Demux`                                                                             |
+| `pill`           | a null source or sink                                                                                                              |
+| `cylinder`       | storage                                                                                                                            |
+| `diamond`        | logic only: a condition (if-else), a tag, event or trigger filter; never a signal filter                                           |
+| `source`         | a generator, or an input from a device or file: laid out like `rectangle`, outputs on a point at the right, a bar closing the left |
+| `sink`           | a recorder, or an output to a device or file: laid out like `rectangle`, inputs in a notch at the left, a bar closing the right    |
 
-The declaration is read when a plugin's metadata is generated and stored with the family as `glyph:` and either `shape:` or `outline:` (an empty glyph and a `rectangle` write no line).
+Any other block, a converter included, stays a `rectangle`.
+`rectangle`, `source` and `sink` show the glyph, the block's name and its main settings; the other shapes show only the glyph, which says what the block does.
+By default the ports of a side sit at (i+½)/N of its length.
+A circle and a diamond place the first input at the left, the first output at the right and further ports at the bottom, then at the top, as a mixer's oscillator enters from below.
+A circle places more ports between these; a diamond has ports only at its four corners.
+
+The declaration is held by the registry entry of the block's type and written with the same keys, `glyph` and either `shape` or `outline` (an empty glyph and a `rectangle` write none), in two places:
+the family of a plugin's metadata, and the `icon` map of a block's serialised data, which the scheduler's block messages carry to a remote UI.
+A saved graph leaves `icon` out: the registry that loads the graph supplies it again.
 GR4 ships no drawing code; the application draws the common shapes and renders the SVGs.
+The icon still belongs to the block, as its `Description` and port names do: the block's author knows what it computes, and the declaration travels with the block to every application, including blocks of a plugin the application was not built with.
+An application therefore needs no table of its own per block type, and all of them draw the same notation.
+The check at compile time lets an application render the SVG of a plugin it built against these headers without running anything from it.
 The declaration of a family is that of its first registered instance, so a trait may choose it from a template argument (`ReduceOp` in [`Math.hpp`](../blocks/math/include/gnuradio-4.0/math/Math.hpp)):
 
 ```cpp
@@ -779,8 +798,11 @@ struct ReduceOp : Block<ReduceOp<T, op>> {
 
 ### Drawing a glyph or an outline
 
-The glyphs of [`BlockGlyphs.hpp`](../core/include/gnuradio-4.0/BlockGlyphs.hpp) share one style: a single 2.4-unit stroke with round caps in `currentColor`, in the 48 × 48 frame of the common outlines, written as `gr::glyph::strokedPath<viewBox, path>`.
-The viewBox is the stroke's bounding box: the application centres the glyph unscaled in the outline's symbol box and shrinks it only if it does not fit.
+Each glyph of [`BlockGlyphs.hpp`](../core/include/gnuradio-4.0/BlockGlyphs.hpp) is one complete SVG, so an editor such as Inkscape opens it as it is.
+It is drawn in the square `viewBox="6 6 36 36"` of the 48 × 48 frame of the common outlines, ink inside that box, with 2.4-unit round strokes and fills.
+The application maps that square onto the outline's symbol box, scaled.
+Ink and fills use up to three tones: `currentColor`, and the placeholders `#1a73e8` and `#d9480f`, which the application replaces with its theme's two accent colours, so one glyph serves light and dark themes.
+A glyph also reads in one colour.
 A block's own outline SVG places its glyph and ports with a hidden layout layer:
 
 ```xml
@@ -793,10 +815,37 @@ A block's own outline SVG places its glyph and ports with a hidden layout layer:
 </g>
 ```
 
+![an own outline with its layout layer: the symbol box and the four sides, with three inputs on the left, one on the top and one output on the right](images/block_icon_layout.svg)
+
 `gr-symbol` is the box of the glyph.
 N ports on a side sit at the fractions (i+½)/N, i = 0…N-1, of the arc length of that side's path (`gr-left`, `gr-right`, `gr-top`, `gr-bottom`).
 Without this layer the application places inputs on the left and outputs on the right.
-The compile-time check covers only blocks built against these headers: an application that renders the SVGs of a plugin file it did not build sanitises them first.
+The compile-time check covers only blocks built against these headers; the serialised data of a block leaves out an icon that fails the check, as a hand-built registry entry may carry one.
+An application that renders the SVGs of a plugin file it did not build sanitises them first.
+
+### Adding a glyph
+
+The glyphs form one shared vocabulary in [`BlockGlyphs.hpp`](../core/include/gnuradio-4.0/BlockGlyphs.hpp), used by the blocks of every module, so that one concept has one glyph across the project.
+To keep it generic:
+
+- reuse first: a glyph names an operation (Σ, ∫, a filter response), not a block, so a new block usually takes an existing glyph and states its role through the outline;
+- a new glyph follows a published form where one exists (IEC 60617 symbols, ISO 80000-2 mathematical signs), else the textbook form of the domain;
+- it draws what the block does, not the data types of its ports (the application shows those), and no product logo unless the block runs that product's code (Python);
+- it uses `currentColor` and at most the two accent placeholders, never another literal colour;
+- it must still read when an editor zooms out and draws it a few text heights wide: details that merge at that size are left out.
+
+The new constant goes next to the others, with the source of its form:
+
+```cpp
+inline constexpr gr::meta::fixed_string kIntegral = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 36 36" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M33.38 9.5c-5.12 -2.56 -9.38 0 -9.38 5.97v17.06c0 5.97 -4.27 8.53 -9.38 5.97" stroke="currentColor"/></svg>)svg"; // ∫ integral (ISO 80000-2)
+```
+
+To edit a glyph in Inkscape, save the literal as an `.svg` file, open it, keep the document size and viewBox, and save as _Plain SVG_ with the preference _Store transformation: Optimised_ (a moved path keeps no `transform`).
+Before pasting it back, remove what the allowlist refuses: the XML declaration, comments, `<metadata>`, `<defs>`, `sodipodi:` and `inkscape:` elements and attributes, `xmlns:` declarations other than SVG's, `version` and `id` attributes, and turn each `style="…"` into the attributes it lists.
+A refused SVG fails the build with the `BlockIcon` assertion.
+A glyph that no block declares is checked only by the list of every glyph in [`qa_ModuleMetadata.cpp`](../core/test/qa_ModuleMetadata.cpp), so a new glyph also goes into that list.
+
+A glyph that only one out-of-tree plugin needs stays in that plugin's own header: `BlockIcon` takes any SVG that passes the check.
 
 ## Dos and don'ts
 

@@ -2,6 +2,7 @@
 #define GNURADIO_TESTING_TESTSPECTRUMGENERATOR_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/algorithm/rng/Xoshiro256pp.hpp>
@@ -29,6 +30,7 @@ template<typename T>
 requires std::floating_point<T>
 struct TestSpectrumGenerator : gr::Block<TestSpectrumGenerator<T>, gr::Resampling<1LU, 1LU>> {
     using Description = gr::Doc<"Procedural beam-spectrum generator for UI testing, driven by an upstream ClockSource.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTestSpectrum, gr::BlockShape::source>;
 
     gr::PortIn<std::uint8_t>    in;
     gr::PortOut<gr::DataSet<T>> out;

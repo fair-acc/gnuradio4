@@ -73,7 +73,6 @@ GR_REGISTER_BLOCK("gr::blocks::measurement::Frequency", gr::blocks::measurement:
 GR_REGISTER_BLOCK("gr::blocks::measurement::Delay", gr::blocks::measurement::Measure, ([T], gr::blocks::measurement::Quantity::delay), [ float, double ])
 GR_REGISTER_BLOCK("gr::blocks::measurement::Phase", gr::blocks::measurement::Measure, ([T], gr::blocks::measurement::Quantity::phase), [ float, double ])
 
-/// the icon of a `Quantity`: its symbol where it has a well-known one, none otherwise
 template<Quantity quantity>
 struct MeasureIcon {
     using type = gr::BlockIcon<>;
@@ -88,7 +87,7 @@ struct MeasureIcon<Quantity::minimum> {
 };
 template<>
 struct MeasureIcon<Quantity::mean> {
-    using type = gr::BlockIcon<gr::glyph::kMean>;
+    using type = gr::BlockIcon<gr::glyph::kAverage>;
 };
 template<>
 struct MeasureIcon<Quantity::rms> {

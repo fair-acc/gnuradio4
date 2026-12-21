@@ -6,6 +6,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -27,6 +28,7 @@ struct EventFilter : gr::Block<EventFilter, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#filter
  [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTag, gr::BlockShape::diamond>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

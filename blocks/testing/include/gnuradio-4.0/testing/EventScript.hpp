@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
 
@@ -13,6 +14,7 @@ namespace gr::testing {
 
 /** publishes the fixed list `_events`, so which of them a block acts on does not depend on work-call granularity */
 struct EventScript : gr::Block<EventScript> {
+    using Icon = gr::BlockIcon<gr::glyph::kTag, gr::BlockShape::source>;
     /** an event output claims one slot per work call unless told otherwise */
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 
@@ -37,6 +39,7 @@ struct EventScript : gr::Block<EventScript> {
 
 template<typename T>
 struct DataSetCollector : gr::Block<DataSetCollector<T>> {
+    using Icon = gr::BlockIcon<"", gr::BlockShape::sink>;
     gr::PortIn<gr::DataSet<T>> in;
 
     GR_MAKE_REFLECTABLE(DataSetCollector, in);

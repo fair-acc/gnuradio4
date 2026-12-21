@@ -316,6 +316,7 @@ they receive each data set as it arrives, without the stream's tags.
 
 @tparam T input sample type, or DataSet<U>
 )"">;
+    using Icon        = gr::BlockIcon<"", gr::BlockShape::sink>;
 
     struct AbstractListener;
 

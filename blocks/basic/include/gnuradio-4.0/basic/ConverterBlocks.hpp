@@ -59,6 +59,7 @@ template<typename T, typename R>
 requires std::is_arithmetic_v<T> && std::is_arithmetic_v<R>
 struct Convert : Block<Convert<T, R>> {
     using Description = Doc<"Converts each sample to R without scaling: floating to integer rounds to nearest even, saturates and maps NaN to 0; integer narrowing saturates.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConvert>;
     PortIn<T>  in;
     PortOut<R> out;
 
@@ -85,6 +86,7 @@ template<typename T, typename R>
 requires std::is_arithmetic_v<T> && std::is_arithmetic_v<R>
 struct ScalingConvert : Block<ScalingConvert<T, R>> {
     using Description = Doc<"Multiplies by scale and converts like Convert; integer-to-integer scaling floors the product, matching fixed-point high-byte extraction.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConvert, gr::BlockShape::triangle>;
     using Scale       = std::conditional_t<std::integral<T> && std::integral<R>, double, std::common_type_t<T, R, float>>;
 
     PortIn<T>  in;
@@ -150,6 +152,7 @@ requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct Imag : Block<Imag<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief basic block to the imaginary component of a complex input stream">;
+    using Icon        = gr::BlockIcon<gr::glyph::kImag>;
     PortIn<T>  in;
     PortOut<R> imag;
 
@@ -165,6 +168,7 @@ requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct Real : Block<Real<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief basic block to the real component of a complex input stream">;
+    using Icon        = gr::BlockIcon<gr::glyph::kReal>;
     PortIn<T>  in;
     PortOut<R> real;
 
@@ -212,6 +216,7 @@ template<typename T>
 requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (sizeof(meta::fundamental_base_value_type_t<T>) == 2UZ || sizeof(meta::fundamental_base_value_type_t<T>) == 4UZ || sizeof(meta::fundamental_base_value_type_t<T>) == 8UZ)
 struct SwapEndianness : Block<SwapEndianness<T>> {
     using Description = Doc<"@brief reverses the byte order of each sample, a complex sample's two parts each on their own (GR3: Endian Swap)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCrossbar>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -244,6 +249,7 @@ template<std::floating_point T>
 struct RadiansToDegree : Block<RadiansToDegree<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief convert radians to degree">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAngle>;
     PortIn<T>  rad;
     PortOut<R> deg;
 
@@ -261,6 +267,7 @@ template<std::floating_point T>
 struct DegreeToRadians : Block<DegreeToRadians<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief convert radians to degree">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAngle>;
     PortIn<T>  deg;
     PortOut<R> rad;
 
@@ -279,6 +286,7 @@ requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct ToRealImag : Block<ToRealImag<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"(@brief decompose complex (or arithmetic) numbers their real and imaginary component">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSplit>;
     PortIn<T>  in;
     PortOut<R> real;
     PortOut<R> imag;
@@ -296,6 +304,7 @@ template<std::floating_point T>
 struct RealImagToComplex : Block<RealImagToComplex<T>> {
     using R           = std::complex<T>;
     using Description = Doc<"(@brief compose complex (or arithmetic) numbers from their real and imaginary component">;
+    using Icon        = gr::BlockIcon<gr::glyph::kRealImagToComplex>;
     PortIn<T>  real;
     PortIn<T>  imag;
     PortOut<R> out;
@@ -314,6 +323,7 @@ requires std::is_arithmetic_v<T> || meta::complex_like<T>
 struct ToMagPhase : Block<ToMagPhase<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"(@brief decompose complex (or arithmetic) numbers their magnitude (abs) and phase (arg, [rad]) component">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSplit>;
     PortIn<T>  in;
     PortOut<R> mag;
     PortOut<R> phase;
@@ -332,6 +342,7 @@ requires std::is_arithmetic_v<T>
 struct MagPhaseToComplex : public gr::Block<MagPhaseToComplex<T>> {
     using R           = std::complex<T>;
     using Description = Doc<"(@brief compose complex (or arithmetic) numbers from their abs and phase ([rad]) components">;
+    using Icon        = gr::BlockIcon<gr::glyph::kMagPhaseToComplex>;
     PortIn<T>  mag;
     PortIn<T>  phase;
     PortOut<R> out;
@@ -348,6 +359,7 @@ GR_REGISTER_BLOCK(gr::blocks::type::converter::ToValueUncertainty, [T], [ gr::Un
 template<UncertainValueLike T>
 struct ToValueUncertainty : Block<ToValueUncertainty<T>> {
     using Description = Doc<"@brief decompose an uncertain value into its value and its uncertainty (1σ)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUncertainty>;
     using R           = meta::fundamental_base_value_type_t<T>;
     PortIn<T>            in;
     PortOut<R, Optional> value;
@@ -363,6 +375,7 @@ GR_REGISTER_BLOCK(gr::blocks::type::converter::ValueUncertaintyToUncertainValue,
 template<std::floating_point T>
 struct ValueUncertaintyToUncertainValue : Block<ValueUncertaintyToUncertainValue<T>> {
     using Description = Doc<"@brief compose an uncertain value from its value and its uncertainty (1σ)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUncertainty>;
     using R           = UncertainValue<T>;
     PortIn<T>  value;
     PortIn<T>  uncertainty;
@@ -379,6 +392,7 @@ template<typename T, typename R>
 requires meta::complex_like<T> && (std::floating_point<R> || std::is_same_v<R, std::int8_t> || std::is_same_v<R, std::int16_t>)
 struct ComplexToInterleaved : Block<ComplexToInterleaved<T, R>, Resampling<1UZ, 2UZ, true>> {
     using Description = Doc<"Interleaves each complex sample as (I, Q), or (Q, I) with swap_iq, times scale; to integer it rounds to nearest even and saturates.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kInterleave>;
     using Scale       = typename T::value_type;
 
     PortIn<T>  in;
@@ -404,6 +418,7 @@ template<typename T, typename R>
 requires(std::floating_point<T> || std::is_same_v<T, std::int8_t> || std::is_same_v<T, std::int16_t>) && meta::complex_like<R>
 struct InterleavedToComplex : public gr::Block<InterleavedToComplex<T, R>, gr::Resampling<2UZ, 1UZ, true>> {
     using Description = Doc<"Joins each (I, Q) pair, or (Q, I) with swap_iq, into one complex sample, times scale.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kDeinterleave>;
     using Scale       = typename R::value_type;
 
     gr::PortIn<T>  interleaved;
@@ -427,7 +442,7 @@ GR_REGISTER_BLOCK(gr::blocks::type::converter::MagnitudeSquared, [T], [ std::com
 template<meta::complex_like T>
 struct MagnitudeSquared : Block<MagnitudeSquared<T>> {
     using Description = Doc<"Produces the squared magnitude of each complex sample.">;
-    using Icon        = gr::BlockIcon<gr::glyph::kSquare>;
+    using Icon        = gr::BlockIcon<gr::glyph::kMagnitudeSquared>;
     using R           = meta::fundamental_base_value_type_t<T>;
     PortIn<T>  in;
     PortOut<R> out;

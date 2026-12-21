@@ -7,6 +7,7 @@
 #include <memory_resource>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/DeviceContext.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
@@ -45,6 +46,7 @@ clean.
  * E. Catmull and R. Rom, "A class of local interpolating splines", in Computer Aided Geometric Design,
    R. E. Barnhill and R. F. Riesenfeld, Eds. New York: Academic Press, 1974, pp. 317-326.
  * f. j. harris, "Multirate Signal Processing for Communication Systems". Upper Saddle River, NJ: Prentice Hall, 2004, ch. 7.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kResampleDrift>;
 
     PortIn<T>  in;
     PortOut<T> out;

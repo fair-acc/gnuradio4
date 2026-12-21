@@ -8,6 +8,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::analog {
@@ -21,6 +22,7 @@ struct AMModulator : Block<AMModulator<T>> {
 The output is y[n] = 1 + modulation_index x[n], a carrier of amplitude 1 at 0 Hz plus the message.
 AMDemodulator recovers the message while modulation_index x[n] stays above -1.
 Below -1 the envelope folds over and the message is distorted (overmodulation).)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAmModulator>;
 
     PortIn<T>                in;
     PortOut<std::complex<T>> out;
@@ -51,6 +53,7 @@ Carrier phase, frequency offset and input amplitude do not matter, so no carrier
 Level changes slower than carrier_time_constant, such as fading, count as carrier changes and do not reach the output.
 While the input is zero, for example behind a closed PowerSquelch, c keeps its value.
 It undoes AMModulator with the same modulation_index.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAmDemodulator>;
 
     PortIn<std::complex<T>> in;
     PortOut<T>              out;

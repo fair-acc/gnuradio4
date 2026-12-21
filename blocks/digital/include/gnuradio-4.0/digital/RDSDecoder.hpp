@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::digital {
@@ -150,6 +151,7 @@ struct RDSDecoder : Block<RDSDecoder> {
  * IEC 62106-1:2018 and IEC 62106-2:2021, "Radio data system (RDS) - VHF/FM sound broadcasting in the frequency range from 64,0 MHz to 108,0 MHz", parts 1 and 2.
  * ISO 14819-1:2013, "Intelligent transport systems - Traffic and travel information messages via traffic message coding - Part 1: Coding protocol for Radio Data System - Traffic Message Channel (RDS-TMC) using ALERT-C".
  * RDS Forum, "RadioText Plus (RT+)", open data application 4BD7.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kRds>;
 
     struct OtherNetwork {
         std::string                 programmeServiceName;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/DeviceContext.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
@@ -55,6 +56,7 @@ simpler one to reason about.
 
  * f. j. harris, C. Dick and M. Rice, "Digital receivers and transmitters using polyphase filter banks for wireless
    communications", IEEE Trans. Microw. Theory Techn., vol. 51, no. 4, pp. 1395-1412, 2003.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kChannelizer>;
 
     PortIn<T>               in;
     std::vector<PortOut<T>> out;
@@ -306,6 +308,7 @@ where the bank must run on a device.
 
  * R. Ansari and B. Liu, "Multirate signal processing", in Advanced Topics in Signal Processing, J. S. Lim and
    A. V. Oppenheim, Eds. Englewood Cliffs, NJ: Prentice Hall, 1988.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kChannelizer>;
 
     PortIn<T>               in;
     std::vector<PortOut<T>> out;

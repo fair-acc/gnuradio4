@@ -55,7 +55,7 @@ GR_REGISTER_BLOCK("gr::audio::AudioSource", gr::audio::AudioSource, [T], [ float
 template<detail::AudioSample T, AudioPortMode portMode = AudioPortMode::interleaved>
 struct AudioSource : gr::Block<AudioSource<T, portMode>> {
     using Description = Doc<"Captures float or int16 PCM as interleaved frames or as synchronised mono ports at the negotiated device rate; a device that fails is retried once device, req_sample_rate or io_buffer_size changes.">;
-    using Icon        = gr::BlockIcon<gr::glyph::kMicrophone, gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kMicrophone, gr::BlockShape::source>;
     using AudioPort   = gr::PortOut<T>;
     using PublishSpan = decltype(std::declval<AudioPort&>().streamWriter().template tryReserve<gr::SpanReleasePolicy::ProcessNone>(0UZ));
 
@@ -475,7 +475,7 @@ GR_REGISTER_BLOCK("gr::audio::AudioSink", gr::audio::AudioSink, [T], [ float, in
 template<detail::AudioSample T, AudioPortMode portMode = AudioPortMode::interleaved>
 struct AudioSink : gr::Block<AudioSink<T, portMode>> {
     using Description = Doc<"Plays interleaved or synchronised mono PCM at the format of the first tagged samples of a run; without an open device it discards its input until device, req_sample_rate or io_buffer_size changes.">;
-    using Icon        = gr::BlockIcon<gr::glyph::kSpeaker, gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kSpeaker, gr::BlockShape::sink>;
 
     std::conditional_t<portMode == AudioPortMode::interleaved, gr::PortIn<T>, std::vector<gr::PortIn<T, gr::Optional>>> in;
 

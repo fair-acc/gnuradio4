@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::blocks::math {
@@ -19,6 +20,7 @@ struct Argmax : Block<Argmax<T>, Resampling<1UZ, 1UZ, false>> {
     using Description = Doc<R""(@brief for each vector of `length` samples on every input, the position and the input of the largest sample (GR3: Argmax).
 
 A tie goes to the smaller position, then to the lower input; NaN ranks below every number.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kArgmax>;
 
     std::vector<PortIn<T>> in{1UZ};
     PortOut<gr::Size_t>    index;

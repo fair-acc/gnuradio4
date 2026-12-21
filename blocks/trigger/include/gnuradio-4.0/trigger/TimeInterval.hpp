@@ -10,6 +10,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -35,6 +36,7 @@ struct TimeInterval : gr::Block<TimeInterval<T>, gr::NoTagPropagation> {
     evtIn  ─clk──pulse────clk──pulse─▶   (no RxMarbles equivalent)
     out    ──────0.2ms─────────0.1ms─▶   mode = toReference
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPeriod>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

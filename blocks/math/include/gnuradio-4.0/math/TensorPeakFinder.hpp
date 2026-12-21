@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -39,6 +40,7 @@ Tags go out with their frame's peaks, without the `gr:axis_*` keys: a list of pe
 References: J. O. Smith III and X. Serra, "PARSHL: An analysis/synthesis program for non-harmonic sounds based on a sinusoidal
 representation," in Proc. ICMC, 1987, pp. 290-297; A. Neubeck and L. Van Gool, "Efficient non-maximum suppression," in Proc. ICPR, 2006,
 pp. 850-855.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPeak>;
 
     TensorPortIn<T>  in;
     TensorPortOut<T> out;

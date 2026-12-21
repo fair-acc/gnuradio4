@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -85,6 +86,7 @@ struct Accumulate : gr::Block<Accumulate<T, accumulation>, gr::NoTagPropagation>
                                     Last
                                     Every / Any
 )">;
+    using Icon                     = gr::BlockIcon<gr::glyph::kSum>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -260,6 +262,7 @@ struct Count : gr::Block<Count, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#count
  [2] detailed documentation: https://reactivex.io/documentation/operators/count.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCounter>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -467,6 +470,7 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
     evtIn   ─A──B─────A────────────▶    (no RxMarbles equivalent: Rx has no armed window)
     evtOut  ────S─────────timeout──▶    min_delay = 0, max_delay = 1 s
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -713,6 +717,7 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#zip
  [2] detailed documentation: https://reactivex.io/documentation/operators/zip.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kMerge>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

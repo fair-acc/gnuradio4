@@ -40,7 +40,6 @@ GR_REGISTER_BLOCK("gr::blocks::trigger::EdgeTimeoutTrigger", gr::blocks::trigger
 GR_REGISTER_BLOCK("gr::blocks::trigger::IntervalTrigger", gr::blocks::trigger::ValueTrigger, ([T], gr::blocks::trigger::ValueCondition::interval), [ int16_t, int32_t, float, double ])
 GR_REGISTER_BLOCK("gr::blocks::trigger::ValueTrigger", gr::blocks::trigger::ValueTrigger, ([T], gr::blocks::trigger::ValueCondition::automatic), [ int16_t, int32_t, float, double ])
 
-/// the icon of a `ValueCondition`: its symbol where it has a well-known one, none otherwise
 template<ValueCondition condition>
 struct ValueTriggerIcon {
     using type = gr::BlockIcon<>;

@@ -32,7 +32,7 @@ while the stream runs.
 
  * R. E. Crochiere and L. R. Rabiner, "Interpolation and decimation of digital signals - a tutorial review",
    Proc. IEEE, vol. 69, no. 3, pp. 300-331, 1981.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kResample>;
+    using Icon        = gr::BlockIcon<gr::glyph::kResampleRational>;
 
     PortIn<T>  in;
     PortOut<T> out;

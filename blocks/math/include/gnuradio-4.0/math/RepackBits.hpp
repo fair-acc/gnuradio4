@@ -8,6 +8,7 @@
 #include <numeric>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::blocks::math {
@@ -23,6 +24,7 @@ struct RepackBits : Block<RepackBits<T>, Resampling<1UZ, 1UZ, false>> {
 `bit_order` names the end of a word that goes first, on both sides; bits above `bits_in` are ignored.
 Bits regroup in whole chunks of lcm(`bits_in`, `bits_out`) bits; a remainder waits for more input.
 Unpacking k bits per word is `bits_in = k, bits_out = 1, bit_order = msbFirst` (GR3: Unpack K Bits, Packed to Unpacked); packing swaps the two widths (GR3: Pack K Bits, Unpacked to Packed).)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kRepackBits>;
 
     static constexpr gr::Size_t kMaxBits = std::numeric_limits<T>::digits;
 

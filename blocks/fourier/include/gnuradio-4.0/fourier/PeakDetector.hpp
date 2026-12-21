@@ -2,6 +2,7 @@
 #define GNURADIO_PEAK_DETECTOR_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/algorithm/peak/Peak.hpp>
@@ -113,6 +114,7 @@ GR_REGISTER_BLOCK(gr::blocks::fourier::PeakDetector)
 
 struct PeakDetector : gr::Block<PeakDetector> {
     using Description = Doc<"Classical iterative peak detector using prominence-based stripping with adaptive shape subtraction.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPeak>;
 
     gr::PortIn<gr::DataSet<float>>  in;
     gr::PortOut<gr::DataSet<float>> out;

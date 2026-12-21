@@ -8,6 +8,7 @@
 #include <span>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/fourier/fft_common.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
@@ -24,6 +25,7 @@ struct PhaseUnwrap : Block<PhaseUnwrap<T>, Resampling<>> {
     using Description = Doc<R""(@brief removes the 2 pi jumps from a phase in radians: `frames` follows each frame position across frames (with `frame_size = 1` a phase stream), `positions` unwraps along each frame.
 
 A step of exactly +-pi stays uncorrected; a non-finite sample passes without corrupting the count after it.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPhaseUnwrap>;
 
     struct Kernel {
         const T*    input;

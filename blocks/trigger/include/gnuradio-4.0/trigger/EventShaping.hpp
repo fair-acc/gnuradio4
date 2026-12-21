@@ -48,6 +48,7 @@ struct Burst : gr::Block<Burst<T, keepsLast>> {
  [1] example: https://rxmarbles.com/#throttle
  [2] detailed documentation: https://reactivex.io/documentation/operators/throttle.html
 )">>;
+    using Icon        = gr::BlockIcon<gr::glyph::kPulse>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -327,6 +328,7 @@ struct Distinct : gr::Block<Distinct<T>> {
  [1] example: https://rxmarbles.com/#distinct
  [2] detailed documentation: https://reactivex.io/documentation/operators/distinct.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUnequal>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -453,6 +455,7 @@ struct DistinctUntilChanged : gr::Block<DistinctUntilChanged<T>> {
  [1] example: https://rxmarbles.com/#distinctUntilChanged
  [2] detailed documentation: https://reactivex.io/documentation/operators/distinctuntilchanged.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUnequal>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -504,6 +507,7 @@ struct Repeat : gr::Block<Repeat<T>> {
  [1] example: https://rxmarbles.com/#repeat
  [2] detailed documentation: https://reactivex.io/documentation/operators/repeat.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUpsample>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -668,6 +672,7 @@ struct SequenceEqual : gr::Block<SequenceEqual<T>> {
  [1] example: https://rxmarbles.com/#sequenceEqual
  [2] detailed documentation: https://reactivex.io/documentation/operators/sequenceequal.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kEqual>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

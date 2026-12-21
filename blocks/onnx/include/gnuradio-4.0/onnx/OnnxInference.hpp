@@ -2,6 +2,7 @@
 #define GR_ONNX_INFERENCE_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
@@ -50,6 +51,7 @@ own normalisation via ONNX metadata.
 Frames forwarded unchanged (no model, history warm-up, ErrorPolicy::Passthrough)
 carry meta_information[0]["onnx_passthrough"] = true on DataSet outputs; bare
 Tensor<T> outputs have no metadata and stay unmarked.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kNeuralNetwork>;
 
     gr::PortIn<TIn>                                     in;
     std::vector<gr::PortIn<T, gr::Async, gr::Optional>> config_in; // one per overridable model initializer

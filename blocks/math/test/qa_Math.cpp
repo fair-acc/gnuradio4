@@ -153,6 +153,33 @@ const auto pairMath = [] {
     "MultiplyPair"_test = []<typename T>(const T&) { expect(MultiplyPair<T>().processOne(T(4), T(3)) == T(4) * T(3)) << std::format("MultiplyPair processOne test for type {}\n", meta::type_name<T>()); } | kPairTypes;
     "DividePair"_test   = []<typename T>(const T&) { expect(DividePair<T>().processOne(T(4), T(2)) == T(4) / T(2)) << std::format("DividePair processOne test for type {}\n", meta::type_name<T>()); } | kPairTypes;
 
+    "Mixer: a complex tone at w1 times a local oscillator at w2 is the tone at w1 + w2"_test = [] {
+        constexpr double                  kW1 = 0.3;
+        constexpr double                  kW2 = -0.1;
+        const Mixer<std::complex<double>> mixer;
+        for (int n = 0; n < 16; ++n) {
+            const std::complex<double> mixed = mixer.processOne(std::polar(1.0, kW1 * n), std::polar(1.0, kW2 * n));
+            expect(std::abs(mixed - std::polar(1.0, (kW1 + kW2) * n)) < 1e-12) << std::format("sample {}", n);
+        }
+    };
+
+    "Mixer: two real cosines give half the sum of the difference and the sum frequency"_test = [] {
+        constexpr double    kW1 = 0.7;
+        constexpr double    kW2 = 0.2;
+        const Mixer<double> mixer;
+        for (int n = 0; n < 16; ++n) {
+            const double product = mixer.processOne(std::cos(kW1 * n), std::cos(kW2 * n));
+            expect(std::abs(product - 0.5 * (std::cos((kW1 - kW2) * n) + std::cos((kW1 + kW2) * n))) < 1e-12) << std::format("sample {}", n);
+        }
+    };
+
+    "Mixer draws the mixer glyph in a circle, AddPair and MultiplyPair the sum and product signs of Add and Multiply"_test = [] {
+        static_assert(Mixer<float>::Icon::kGlyph == gr::glyph::kMixer && Mixer<float>::Icon::kOutline == gr::BlockShape::circle);
+        static_assert(std::is_same_v<AddPair<float>::Icon, Add<float>::Icon> && AddPair<float>::Icon::kGlyph == gr::glyph::kSum && AddPair<float>::Icon::kOutline == gr::BlockShape::circle);
+        static_assert(std::is_same_v<MultiplyPair<float>::Icon, Multiply<float>::Icon> && MultiplyPair<float>::Icon::kGlyph == gr::glyph::kProduct);
+        static_assert(AddConst<float>::Icon::kGlyph == gr::glyph::kPlus && MultiplyConst<float>::Icon::kGlyph == gr::glyph::kTimes);
+    };
+
     "AddPair port wiring"_test = [] {
         expectPairOutput<float, AddPair<float>>({.inputs = {gr::Tensor<float>(gr::data_from, {1, 2, 3, 4}), //
                                                      gr::Tensor<float>(gr::data_from, {5, 6, 7, 8})},       //

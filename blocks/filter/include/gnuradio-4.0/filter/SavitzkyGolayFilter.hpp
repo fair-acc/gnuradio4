@@ -2,6 +2,7 @@
 #define GNURADIO_SAVITZKY_GOLAY_FILTER_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/algorithm/filter/SavitzkyGolay.hpp>
@@ -29,6 +30,7 @@ causal one (no latency, non-linear phase).
 
  * A. Savitzky and M. J. E. Golay, "Smoothing and differentiation of data by simplified least squares
    procedures", Analytical Chemistry, vol. 36, no. 8, pp. 1627-1639, 1964.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFir>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -80,6 +82,7 @@ filter cannot offer. `SavitzkyGolayFilter` above is the streaming form.
 
  * A. Savitzky and M. J. E. Golay, "Smoothing and differentiation of data by simplified least squares
    procedures", Analytical Chemistry, vol. 36, no. 8, pp. 1627-1639, 1964.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFir>;
 
     PortIn<DataSet<T>>  in;
     PortOut<DataSet<T>> out;

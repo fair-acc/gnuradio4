@@ -59,7 +59,7 @@ two and the samples `float` or `std::complex<float>`.
 References: J. B. Allen, "Short term spectral analysis, synthesis, and modification by discrete Fourier transform," IEEE Trans. Acoust., Speech,
 Signal Process., vol. 25, no. 3, pp. 235-238, 1977; F. J. Harris, "On the use of windows for harmonic analysis with the discrete Fourier
 transform," Proc. IEEE, vol. 66, no. 1, pp. 51-83, 1978.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kFourier>;
+    using Icon        = gr::BlockIcon<gr::glyph::kStft>;
 
     using Real    = gr::meta::fundamental_base_value_type_t<T>;
     using Complex = std::complex<Real>;
@@ -192,7 +192,7 @@ The hop is `gr:sample_rate` / `gr:frame_rate` of the frames' tag, N/2 before any
 On a device N must be a power of two and the samples `float` or `std::complex<float>`.
 Reference: D. W. Griffin and J. S. Lim, "Signal estimation from modified short-time Fourier transform," IEEE Trans. Acoust., Speech, Signal
 Process., vol. 32, no. 2, pp. 236-243, 1984.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kInverseFourier>;
+    using Icon        = gr::BlockIcon<gr::glyph::kInverseStft>;
 
     using Real    = gr::meta::fundamental_base_value_type_t<T>;
     using Complex = std::complex<Real>;

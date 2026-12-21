@@ -993,7 +993,7 @@ const boost::ut::suite TopologyGraphTests = [] {
                 }
 
                 const gr::ValueMapView data  = gr::message::data(reply).value();
-                const auto&            edges = gr::test::getValueOrFail<property_map>(data.find_value(serialization_fields::BLOCK_EDGES).value());
+                const auto&            edges = gr::test::getValueOrFail<property_map>(data.find_value(serialization_fields::kBlockEdges).value());
                 expect(eq(edges.size(), 0UZ)) << "removed edge must not appear in the inspected graph";
                 return true;
             });
@@ -1008,11 +1008,11 @@ const boost::ut::suite TopologyGraphTests = [] {
                 if (gr::message::endpoint(reply) != graph::property::kGraphInspected) {
                     return false;
                 }
-                const auto& edges = gr::test::getValueOrFail<property_map>(gr::message::data(reply).value().find_value(serialization_fields::BLOCK_EDGES).value());
+                const auto& edges = gr::test::getValueOrFail<property_map>(gr::message::data(reply).value().find_value(serialization_fields::kBlockEdges).value());
                 for (const auto& [index, edgeValue] : edges) {
                     const auto& edge = gr::test::getValueOrFail<property_map>(edgeValue);
-                    endpoints.emplace_back(gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::EDGE_SOURCE_BLOCK).value()), //
-                        gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::EDGE_DESTINATION_BLOCK).value()));
+                    endpoints.emplace_back(gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::kEdgeSourceBlock).value()), //
+                        gr::test::getValueOrFail<std::string>(edge.find_value(serialization_fields::kEdgeDestinationBlock).value()));
                 }
                 return true;
             });
@@ -1458,7 +1458,7 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
 
             const gr::ValueMapView data = gr::message::data(reply).value();
 
-            graphUniqueName = gr::test::getValueOrFail<std::string>(data.find_value(serialization_fields::BLOCK_UNIQUE_NAME).value());
+            graphUniqueName = gr::test::getValueOrFail<std::string>(data.find_value(serialization_fields::kBlockUniqueName).value());
 
             const auto& children = gr::test::getValueOrFail<property_map>(data.find_value("children").value());
             expect(eq(children.size(), 4UZ));

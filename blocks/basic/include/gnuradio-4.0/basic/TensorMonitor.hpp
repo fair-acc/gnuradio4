@@ -11,6 +11,7 @@
 #include <tuple>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -28,6 +29,7 @@ on `shape` as a tensor of shape [1 + max rank] -- the rank, then the extents, ze
 
 It never holds the tensors back: a change that finds `shape` full waits as the latest report and goes out once there is space;
 a report superseded meanwhile, or still waiting when the stream stops, is only logged.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kMatrix>;
 
     static constexpr std::size_t kShapeSize = 1UZ + gr::detail::kMaxRank;
     using Shape                             = std::array<gr::Size_t, kShapeSize>;

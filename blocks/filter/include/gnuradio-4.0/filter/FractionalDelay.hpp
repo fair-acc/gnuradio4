@@ -30,7 +30,7 @@ GR_REGISTER_BLOCK(gr::filter::FractionalDelay, [T], [ float, double, std::comple
 template<typename T>
 struct FractionalDelay : Block<FractionalDelay<T>, NoTagPropagation> {
     using Description = Doc<"Delays samples by a nonnegative fractional sample count (third-order Lagrange); zero initial history, no tail; tags move by the rounded delay.">;
-    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
+    using Icon        = gr::BlockIcon<gr::glyph::kDelayFractional>;
 
     PortIn<T>  in;
     PortOut<T> out;

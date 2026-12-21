@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/CRC.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -38,6 +39,7 @@ struct Coincidence : gr::Block<Coincidence> {
     evtIn   ─A────B──C──────A──B─▶    (no RxMarbles equivalent: Rx joins by arrival, not by carried time)
     evtOut  ───────────X──────────▶   logic = all, window = Δt
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAnd>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

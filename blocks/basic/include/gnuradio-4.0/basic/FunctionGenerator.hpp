@@ -121,7 +121,7 @@ Operating modes:
   clk connected: generates one sample per clock input sample
   clk disconnected: free-running mode synchronised to wall-clock time
 )"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kSine, gr::BlockShape::circle>;
+    using Icon        = gr::BlockIcon<gr::glyph::kSignalGenerator, gr::BlockShape::source>;
 
     PortIn<std::uint8_t, Optional> clk;
     PortOut<T>                     out;

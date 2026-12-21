@@ -4,6 +4,7 @@
 #include <array>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
@@ -22,7 +23,7 @@ trigger_time, geolocation, and satellite metadata as tags. Supports POSIX, Win32
 
 N.B. This block/HW is particularly useful due to it's common sub-us level PPS HW trigger pulse, that can be used
 for synchronising otherwise undisciplined SDRs using their PPS)">;
-    using Icon        = gr::BlockIcon<"", gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kGnss, gr::BlockShape::circle>;
 
     gr::PortOut<std::uint8_t> out;
 

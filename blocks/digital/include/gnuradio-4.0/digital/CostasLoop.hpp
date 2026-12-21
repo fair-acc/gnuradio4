@@ -30,7 +30,7 @@ The frequency output, the offset in Hz, may stay unconnected.
 
  * J. P. Costas, "Synchronous communications", Proc. IRE, vol. 44, no. 12, pp. 1713-1718, 1956.
  * M. Rice, "Digital Communications: A Discrete-Time Approach". Upper Saddle River, NJ: Pearson Prentice Hall, 2009, ch. 7 and app. C.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kPhase>;
+    using Icon        = gr::BlockIcon<gr::glyph::kCostasLoop>;
 
     PortIn<std::complex<T>>  in;
     PortOut<std::complex<T>> out;

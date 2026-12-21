@@ -354,15 +354,15 @@ std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& 
             property_map _result;
             auto&        result = _result;
 
-            result[std::pmr::string(serialization_fields::BLOCK_NAME)]        = std::string(graph.name);
-            result[std::pmr::string(serialization_fields::BLOCK_UNIQUE_NAME)] = std::string(graph.unique_name);
-            result[std::pmr::string(serialization_fields::BLOCK_CATEGORY)]    = std::string(gr::meta::enumName(Graph::blockCategory).value_or(""));
+            result[std::pmr::string(serialization_fields::kBlockName)]       = std::string(graph.name);
+            result[std::pmr::string(serialization_fields::kBlockUniqueName)] = std::string(graph.unique_name);
+            result[std::pmr::string(serialization_fields::kBlockCategory)]   = std::string(gr::meta::enumName(Graph::blockCategory).value_or(""));
 
             property_map serializedChildren;
             for (const auto& child : graph.blocks()) {
                 serializedChildren[std::pmr::string(child->uniqueName())] = serializeBlock(child, BlockSerializationFlags::All, registry);
             }
-            result[std::pmr::string(serialization_fields::BLOCK_CHILDREN)] = std::move(serializedChildren);
+            result[std::pmr::string("children")] = std::move(serializedChildren);
 
             property_map serializedEdges;
             std::size_t  index = 0UZ;
@@ -370,7 +370,7 @@ std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& 
                 serializedEdges[convert_string_domain(std::to_string(index))] = serializeEdge(edge);
                 index++;
             }
-            result[std::pmr::string(serialization_fields::BLOCK_EDGES)] = std::move(serializedEdges);
+            result[std::pmr::string(serialization_fields::kBlockEdges)] = std::move(serializedEdges);
             return result;
         }();
     } else {

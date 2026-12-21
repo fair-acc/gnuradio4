@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -34,6 +35,7 @@ struct TagToEvent : gr::Block<TagToEvent<T>> {
     out     ─a──T:b──c──U:d─▶
     evtOut  ─────T──────────▶        filter = "T"
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

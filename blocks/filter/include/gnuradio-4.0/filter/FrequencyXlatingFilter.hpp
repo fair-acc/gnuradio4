@@ -62,7 +62,7 @@ struct FrequencyXlatingFilter : Block<FrequencyXlatingFilter<T>, Resampling<>, S
 One band at a time: for many adjacent bands at once a polyphase channelizer costs far less per channel.
 
  * f. j. harris, "Multirate Signal Processing for Communication Systems". Upper Saddle River, NJ: Prentice Hall, 2004, ch. 6.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kTimes, gr::BlockShape::circle>;
+    using Icon        = gr::BlockIcon<gr::glyph::kFrequencyTranslation>;
 
     PortIn<T>                                                                                                                                                                                                                                              in;
     PortOut<T>                                                                                                                                                                                                                                             out;

@@ -38,6 +38,9 @@ struct InstanceEntry {
     std::string_view name;     // the registered (alias) name: portable form, or an override name
     std::string_view typeName; // gr::meta::type_name<TBlock>() as spelled where registered, so not portable; equals BlockModel::typeName() of a created block
     CreateBlockFn    create;
+    std::string_view glyph{}; // SVG, empty: none
+    BlockShape       shape = BlockShape::rectangle;
+    std::string_view outline{}; // SVG replacing `shape`, empty: none
 };
 
 struct Tables {
@@ -124,6 +127,22 @@ template<typename TBlock, gr::meta::fixed_string OverrideName = "">
     }
 }
 
+/// the defaults when `TBlock` declares no `Icon`; needs no creatable `TBlock`
+template<typename TBlock>
+constexpr InstanceEntry iconEntry() noexcept {
+    InstanceEntry entry{};
+    if constexpr (requires { typename TBlock::Icon; }) {
+        using TIcon = typename TBlock::Icon;
+        entry.glyph = TIcon::kGlyph.view();
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(TIcon::kOutline)>, BlockShape>) {
+            entry.shape = TIcon::kOutline;
+        } else {
+            entry.outline = TIcon::kOutline.view();
+        }
+    }
+    return entry;
+}
+
 template<typename TBlock, gr::meta::fixed_string OverrideName = "">
 constexpr InstanceEntry instanceEntry() noexcept {
     if constexpr (SchedulerLike<TBlock>) {
@@ -131,7 +150,8 @@ constexpr InstanceEntry instanceEntry() noexcept {
     } else if constexpr (SubGraphLike<TBlock>) {
         return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createGraph<TBlock>};
     } else {
-        return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createBlock<TBlock>};
+        constexpr InstanceEntry kIcon = iconEntry<TBlock>();
+        return InstanceEntry{.name = instanceName<TBlock, OverrideName>(), .typeName = meta::type_name<TBlock>(), .create = &createBlock<TBlock>, .glyph = kIcon.glyph, .shape = kIcon.shape, .outline = kIcon.outline};
     }
 }
 

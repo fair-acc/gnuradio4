@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
@@ -24,6 +25,7 @@ namespace gr::testing {
  */
 template<typename T>
 struct TensorSource : gr::Block<TensorSource<T>> {
+    using Icon = gr::BlockIcon<gr::glyph::kMatrix, gr::BlockShape::source>;
     gr::TensorPortOut<T> out;
     GR_MAKE_REFLECTABLE(TensorSource, out);
 
@@ -70,6 +72,7 @@ struct TensorSource : gr::Block<TensorSource<T>> {
 /** keeps a copy of every tensor's elements and extents, and of every tag with the index of the tensor it came with */
 template<typename T, typename... Attributes>
 struct TensorCollector : gr::Block<TensorCollector<T, Attributes...>> {
+    using Icon = gr::BlockIcon<gr::glyph::kMatrix, gr::BlockShape::sink>;
     gr::TensorPortIn<T, Attributes...> in;
     GR_MAKE_REFLECTABLE(TensorCollector, in);
 

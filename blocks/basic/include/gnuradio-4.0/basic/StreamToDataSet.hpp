@@ -3,6 +3,7 @@
 
 #include "gnuradio-4.0/TriggerMatcher.hpp"
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
@@ -33,6 +34,7 @@ struct StreamFilterImpl : Block<StreamFilterImpl<T, streamOut, TMatcher>, NoTagP
 One merged tag (every key seen, the newest value winning, a setting's key carrying its current value) is published once at the next output position.
 A tag in the selected range keeps its sample position, in `DataSet::timing_events` for StreamToDataSet.
 A dated start on `evtIn` that arrives after its sample still opens on that sample while the held samples reach it; later ones, and late stops, act at once and are counted.)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     constexpr static std::size_t MIN_BUFFER_SIZE = 1024U;
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>

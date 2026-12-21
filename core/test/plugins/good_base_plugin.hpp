@@ -33,7 +33,7 @@ GR_REGISTER_BLOCK(good::fixed_source, [T], [ float, double ])
 template<typename T>
 struct fixed_source : public gr::Block<fixed_source<T>> {
     using Description = gr::Doc<"counts up from one">;
-    using Icon        = gr::BlockIcon<R"(<svg viewBox="15 17 18 14"><path d="M16 30 L32 18 V30"/></svg>)", gr::BlockShape::triangle>;
+    using Icon        = gr::BlockIcon<R"(<svg viewBox="6 6 36 36"><path d="M16 30 L32 18 V30"/></svg>)", gr::BlockShape::triangle>;
 
     gr::PortOut<T> out;
 

@@ -4,6 +4,7 @@
 #include <chrono>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::testing {
@@ -12,6 +13,7 @@ GR_REGISTER_BLOCK(gr::testing::Sleep, [T], [ float, double ])
 
 template<typename T>
 struct Sleep : Block<Sleep<T>> {
+    using Icon  = gr::BlockIcon<gr::glyph::kTimeDelay>;
     using clock = std::chrono::steady_clock;
 
     PortIn<T>  in;

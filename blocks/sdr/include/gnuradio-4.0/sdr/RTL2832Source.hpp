@@ -45,7 +45,7 @@ Operating modes:
   clk disconnected: emits best-effort wall-clock timestamps on every chunk
 
 A full output buffer drops samples; the next chunk carries their count in `n_dropped_samples`.)">;
-    using Icon        = gr::BlockIcon<gr::glyph::kAntenna, gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kAntennaRx, gr::BlockShape::source>;
 
     gr::PortIn<std::uint8_t, Optional> clk;
     gr::PortOut<T>                     out;

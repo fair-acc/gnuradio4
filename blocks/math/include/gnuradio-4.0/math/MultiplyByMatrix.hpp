@@ -20,7 +20,7 @@ struct MultiplyByMatrix : Block<MultiplyByMatrix<T>> {
     using Description = Doc<R""(@brief out#r = Σ_c matrix[r, c] · in#c, sample by sample (GR3: Multiply by Matrix).
 
 The rows of `matrix` give the outputs, its columns the inputs; a matrix that is not of rank 2, has no element, or would reshape connected ports is refused and the previous one kept.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kMatrix>;
+    using Icon        = gr::BlockIcon<gr::glyph::kMultiplyByMatrix>;
 
     std::vector<PortIn<T>>  in;
     std::vector<PortOut<T>> out;

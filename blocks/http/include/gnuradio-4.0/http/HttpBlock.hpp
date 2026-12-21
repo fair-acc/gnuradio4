@@ -2,6 +2,7 @@
 #define GNURADIO_HTTP_BLOCK_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
 #include <gnuradio-4.0/meta/reflection.hpp>
@@ -54,7 +55,7 @@ Each output item is a PMT map with:
 
 Internally this uses FileIo.
 )"">;
-    using Icon        = gr::BlockIcon<"", gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kHttp, gr::BlockShape::source>;
 
     PortOut<gr::property_map> out;
 
@@ -171,7 +172,7 @@ Use content_type to set the Content-Type header.
 
 Internally this uses FileIo.
 )"">;
-    using Icon        = gr::BlockIcon<"", gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kHttp, gr::BlockShape::sink>;
 
     PortIn<std::uint8_t> in;
 
