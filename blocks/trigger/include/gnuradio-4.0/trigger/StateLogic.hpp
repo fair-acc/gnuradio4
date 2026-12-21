@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -62,6 +63,7 @@ struct StateLogic : gr::Block<StateLogic, gr::NoTagPropagation> {
 
 False AND unknown is false, true OR unknown is true, otherwise unknown propagates.
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAnd>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

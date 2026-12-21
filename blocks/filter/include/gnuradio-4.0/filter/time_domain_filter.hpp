@@ -427,6 +427,7 @@ computed.
 
  * A. V. Oppenheim and R. W. Schafer, "Discrete-Time Signal Processing", 3rd ed. Upper Saddle River, NJ:
    Prentice Hall, 2009, ch. 6.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFir>;
     using DesignType  = meta::fundamental_base_value_type_t<T>;
     using ValueType   = std::conditional_t<meta::complex_like<T>, T, DesignType>;
     /// only the uncertainty path needs a section object; the plain path evaluates the rows below, so it must not

@@ -339,7 +339,7 @@ gr::property_map saveGraphToMap(const gr::Graph& rootGraph, const BlockRegistry&
         const std::size_t nBlocks = gr::graph::countBlocks<gr::block::Category::NormalBlock>(rootGraph);
         Tensor<Value>     serializedBlocks;
         serializedBlocks.reserve(nBlocks);
-        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(rootGraph, [&serializedBlocks, &registry](const std::shared_ptr<BlockModel>& block) { serializedBlocks.emplace_back(serializeBlock(block, BlockSerializationFlags::All, registry)); });
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(rootGraph, [&serializedBlocks, &registry](const std::shared_ptr<BlockModel>& block) { serializedBlocks.emplace_back(serializeBlock(block, BlockSerializationFlags::All & ~BlockSerializationFlags::Icon, registry)); });
         result.insert_or_assign(std::string_view{"blocks"}, std::move(serializedBlocks));
     }
 

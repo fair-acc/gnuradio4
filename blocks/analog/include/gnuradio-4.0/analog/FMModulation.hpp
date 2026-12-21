@@ -9,6 +9,7 @@
 #include <numbers>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::analog {
@@ -24,6 +25,7 @@ Broadcast FM uses a peak deviation of 75 kHz, the default.
 FMDemodulator with the same settings recovers the message.
 
  * ITU-R, "Transmission standards for FM sound broadcasting at VHF", Recommendation ITU-R BS.450-4, 2019.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFmModulator>;
 
     PortIn<T>                in;
     PortOut<std::complex<T>> out;
@@ -81,6 +83,7 @@ Broadcast FM uses a peak deviation of 75 kHz, the default.
 Follow it with FMDeemphasis, or with FMStereoDecoder for stereo.
 
  * ITU-R, "Transmission standards for FM sound broadcasting at VHF", Recommendation ITU-R BS.450-4, 2019.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFmDemodulator>;
 
     PortIn<std::complex<T>> in;
     PortOut<T>              out;

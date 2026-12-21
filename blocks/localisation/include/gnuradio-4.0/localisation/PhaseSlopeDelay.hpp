@@ -89,7 +89,7 @@ A one-bin estimate tags its ambiguity period.
 
 `TSample` is the sample type the spectra came from, as for `STFT` and `PairCrossSpectra`: real samples give one-sided spectra of N/2 + 1 bins
 (DC to Nyquist, N = 2 (bins - 1)), complex ones two-sided spectra of N bins, of which DC to Nyquist are used.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
+    using Icon        = gr::BlockIcon<gr::glyph::kDelayEstimate>;
 
     using T = gr::meta::fundamental_base_value_type_t<TSample>;
 

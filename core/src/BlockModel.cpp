@@ -17,7 +17,7 @@ void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block) {
 
     const auto& stored = block.settings().getStoredAll();
 
-    output.emplace(serialization_fields::BLOCK_PARAMETERS, writeParameters(block.settings().get()));
+    output.emplace(serialization_fields::kBlockParameters, writeParameters(block.settings().get()));
 
     Tensor<Value> ctxParamsSeq;
     ctxParamsSeq.reserve(stored.size());
@@ -29,11 +29,11 @@ void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block) {
             property_map ctxParam;
             ctxParam.emplace(std::string_view{gr::tag::kContext}, ctxTime.context);
             ctxParam.emplace(std::string_view{gr::tag::kContextTime}, ctxTime.time);
-            ctxParam.emplace(serialization_fields::BLOCK_PARAMETERS, writeParameters(settingsMap));
+            ctxParam.emplace(serialization_fields::kBlockParameters, writeParameters(settingsMap));
             ctxParamsSeq.emplace_back(std::move(ctxParam));
         }
     }
-    output.emplace(serialization_fields::BLOCK_CTX_PARAMETERS, std::move(ctxParamsSeq));
+    output.emplace("ctx_parameters", std::move(ctxParamsSeq));
 }
 
 void appendSerializedExportedPorts(gr::Tensor<gr::Value>& destination, const gr::Graph& subgraph, const gr::property_map& exportedPorts, std::string_view direction) {
@@ -80,18 +80,43 @@ namespace gr {
 property_map serializeBlockImpl(const std::shared_ptr<BlockModel>& block, int flags, const BlockRegistry& registry) {
     using namespace std::string_literals;
 
-    property_map result;
-    result.emplace(serialization_fields::BLOCK_ID, std::string(registry.snapshot().registeredName(block->typeName())));
-    result.emplace(serialization_fields::BLOCK_UNIQUE_NAME, std::string(block->uniqueName()));
-    result.emplace(serialization_fields::BLOCK_NAME, std::string(block->name()));
-    result.emplace(serialization_fields::BLOCK_CATEGORY, std::string(gr::meta::enumName(block->blockCategory()).value_or("")));
+    const BlockRegistry::Snapshot snapshot = registry.snapshot();
+    property_map                  result;
+    result.emplace(serialization_fields::kBlockId, std::string(snapshot.registeredName(block->typeName())));
+    result.emplace(serialization_fields::kBlockUniqueName, std::string(block->uniqueName()));
+    result.emplace(serialization_fields::kBlockName, std::string(block->name()));
+    result.emplace(serialization_fields::kBlockCategory, std::string(gr::meta::enumName(block->blockCategory()).value_or("")));
 
     if (!block->metaInformation().empty()) {
-        result.emplace(serialization_fields::BLOCK_META_INFORMATION, block->metaInformation());
+        result.emplace(serialization_fields::kBlockMetaInformation, block->metaInformation());
     }
 
     if (flags & BlockSerializationFlags::Settings) {
         serializeBlockSettings(result, *block);
+    }
+
+    if (flags & BlockSerializationFlags::Icon) {
+        const auto isOwnType = [typeName = block->typeName()](const module::InstanceEntry& entry) { return entry.typeName == typeName; };
+        auto       entries   = snapshot.blocks();
+        const auto it        = std::ranges::find_if(entries, isOwnType);
+        const bool isFound   = it != std::ranges::end(entries);
+        if (isFound && !(isInertSvg((*it).glyph) && isSquareGlyph((*it).glyph) && isInertSvg((*it).outline))) [[unlikely]] { // an entry not made by gr::BlockIcon, as a plugin may hand-build one
+            log::warning("block type '{}': its icon SVG fails gr::isInertSvg or gr::isSquareGlyph and is left out of its serialised data", block->typeName());
+        } else if (isFound) {
+            const module::InstanceEntry& entry = *it;
+            property_map                 icon;
+            if (!entry.glyph.empty()) {
+                icon.emplace("glyph", std::string(entry.glyph));
+            }
+            if (!entry.outline.empty()) {
+                icon.emplace("outline", std::string(entry.outline));
+            } else if (entry.shape != BlockShape::rectangle) {
+                icon.emplace("shape", std::string(gr::meta::enumName(entry.shape).value_or("")));
+            }
+            if (!icon.empty()) {
+                result.emplace("icon", std::move(icon));
+            }
+        }
     }
 
     if (flags & BlockSerializationFlags::Ports) {
@@ -116,13 +141,13 @@ property_map serializeBlockImpl(const std::shared_ptr<BlockModel>& block, int fl
         for (const auto& portOrCollection : block->dynamicInputPorts()) {
             inputPorts[convert_string_domain(BlockModel::portName(portOrCollection))] = serializePortOrCollection(portOrCollection);
         }
-        result.emplace(serialization_fields::BLOCK_INPUT_PORTS, std::move(inputPorts));
+        result.emplace(serialization_fields::kBlockInputPorts, std::move(inputPorts));
 
         property_map outputPorts;
         for (const auto& portOrCollection : block->dynamicOutputPorts()) {
             outputPorts[convert_string_domain(BlockModel::portName(portOrCollection))] = serializePortOrCollection(portOrCollection);
         }
-        result.emplace(serialization_fields::BLOCK_OUTPUT_PORTS, std::move(outputPorts));
+        result.emplace(serialization_fields::kBlockOutputPorts, std::move(outputPorts));
     }
 
     return result;
@@ -133,7 +158,7 @@ property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags,
 
     if (const gr::Graph* subgraph = block->graph()) {
         map = serializeBlockImpl(block, flags, registry);
-        map.insert_or_assign(serialization_fields::BLOCK_ID, "SUBGRAPH");
+        map.insert_or_assign(serialization_fields::kBlockId, "SUBGRAPH");
 
         {
             property_map subgraphMap;
@@ -153,7 +178,7 @@ property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags,
         if (const auto* schedulerModel = gr::scheduler::detail::asSchedulerModel(*block); schedulerModel != nullptr) {
             property_map           schedulerMap;
             const std::string_view typeName = block->typeName();
-            schedulerMap.insert_or_assign(std::string_view{serialization_fields::BLOCK_ID}, std::string{registry.snapshot().registeredName(typeName)});
+            schedulerMap.insert_or_assign(std::string_view{serialization_fields::kBlockId}, std::string{registry.snapshot().registeredName(typeName)});
             if (flags & BlockSerializationFlags::Settings) {
                 serializeBlockSettings(schedulerMap, *block);
             }

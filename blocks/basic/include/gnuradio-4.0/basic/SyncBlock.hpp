@@ -2,6 +2,7 @@
 #define GNURADIO_SYNC_BLOCK_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/basic/PortCollection.hpp>
 
@@ -121,6 +122,7 @@ New synchronization occurs with `s8`, prior samples (`s6-s7`) are NOT included t
 
 Note: We assume that desynchronization should not exceed the buffer size of the SyncBlock; if it does, the samples will be dropped.
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSync>;
 
     std::vector<gr::PortIn<T, gr::Async>> inputs;
     std::vector<gr::PortOut<T>>           outputs;

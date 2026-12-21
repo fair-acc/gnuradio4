@@ -9,6 +9,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -34,6 +35,7 @@ The report is in the new event's `trigger_meta_info`, dated as the event that ca
 
  [1] B. P. Welford, "Note on a method for calculating corrected sums of squares and products", Technometrics 4(3), 1962
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kEventStatistics>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

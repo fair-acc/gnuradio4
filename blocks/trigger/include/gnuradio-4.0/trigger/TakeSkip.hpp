@@ -8,6 +8,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -171,6 +172,7 @@ struct ElementAt : gr::Block<ElementAt<T>> {
  [1] example: https://rxmarbles.com/#elementAt
  [2] detailed documentation: https://reactivex.io/documentation/operators/elementat.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kDownsample>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

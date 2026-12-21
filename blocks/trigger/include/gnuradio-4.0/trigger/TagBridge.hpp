@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -41,6 +42,7 @@ struct EventToTag : gr::Block<EventToTag<T>> {
     in      ─a─a─a─a─a─▶
     out     ─T:a─a─T:a─a─▶           placed at the sample the event's time names
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -182,6 +184,7 @@ struct EventToMessage : gr::Block<EventToMessage, gr::NoTagPropagation> {
 A value is read from the event's trigger_meta_info, else from the event itself; an event carrying none of the keys is skipped.
 The scheduler forwards a block's messages to its own clients only, so `target` receives it through whoever routes them.
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

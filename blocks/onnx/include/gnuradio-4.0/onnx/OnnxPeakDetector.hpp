@@ -2,6 +2,7 @@
 #define GR_ONNX_PEAK_DETECTOR_ONNX_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/algorithm/peak/Peak.hpp>
@@ -129,6 +130,7 @@ otherwise be indistinguishable from "no peaks found".
 Published uncertainties (position, width, amplitude only) come from the classical closed-form
 estimator, not the model — an achievable floor, not this model's realised scatter. Confidence
 and asymmetry carry none, since no calibrated estimate exists.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kNeuralNetwork>;
 
     gr::PortIn<gr::DataSet<float>>  in;
     gr::PortOut<gr::DataSet<float>> out;

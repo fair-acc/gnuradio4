@@ -2,6 +2,7 @@
 #define GNURADIO_TRANSFER_BLOCKS_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/DeviceContextSycl.hpp>
 
@@ -12,6 +13,7 @@ GR_REGISTER_BLOCK("gr::basic::HostToDevice", gr::basic::HostToDevice, [T], [ flo
 template<typename T>
 struct HostToDevice : gr::Block<HostToDevice<T>> {
     using Description = Doc<R""(transfers samples from host to device memory in chunk_size-sized batches, usable standalone or upstream of a DeviceToHost block.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kToDevice>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -83,6 +85,7 @@ GR_REGISTER_BLOCK("gr::basic::DeviceToHost", gr::basic::DeviceToHost, [T], [ flo
 template<typename T>
 struct DeviceToHost : gr::Block<DeviceToHost<T>> {
     using Description = Doc<R""(transfers samples from device memory back to host, copying all available samples; usable standalone or downstream of a HostToDevice block.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kToHost>;
 
     PortIn<T>  in;
     PortOut<T> out;

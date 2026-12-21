@@ -2181,14 +2181,14 @@ protected:
         const bool                               yamlSerialize = data.has_value() && data->get_if(message::key::kSerializationFormat).value_or(std::string_view{}) == "yaml";
         property_map                             payload;
         if (!yamlSerialize) {
-            payload[std::pmr::string(serialization_fields::BLOCK_NAME)]        = std::string(this->name);
-            payload[std::pmr::string(serialization_fields::BLOCK_UNIQUE_NAME)] = std::string(this->unique_name);
-            payload[std::pmr::string(serialization_fields::BLOCK_CATEGORY)]    = std::string(gr::meta::enumName(blockCategory).value_or(""));
+            payload[std::pmr::string(serialization_fields::kBlockName)]       = std::string(this->name);
+            payload[std::pmr::string(serialization_fields::kBlockUniqueName)] = std::string(this->unique_name);
+            payload[std::pmr::string(serialization_fields::kBlockCategory)]   = std::string(gr::meta::enumName(blockCategory).value_or(""));
 
             if (const std::optional<Message> graphData = graph::inspectGraph(blockRegistry(), *_graph, {}); graphData.has_value()) {
                 property_map serializedChildren;
-                serializedChildren[std::pmr::string(_graph->unique_name)]       = property_map(message::data(*graphData).value_or(ValueMapView{}));
-                payload[std::pmr::string(serialization_fields::BLOCK_CHILDREN)] = std::move(serializedChildren);
+                serializedChildren[std::pmr::string(_graph->unique_name)] = property_map(message::data(*graphData).value_or(ValueMapView{}));
+                payload[std::pmr::string("children")]                     = std::move(serializedChildren);
             }
         } else {
             payload = property_map{{message::key::kYaml, saveGrc(*_graph, blockRegistry())}};

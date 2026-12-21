@@ -9,6 +9,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -28,6 +29,7 @@ struct TriggerWatchdog : gr::Block<TriggerWatchdog<T>, gr::NoTagPropagation> {
     in      ─T───T─────────────T─▶   (Resilience4j's TimeLimiter in all but name)
     evtOut  ───────────timeout──recovered─▶
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

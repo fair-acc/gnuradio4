@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/device/DeviceContext.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
@@ -36,6 +37,7 @@ The inverse of `PolyphaseChannelizer`, built from the same bank, so a channelize
 
  * f. j. harris, C. Dick and M. Rice, "Digital receivers and transmitters using polyphase filter banks for wireless
    communications", IEEE Trans. Microw. Theory Techn., vol. 51, no. 4, pp. 1395-1412, 2003.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSynthesizer>;
 
     std::vector<PortIn<T>> in;
     PortOut<T>             out;

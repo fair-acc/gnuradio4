@@ -76,7 +76,7 @@ to any output port (thus reading and ignoring all the values from the input),
 you can set the `backPressure` property to false.
 
 )"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kCrossbar, gr::BlockShape::trapezoid>;
+    using Icon        = gr::BlockIcon<gr::glyph::kCrossbar>;
     // optional shortening
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = Annotated<U, description, Arguments...>;

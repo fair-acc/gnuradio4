@@ -9,6 +9,7 @@
 #include <numbers>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/algorithm/signal/PhaseLockedLoopCore.hpp>
 
@@ -28,6 +29,7 @@ Each output still needs a 15 kHz low-pass, which also removes the pilot, and FMD
 
  * ITU-R, "Transmission standards for FM sound broadcasting at VHF", Recommendation ITU-R BS.450-4, 2019.
  * M. Rice, "Digital Communications: A Discrete-Time Approach". Upper Saddle River, NJ: Pearson Prentice Hall, 2009, app. C.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kStereoDecoder>;
 
     static constexpr double kPilotFrequency    = 19'000.;
     static constexpr double kPilotTolerance    = 10.;

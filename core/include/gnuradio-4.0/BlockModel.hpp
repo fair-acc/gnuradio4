@@ -635,38 +635,26 @@ namespace serialization_fields {
 using namespace std::string_view_literals;
 using namespace std::string_literals;
 
-// Serialization block fields for which we don't use reflection
-constexpr auto BLOCK_ID               = "id"sv;
-constexpr auto BLOCK_NAME             = "name"sv;
-constexpr auto BLOCK_UNIQUE_NAME      = "unique_name"sv;
-constexpr auto BLOCK_META_INFORMATION = "meta_information"sv;
-constexpr auto BLOCK_PARAMETERS       = "parameters"sv;
-constexpr auto BLOCK_CATEGORY         = "block_category"sv;
-constexpr auto BLOCK_CTX_PARAMETERS   = "ctx_parameters"sv;
+constexpr auto kBlockId              = "id"sv;
+constexpr auto kBlockName            = "name"sv;
+constexpr auto kBlockUniqueName      = "unique_name"sv;
+constexpr auto kBlockMetaInformation = "meta_information"sv;
+constexpr auto kBlockParameters      = "parameters"sv;
+constexpr auto kBlockCategory        = "block_category"sv;
 
-constexpr auto BLOCK_INPUT_PORTS  = "input_ports"sv;
-constexpr auto BLOCK_OUTPUT_PORTS = "output_ports"sv;
-constexpr auto BLOCK_CHILDREN     = "children"sv;
-constexpr auto BLOCK_EDGES        = "edges"sv;
+constexpr auto kBlockInputPorts  = "input_ports"sv;
+constexpr auto kBlockOutputPorts = "output_ports"sv;
+constexpr auto kBlockEdges       = "edges"sv;
 
-// Edges are not simple reflectable structures
-constexpr auto EDGE_PORT_TOP_LEVEL = ".top_level"sv;
-constexpr auto EDGE_PORT_SUB_INDEX = ".sub_index"sv;
+constexpr auto kEdgeSourceBlock      = "source_block"sv;
+constexpr auto kEdgeSourcePort       = "source_port"sv;
+constexpr auto kEdgeDestinationBlock = "destination_block"sv;
+constexpr auto kEdgeDestinationPort  = "destination_port"sv;
 
-constexpr auto EDGE_SOURCE_BLOCK      = "source_block"sv;
-constexpr auto EDGE_SOURCE_PORT       = "source_port"sv;
-constexpr auto EDGE_DESTINATION_BLOCK = "destination_block"sv;
-constexpr auto EDGE_DESTINATION_PORT  = "destination_port"sv;
+constexpr auto kEdgeWeight        = "weight"sv;
+constexpr auto kEdgeMinBufferSize = "min_buffer_size"sv;
+constexpr auto kEdgeName          = "edge_name"sv;
 
-constexpr auto EDGE_WEIGHT          = "weight"sv;
-constexpr auto EDGE_MIN_BUFFER_SIZE = "min_buffer_size"sv;
-constexpr auto EDGE_NAME            = "edge_name"sv;
-
-constexpr auto EDGE_BUFFER_SIZE = "buffer_size"sv;
-constexpr auto EDGE_EDGE_STATE  = "edge_state"sv;
-constexpr auto EDGE_N_READERS   = "n_readers"sv;
-constexpr auto EDGE_N_WRITERS   = "n_writers"sv;
-constexpr auto EDGE_TYPE        = "type"sv;
 } // namespace serialization_fields
 
 property_map serializeEdge(const auto& edge) {
@@ -675,8 +663,8 @@ property_map serializeEdge(const auto& edge) {
     auto         serializePortDefinition = [&](std::string_view key, const PortDefinition& portDefinition) {
         if (const auto* _definition = std::get_if<PortDefinition::IndexBased>(&portDefinition.definition)) {
             const auto& definition = *_definition;
-            result.emplace(std::string(key) + std::string(serialization_fields::EDGE_PORT_TOP_LEVEL), static_cast<gr::Size_t>(definition.topLevel));
-            result.emplace(std::string(key) + std::string(serialization_fields::EDGE_PORT_SUB_INDEX), static_cast<gr::Size_t>(definition.subIndex));
+            result.emplace(std::string(key) + ".top_level", static_cast<gr::Size_t>(definition.topLevel));
+            result.emplace(std::string(key) + ".sub_index", static_cast<gr::Size_t>(definition.subIndex));
 
         } else {
             const auto& definition = std::get<PortDefinition::StringBased>(portDefinition.definition);
@@ -684,20 +672,20 @@ property_map serializeEdge(const auto& edge) {
         }
     };
 
-    result.emplace(serialization_fields::EDGE_SOURCE_BLOCK, std::string(edge.sourceBlock()->uniqueName()));
-    serializePortDefinition(serialization_fields::EDGE_SOURCE_PORT, edge.sourcePortDefinition());
-    result.emplace(serialization_fields::EDGE_DESTINATION_BLOCK, std::string(edge.destinationBlock()->uniqueName()));
-    serializePortDefinition(serialization_fields::EDGE_DESTINATION_PORT, edge.destinationPortDefinition());
+    result.emplace(serialization_fields::kEdgeSourceBlock, std::string(edge.sourceBlock()->uniqueName()));
+    serializePortDefinition(serialization_fields::kEdgeSourcePort, edge.sourcePortDefinition());
+    result.emplace(serialization_fields::kEdgeDestinationBlock, std::string(edge.destinationBlock()->uniqueName()));
+    serializePortDefinition(serialization_fields::kEdgeDestinationPort, edge.destinationPortDefinition());
 
-    result.emplace(serialization_fields::EDGE_WEIGHT, edge.weight());
-    result.emplace(serialization_fields::EDGE_MIN_BUFFER_SIZE, static_cast<gr::Size_t>(edge.minBufferSize()));
-    result.emplace(serialization_fields::EDGE_NAME, std::string(edge.name()));
+    result.emplace(serialization_fields::kEdgeWeight, edge.weight());
+    result.emplace(serialization_fields::kEdgeMinBufferSize, static_cast<gr::Size_t>(edge.minBufferSize()));
+    result.emplace(serialization_fields::kEdgeName, std::string(edge.name()));
 
-    result.emplace(serialization_fields::EDGE_BUFFER_SIZE, static_cast<gr::Size_t>(edge.bufferSize()));
-    result.emplace(serialization_fields::EDGE_EDGE_STATE, std::string(gr::meta::enumName(edge.state()).value_or("")));
-    result.emplace(serialization_fields::EDGE_N_READERS, static_cast<gr::Size_t>(edge.nReaders()));
-    result.emplace(serialization_fields::EDGE_N_WRITERS, static_cast<gr::Size_t>(edge.nWriters()));
-    result.emplace(serialization_fields::EDGE_TYPE, std::string(gr::meta::enumName(edge.edgeType()).value_or("")));
+    result.emplace("buffer_size", static_cast<gr::Size_t>(edge.bufferSize()));
+    result.emplace("edge_state", std::string(gr::meta::enumName(edge.state()).value_or("")));
+    result.emplace("n_readers", static_cast<gr::Size_t>(edge.nReaders()));
+    result.emplace("n_writers", static_cast<gr::Size_t>(edge.nWriters()));
+    result.emplace("type", std::string(gr::meta::enumName(edge.edgeType()).value_or("")));
 
     return result;
 }
@@ -709,6 +697,7 @@ enum Flags : int {
     Ports      = 4,  //
     Settings   = 8,  //
     Children   = 16, //
+    Icon       = 32, // left out of saved graphs
     All        = 0xFF
 };
 }

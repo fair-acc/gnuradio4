@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/filter/time_domain_filter.hpp>
@@ -38,6 +39,7 @@ searching for one.
 
  * M. Krajewski, S. Sienkowski and W. Miczulski, "A simple and fast algorithm for measuring power system
    frequency", Measurement, vol. 201, 111673, 2022. https://doi.org/10.1016/j.measurement.2022.111673)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFrequencyEstimate>;
     using TParent     = Block<FrequencyEstimatorTimeDomain<T, Args...>, Args...>;
     using Recursion   = gr::algorithm::filter::Iir<T, gr::algorithm::filter::IIRForm::DF_I>;
 
@@ -207,6 +209,7 @@ tracks a known carrier rather than searching for one.
    spectrum interpolation", AIP Conf. Proc., vol. 732, p. 276, 2004. https://doi.org/10.1063/1.1831158
  * J. W. Cooley and J. W. Tukey, "An algorithm for the machine calculation of complex Fourier series",
    Math. Comput., vol. 19, no. 90, pp. 297-301, 1965.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFrequencyEstimate>;
     using TParent     = Block<FrequencyEstimatorFrequencyDomain<T, Args...>, Args...>;
 
     PortIn<T>  in;
@@ -398,6 +401,7 @@ struct IQDemodulator : Block<IQDemodulator<T, Args...>, Args...> {
 Needs the reference signal, which the two `FrequencyEstimator` blocks do not: it tracks a carrier that is already
 known rather than searching the spectrum, and in exchange recovers amplitude and phase as well. Quadrature comes
 from a derivative of the reference rather than a stored 90-degree copy.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kIqDemodulator>;
 
     using TParent           = Block<IQDemodulator<T, Args...>, Args...>;
     using ArgumentsTypeList = typename TParent::ArgumentsTypeList;

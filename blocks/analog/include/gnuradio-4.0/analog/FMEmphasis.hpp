@@ -7,6 +7,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::analog {
@@ -22,6 +23,7 @@ FMDeemphasis with the same time_constant undoes it exactly.
 Broadcast FM uses 50 µs, or 75 µs in the Americas and South Korea; 0 passes the input through.
 
  * ITU-R, "Transmission standards for FM sound broadcasting at VHF", Recommendation ITU-R BS.450-4, 2019.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPreemphasis>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -79,6 +81,7 @@ Broadcast FM uses 50 µs, or 75 µs in the Americas and South Korea; 0 passes th
 For stereo, use one on each output of FMStereoDecoder.
 
  * ITU-R, "Transmission standards for FM sound broadcasting at VHF", Recommendation ITU-R BS.450-4, 2019.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kDeemphasis>;
 
     PortIn<T>  in;
     PortOut<T> out;

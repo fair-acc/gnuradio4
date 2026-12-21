@@ -36,7 +36,7 @@ Each input tag moves to the first output symbol at or after it, with sample_rate
  * F. M. Gardner, "A BPSK/QPSK timing-error detector for sampled receivers", IEEE Trans. Commun., vol. 34, no. 5, pp. 423-429, 1986.
  * F. M. Gardner, "Interpolation in digital modems - Part I: Fundamentals", IEEE Trans. Commun., vol. 41, no. 3, pp. 501-507, 1993.
  * M. Rice, "Digital Communications: A Discrete-Time Approach". Upper Saddle River, NJ: Pearson Prentice Hall, 2009, ch. 8 and app. C.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
+    using Icon        = gr::BlockIcon<gr::glyph::kClock>;
 
     using Interpolator = gr::algorithm::filter::HermiteResampler<std::complex<T>>;
 

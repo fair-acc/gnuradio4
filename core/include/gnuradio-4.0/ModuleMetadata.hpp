@@ -244,22 +244,20 @@ constexpr void appendFamilyFacts(std::string& out, std::string_view firstRegiste
             appendYamlString(out, TFirst::Description::value.view());
             out += '\n';
         }
-        if constexpr (requires { typename TFirst::Icon; }) {
-            using TIcon = typename TFirst::Icon;
-            if constexpr (!TIcon::kGlyph.view().empty()) {
-                out += "    glyph: ";
-                appendYamlString(out, TIcon::kGlyph.view());
-                out += '\n';
-            }
-            if constexpr (!std::same_as<std::remove_cvref_t<decltype(TIcon::kOutline)>, BlockShape>) {
-                out += "    outline: ";
-                appendYamlString(out, TIcon::kOutline.view());
-                out += '\n';
-            } else if constexpr (TIcon::kOutline != BlockShape::rectangle) {
-                out += "    shape: ";
-                out += meta::enumName(TIcon::kOutline).value_or("");
-                out += '\n';
-            }
+        constexpr InstanceEntry kEntry = iconEntry<TFirst>();
+        if constexpr (!kEntry.glyph.empty()) {
+            out += "    glyph: ";
+            appendYamlString(out, kEntry.glyph);
+            out += '\n';
+        }
+        if constexpr (!kEntry.outline.empty()) {
+            out += "    outline: ";
+            appendYamlString(out, kEntry.outline);
+            out += '\n';
+        } else if constexpr (kEntry.shape != BlockShape::rectangle) {
+            out += "    shape: ";
+            out += meta::enumName(kEntry.shape).value_or("");
+            out += '\n';
         }
         out += "    inputs: ";
         detail::appendPortNames(out, traits::block::all_input_ports<TFirst>{});

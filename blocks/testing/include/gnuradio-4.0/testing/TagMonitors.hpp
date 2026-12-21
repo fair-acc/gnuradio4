@@ -5,6 +5,7 @@
 #include <limits>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -138,6 +139,7 @@ GR_REGISTER_BLOCK("gr::testing::TagSource", gr::testing::TagSource, ([T], gr::te
 
 template<typename T, ProcessFunction UseProcessVariant = ProcessFunction::USE_PROCESS_BULK>
 struct TagSource : Block<TagSource<T, UseProcessVariant>> {
+    using Icon = gr::BlockIcon<gr::glyph::kTag, gr::BlockShape::source>;
     PortOut<T> out;
 
     // settings
@@ -303,6 +305,7 @@ GR_REGISTER_BLOCK("gr::testing::TagMonitor", gr::testing::TagMonitor, ([T], gr::
 
 template<typename T, ProcessFunction UseProcessVariant>
 struct TagMonitor : public Block<TagMonitor<T, UseProcessVariant>> {
+    using Icon = gr::BlockIcon<gr::glyph::kTag>;
     PortIn<T>  in;
     PortOut<T> out;
 
@@ -395,6 +398,7 @@ GR_REGISTER_BLOCK("gr::testing::TagSink", gr::testing::TagSink, ([T], gr::testin
 
 template<typename T, ProcessFunction UseProcessVariant>
 struct TagSink : public Block<TagSink<T, UseProcessVariant>> {
+    using Icon            = gr::BlockIcon<gr::glyph::kTag, gr::BlockShape::sink>;
     using ClockSourceType = std::chrono::system_clock;
     PortIn<T> in;
 

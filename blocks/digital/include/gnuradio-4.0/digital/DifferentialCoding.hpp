@@ -5,7 +5,6 @@
 #include <cstdint>
 
 #include <gnuradio-4.0/Block.hpp>
-#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::digital {
@@ -17,7 +16,6 @@ struct DifferentialEncoder : Block<DifferentialEncoder> {
 
 The information then lies in the changes between bits.
 DifferentialDecoder recovers it even when the receiver inverts all bits, as a BPSK receiver locked with the opposite sign does.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kDelta>;
 
     PortIn<std::uint8_t>  in;
     PortOut<std::uint8_t> out;
@@ -47,7 +45,6 @@ struct DifferentialDecoder : Block<DifferentialDecoder> {
 
 It undoes DifferentialEncoder.
 Because only changes count, inverting all input bits, as a BPSK receiver locked with the opposite sign does, changes only the first output bit.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kDelta>;
 
     PortIn<std::uint8_t>  in;
     PortOut<std::uint8_t> out;

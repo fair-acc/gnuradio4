@@ -9,6 +9,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -30,6 +31,7 @@ struct While : gr::Block<While<T>, gr::NoTagPropagation> {
     evtIn   ─E────E──────E───E─▶
     evtOut  ──────E──────────E─▶    level = high
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPulse, gr::BlockShape::diamond>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

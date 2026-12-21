@@ -13,7 +13,11 @@
 #include <elf.h>
 #endif
 
+#include <gnuradio-4.0/BlockGlyphs.hpp>
+#include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Compression.hpp>
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/ModuleMetadata.hpp>
 
 #include <boost/ut.hpp>
@@ -144,8 +148,8 @@ struct TempDir {
 }
 #endif
 
-constexpr gr::meta::fixed_string kPlusGlyph     = R"(<svg viewBox="0 0 4 4"><path d="M0 2H4M2 0V4"/></svg>)";
-constexpr std::string_view       kPlusGlyphYaml = R"(    glyph: "<svg viewBox=\"0 0 4 4\"><path d=\"M0 2H4M2 0V4\"/></svg>")";
+constexpr gr::meta::fixed_string kPlusGlyph     = R"(<svg viewBox="6 6 36 36"><path d="M12 24H36M24 12V36"/></svg>)";
+constexpr std::string_view       kPlusGlyphYaml = R"(    glyph: "<svg viewBox=\"6 6 36 36\"><path d=\"M12 24H36M24 12V36\"/></svg>")";
 
 struct IconBlock : gr::Block<IconBlock> {
     using Description = gr::Doc<"adds a \"constant\"">;
@@ -160,7 +164,7 @@ struct IconBlock : gr::Block<IconBlock> {
 };
 
 struct ShapeOnlyBlock : gr::Block<ShapeOnlyBlock> {
-    using Icon = gr::BlockIcon<"", gr::BlockShape::trapezoid>;
+    using Icon = gr::BlockIcon<"", gr::BlockShape::merging>;
 
     gr::PortIn<float>  in;
     gr::PortOut<float> out;
@@ -224,7 +228,7 @@ struct Scaled : gr::Block<Scaled<T>> {
 
 } // namespace
 
-const boost::ut::suite<"module metadata"> tests = [] {
+constexpr auto moduleMetadataTests = [] {
     using namespace boost::ut;
 
     "a YAML string with quote, backslash, newline, tab and colon comes back unchanged"_test = [] {
@@ -246,7 +250,7 @@ const boost::ut::suite<"module metadata"> tests = [] {
             return out;
         };
         expect(eq(familyText(IconBlock{}, "qa::IconBlock"), "  - family: \"qa::IconBlock\"\n    first: \"\"\n    description: \"adds a \\\"constant\\\"\"\n"s + std::string(kPlusGlyphYaml) + "\n    shape: circle\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"));
-        expect(eq(familyText(ShapeOnlyBlock{}, "qa::ShapeOnlyBlock"), "  - family: \"qa::ShapeOnlyBlock\"\n    first: \"\"\n    shape: trapezoid\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"s)) << "no glyph, so no glyph line";
+        expect(eq(familyText(ShapeOnlyBlock{}, "qa::ShapeOnlyBlock"), "  - family: \"qa::ShapeOnlyBlock\"\n    first: \"\"\n    shape: merging\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"s)) << "no glyph, so no glyph line";
         expect(eq(familyText(GlyphOnlyBlock{}, "qa::GlyphOnlyBlock"), "  - family: \"qa::GlyphOnlyBlock\"\n    first: \"\"\n"s + std::string(kPlusGlyphYaml) + "\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n")) << "a rectangle writes no shape line";
         expect(eq(familyText(OutlineBlock{}, "qa::OutlineBlock"), "  - family: \"qa::OutlineBlock\"\n    first: \"\"\n"s + std::string(kPlusGlyphYaml) +
                                                                       R"(
@@ -255,6 +259,64 @@ const boost::ut::suite<"module metadata"> tests = [] {
     outputs: ["out"]
 )")) << "an SVG outline replaces the shape line";
         expect(eq(familyText(PlainBlock{}, "qa::PlainBlock"), "  - family: \"qa::PlainBlock\"\n    first: \"\"\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"s)) << "neither glyph nor shape without an Icon";
+    };
+
+    "the serialised data of a registered block carries the glyph and the shape or outline its type declares"_test = [] {
+        gr::BlockRegistry registry;
+        expect(fatal(registry.insert<IconBlock>().has_value() && registry.insert<ShapeOnlyBlock>().has_value() && registry.insert<GlyphOnlyBlock>().has_value() && registry.insert<OutlineBlock>().has_value() && registry.insert<PlainBlock>().has_value()));
+        const auto iconOf = [&registry]<typename TBlock>(int flags) -> std::optional<gr::property_map> {
+            auto block = registry.create(gr::meta::type_name<TBlock>(), {});
+            expect(fatal(block.has_value()));
+            const Value icon    = fieldOf(gr::serializeBlock(*block, flags, registry), "icon");
+            const auto  iconMap = icon.get_if<gr::property_map>();
+            return iconMap ? std::optional(iconMap->owned()) : std::nullopt;
+        };
+        constexpr int kAll = gr::BlockSerializationFlags::All;
+
+        const std::optional<gr::property_map> withIcon = iconOf.operator()<IconBlock>(kAll);
+        expect(fatal(withIcon.has_value()));
+        expect(eq(withIcon->size(), 2UZ) && eq(textOf(*withIcon, "glyph"), std::string(kPlusGlyph.view())) && eq(textOf(*withIcon, "shape"), "circle"s));
+
+        const std::optional<gr::property_map> shapeOnly = iconOf.operator()<ShapeOnlyBlock>(kAll);
+        expect(fatal(shapeOnly.has_value()));
+        expect(eq(shapeOnly->size(), 1UZ) && eq(textOf(*shapeOnly, "shape"), "merging"s)) << "no glyph, so no glyph key";
+
+        const std::optional<gr::property_map> glyphOnly = iconOf.operator()<GlyphOnlyBlock>(kAll);
+        expect(fatal(glyphOnly.has_value()));
+        expect(eq(glyphOnly->size(), 1UZ) && eq(textOf(*glyphOnly, "glyph"), std::string(kPlusGlyph.view()))) << "a rectangle writes no shape key";
+
+        const std::optional<gr::property_map> outline = iconOf.operator()<OutlineBlock>(kAll);
+        expect(fatal(outline.has_value()));
+        expect(eq(outline->size(), 2UZ) && eq(textOf(*outline, "outline"), std::string(kSquareOutline.view()))) << "an SVG outline replaces the shape key";
+
+        expect(!iconOf.operator()<PlainBlock>(kAll).has_value()) << "no icon key without an Icon";
+        expect(!iconOf.operator()<IconBlock>(kAll & ~gr::BlockSerializationFlags::Icon).has_value()) << "no icon key without the Icon flag";
+    };
+
+    "an icon SVG of a hand-built registry entry that fails the allowlist is left out of the serialised data"_test = [] {
+        static constexpr std::array                                                kEntries{[] {
+            gr::module::InstanceEntry entry = gr::module::instanceEntry<IconBlock>();
+            entry.glyph                     = R"svg(<svg viewBox="6 6 36 36" onload="f()"></svg>)svg";
+            return entry;
+        }()};
+        static constexpr std::array<std::span<const gr::module::InstanceEntry>, 1> kUnits{std::span<const gr::module::InstanceEntry>{kEntries}};
+        static constexpr gr::module::Tables                                        kTables{kUnits, {}, {}};
+        static constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("gr-test-hostile-icon", "1.0.0", "LGPL-3.0-or-later", kTables);
+        gr::BlockRegistry                                                          registry;
+        expect(fatal(registry.attach(kDescriptor).has_value()));
+        auto block = registry.create(gr::meta::type_name<IconBlock>(), {});
+        expect(fatal(block.has_value()));
+        expect(!fieldOf(gr::serializeBlock(*block, gr::BlockSerializationFlags::All, registry), "icon").get_if<gr::property_map>());
+    };
+
+    "a saved graph carries no icon of its blocks"_test = [] {
+        gr::BlockRegistry registry;
+        expect(fatal(registry.insert<IconBlock>().has_value()));
+        gr::Graph graph;
+        std::ignore                                = graph.emplaceBlock<IconBlock>();
+        const std::vector<gr::property_map> blocks = mapsOf(fieldOf(parseDocument(gr::saveGrc(graph, registry)), "blocks"));
+        expect(fatal(eq(blocks.size(), 1UZ)));
+        expect(!blocks.front().contains("icon"));
     };
 
     "the instances of a family name their signature and the settings that differ in type from the family's first instance"_test = [] {
@@ -363,7 +425,7 @@ const boost::ut::suite<"module metadata"> tests = [] {
                                                "  - family: \"good::fixed_source\"\n"
                                                "    first: \"float32\"\n"
                                                "    description: \"counts up from one\"\n"
-                                               R"(    glyph: "<svg viewBox=\"15 17 18 14\"><path d=\"M16 30 L32 18 V30\"/></svg>")"
+                                               R"(    glyph: "<svg viewBox=\"6 6 36 36\"><path d=\"M16 30 L32 18 V30\"/></svg>")"
                                                "\n"
                                                "    shape: triangle\n"
                                                "    inputs: []\n"
@@ -448,7 +510,7 @@ const boost::ut::suite<"module metadata"> tests = [] {
         const auto             withIcon = familyItem(document, "good::fixed_source");
         const auto             without  = familyItem(document, "good::cout_sink");
         expect(fatal(withIcon.has_value() && without.has_value()));
-        expect(eq(textOf(*withIcon, "glyph"), R"(<svg viewBox="15 17 18 14"><path d="M16 30 L32 18 V30"/></svg>)"s) && eq(textOf(*withIcon, "shape"), "triangle"s));
+        expect(eq(textOf(*withIcon, "glyph"), R"(<svg viewBox="6 6 36 36"><path d="M16 30 L32 18 V30"/></svg>)"s) && eq(textOf(*withIcon, "shape"), "triangle"s));
         expect(without->find("glyph") == without->cend() && without->find("shape") == without->cend());
     };
 
@@ -653,11 +715,30 @@ const boost::ut::suite<"module metadata"> tests = [] {
         expect(instancesOf(parseDocument(*result)) == std::vector<std::string>{"qa::Mixed<alpha>", "qa::Mixed<beta>", "qa::Mixed<gamma>"});
     };
 
-    "an icon SVG is one svg element without text, scripts, event handlers or links"_test = [] {
-        static_assert(gr::isInertSvg("") && gr::isInertSvg(kPlusGlyph.view()) && gr::isInertSvg(R"(<svg viewBox="0 0 4 4"><circle r="1" fill="currentColor"/></svg>)"));
-        static_assert(!gr::isInertSvg("<path d=\"M0 0\"/>") && !gr::isInertSvg("<svg></svg><svg") && !gr::isInertSvg("<svg><text>+</text></svg>") && !gr::isInertSvg("<svg><script/></svg>"));
+    "an icon SVG holds only the elements, attributes and colours of the allowlist"_test = [] {
+        static_assert(gr::isInertSvg("") && gr::isInertSvg(kPlusGlyph.view()) && gr::isInertSvg(kSquareOutline.view()) && gr::isInertSvg(R"(<svg viewBox="0 0 4 4"><circle r="1" fill="currentColor"/></svg>)"));
+        static_assert(gr::isInertSvg(R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 36 36" fill="none" stroke-width="2.4"><path d="M8 8h4" stroke="#1a73e8"/><path d="M9 9a1 1 0 1 0 2 0Z" fill="#d9480f" stroke="none" fill-rule="evenodd"/></svg>)"));
+        static_assert(!gr::isInertSvg("<path d=\"M0 0\"/>") && !gr::isInertSvg("<svg></svg><svg></svg>") && !gr::isInertSvg("<svg><text>+</text></svg>") && !gr::isInertSvg("<svg><script/></svg>"));
         static_assert(!gr::isInertSvg("<svg><foreignObject/></svg>") && !gr::isInertSvg(R"(<svg><use href="#a"/></svg>)") && !gr::isInertSvg(R"svg(<svg onload="f()"></svg>)svg"));
+        static_assert(!gr::isInertSvg("<svg><style>path{fill:red}</style></svg>") && !gr::isInertSvg(R"svg(<svg><path fill="url(#g)"/></svg>)svg") && !gr::isInertSvg(R"(<svg><path fill="red"/></svg>)"));
+        static_assert(!gr::isInertSvg(R"(<svg><path style="fill:red"/></svg>)") && !gr::isInertSvg(R"(<svg><image width="1"/></svg>)") && !gr::isInertSvg(R"(<svg><a><path/></a></svg>)"));
+        static_assert(!gr::isInertSvg("<svg><!-- a --></svg>") && !gr::isInertSvg(R"(<svg id="glyph"></svg>)") && !gr::isInertSvg(R"(<svg><path d="M0 0" d2="1"/></svg>)") && !gr::isInertSvg(R"(<svg><path d="M0 0"stroke="none"/></svg>)"));
+        static_assert(!gr::isInertSvg("<svg><path d=\"M0 0\"></svg>") && !gr::isInertSvg("<svg>&amp;</svg>") && !gr::isInertSvg(R"(<svg><animate attributeName="d"/></svg>)"));
+        static_assert(!gr::isInertSvg("<svg><g></path></svg>") && !gr::isInertSvg("<svg><g></svg></g>") && gr::isInertSvg("<svg><g><g></g></g></svg>"), "each element is closed by its own name");
+        static_assert(gr::isInertSvg(gr::glyph::kPython.view()), "the longest glyph GR4 ships, within the constexpr step limits of Clang and AdaptiveCpp");
         static_assert(gr::isBlockOutline(gr::BlockShape::diamond) && gr::isBlockOutline(kSquareOutline) && !gr::isBlockOutline(gr::meta::fixed_string("")));
+        static_assert(gr::isSquareGlyph("") && gr::isSquareGlyph(kPlusGlyph.view()) && !gr::isSquareGlyph(R"(<svg viewBox="0 0 48 48"><g viewBox="6 6 36 36"/></svg>)"));
+
+        const std::string atTheLimit = std::format("<svg>{}</svg>", std::string(gr::kMaxIconSvgBytes - 11UZ, ' '));
+        expect(eq(atTheLimit.size(), gr::kMaxIconSvgBytes) && gr::isInertSvg(atTheLimit) && !gr::isInertSvg(atTheLimit.substr(0UZ, 5UZ) + " " + atTheLimit.substr(5UZ))) << "at most kMaxIconSvgBytes";
+    };
+
+    "every glyph GR4 ships passes the allowlist and is drawn in the square box"_test = [] {
+        for (const std::string_view glyph : {gr::glyph::kAbsolute.view(), gr::glyph::kAllPass.view(), gr::glyph::kAmDemodulator.view(), gr::glyph::kAmModulator.view(), gr::glyph::kAnd.view(), gr::glyph::kAngle.view(), gr::glyph::kAntenna.view(), gr::glyph::kAntennaRx.view(), gr::glyph::kAntennaTx.view(), gr::glyph::kArgmax.view(), gr::glyph::kAutomaticGainControl.view(), gr::glyph::kAverage.view(), gr::glyph::kAverageSquare.view(), gr::glyph::kBandPass.view(), gr::glyph::kBandStop.view(), gr::glyph::kChannelizer.view(), gr::glyph::kClock.view(), gr::glyph::kCompare.view(), gr::glyph::kConjugate.view(), gr::glyph::kConjugateProduct.view(), gr::glyph::kConstant.view(), gr::glyph::kConstellation.view(), gr::glyph::kConvert.view(), gr::glyph::kConvolution.view(), gr::glyph::kCopy.view(), gr::glyph::kCorrelation.view(), gr::glyph::kCostasLoop.view(), gr::glyph::kCounter.view(), gr::glyph::kCrossSpectralMatrix.view(), gr::glyph::kCrossbar.view(), gr::glyph::kDeemphasis.view(), gr::glyph::kDeinterleave.view(), gr::glyph::kDelayEstimate.view(), gr::glyph::kDelayFractional.view(), gr::glyph::kDelaySamples.view(), gr::glyph::kDelta.view(), gr::glyph::kDivide.view(), gr::glyph::kDownsample.view(), gr::glyph::kEqual.view(), gr::glyph::kEventStatistics.view(), gr::glyph::kFir.view(), gr::glyph::kFmDemodulator.view(), gr::glyph::kFmModulator.view(), gr::glyph::kFourier.view(), gr::glyph::kFrequency.view(), gr::glyph::kFrequencyEstimate.view(), gr::glyph::kFrequencyTranslation.view(), gr::glyph::kFunction.view(), gr::glyph::kGnss.view(), gr::glyph::kHighPass.view(), gr::glyph::kHilbert.view(), gr::glyph::kHistogram.view(), gr::glyph::kHttp.view(), gr::glyph::kHttps.view(), gr::glyph::kHysteresis.view(), gr::glyph::kIir.view(), gr::glyph::kImag.view(), gr::glyph::kIntegral.view(), gr::glyph::kInterleave.view(), gr::glyph::kInverseFourier.view(), gr::glyph::kInverseStft.view(), gr::glyph::kIqDemodulator.view(), gr::glyph::kLimiter.view(), gr::glyph::kLog10.view(),
+                 gr::glyph::kLowPass.view(), gr::glyph::kMagPhaseToComplex.view(), gr::glyph::kMagnitudeNormalise.view(), gr::glyph::kMagnitudeSquared.view(), gr::glyph::kManchester.view(), gr::glyph::kMatrix.view(), gr::glyph::kMaximum.view(), gr::glyph::kMerge.view(), gr::glyph::kMicrophone.view(), gr::glyph::kMinimum.view(), gr::glyph::kMinus.view(), gr::glyph::kMixer.view(), gr::glyph::kMultiChannelRecorder.view(), gr::glyph::kMultiplyByMatrix.view(), gr::glyph::kNeuralNetwork.view(), gr::glyph::kNoise.view(), gr::glyph::kNot.view(), gr::glyph::kNull.view(), gr::glyph::kOr.view(), gr::glyph::kPattern.view(), gr::glyph::kPeak.view(), gr::glyph::kPeriod.view(), gr::glyph::kPhase.view(), gr::glyph::kPhaseUnwrap.view(), gr::glyph::kPlus.view(), gr::glyph::kPmDemodulator.view(), gr::glyph::kPmModulator.view(), gr::glyph::kPower.view(), gr::glyph::kPowerFactor.view(), gr::glyph::kPowerMetrics.view(), gr::glyph::kPreemphasis.view(), gr::glyph::kProduct.view(), gr::glyph::kPulse.view(), gr::glyph::kPython.view(), gr::glyph::kRaisedCosine.view(), gr::glyph::kRds.view(), gr::glyph::kReal.view(), gr::glyph::kRealImagToComplex.view(), gr::glyph::kRepackBits.view(), gr::glyph::kResample.view(), gr::glyph::kResampleArbitrary.view(), gr::glyph::kResampleDrift.view(), gr::glyph::kResampleRational.view(), gr::glyph::kRisingEdge.view(), gr::glyph::kRotator.view(), gr::glyph::kSignalGenerator.view(), gr::glyph::kSine.view(), gr::glyph::kSinglePulse.view(), gr::glyph::kSpeaker.view(), gr::glyph::kSpeechShapedNoise.view(), gr::glyph::kSplit.view(), gr::glyph::kSquare.view(), gr::glyph::kSquareRoot.view(), gr::glyph::kStdDev.view(), gr::glyph::kStereoDecoder.view(), gr::glyph::kStft.view(), gr::glyph::kSum.view(), gr::glyph::kSwitch.view(), gr::glyph::kSync.view(), gr::glyph::kSynthesizer.view(), gr::glyph::kSystemUnbalance.view(), gr::glyph::kTag.view(), gr::glyph::kTensorMerge.view(), gr::glyph::kTensorSplit.view(), gr::glyph::kTestSpectrum.view(), gr::glyph::kTimeDelay.view(),
+                 gr::glyph::kTimes.view(), gr::glyph::kToDevice.view(), gr::glyph::kToHost.view(), gr::glyph::kUncertainty.view(), gr::glyph::kUnequal.view(), gr::glyph::kUnitDelay.view(), gr::glyph::kUpsample.view(), gr::glyph::kVariable.view(), gr::glyph::kVariance.view(), gr::glyph::kWave.view(), gr::glyph::kXor.view(), gr::glyph::kZeroOrderHold.view()}) {
+            expect(gr::isInertSvg(glyph) && gr::isSquareGlyph(glyph) && !glyph.empty()) << glyph;
+        }
     };
 
     "compressed frames made by gzip -9 from a hand-written text read back as that text"_test = [] {
@@ -719,4 +800,7 @@ const boost::ut::suite<"module metadata"> tests = [] {
 #endif
 };
 
-int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }
+int main() {
+    boost::ut::suite<"module metadata">{moduleMetadataTests};
+    return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0;
+}

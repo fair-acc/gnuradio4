@@ -2,6 +2,7 @@
 #define GNURADIO_BASIC_TAG_DISPATCH_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/basic/PortCollection.hpp>
 
@@ -16,6 +17,7 @@ template<typename T, std::size_t nPorts = 0UZ>
 requires(nPorts <= detail::kMaxPorts)
 struct TagDispatch : Block<TagDispatch<T, nPorts>, NoTagPropagation> {
     using Description = Doc<"Copies each input to its output; the selected input's tags reach every output, kAllInputs: all; canonical tags (gr: or short key) stay on their stream.">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
     static constexpr gr::Size_t kAllInputs = std::numeric_limits<gr::Size_t>::max();
 

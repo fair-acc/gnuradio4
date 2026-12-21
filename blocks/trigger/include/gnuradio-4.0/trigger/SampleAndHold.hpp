@@ -7,6 +7,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -28,6 +29,7 @@ struct SampleAndHold : gr::Block<SampleAndHold<T>, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#sample
  [2] detailed documentation: https://reactivex.io/documentation/operators/sample.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kZeroOrderHold>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

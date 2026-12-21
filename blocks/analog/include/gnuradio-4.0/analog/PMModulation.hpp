@@ -7,6 +7,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::analog {
@@ -19,6 +20,7 @@ struct PMModulator : Block<PMModulator<T>> {
 
 The output is y[n] = exp(j phase_deviation x[n]), so an input of 1 turns the phase by phase_deviation radians.
 PMDemodulator recovers the message while |phase_deviation x[n]| < pi.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPmModulator>;
 
     PortIn<T>                in;
     PortOut<std::complex<T>> out;
@@ -47,6 +49,7 @@ struct PMDemodulator : Block<PMDemodulator<T>> {
 The output is y[n] = arg(x[n]) / phase_deviation, and the input amplitude does not matter.
 It needs the carrier at 0 Hz with zero phase, as PhaseLockedLoop delivers.
 A remaining frequency offset shows up as a phase ramp that wraps at +/- pi.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPmDemodulator>;
 
     PortIn<std::complex<T>> in;
     PortOut<T>              out;

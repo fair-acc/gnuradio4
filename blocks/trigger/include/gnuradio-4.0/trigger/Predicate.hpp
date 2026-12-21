@@ -10,6 +10,7 @@
 #include <type_traits>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -37,6 +38,7 @@ struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
  [1] example: https://rxmarbles.com/#skipWhile
  [2] detailed documentation: https://reactivex.io/documentation/operators/skipwhile.html
 )">>;
+    using Icon        = gr::BlockIcon<gr::glyph::kPulse, gr::BlockShape::diamond>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -146,6 +148,7 @@ struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#filter
  [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCompare, gr::BlockShape::diamond>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

@@ -44,7 +44,7 @@ Signal types (A = amplitude, f = frequency, P = phase, O = offset):
                     counted from the generator's start, also when clk drives it
   ExponentialChirp: as LinearChirp, f(t) = f_start·(f_stop/f_start)^(t/duration)
 )"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kSine, gr::BlockShape::circle>;
+    using Icon        = gr::BlockIcon<gr::glyph::kSignalGenerator, gr::BlockShape::source>;
 
     PortIn<std::uint8_t, Optional> clk;
     PortOut<T>                     out;

@@ -2,6 +2,7 @@
 #define GNURADIO_FILEIO_WAV_BLOCKS_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/BlockingSync.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -169,7 +170,7 @@ Supported WAV encodings: PCM 8/16/24/32-bit, IEEE float 32-bit, interleaved mult
 Compressed formats (ADPCM, mu-law, A-law, MP3-in-WAV) are not supported.
 Each file's and each repeat's first sample carries a start tag; with a `trigger_name`, its `trigger_time` is the wall clock at the stream's first sample
 plus the samples before it at the file's rate, so repeats are dated sample-exactly.)"">;
-    using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
+    using Icon        = gr::BlockIcon<gr::glyph::kWave, gr::BlockShape::cylinder>;
 
     gr::PortOut<T> out;
 
@@ -671,7 +672,7 @@ struct WavSink : gr::Block<WavSink<T>> {
 `WavSink<float>` writes IEEE float32 (format tag 3). `WavSink<int16_t>` writes PCM 16-bit
 (format tag 1). Multi-channel interleaved audio is supported for any channel count.
 In multi mode, rotates to a new timestamped file when max_bytes_per_file is reached.)"">;
-    using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
+    using Icon        = gr::BlockIcon<gr::glyph::kWave, gr::BlockShape::cylinder>;
 
     gr::PortIn<T> in;
 

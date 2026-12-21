@@ -6,6 +6,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -26,6 +27,7 @@ struct MeasurementCondition : gr::Block<MeasurementCondition, gr::NoTagPropagati
 
 The passed event keeps the result's times, so it refers to the gate that was measured.
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCompare>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

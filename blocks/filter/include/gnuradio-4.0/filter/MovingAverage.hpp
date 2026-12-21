@@ -400,7 +400,6 @@ GR_REGISTER_BLOCK("gr::filter::ExponentialMinimum", gr::filter::Average, ([T], g
 GR_REGISTER_BLOCK("gr::filter::ExponentialMaximum", gr::filter::Average, ([T], gr::filter::Statistic::maximum, true), [ float, double ])
 GR_REGISTER_BLOCK("gr::filter::ExponentialLogPower", gr::filter::Average, ([T], gr::filter::Statistic::logPower, true), [ float, double, std::complex<float>, std::complex<double> ])
 
-/// the icon of a `Statistic`: its symbol where it has a well-known one, none otherwise
 template<Statistic statistic>
 struct AverageIcon {
     using type = gr::BlockIcon<>;
@@ -415,7 +414,7 @@ struct AverageIcon<Statistic::minimum> {
 };
 template<>
 struct AverageIcon<Statistic::mean> {
-    using type = gr::BlockIcon<gr::glyph::kMean>;
+    using type = gr::BlockIcon<gr::glyph::kAverage>;
 };
 template<>
 struct AverageIcon<Statistic::sum> {

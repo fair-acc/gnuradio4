@@ -62,33 +62,32 @@ struct MultipliesConjugate {
     }
 };
 
-/// the icon of a `PairOp` (circle) or `ConstOp` (triangle, the gain outline) form: the sign of its operation
-template<typename TOp, gr::BlockShape shape>
+/// `std::multiplies` as a type of its own, so that `Mixer` draws the mixer glyph
+template<typename T>
+struct Mixes : std::multiplies<T> {};
+
+template<typename TOp>
 struct ElementwiseIcon {
     using type = gr::BlockIcon<>;
 };
-template<typename T, gr::BlockShape shape>
-struct ElementwiseIcon<std::plus<T>, shape> {
-    using type = gr::BlockIcon<gr::glyph::kPlus, shape>;
+template<typename T>
+struct ElementwiseIcon<std::plus<T>> {
+    using type = gr::BlockIcon<gr::glyph::kPlus, gr::BlockShape::triangle>;
 };
-template<typename T, gr::BlockShape shape>
-struct ElementwiseIcon<std::minus<T>, shape> {
-    using type = gr::BlockIcon<gr::glyph::kMinus, shape>;
+template<typename T>
+struct ElementwiseIcon<std::minus<T>> {
+    using type = gr::BlockIcon<gr::glyph::kMinus, gr::BlockShape::triangle>;
 };
-template<typename T, gr::BlockShape shape>
-struct ElementwiseIcon<std::multiplies<T>, shape> {
-    using type = gr::BlockIcon<gr::glyph::kTimes, shape>;
+template<typename T>
+struct ElementwiseIcon<std::multiplies<T>> {
+    using type = gr::BlockIcon<gr::glyph::kTimes, gr::BlockShape::triangle>;
 };
-template<typename T, gr::BlockShape shape>
-struct ElementwiseIcon<std::divides<T>, shape> {
-    using type = gr::BlockIcon<gr::glyph::kDivide, shape>;
+template<typename T>
+struct ElementwiseIcon<std::divides<T>> {
+    using type = gr::BlockIcon<gr::glyph::kDivide, gr::BlockShape::triangle>;
 };
-template<typename T, gr::BlockShape shape>
-struct ElementwiseIcon<MultipliesConjugate<T>, shape> {
-    using type = gr::BlockIcon<gr::glyph::kConjugateProduct, shape>;
-};
-template<typename T, gr::BlockShape shape>
-struct ElementwiseIcon<std::bit_and<T>, shape> {
+template<typename T>
+struct ElementwiseIcon<std::bit_and<T>> {
     using type = gr::BlockIcon<gr::glyph::kAnd>;
 };
 
@@ -98,6 +97,7 @@ GR_REGISTER_BLOCK("gr::blocks::math::AddPair", gr::blocks::math::PairOp, ([T], s
 GR_REGISTER_BLOCK("gr::blocks::math::SubtractPair", gr::blocks::math::PairOp, ([T], std::minus<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::MultiplyPair", gr::blocks::math::PairOp, ([T], std::multiplies<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::DividePair", gr::blocks::math::PairOp, ([T], std::divides<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
+GR_REGISTER_BLOCK("gr::blocks::math::Mixer", gr::blocks::math::PairOp, ([T], gr::blocks::math::Mixes<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::MultiplyConjugate", gr::blocks::math::PairOp, ([T], gr::blocks::math::MultipliesConjugate<[T]>), [ std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::MultiplyConst", gr::blocks::math::ConstOp, ([T], std::multiplies<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::DivideConst", gr::blocks::math::ConstOp, ([T], std::divides<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
@@ -106,7 +106,7 @@ GR_REGISTER_BLOCK("gr::blocks::math::AndConst", gr::blocks::math::ConstOp, ([T],
 template<typename T, typename op>
 struct ConstOp : Block<ConstOp<T, op>> {
     using Description = Doc<"@brief applies `op` to each sample and `value`: AddConst, SubtractConst, MultiplyConst, DivideConst and AndConst (GR3: And Const) are its registered forms">;
-    using Icon        = typename ElementwiseIcon<op, gr::BlockShape::triangle>::type;
+    using Icon        = typename ElementwiseIcon<op>::type;
 
     PortIn<T>  in{};
     PortOut<T> out{};
@@ -139,6 +139,7 @@ template<meta::complex_like T>
 struct MagnitudeNormalise : Block<MagnitudeNormalise<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
     using Description = Doc<"@brief each sample divided by its magnitude plus `eps`, z / (|z| + eps): its phase alone, the PHAT weighting of a cross-spectrum; 0 stays 0">;
+    using Icon        = gr::BlockIcon<gr::glyph::kMagnitudeNormalise>;
     PortIn<T>  in;
     PortOut<T> out;
 
@@ -162,7 +163,6 @@ GR_REGISTER_BLOCK("gr::blocks::math::Xor", gr::blocks::math::ReduceOp, ([T], std
 GR_REGISTER_BLOCK("gr::blocks::math::Max", gr::blocks::math::ReduceOp, ([T], gr::blocks::math::Maximum<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double ])
 GR_REGISTER_BLOCK("gr::blocks::math::Min", gr::blocks::math::ReduceOp, ([T], gr::blocks::math::Minimum<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double ])
 
-/// the icon of a `ReduceOp` form: the sign of its operation
 template<typename TOp>
 struct ReduceIcon {
     using type = gr::BlockIcon<>;
@@ -182,6 +182,14 @@ struct ReduceIcon<std::multiplies<T>> {
 template<typename T>
 struct ReduceIcon<std::divides<T>> {
     using type = gr::BlockIcon<gr::glyph::kDivide, gr::BlockShape::circle>;
+};
+template<typename T>
+struct ReduceIcon<MultipliesConjugate<T>> {
+    using type = gr::BlockIcon<gr::glyph::kConjugateProduct, gr::BlockShape::circle>;
+};
+template<typename T>
+struct ReduceIcon<Mixes<T>> {
+    using type = gr::BlockIcon<gr::glyph::kMixer, gr::BlockShape::circle>;
 };
 template<typename T>
 struct ReduceIcon<std::bit_and<T>> {
@@ -249,11 +257,12 @@ requires(gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>)
 struct PairOp : Block<PairOp<T, op>> {
     using Description = Doc<R""(@brief Combines two streams sample by sample.
 
-The two-port form of Add/Subtract/Multiply/Divide, plus MultiplyConjugate: in0 · conj(in1) (GR3: Multiply Conjugate). It fixes the
+The two-port form of Add/Subtract/Multiply/Divide, plus MultiplyConjugate: in0 · conj(in1) (GR3: Multiply Conjugate), and Mixer:
+the signal in0 times the local oscillator in1, which shifts the spectrum by the oscillator's frequency. It fixes the
 number of inputs at two, which is what lets it run per-sample on an accelerator: a port count that is only known
 at run time cannot be handed to a kernel.
 )"">;
-    using Icon        = typename ElementwiseIcon<op, gr::BlockShape::circle>::type;
+    using Icon        = typename ReduceIcon<op>::type;
 
     PortIn<T>  in0;
     PortIn<T>  in1;
@@ -272,6 +281,8 @@ template<typename T>
 using MultiplyPair = PairOp<T, std::multiplies<T>>;
 template<typename T>
 using DividePair = PairOp<T, std::divides<T>>;
+template<typename T>
+using Mixer = PairOp<T, Mixes<T>>;
 
 GR_REGISTER_BLOCK(gr::blocks::math::DataSetBinaryOp, [T], [ float, double ])
 
@@ -281,6 +292,7 @@ struct DataSetBinaryOp : Block<DataSetBinaryOp<T>> {
 
 Axes, signal names, quantities, units, meta information and timing events come from in0, so the result keeps in0's units; each signal's range
 is the result's own minimum and maximum. DataSets of other extents or another number of signals stop the stream with an error.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
 
     PortIn<DataSet<T>>  in0;
     PortIn<DataSet<T>>  in1;
@@ -404,6 +416,7 @@ GR_REGISTER_BLOCK(gr::blocks::math::Log10, [T], [ float, double ])
 template<std::floating_point T>
 struct Log10 : Block<Log10<T>> {
     using Description = Doc<"@brief scale · log10(x) + offset of each sample; scale = 10 gives a power in dB; x is floored at the smallest normal number, as GR3 does (GR3: Log10)">;
+    using Icon        = gr::BlockIcon<gr::glyph::kLog10>;
 
     PortIn<T>  in;
     PortOut<T> out;

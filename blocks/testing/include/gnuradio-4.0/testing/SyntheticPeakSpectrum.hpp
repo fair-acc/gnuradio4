@@ -2,6 +2,7 @@
 #define GNURADIO_TESTING_SYNTHETICPEAKSPECTRUM_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/algorithm/rng/GaussianNoise.hpp>
@@ -28,6 +29,7 @@ Lorentzian, asymmetric Gaussian, sinc-squared, parabolic, pseudo-Voigt, or dual 
 baseline and realistic noise, so C++ unit tests can generate reproducible test spectra without
 external files. Ground-truth peak parameters are stored in timing_events for downstream
 validation.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTestSpectrum, gr::BlockShape::source>;
 
     gr::PortIn<std::uint8_t>    in;
     gr::PortOut<gr::DataSet<T>> out;

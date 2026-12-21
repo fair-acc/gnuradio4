@@ -9,6 +9,7 @@
 #include <memory_resource>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Complex.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -30,6 +31,7 @@ x_f the M elements' bin f; every frame a tensor [F,M,M], R_f[a,b] = E[x_a conj(x
 
 The first frame, and the first after a change of M or F, sets R_f = x_f x_f^H; `alpha` 1 keeps only the newest frame.
 A snapshot [M] counts as one bin: [1,M,M] (narrowband). `T` is the sample type the spectra came from, as for `STFT`.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCrossSpectralMatrix>;
 
     using Real    = gr::meta::fundamental_base_value_type_t<T>;
     using Complex = std::complex<Real>;

@@ -3,6 +3,7 @@
 
 #include <gnuradio-4.0/AtomicRef.hpp>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Tensor.hpp>
@@ -19,6 +20,7 @@ struct NullSource : Block<NullSource<T>> {
     using Description = Doc<R""(A source block that emits zeros or type-specified default value continuously.
 Used mainly for testing and benchmarking where a consistent and predictable output is essential.
 Ideal for scenarios that require a simple, low-overhead source of consistent values.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kNull, gr::BlockShape::pill>;
 
     gr::PortOut<T> out;
 
@@ -44,6 +46,7 @@ struct ConstantSource : Block<ConstantSource<T>> {
 This block counts the number of samples emitted and optionally halts after reaching a specified maximum.
 With `clk` connected it emits one sample per clock sample, otherwise as many as the output buffer takes.
 Commonly used for testing and simulations where consistent output and finite execution are required.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kConstant, gr::BlockShape::source>;
 
     gr::PortIn<std::uint8_t, Optional> clk;
     gr::PortOut<T>                     out;
@@ -126,6 +129,7 @@ template<typename T>
 struct SlowSource : Block<SlowSource<T>> {
     using value_t     = std::conditional_t<std::is_same_v<T, std::string>, std::string, meta::fundamental_base_value_type_t<T>>; // use base-type for types not supported by settings
     using Description = Doc<R""(A source block that emits a constant default value every n miliseconds)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay, gr::BlockShape::source>;
 
     gr::PortOut<T>                                                                              out;
     Annotated<value_t, "default value", Doc<"default value for each sample">>                   default_value{};
@@ -157,6 +161,7 @@ struct CountingSource : Block<CountingSource<T>> {
 This block counts the number of samples emitted and optionally halts after reaching a specified maximum.
 With `clk` connected it emits one sample per clock sample, otherwise as many as the output buffer takes.
 Commonly used for testing and simulations where consistent output and finite execution are required.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCounter, gr::BlockShape::source>;
 
     gr::PortOut<T> out;
 
@@ -201,6 +206,7 @@ template<typename T>
 struct Copy : Block<Copy<T>> {
     using Description = Doc<R""(A block that passes/copies input samples directly to its output without modification.
 Commonly used used to isolate parts of a flowgraph, manage buffer sizes, or simply duplicate the signal path.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCopy>;
 
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
@@ -219,6 +225,7 @@ template<typename T>
 struct HeadBlock : Block<HeadBlock<T>> {
     using Description = Doc<R""(Limits the number of output samples by copying the first N items from the input to the output and then signaling completion.
 Commonly used to control data flow in systems where precise sample counts are critical, such as in file recording or when executing flow graphs without a GUI.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
@@ -246,6 +253,7 @@ struct NullSink : Block<NullSink<T>> {
     using Description = Doc<R""(A sink block that consumes and discards all input samples without producing any output.
 Used primarily for absorbing data in a flow graph where output processing is unnecessary.
 Commonly used for testing, performance benchmarking, and in scenarios where signal flow needs to be terminated without external effects.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kNull, gr::BlockShape::pill>;
 
     gr::PortIn<T> in;
     GR_MAKE_REFLECTABLE(NullSink, in);
@@ -259,6 +267,7 @@ struct CountingSinkImpl : Block<CountingSinkImpl<T, AtomicCount>> {
     using Description = Doc<R""(A sink block that consumes and discards a fixed number of input samples, after which it signals the flow graph to halt.
 This block is used to control execution in systems requiring precise input processing without data output, similar to how a 'HeadBlock' manages output samples.
 Commonly used for testing scenarios and signal termination where output is unnecessary but precise input count control is needed.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCounter, gr::BlockShape::sink>;
 
     gr::PortIn<T> in;
 
@@ -323,6 +332,7 @@ struct SimCompute : Block<SimCompute<T>> {
 Delay depends on work size: delay_seconds = (N / reference_work_size)^complexity_order * (reference_work_size / target_throughput)
 
 Default: linear O(N) delay that limits the block processing to 100 MS/s)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
     gr::PortIn<T>  in;
     gr::PortOut<T> out;

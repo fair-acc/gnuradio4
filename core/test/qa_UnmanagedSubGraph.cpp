@@ -455,8 +455,8 @@ const boost::ut::suite SerializationTests_ = [] {
         auto serialized = gr::serializeBlock(schedulerModel, BlockSerializationFlags::All);
         expect(serialized.contains("graph"));
         auto schedulerMap = gr::test::getValueOrFail<gr::property_map>(serialized.find_value("scheduler").value());
-        auto id           = gr::test::getValueOrFail<std::string>(schedulerMap.find_value(gr::serialization_fields::BLOCK_ID).value());
-        auto settings     = gr::test::getValueOrFail<gr::property_map>(schedulerMap.find_value(gr::serialization_fields::BLOCK_PARAMETERS).value());
+        auto id           = gr::test::getValueOrFail<std::string>(schedulerMap.find_value(gr::serialization_fields::kBlockId).value());
+        auto settings     = gr::test::getValueOrFail<gr::property_map>(schedulerMap.find_value(gr::serialization_fields::kBlockParameters).value());
         expect(schedulerModel->typeName() == id);
         gr::test::getValueOrFail<std::string>(settings.find_value("compute_domain").value()); // settings are present, this is for example used by opendigitizer
     };

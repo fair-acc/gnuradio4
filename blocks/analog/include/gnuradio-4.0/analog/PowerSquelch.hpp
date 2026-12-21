@@ -8,6 +8,7 @@
 #include <format>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::analog {
@@ -21,6 +22,7 @@ struct PowerSquelch : Block<PowerSquelch<T>> {
 The power is averaged over time_constant; threshold and hysteresis are in dB, where 0 dB is a power of 1.
 The squelch opens at threshold and closes at threshold - hysteresis, so it does not flicker near the threshold.
 Before FMDemodulator, it mutes the noise between stations.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     PortIn<std::complex<T>>  in;
     PortOut<std::complex<T>> out;

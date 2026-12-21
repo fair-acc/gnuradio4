@@ -26,7 +26,7 @@ struct Delay : Block<Delay<T>, NoTagPropagation> {
 
 Raising `delay` by k inserts k zeros where it is set; lowering it drops the k samples due next.
 Tags move with their samples, and those on dropped samples are dropped; the last `delay` samples of a stream, and their tags, are not emitted.)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
+    using Icon        = gr::BlockIcon<gr::glyph::kDelaySamples>;
 
     static constexpr gr::Size_t kMaxDelay = 1U << 24U;
 

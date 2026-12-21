@@ -9,6 +9,7 @@
 #include <string>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -81,6 +82,7 @@ struct SerialPatternTrigger : gr::Block<SerialPatternTrigger<T>> {
     in      ─0─1─1─0─1─0─1─1─▶     pattern = "101X"
     evtOut  ─────────────T───▶     the last four bits sampled read 1,0,1,1 -- X accepts either
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPattern>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -209,6 +211,7 @@ struct SetupHoldTrigger : gr::Block<SetupHoldTrigger<T>> {
     in      ─0─0─0─0─1─1─1─1─▶     setup = 2, hold = 2
     evtOut  ───────────T─────▶     the change at 4 sits inside the window of the edge at 3
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kRisingEdge>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;

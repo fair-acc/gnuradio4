@@ -128,7 +128,7 @@ struct PpsSource : gr::Block<PpsSource> {
     using Description = Doc<R"(PPS timing source using kernel clocks (NTP/PTP/TAI) or hardware PPS (/dev/ppsN).
 Emits one sample per UTC second boundary with trigger_time and kernel discipline metadata as tags.
 Linux only — uses clock_nanosleep, adjtimex, /dev/ptpN, and /dev/ppsN kernel interfaces.)">;
-    using Icon        = gr::BlockIcon<gr::glyph::kSinglePulse, gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kSinglePulse, gr::BlockShape::circle>;
 
     gr::PortOut<std::uint8_t> out;
 

@@ -25,7 +25,7 @@ struct Rotator : gr::Block<Rotator<T>> {
 This block supports either `phase_increment` in radians per sample (x) or relative `frequency_shift` in Hz for a
 given 'sample_rate' in Hz (N.B sample_rate is normalised to '1' by default).
  )"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kTimes, gr::BlockShape::circle>;
+    using Icon        = gr::BlockIcon<gr::glyph::kRotator>;
 
     PortIn<T>  in;
     PortOut<T> out;

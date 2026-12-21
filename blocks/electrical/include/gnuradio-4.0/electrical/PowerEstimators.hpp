@@ -33,6 +33,7 @@ applies low-pass filters to calculate average values, and outputs decimated resu
     Balanced, or Unbalanced Conditions," in IEEE Std 1459-2010 (Revision of IEEE Std 1459-2000), vol., no., pp.1-50,
     19 March 2010, doi: 10.1109/IEEESTD.2010.5439063, https://ieeexplore.ieee.org/document/5439063
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kPowerMetrics>;
     // ports
     std::vector<PortIn<T>> U{nPhases};
     std::vector<PortIn<T>> I{nPhases};
@@ -147,7 +148,7 @@ struct PowerFactor : gr::Block<PowerFactor<T, nPhases>> {
 Calculates the power factor and phase angle for each phase using active power (P) and apparent power (S) inputs.
 It computes the power factor as cos(𝜙)=P/S, and the phase angle 𝜙=arccos(P/S), ensuring values are within valid ranges.
 )"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kPhase>;
+    using Icon        = gr::BlockIcon<gr::glyph::kPowerFactor>;
     // ports
     std::vector<PortIn<T>>  P{nPhases}; // active power
     std::vector<PortIn<T>>  S{nPhases}; // apparent power
@@ -200,6 +201,7 @@ are calculated based on the maximum deviation from average RMS values across all
 [0] IEC 61000-4-30 Electromagnetic compatibility (EMC) - Part 4-30:
     Testing and measurement techniques - Power quality measurement methods, https://webstore.iec.ch/en/publication/21844
 )"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSystemUnbalance>;
 
     // ports
     std::vector<PortIn<T>> voltage_rms_inputs{nPhases};  // U_rms_in

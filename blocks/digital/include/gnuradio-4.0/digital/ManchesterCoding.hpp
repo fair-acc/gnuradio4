@@ -9,6 +9,7 @@
 #include <span>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 
 namespace gr::digital {
@@ -20,6 +21,7 @@ struct ManchesterEncoder : Block<ManchesterEncoder, Resampling<1U, 2U, true>> {
 
 Sent as BPSK, every bit changes sign in its middle, so the signal has no power at the carrier, as the Radio Data System (RDS) requires.
 ManchesterDecoder undoes it.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kManchester>;
 
     PortIn<std::uint8_t>  in;
     PortOut<std::uint8_t> out;
@@ -46,6 +48,7 @@ struct ManchesterDecoder : Block<ManchesterDecoder<T>, Resampling<2U, 1U, true>>
 It undoes ManchesterEncoder followed by BPSK modulation: a bit is 1 when the real part of its first symbol is larger than that of its second.
 It finds by itself which two symbols form a bit: in the right pairs the two halves cancel, so it compares the mean of |Re(a) + Re(b)| over about the last 32 bits for both ways of pairing.
 When the mean of the other pairing falls below half of the current one, it switches, which loses or repeats one bit.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kManchester>;
 
     static constexpr T kMismatchAveraging = T{1} / T{32};
     static constexpr T kSwitchRatio       = T(0.5);

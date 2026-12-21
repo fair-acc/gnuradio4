@@ -35,7 +35,7 @@ Operating modes:
   clk disconnected: emits best-effort wall-clock timestamps on every chunk
 
 Tested with RTL-SDR and LimeSDR drivers.)">;
-    using Icon        = gr::BlockIcon<gr::glyph::kAntenna, gr::BlockShape::pill>;
+    using Icon        = gr::BlockIcon<gr::glyph::kAntennaRx, gr::BlockShape::source>;
 
     using TSizeChecker = Limits<std::uint32_t{1}, std::numeric_limits<std::uint32_t>::max(), [](std::uint32_t x) { return std::has_single_bit(x); }>;
     using TBasePort    = PortOut<T>;

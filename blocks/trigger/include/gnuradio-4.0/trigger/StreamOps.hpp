@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -39,6 +40,7 @@ struct Pairwise : gr::Block<Pairwise<T>, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#pairwise
  [2] detailed documentation: https://reactivex.io/documentation/operators/pairwise.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kUnitDelay>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -113,6 +115,7 @@ struct Scan : gr::Block<Scan<T>> {
  [1] example: https://rxmarbles.com/#scan
  [2] detailed documentation: https://reactivex.io/documentation/operators/scan.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kIntegral>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
@@ -194,6 +197,7 @@ struct Tail : gr::Block<Tail<T, keepsTheTail>, gr::NoTagPropagation> {
  [1] example: https://rxmarbles.com/#takeLast, https://rxmarbles.com/#skipLast
  [2] detailed documentation: https://reactivex.io/documentation/operators/takelast.html, https://reactivex.io/documentation/operators/skiplast.html
 )">;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
