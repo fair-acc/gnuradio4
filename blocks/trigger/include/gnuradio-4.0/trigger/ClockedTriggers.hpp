@@ -29,10 +29,6 @@ namespace detail {
     return changed && (edge == EdgeSelection::both || rising == (edge != EdgeSelection::falling));
 }
 
-[[nodiscard]] inline EdgeSelection parseEdgeSelection(std::string_view edge) noexcept { //
-    return edge == "both" ? EdgeSelection::both : (edge == "falling" ? EdgeSelection::falling : EdgeSelection::rising);
-}
-
 /** the tags on one sample carry a gap: samples were dropped before it */
 template<typename TIterator>
 [[nodiscard]] bool hasGap(TIterator first, TIterator last) noexcept {
@@ -96,7 +92,7 @@ struct SerialPatternTrigger : gr::Block<SerialPatternTrigger<T>> {
     A<T, "threshold", Doc<"where the data line reads as a one">>                                              threshold       = T{};
     A<T, "hysteresis", Doc<"full band width about both thresholds">>                                          hysteresis      = T{};
     A<T, "clock threshold", Doc<"where the clock line reads as a one">>                                       clock_threshold = T{};
-    A<std::pmr::string, "clock edge", Doc<"rising|falling|both, which edge samples the data">>                clock_edge      = std::pmr::string("rising");
+    A<EdgeSelection, "clock edge", Doc<"which edge samples the data">>                                        clock_edge      = EdgeSelection::rising;
     gr::SampleRate                                                                                            sample_rate     = 0.f;
     gr::TriggerName                                                                                           trigger_name;
 
@@ -110,11 +106,10 @@ struct SerialPatternTrigger : gr::Block<SerialPatternTrigger<T>> {
     /** clear where the pattern says X */
     std::uint64_t _pattern_care = 0U;
     /** 0 never matches */
-    gr::Size_t    _pattern_length = 0U;
-    EdgeSelection _clock_edge     = EdgeSelection::rising;
-    gr::Size_t    _settings_epoch = 0U;
+    gr::Size_t _pattern_length = 0U;
+    gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(SerialPatternTrigger, in, clk, evtOut, out, pattern, threshold, hysteresis, clock_threshold, clock_edge, sample_rate, trigger_name, n_bits, n_triggers, n_gaps, n_events_dropped, _pattern_bits, _pattern_care, _pattern_length, _clock_edge, _settings_epoch);
+    GR_MAKE_REFLECTABLE(SerialPatternTrigger, in, clk, evtOut, out, pattern, threshold, hysteresis, clock_threshold, clock_edge, sample_rate, trigger_name, n_bits, n_triggers, n_gaps, n_events_dropped, _pattern_bits, _pattern_care, _pattern_length, _settings_epoch);
 
     mutable ClockedLines<T> _lines;
     mutable std::uint64_t   _shifted    = 0U;
@@ -143,7 +138,6 @@ struct SerialPatternTrigger : gr::Block<SerialPatternTrigger<T>> {
             _pattern_care |= pattern.value[k] == '0' || pattern.value[k] == '1' ? bit : 0U;
             _pattern_bits |= pattern.value[k] == '1' ? bit : 0U;
         }
-        _clock_edge     = detail::parseEdgeSelection(clock_edge.value);
         _settings_epoch = _settings_epoch + 1U;
     }
 
@@ -175,7 +169,7 @@ struct SerialPatternTrigger : gr::Block<SerialPatternTrigger<T>> {
             }
             _lines.observe(inSpan[n], clkSpan[n]);
             outSpan[n] = inSpan[n];
-            if (!detail::wantsClockEdge(_clock_edge, _lines.clock.high(), _lines.clock.changed)) {
+            if (!detail::wantsClockEdge(clock_edge.value, _lines.clock.high(), _lines.clock.changed)) {
                 continue;
             }
             n_bits = n_bits + 1U;
@@ -226,7 +220,7 @@ struct SetupHoldTrigger : gr::Block<SetupHoldTrigger<T>> {
     A<T, "threshold", Doc<"where the data line reads as a one">>                                   threshold       = T{};
     A<T, "hysteresis", Doc<"full band width about both thresholds">>                               hysteresis      = T{};
     A<T, "clock threshold", Doc<"where the clock line reads as a one">>                            clock_threshold = T{};
-    A<std::pmr::string, "clock edge", Doc<"rising|falling|both, which edge the window is about">>  clock_edge      = std::pmr::string("rising");
+    A<EdgeSelection, "clock edge", Doc<"which edge the window is about">>                          clock_edge      = EdgeSelection::rising;
     gr::SampleRate                                                                                 sample_rate     = 0.f;
     gr::TriggerName                                                                                trigger_name;
 
@@ -237,10 +231,9 @@ struct SetupHoldTrigger : gr::Block<SetupHoldTrigger<T>> {
 
     constexpr static std::size_t kMaxAwaiting = 64UZ;
 
-    EdgeSelection _clock_edge     = EdgeSelection::rising;
-    gr::Size_t    _settings_epoch = 0U;
+    gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(SetupHoldTrigger, in, clk, evtOut, out, setup_samples, hold_samples, threshold, hysteresis, clock_threshold, clock_edge, sample_rate, trigger_name, n_checks, n_violations, n_gaps, n_events_dropped, _clock_edge, _settings_epoch);
+    GR_MAKE_REFLECTABLE(SetupHoldTrigger, in, clk, evtOut, out, setup_samples, hold_samples, threshold, hysteresis, clock_threshold, clock_edge, sample_rate, trigger_name, n_checks, n_violations, n_gaps, n_events_dropped, _settings_epoch);
 
     mutable ClockedLines<T> _lines;
     mutable std::size_t     _lastChange  = 0UZ;
@@ -268,7 +261,6 @@ struct SetupHoldTrigger : gr::Block<SetupHoldTrigger<T>> {
             detail::reportError(*this, "settingsChanged()", message);
             hold_samples = static_cast<gr::Size_t>(kMaxAwaiting - 1UZ);
         }
-        _clock_edge     = detail::parseEdgeSelection(clock_edge.value);
         _settings_epoch = _settings_epoch + 1U;
     }
 
@@ -303,7 +295,7 @@ struct SetupHoldTrigger : gr::Block<SetupHoldTrigger<T>> {
                 _lastChange  = at;
                 _everChanged = true;
             }
-            if (detail::wantsClockEdge(_clock_edge, _lines.clock.high(), _lines.clock.changed) && _nAwaiting < kMaxAwaiting) {
+            if (detail::wantsClockEdge(clock_edge.value, _lines.clock.high(), _lines.clock.changed) && _nAwaiting < kMaxAwaiting) {
                 _awaiting[(_firstAwaiting + _nAwaiting) % kMaxAwaiting] = at;
                 ++_nAwaiting;
                 n_checks = n_checks + 1U;

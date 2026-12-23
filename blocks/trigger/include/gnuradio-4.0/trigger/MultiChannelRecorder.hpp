@@ -40,7 +40,6 @@ struct RecordedSpan {
     bool automatic   = false; /// opened by `auto_timeout`, not by a decision
 };
 
-enum class RecordMode : std::uint8_t { normal, single, automatic };
 enum class Opened : std::uint8_t { opened, merged, ignored, lost, unplaceable }; /// what a decision did to the windows
 
 GR_REGISTER_BLOCK(gr::blocks::trigger::MultiChannelRecorder, [T], [ int16_t, int32_t, float, double ])
@@ -76,24 +75,24 @@ Each signal is named `<signal_name><channel index>`.
     A<bool, "emit partial", Doc<"a window cut short: emitted, flagged in gr:acquisition_flags, else dropped and reported">>                             emit_partial = true;
     A<std::pmr::string, "open filter", Doc<"trigger filter of the events that open a window; empty = all">>                                             open_filter;
     A<std::pmr::string, "close filter", Doc<"trigger filter of the events that close the oldest open window; empty = windows close themselves">>        close_filter;
-    A<std::pmr::string, "retrigger", Doc<"a decision while a window is open: ignore|restart|extend|parallel">>                                          retrigger     = std::pmr::string("parallel");
+    A<RecordRetrigger, "retrigger", Doc<"a decision while a window is open">>                                                                           retrigger     = RecordRetrigger::parallel;
     A<gr::Size_t, "max open", Doc<"windows open at once with retrigger = parallel">>                                                                    max_open      = 16U;
     A<float, "max duration", Doc<"how long an unclosed window may stay open; 0 = history">, gr::Unit<"s">>                                              max_duration  = 0.f;
-    A<std::pmr::string, "align", Doc<"composite|channel">>                                                                                              align         = std::pmr::string("composite");
+    A<RecordAlign, "align", Doc<"whose time places the window">>                                                                                        align         = RecordAlign::composite;
     A<gr::Size_t, "align channel", Doc<"'channel' only: whose trigger lines the window up">>                                                            align_channel = 0U;
     gr::SampleRate                                                                                                                                      sample_rate   = 0.f;
     gr::SignalName                                                                                                                                      signal_name   = std::pmr::string("channel");
     A<gr::Size_t, "n segments", Doc<"stop after this many, 0 = without end">>                                                                           n_segments    = 0U;
-    A<std::pmr::string, "mode", Doc<"normal|single|auto: single records one window; auto forces one after auto_timeout without">>                       mode          = std::pmr::string("normal");
-    A<float, "auto timeout", Doc<"'auto': how long without an accepted decision before a window is forced">, gr::Unit<"s">>                             auto_timeout  = 0.f;
+    A<RecordMode, "mode", Doc<"single records one window; automatic forces one after auto_timeout without">>                                            mode          = RecordMode::normal;
+    A<float, "auto timeout", Doc<"'automatic': how long without an accepted decision before a window is forced">, gr::Unit<"s">>                        auto_timeout  = 0.f;
     A<std::pmr::string, "force filter", Doc<"decisions that open a window whatever open_filter and holdoff say">>                                       force_filter  = std::pmr::string("forced");
     A<float, "holdoff", Doc<"a decision referring to less than this after the last accepted one is suppressed">, gr::Unit<"s">>                         holdoff       = 0.f;
     A<gr::Size_t, "holdoff count", Doc<"decisions suppressed after each accepted one">>                                                                 holdoff_count = 0U;
     A<float, "max lateness", Doc<"how long after its trigger_time a decision may arrive; earlier ones wait as long">, gr::Unit<"s">>                    max_lateness  = 0.f;
     A<std::pmr::string, "arm filter", Doc<"trigger filter that must be seen before a window may open, and opens nothing itself; empty = always armed">> arm_filter;
-    A<std::pmr::string, "rearm", Doc<"auto = every decision may open a window, manual = one per arming (and re-opens a stopped single)">>               rearm         = std::pmr::string("auto");
-    A<std::pmr::string, "reference", Doc<"decision|start: which time anchors the window, orders holdoff and picks the single window">>                  reference     = std::pmr::string("decision");
-    A<std::pmr::string, "stage", Doc<"priming|unarmed|armed|awaiting_samples|holdoff|stopped, as the recorder last saw itself; read-only">>             stage         = std::pmr::string("priming");
+    A<Rearm, "rearm", Doc<"automatic = every decision may open a window, manual = one per arming (and re-opens a stopped single)">>                     rearm         = Rearm::automatic;
+    A<EventReference, "reference", Doc<"which time anchors the window, orders holdoff and picks the single window">>                                    reference     = EventReference::decision;
+    A<RecorderStage, "stage", Doc<"as the recorder last saw itself; read-only">>                                                                        stage         = RecorderStage::priming;
     A<gr::Size_t, "n suppressed", Doc<"decisions holdoff or a single mode's stop turned down">>                                                         n_suppressed  = 0U;
     A<gr::Size_t, "n recorded">                                                                                                                         n_recorded    = 0U;
     A<gr::Size_t, "n undated", Doc<"decisions carrying no time, which cannot be placed">>                                                               n_undated     = 0U;
@@ -105,19 +104,14 @@ Each signal is named `<signal_name><channel index>`.
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    RecordAlign                                   _align     = RecordAlign::composite;
-    RecordRetrigger                               _retrigger = RecordRetrigger::parallel;
     MatchState                                    _opens{};
     MatchState                                    _closes{};
     MatchState                                    _forces{};
     MatchState                                    _arms{};
     bool                                          _armFiltered   = false;
     bool                                          _armed         = true;
-    bool                                          _manualRearm   = false;
-    EventReference                                _reference     = EventReference::decision;
     bool                                          _openFiltered  = false;
     bool                                          _forceFiltered = false;
-    RecordMode                                    _mode          = RecordMode::normal;
     std::optional<std::uint64_t>                  _lastAccepted;
     std::size_t                                   _lastAcceptedSample = 0UZ;
     gr::Size_t                                    _holdoffLeft        = 0U;
@@ -140,18 +134,11 @@ Each signal is named `<signal_name><channel index>`.
         if (newSettings.contains("n_inputs") && oldSettings.find_value("n_inputs") != newSettings.find_value("n_inputs")) {
             in.resize(n_inputs);
         }
-        refuseUnknown(rearm, "rearm", {"auto", "manual"}, oldSettings, newSettings);
-        refuseUnknown(reference, "reference", {"decision", "start"}, oldSettings, newSettings);
-        _align           = align == "channel" ? RecordAlign::channel : RecordAlign::composite;
-        _retrigger       = gr::meta::parseEnum<RecordRetrigger>(retrigger.value).value_or(RecordRetrigger::parallel);
         _openFiltered    = detail::compileOptionalFilter(*this, open_filter.value, std::string_view{}, _opens);
         _closeFiltered   = detail::compileOptionalFilter(*this, close_filter.value, std::string_view{}, _closes);
         _forceFiltered   = detail::compileOptionalFilter(*this, force_filter.value, std::string_view{}, _forces);
         _armFiltered     = detail::compileOptionalFilter(*this, arm_filter.value, std::string_view{}, _arms);
         _armed           = !_armFiltered || (_armed && !newSettings.contains("arm_filter"));
-        _manualRearm     = rearm == "manual";
-        _reference       = reference == "start" ? EventReference::start : EventReference::decision;
-        _mode            = parseMode(mode.value);
         _events.lateness = detail::nanoseconds(static_cast<double>(max_lateness.value));
         _time.setRate(sample_rate.value);
 
@@ -191,7 +178,7 @@ Each signal is named `<signal_name><channel index>`.
         _holdoffLeft        = 0U;
         _stopped            = false;
         _armed              = !_armFiltered;
-        stage               = std::pmr::string("priming");
+        stage               = RecorderStage::priming;
         widenReach();
     }
 
@@ -275,7 +262,7 @@ private:
                 continue;
             }
             const gr::property_map_view event{decision.event};
-            const std::uint64_t         at    = referenceTimeOf(event, *decision.at, _reference);
+            const std::uint64_t         at    = referenceTimeOf(event, *decision.at, reference.value);
             const auto                  start = placeAt(at);
             if (!start) {
                 if (!dateable()) {
@@ -289,7 +276,7 @@ private:
             if (*start >= _streamIndex) {
                 break;
             }
-            forceDeadlinesBefore(*start); // auto's deadlines and real decisions in the order of their samples
+            forceDeadlinesBefore(*start); // automatic mode's deadlines and real decisions in the order of their samples
             if (arm(event)) {
                 ++handled;
                 continue;
@@ -321,17 +308,8 @@ private:
             return false;
         }
         _armed   = true;
-        _stopped = _stopped && !_manualRearm;
+        _stopped = _stopped && rearm.value != Rearm::manual;
         return true;
-    }
-
-    void refuseUnknown(auto& setting, std::string_view key, std::initializer_list<std::string_view> allowed, const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (!newSettings.contains(key) || std::ranges::contains(allowed, std::string_view{setting.value})) {
-            return;
-        }
-        const std::string previous = oldSettings.value_or<std::string>(std::string(key), std::string(*allowed.begin()));
-        detail::reportError(*this, "settingsChanged()", std::format("{} '{}' is not one of the known values: keeps '{}'", key, setting.value, previous));
-        setting = std::pmr::string(previous);
     }
 
     /** holdoff refers to the last accepted trigger's `trigger_time`, equality accepted; it is not extended by what it suppresses */
@@ -374,17 +352,17 @@ private:
         _lastAccepted       = at;
         _lastAcceptedSample = start;
         _holdoffLeft        = holdoff_count;
-        _stopped            = _mode == RecordMode::single;
-        _armed              = _armed && !(_manualRearm && _armFiltered);
+        _stopped            = mode.value == RecordMode::single;
+        _armed              = _armed && !(rearm.value == Rearm::manual && _armFiltered);
     }
 
     /**
-     * Auto: no accepted decision for auto_timeout forces a window at that deadline's sample, flagged so it is
+     * Automatic: no accepted decision for auto_timeout forces a window at that deadline's sample, flagged so it is
      * not taken for a match; deadlines before `limit` are taken in sample order with the real decisions, so neither the
      * stream's cutting nor a refused window changes which come after
      */
     void forceDeadlinesBefore(std::size_t limit) {
-        if (_mode != RecordMode::automatic || auto_timeout <= 0.f) {
+        if (mode.value != RecordMode::automatic || auto_timeout <= 0.f) {
             return;
         }
         const auto wait = toSamples(detail::nanoseconds(static_cast<double>(auto_timeout)));
@@ -400,34 +378,22 @@ private:
         }
     }
 
-    [[nodiscard]] RecordMode parseMode(std::string_view text) const {
-        if (text == "auto") {
-            return RecordMode::automatic;
-        }
-        const auto named = gr::meta::parseEnum<RecordMode>(text);
-        if (!named || *named == RecordMode::automatic) {
-            detail::reportError(*this, "settingsChanged()", std::format("mode '{}' is not normal, single or auto; recording normally", text));
-            return RecordMode::normal;
-        }
-        return *named;
-    }
-
     void noteStage() {
-        const bool       awaitsSamples = !_collectors.empty() && _collectors[0].nOpen() > 0UZ;
-        std::string_view now           = "armed";
+        const bool    awaitsSamples = !_collectors.empty() && _collectors[0].nOpen() > 0UZ;
+        RecorderStage now           = RecorderStage::armed;
         if (awaitsSamples) {
-            now = "awaiting_samples";
+            now = RecorderStage::awaitingSamples;
         } else if (_stopped) {
-            now = "stopped";
+            now = RecorderStage::stopped;
         } else if (!_armed) {
-            now = "unarmed";
+            now = RecorderStage::unarmed;
         } else if (_holdoffLeft > 0U) {
-            now = "holdoff";
+            now = RecorderStage::holdoff;
         } else if (_streamIndex < n_pre) {
-            now = "priming";
+            now = RecorderStage::priming;
         }
         if (stage.value != now) {
-            stage = std::pmr::string(now);
+            stage = now;
         }
     }
 
@@ -462,14 +428,14 @@ private:
         const std::size_t                  closesAt = openEnded ? start + maxLength : std::max(start, stop) + post->first;
         const bool                         partial  = start < pre->first;
 
-        if (const auto current = newestWindow(); current && current->closesAt > start && _retrigger != RecordRetrigger::parallel) {
-            if (_retrigger == RecordRetrigger::ignore) {
+        if (const auto current = newestWindow(); current && current->closesAt > start && retrigger.value != RecordRetrigger::parallel) {
+            if (retrigger.value == RecordRetrigger::ignore) {
                 return Opened::ignored;
             }
-            const std::size_t  startsAt = _retrigger == RecordRetrigger::restart ? first : current->startsAt;
-            const std::size_t  closes   = _retrigger == RecordRetrigger::restart ? closesAt : std::max(current->closesAt, closesAt);
-            const RecordedSpan kept     = _retrigger == RecordRetrigger::restart ? span : current->info;
-            const bool         cut      = _retrigger == RecordRetrigger::restart ? partial : current->partial;
+            const std::size_t  startsAt = retrigger.value == RecordRetrigger::restart ? first : current->startsAt;
+            const std::size_t  closes   = retrigger.value == RecordRetrigger::restart ? closesAt : std::max(current->closesAt, closesAt);
+            const RecordedSpan kept     = retrigger.value == RecordRetrigger::restart ? span : current->info;
+            const bool         cut      = retrigger.value == RecordRetrigger::restart ? partial : current->partial;
             for (WindowCollector<T, RecordedSpan>& collector : _collectors) {
                 eraseNewest(collector);
                 std::ignore = collector.open(startsAt, closes, kept, cut);
@@ -589,10 +555,10 @@ private:
         _unreported = 0UZ;
     }
 
-    [[nodiscard]] bool dateable() const noexcept { return _align == RecordAlign::channel ? _lastAlignTag.has_value() : _time.datesSamples(); }
+    [[nodiscard]] bool dateable() const noexcept { return align.value == RecordAlign::channel ? _lastAlignTag.has_value() : _time.datesSamples(); }
 
     [[nodiscard]] std::optional<std::size_t> placeAt(std::uint64_t at) const {
-        if (_align == RecordAlign::channel) {
+        if (align.value == RecordAlign::channel) {
             return _lastAlignTag;
         }
         return _time.indexAt(at);

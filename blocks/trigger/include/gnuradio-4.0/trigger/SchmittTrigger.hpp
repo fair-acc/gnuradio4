@@ -54,9 +54,9 @@ A timing tag dates the edges from its own sample; a `trigger_time` set by messag
 
     A<value_t, "threshold", Doc<"the level edges are taken about">, Visible>                                             threshold{value_t(0)};
     A<value_t, "hysteresis", Doc<"full width of the band about threshold, >= 0; zero: high is x >= threshold">, Visible> hysteresis{value_t(0)};
-    A<std::pmr::string, "edge", Doc<"rising|falling|both: the edges that are reported">, Visible>                        edge           = std::pmr::string("both");
+    A<EdgeSelection, "edge", Doc<"the edges that are reported">, Visible>                                                edge           = EdgeSelection::both;
     A<double, "dead time", Doc<"minimum distance between reported edges, in dead_time_unit">, Visible>                   dead_time      = 0.;
-    A<std::pmr::string, "dead time unit", Doc<"samples|seconds">, Visible>                                               dead_time_unit = std::pmr::string("samples");
+    A<DurationUnit, "dead time unit", Doc<"unit of dead_time">, Visible>                                                 dead_time_unit = DurationUnit::samples;
     gr::SampleRate                                                                                                       sample_rate    = 0.f;
 
     A<bool, "forward tags", Doc<"false: emit only tags for detected edges">>                                                        forward_tags{true};
@@ -74,12 +74,11 @@ A timing tag dates the edges from its own sample; a `trigger_time` set by messag
 
     gr::Size_t                                                _comparator_epoch  = 0U;
     gr::Size_t                                                _anchor_epoch      = 0U;
-    EdgeSelection                                             _edge              = EdgeSelection::both;
     bool                                                      _deadTimeNeedsRate = false; /// dead_time in seconds, and nonzero
     std::uint64_t                                             _deadSamples       = 0U;    /// dead_time at the sample_rate setting, converted once: a kernel computes in no double
     std::array<typename TriggerType::sg_compute_t, kNHistory> _sg_coefficients{};
 
-    GR_MAKE_REFLECTABLE(SchmittTrigger, in, evtOut, out, threshold, hysteresis, edge, dead_time, dead_time_unit, sample_rate, forward_tags, trigger_name, trigger_name_rising, trigger_name_falling, trigger_time, trigger_offset, context, n_events_dropped, n_unmeasurable, n_gaps, _comparator_epoch, _anchor_epoch, _edge, _deadTimeNeedsRate, _deadSamples, _sg_coefficients);
+    GR_MAKE_REFLECTABLE(SchmittTrigger, in, evtOut, out, threshold, hysteresis, edge, dead_time, dead_time_unit, sample_rate, forward_tags, trigger_name, trigger_name_rising, trigger_name_falling, trigger_time, trigger_offset, context, n_events_dropped, n_unmeasurable, n_gaps, _comparator_epoch, _anchor_epoch, _deadTimeNeedsRate, _deadSamples, _sg_coefficients);
 
     mutable TriggerType                  _trigger{};
     mutable TimeBase                     _time;
@@ -94,14 +93,7 @@ A timing tag dates the edges from its own sample; a `trigger_time` set by messag
     detail::ErrorMemory _deferredError{};
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (const auto named = gr::meta::parseEnum<EdgeSelection>(edge.value)) {
-            _edge = *named;
-        } else {
-            const std::string message = std::format("edge '{}' is not rising, falling or both; keeping '{}'", edge.value, gr::meta::enumName(_edge).value_or(""));
-            detail::reportError(*this, "settingsChanged()", message);
-            edge = std::pmr::string(gr::meta::enumName(_edge).value_or(""));
-        }
-        const bool inSeconds = dead_time_unit.value == "seconds";
+        const bool inSeconds = dead_time_unit.value == DurationUnit::seconds;
         _deadTimeNeedsRate   = inSeconds && dead_time > 0.;
         _deadSamples         = static_cast<std::uint64_t>(std::ceil(inSeconds ? dead_time * static_cast<double>(sample_rate.value) : dead_time.value));
         if (newSettings.contains("trigger_time")) {
@@ -193,7 +185,7 @@ A timing tag dates the edges from its own sample; a `trigger_time` set by messag
             const float            back         = gr::value(_trigger.lastEdgePosition); // samples from sample i back to the crossing, <= 0
             const std::ptrdiff_t   onOrAfter    = static_cast<std::ptrdiff_t>(i) + static_cast<std::ptrdiff_t>(std::ceil(back));
             const std::size_t      edgePosition = static_cast<std::size_t>(std::max(onOrAfter, std::ptrdiff_t{0})); // the first sample at or after the crossing
-            const bool             wanted       = _edge == EdgeSelection::both || (_edge == EdgeSelection::rising) == (_trigger.lastEdge == RISING);
+            const bool             wanted       = edge.value == EdgeSelection::both || (edge.value == EdgeSelection::rising) == (_trigger.lastEdge == RISING);
             const std::string_view risingName   = trigger_name_rising.value;
             const std::string_view fallingName  = trigger_name_falling.value;
             const std::string_view named        = _trigger.lastEdge == RISING ? risingName : fallingName;

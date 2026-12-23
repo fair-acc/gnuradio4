@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockGlyphs.hpp>
@@ -20,6 +21,9 @@
 #include <gnuradio-4.0/trigger/Events.hpp>
 
 namespace gr::blocks::trigger {
+
+/** the line level an event needs, value for value a `LineState` */
+enum class LineLevel : std::uint8_t { low = std::to_underlying(gr::trigger::LineState::low), high = std::to_underlying(gr::trigger::LineState::high) };
 
 GR_REGISTER_BLOCK(gr::blocks::trigger::While, [T], [ int16_t, int32_t, float, double ])
 
@@ -44,22 +48,20 @@ struct While : gr::Block<While<T>, gr::NoTagPropagation> {
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;
 
-    A<T, "threshold", Doc<"the line's level">>                                                                                                       threshold{};
-    A<T, "hysteresis", Doc<"full width of the band about threshold">, gr::Limits<T{}, std::numeric_limits<T>::max()>>                                hysteresis{};
-    A<std::pmr::string, "level", Doc<"high|low: the level an event needs">>                                                                          level            = std::pmr::string("high");
-    A<std::pmr::string, "reference", Doc<"decision|start: the time the line is read at, the start tuple of a delayed decision or its trigger_time">> reference        = std::pmr::string("decision");
-    gr::SampleRate                                                                                                                                   sample_rate      = 0.f;
-    mutable A<gr::Size_t, "n passed", Doc<"events the line qualified">>                                                                              n_passed         = 0U;
-    mutable A<gr::Size_t, "n rejected", Doc<"events at the other level">>                                                                            n_rejected       = 0U;
-    mutable A<gr::Size_t, "n unknown", Doc<"events whose level is not known: undated, before the history, unknown line">>                            n_unknown        = 0U;
-    mutable A<gr::Size_t, "n gaps", Doc<"gaps in the line, each leaving its dropped samples unknown">>                                               n_gaps           = 0U;
-    mutable A<gr::Size_t, "n events dropped", Doc<"events beyond the pending queue, or larger than an event slot even compacted">>                   n_events_dropped = 0U;
+    A<T, "threshold", Doc<"the line's level">>                                                                                     threshold{};
+    A<T, "hysteresis", Doc<"full width of the band about threshold">, gr::Limits<T{}, std::numeric_limits<T>::max()>>              hysteresis{};
+    A<LineLevel, "level", Doc<"the level an event needs">>                                                                         level            = LineLevel::high;
+    A<EventReference, "reference", Doc<"the time the line is read at, the start tuple of a delayed decision or its trigger_time">> reference        = EventReference::decision;
+    gr::SampleRate                                                                                                                 sample_rate      = 0.f;
+    mutable A<gr::Size_t, "n passed", Doc<"events the line qualified">>                                                            n_passed         = 0U;
+    mutable A<gr::Size_t, "n rejected", Doc<"events at the other level">>                                                          n_rejected       = 0U;
+    mutable A<gr::Size_t, "n unknown", Doc<"events whose level is not known: undated, before the history, unknown line">>          n_unknown        = 0U;
+    mutable A<gr::Size_t, "n gaps", Doc<"gaps in the line, each leaving its dropped samples unknown">>                             n_gaps           = 0U;
+    mutable A<gr::Size_t, "n events dropped", Doc<"events beyond the pending queue, or larger than an event slot even compacted">> n_events_dropped = 0U;
 
-    EventReference         _reference      = EventReference::decision;
-    gr::trigger::LineState _wanted         = gr::trigger::LineState::high;
-    gr::Size_t             _settings_epoch = 0U;
+    gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(While, evtIn, in, evtOut, out, threshold, hysteresis, level, reference, sample_rate, n_passed, n_rejected, n_unknown, n_gaps, n_events_dropped, _reference, _wanted, _settings_epoch);
+    GR_MAKE_REFLECTABLE(While, evtIn, in, evtOut, out, threshold, hysteresis, level, reference, sample_rate, n_passed, n_rejected, n_unknown, n_gaps, n_events_dropped, _settings_epoch);
 
     struct Change {
         std::uint64_t          at;
@@ -78,11 +80,7 @@ struct While : gr::Block<While<T>, gr::NoTagPropagation> {
 
     detail::ErrorMemory _deferredError{};
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _reference      = gr::meta::parseEnum<EventReference>(reference.value).value_or(EventReference::decision);
-        _wanted         = gr::meta::parseEnum<gr::trigger::LineState>(level.value) == gr::trigger::LineState::low ? gr::trigger::LineState::low : gr::trigger::LineState::high;
-        _settings_epoch = _settings_epoch + 1U;
-    }
+    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) { _settings_epoch = _settings_epoch + 1U; }
 
     void start() {
         detail::sendDeferredError(*this);
@@ -193,14 +191,15 @@ private:
 
     /** an event waits while the line has not shown its time, and while it would pass but the output has no room */
     [[nodiscard]] std::size_t judgePending(auto& evtOutSpan) const {
+        const auto  wanted  = static_cast<gr::trigger::LineState>(level.value);
         std::size_t kept    = 0UZ;
         std::size_t emitted = 0UZ;
         for (std::size_t i = 0UZ; i < _nPending; ++i) {
             const gr::property_map_view event = _pending[i].view();
             const auto                  stamp = event.get_if<std::uint64_t>(gr::tag::kTriggerTime.key());
-            const auto                  at    = stamp ? std::optional{referenceTimeOf(event, *stamp, _reference)} : std::nullopt;
+            const auto                  at    = stamp ? std::optional{referenceTimeOf(event, *stamp, reference.value)} : std::nullopt;
             const auto                  state = at && *at <= _reached ? stateAt(*at) : std::nullopt;
-            if ((at && *at > _reached) || (state == _wanted && emitted >= evtOutSpan.size())) {
+            if ((at && *at > _reached) || (state == wanted && emitted >= evtOutSpan.size())) {
                 if (kept != i) {
                     _pending[kept] = _pending[i];
                 }
@@ -209,7 +208,7 @@ private:
             }
             if (!state || *state == gr::trigger::LineState::unknown) {
                 n_unknown = n_unknown + 1U;
-            } else if (*state == _wanted) {
+            } else if (*state == wanted) {
                 if (gr::emit(evtOutSpan, emitted, event).has_value()) {
                     ++emitted;
                 }

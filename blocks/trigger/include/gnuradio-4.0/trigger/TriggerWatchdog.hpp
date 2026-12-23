@@ -38,13 +38,15 @@ struct TriggerWatchdog : gr::Block<TriggerWatchdog<T>, gr::NoTagPropagation> {
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;
 
+    enum class Action : std::uint8_t { report, open, close };
+
     A<std::pmr::string, "filter", Doc<"trigger filter the watchdog waits for">>                                                                              filter;
     A<std::pmr::string, "arm filter", Doc<"trigger filter that opens a window, which ends at the first match or at its end, once; empty = always watching">> arm_filter;
     A<std::pmr::string, "match mode", Doc<"'pulse' or 'interval'">>                                                                                          match_mode;
     A<gr::Size_t, "timeout samples", Doc<"samples without a match, 0 disables">>                                                                             timeout_samples    = 0U;
     A<float, "timeout seconds", Doc<"seconds without a match, <= 0 disables">>                                                                               timeout_seconds    = 0.f;
     gr::SampleRate                                                                                                                                           sample_rate        = 0.f;
-    A<std::pmr::string, "timeout action", Doc<"report|open|close">>                                                                                          timeout_action     = std::pmr::string("report");
+    A<Action, "timeout action", Doc<"what a timeout does: report it, or also open or close a gate">>                                                         timeout_action     = Action::report;
     A<std::pmr::string, "open trigger name", Doc<"name of the event that opens a gate">>                                                                     open_trigger_name  = std::pmr::string("open");
     A<std::pmr::string, "close trigger name", Doc<"name of the event that closes a gate">>                                                                   close_trigger_name = std::pmr::string("close");
     mutable A<bool, "timed out", Doc<"outage state">>                                                                                                        timed_out          = false;
@@ -53,15 +55,12 @@ struct TriggerWatchdog : gr::Block<TriggerWatchdog<T>, gr::NoTagPropagation> {
     mutable A<gr::Size_t, "n inconclusive", Doc<"windows a gap in the data ended: dropped samples are no proof of absence">>                                 n_inconclusive     = 0U;
     mutable A<gr::Size_t, "n events dropped", Doc<"reports a full event output refused">>                                                                    n_events_dropped   = 0U;
 
-    enum class Action : std::uint8_t { report, open, close };
-
     gr::trigger::BasicTriggerNameCtxMatcher::MatchState _matcher{};
     gr::trigger::BasicTriggerNameCtxMatcher::MatchState _armMatcher{};
     bool                                                _anchored       = false;
-    Action                                              _action         = Action::report;
     gr::Size_t                                          _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(TriggerWatchdog, in, evtOut, out, filter, arm_filter, match_mode, timeout_samples, timeout_seconds, sample_rate, timeout_action, open_trigger_name, close_trigger_name, timed_out, n_timeouts, n_invalid_triggers, n_inconclusive, n_events_dropped, _matcher, _armMatcher, _anchored, _action, _settings_epoch);
+    GR_MAKE_REFLECTABLE(TriggerWatchdog, in, evtOut, out, filter, arm_filter, match_mode, timeout_samples, timeout_seconds, sample_rate, timeout_action, open_trigger_name, close_trigger_name, timed_out, n_timeouts, n_invalid_triggers, n_inconclusive, n_events_dropped, _matcher, _armMatcher, _anchored, _settings_epoch);
 
     mutable std::uint64_t      _sinceMatch = 0UZ;
     mutable TimeBase           _time;
@@ -81,7 +80,6 @@ struct TriggerWatchdog : gr::Block<TriggerWatchdog<T>, gr::NoTagPropagation> {
         if (_anchored) {
             detail::compileFilterInto(*this, arm_filter.value, match_mode.value, _armMatcher);
         }
-        _action         = gr::meta::parseEnum<Action>(timeout_action.value).value_or(Action::report);
         _settings_epoch = _settings_epoch + 1U;
     }
 
@@ -126,8 +124,8 @@ struct TriggerWatchdog : gr::Block<TriggerWatchdog<T>, gr::NoTagPropagation> {
             });
         };
         const auto act = [&](bool onTimeout, std::size_t at) {
-            if (_action != Action::report) {
-                std::ignore = reportState((_action == Action::close) == onTimeout ? std::string_view{close_trigger_name.value} : std::string_view{open_trigger_name.value}, at);
+            if (timeout_action.value != Action::report) {
+                std::ignore = reportState((timeout_action.value == Action::close) == onTimeout ? std::string_view{close_trigger_name.value} : std::string_view{open_trigger_name.value}, at);
             }
         };
 

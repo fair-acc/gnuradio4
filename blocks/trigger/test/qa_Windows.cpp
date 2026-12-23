@@ -262,7 +262,7 @@ const boost::ut::suite<"Accumulate"> _accumulate = [] {
         expect(found == std::vector<float>{3.f, 5.f}) << "the sample before each cut; the third segment never ended";
     };
 
-    "an unknown predicate is refused with an error message"_test = [] {
+    "an unknown predicate is refused with an error message and the default kept"_test = [] {
         gr::testing::GraphFixture fixture;
         auto&                     source = fixture.emplace<MarbleSource<float>>({{"script", std::string(kScript)}, {"sample_values", values()}, {"sample_tags", tags()}});
         auto&                     fold   = fixture.emplace<Accumulate<float, Accumulation::last>>({{"segment_filter", std::string("cut")}, {"predicate", std::string("sideways")}});
@@ -272,6 +272,14 @@ const boost::ut::suite<"Accumulate"> _accumulate = [] {
         gr::trigger_test::ErrorMessages sent{fixture.scheduler()};
         expect(fixture.run().has_value());
         expect(eq(sent.countContaining("sideways"), 1UZ));
+        expect(fold.predicate.value == Comparison::greater);
+    };
+
+    "an unknown predicate is refused at load and the default kept"_test = [] {
+        Accumulate<float, Accumulation::last> fold({{"predicate", std::string("sideways")}});
+        expect(fold.settings().init().contains("predicate"));
+        std::ignore = fold.settings().applyStagedParameters();
+        expect(fold.predicate.value == Comparison::greater);
     };
 
     "the sum of each segment"_test = [] {

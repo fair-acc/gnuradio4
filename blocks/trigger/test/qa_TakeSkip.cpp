@@ -73,8 +73,8 @@ const boost::ut::suite<"TakeN and SkipN"> _takeSkip = [] {
         auto&                     takeN = fixture.emplace<TakeN<float>>({{"filter", std::string("start")}, {"n", 2U}, {"policy", std::string("hold")}});
         /** not `skip`, which is a boost::ut name */
         auto& skipN = fixture.emplace<SkipN<float>>({{"filter", std::string("start")}, {"n", 2U}, {"policy", std::string("hold")}});
-        expect(eq(std::string_view{takeN.policy.value}, std::string_view("drop")));
-        expect(eq(std::string_view{skipN.policy.value}, std::string_view("drop")));
+        expect(takeN.policy.value == ClosedPolicy::drop);
+        expect(skipN.policy.value == ClosedPolicy::drop);
     };
 };
 } // namespace qa_take_skip

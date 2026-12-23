@@ -29,7 +29,6 @@ GR_REGISTER_BLOCK(gr::blocks::trigger::Gate, [T], [ uint8_t, uint16_t, uint32_t,
 namespace gr::blocks::trigger {
 
 enum class GateMode : std::uint8_t { once, toggle, cooldown, wait, takeUntil, skipUntil };
-enum class ClosedPolicy : std::uint8_t { drop, hold };
 
 template<typename T>
 struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
@@ -56,36 +55,33 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
     gr::EventPortOut                                  evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>                                    out;
 
-    A<std::pmr::string, "mode", Doc<"once|toggle|cooldown|wait|takeUntil|skipUntil">>                                                                              mode = std::pmr::string("once");
-    A<std::pmr::string, "open filter", Doc<"trigger filter that opens the gate">>                                                                                  open_filter;
-    A<std::pmr::string, "close filter", Doc<"trigger filter that closes it">>                                                                                      close_filter;
-    A<std::pmr::string, "match mode", Doc<"'pulse' or 'interval'">>                                                                                                match_mode;
-    A<gr::Size_t, "n open", Doc<"samples forwarded per open run">>                                                                                                 n_open             = 1U;
-    A<gr::Size_t, "n cooldown", Doc<"samples suppressed between open runs">>                                                                                       n_cooldown         = 0U;
-    A<gr::Size_t, "n delay", Doc<"samples excluded after the trigger, 'wait' only">>                                                                               n_delay            = 1U;
-    A<std::pmr::string, "retrigger", Doc<"ignore|restart|extend">>                                                                                                 retrigger          = std::pmr::string("ignore");
-    A<std::pmr::string, "closed policy", Doc<"drop|hold: drop consumes a suppressed sample, hold leaves it until the gate reopens, which needs control or evtIn">> closed_policy      = std::pmr::string("drop");
-    A<bool, "initial state", Doc<"true = the gate starts open">>                                                                                                   initial_state      = false;
-    mutable A<bool, "is open", Doc<"gate state">>                                                                                                                  is_open            = false;
-    mutable A<gr::Size_t, "n passed", Doc<"samples forwarded">>                                                                                                    n_passed           = 0U;
-    mutable A<gr::Size_t, "n suppressed", Doc<"samples consumed but not forwarded">>                                                                               n_suppressed       = 0U;
-    mutable A<gr::Size_t, "n triggers ignored", Doc<"triggers that retrigger = ignore turned down">>                                                               n_triggers_ignored = 0U;
-    mutable A<gr::Size_t, "n tags dropped", Doc<"tags dropped with samples">>                                                                                      n_tags_dropped     = 0U;
-    mutable A<gr::Size_t, "n invalid triggers", Doc<"undated triggers">>                                                                                           n_invalid_triggers = 0U;
-    mutable A<gr::Size_t, "n late triggers", Doc<"dated events that arrived after their sample and acted at once">>                                                n_late_triggers    = 0U;
+    A<GateMode, "mode", Doc<"when the gate opens and closes">>                                                                                      mode = GateMode::once;
+    A<std::pmr::string, "open filter", Doc<"trigger filter that opens the gate">>                                                                   open_filter;
+    A<std::pmr::string, "close filter", Doc<"trigger filter that closes it">>                                                                       close_filter;
+    A<std::pmr::string, "match mode", Doc<"'pulse' or 'interval'">>                                                                                 match_mode;
+    A<gr::Size_t, "n open", Doc<"samples forwarded per open run">>                                                                                  n_open             = 1U;
+    A<gr::Size_t, "n cooldown", Doc<"samples suppressed between open runs">>                                                                        n_cooldown         = 0U;
+    A<gr::Size_t, "n delay", Doc<"samples excluded after the trigger, 'wait' only">>                                                                n_delay            = 1U;
+    A<Retrigger, "retrigger", Doc<"a trigger while a run is open">>                                                                                 retrigger          = Retrigger::ignore;
+    A<ClosedPolicy, "closed policy", Doc<"drop consumes a suppressed sample, hold leaves it until the gate reopens, which needs control or evtIn">> closed_policy      = ClosedPolicy::drop;
+    A<bool, "initial state", Doc<"true = the gate starts open">>                                                                                    initial_state      = false;
+    mutable A<bool, "is open", Doc<"gate state">>                                                                                                   is_open            = false;
+    mutable A<gr::Size_t, "n passed", Doc<"samples forwarded">>                                                                                     n_passed           = 0U;
+    mutable A<gr::Size_t, "n suppressed", Doc<"samples consumed but not forwarded">>                                                                n_suppressed       = 0U;
+    mutable A<gr::Size_t, "n triggers ignored", Doc<"triggers that retrigger = ignore turned down">>                                                n_triggers_ignored = 0U;
+    mutable A<gr::Size_t, "n tags dropped", Doc<"tags dropped with samples">>                                                                       n_tags_dropped     = 0U;
+    mutable A<gr::Size_t, "n invalid triggers", Doc<"undated triggers">>                                                                            n_invalid_triggers = 0U;
+    mutable A<gr::Size_t, "n late triggers", Doc<"dated events that arrived after their sample and acted at once">>                                 n_late_triggers    = 0U;
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    GateMode            _mode         = GateMode::once;
-    Retrigger           _retrigger    = Retrigger::ignore;
-    ClosedPolicy        _closedPolicy = ClosedPolicy::drop;
     MatchState          _open{};
     MatchState          _close{};
     bool                _hasClose       = false;
     gr::Size_t          _settings_epoch = 0U;
     detail::ErrorMemory _deferredError{};
 
-    GR_MAKE_REFLECTABLE(Gate, evtIn, in, control, evtOut, out, mode, open_filter, close_filter, match_mode, n_open, n_cooldown, n_delay, retrigger, closed_policy, initial_state, is_open, n_passed, n_suppressed, n_triggers_ignored, n_tags_dropped, n_invalid_triggers, n_late_triggers, _mode, _retrigger, _closedPolicy, _open, _close, _hasClose, _settings_epoch);
+    GR_MAKE_REFLECTABLE(Gate, evtIn, in, control, evtOut, out, mode, open_filter, close_filter, match_mode, n_open, n_cooldown, n_delay, retrigger, closed_policy, initial_state, is_open, n_passed, n_suppressed, n_triggers_ignored, n_tags_dropped, n_invalid_triggers, n_late_triggers, _open, _close, _hasClose, _settings_epoch);
 
     mutable MatchState    _opening{};
     mutable MatchState    _closing{};
@@ -109,13 +105,11 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
     }
 
     void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& /*newSettings*/) {
-        _mode = parseMode(mode.value);
-        if (gr::meta::parseEnum<Retrigger>(retrigger.value).value_or(Retrigger::ignore) != Retrigger::ignore && !hasWindow(_mode)) {
-            refuseSetting<std::string>(retrigger, "retrigger", std::string("ignore"), oldSettings, std::format("mode '{}' has no open run to restart or extend", mode.value));
+        if (retrigger.value != Retrigger::ignore && !hasWindow(mode.value)) {
+            refuseSetting<Retrigger>(retrigger, "retrigger", Retrigger::ignore, oldSettings, std::format("mode '{}' has no open run to restart or extend", gr::meta::enumName(mode.value).value_or("")));
         }
-        _retrigger = gr::meta::parseEnum<Retrigger>(retrigger.value).value_or(Retrigger::ignore);
-        if (match_mode == "interval" && _mode != GateMode::toggle) {
-            refuseSetting<std::string>(match_mode, "match_mode", std::string(), oldSettings, std::format("only 'toggle' acts on both edges of an interval, not '{}'", mode.value));
+        if (match_mode == "interval" && mode.value != GateMode::toggle) {
+            refuseSetting<std::string>(match_mode, "match_mode", std::string(), oldSettings, std::format("only 'toggle' acts on both edges of an interval, not '{}'", gr::meta::enumName(mode.value).value_or("")));
         }
         if (n_open == 0U) {
             refuseSetting<gr::Size_t>(n_open, "n_open", 1U, oldSettings, "a run of no samples cannot be told from an unbounded one");
@@ -123,7 +117,6 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
         if (n_delay == 0U) {
             refuseSetting<gr::Size_t>(n_delay, "n_delay", 1U, oldSettings, "'wait' excludes at least the trigger sample");
         }
-        _closedPolicy = closed_policy == "hold" ? ClosedPolicy::hold : ClosedPolicy::drop;
         if (lifecycle::isActive(this->state())) {
             refuseHoldWithoutReopenPath();
         }
@@ -132,12 +125,12 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
         detail::compileFilterInto(*this, open_filter.value, match_mode.value, _open);
         _hasClose       = detail::compileOptionalFilter(*this, close_filter.value, match_mode.value, _close);
         _settings_epoch = _settings_epoch + 1U;
-        is_open         = initial_state || _mode == GateMode::takeUntil;
+        is_open         = initial_state || mode.value == GateMode::takeUntil;
     }
 
     void reset() {
         _stateEpoch        = std::numeric_limits<gr::Size_t>::max();
-        is_open            = initial_state || _mode == GateMode::takeUntil;
+        is_open            = initial_state || mode.value == GateMode::takeUntil;
         n_passed           = 0U;
         n_suppressed       = 0U;
         n_triggers_ignored = 0U;
@@ -152,7 +145,7 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
         if (_stateEpoch != _settings_epoch) {
             _opening           = _open;
             _closing           = _close;
-            _gateOpen          = initial_state || _mode == GateMode::takeUntil;
+            _gateOpen          = initial_state || mode.value == GateMode::takeUntil;
             _reportedOpen      = _gateOpen;
             _samplesLeftOpen   = 0UZ;
             _samplesLeftClosed = 0UZ;
@@ -236,7 +229,7 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
             const auto ends = gr::property_map_view{tag.map}.template get_if<bool>(gr::tag::kEndOfStream.key());
             return tag.index >= inSpan.streamIndex && tag.index - inSpan.streamIndex < n && ends && *ends;
         });
-        const bool                                                                        holds      = _closedPolicy == ClosedPolicy::hold && !endsStream;
+        const bool                                                                        holds      = closed_policy.value == ClosedPolicy::hold && !endsStream;
         auto                                                                              next       = std::ranges::begin(tags);
         std::size_t                                                                       emitted    = 0UZ;
         std::size_t                                                                       consumed   = 0UZ;
@@ -300,35 +293,44 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
     }
 
 private:
-    [[nodiscard]] static GateMode parseMode(std::string_view text) noexcept { return gr::meta::parseEnum<GateMode>(text).value_or(GateMode::once); }
-
     [[nodiscard]] static bool hasWindow(GateMode gateMode) noexcept { return gateMode == GateMode::once || gateMode == GateMode::cooldown || gateMode == GateMode::wait; }
 
     template<typename TValue>
     void refuseSetting(auto& setting, std::string_view key, TValue fallback, const gr::property_map& oldSettings, std::string_view reason) {
-        TValue previous = oldSettings.value_or<TValue>(std::string(key), fallback);
+        const auto shown = [](const auto& value) {
+            if constexpr (std::is_enum_v<std::remove_cvref_t<decltype(value)>>) {
+                return gr::meta::enumName(value).value_or("");
+            } else {
+                return value;
+            }
+        };
+        TValue previous = fallback;
+        if constexpr (std::is_enum_v<TValue>) {
+            previous = gr::meta::parseEnum<TValue>(oldSettings.value_or<std::string>(std::string(key), std::string())).value_or(fallback);
+        } else {
+            previous = oldSettings.value_or<TValue>(std::string(key), fallback);
+        }
         if constexpr (std::is_arithmetic_v<TValue>) {
             if (previous == TValue{}) {
                 previous = fallback;
             }
         }
-        const std::string message = std::format("'{}' = '{}' refused ({}); keeping '{}'", key, setting.value, reason, previous);
+        const std::string message = std::format("'{}' = '{}' refused ({}); keeping '{}'", key, shown(setting.value), reason, shown(previous));
         detail::reportError(*this, "settingsChanged()", message);
         setting = previous;
     }
 
     void refuseHoldWithoutReopenPath() {
-        if (_closedPolicy != ClosedPolicy::hold || evtIn.isConnected() || control.isConnected()) {
+        if (closed_policy.value != ClosedPolicy::hold || evtIn.isConnected() || control.isConnected()) {
             return;
         }
         constexpr std::string_view kNoReopenPath = "'closed_policy' = 'hold' refused (neither 'evtIn' nor 'control' is connected to reopen the gate); keeping 'drop'";
         detail::reportError(*this, "settingsChanged()", kNoReopenPath);
-        closed_policy = std::pmr::string("drop");
-        _closedPolicy = ClosedPolicy::drop;
+        closed_policy = ClosedPolicy::drop;
     }
 
     void retriggerRun(std::uint64_t window) const noexcept {
-        switch (_retrigger) {
+        switch (retrigger.value) {
         case Retrigger::restart: openFor(window); return;
         case Retrigger::extend:
             if (_gateOpen) {
@@ -355,7 +357,7 @@ private:
     void countDownOpenRun() const noexcept {
         if (_samplesLeftOpen > 0UZ && --_samplesLeftOpen == 0UZ) {
             closeGate();
-            if (_mode == GateMode::cooldown) {
+            if (mode.value == GateMode::cooldown) {
                 _samplesLeftClosed = n_cooldown;
                 if (_samplesLeftClosed == 0UZ) {
                     openFor(n_open);
@@ -366,7 +368,7 @@ private:
 
     void countDownCooldown() const noexcept {
         if (_samplesLeftClosed > 0UZ && --_samplesLeftClosed == 0UZ) {
-            openFor(_mode == GateMode::cooldown ? static_cast<std::uint64_t>(n_open) : 0UZ);
+            openFor(mode.value == GateMode::cooldown ? static_cast<std::uint64_t>(n_open) : 0UZ);
         }
     }
 
@@ -376,7 +378,7 @@ private:
 
         if (closes) {
             closeGate();
-            if (_mode == GateMode::takeUntil) {
+            if (mode.value == GateMode::takeUntil) {
                 _armed = false;
             }
             return true;
@@ -385,7 +387,7 @@ private:
             return false;
         }
 
-        switch (_mode) {
+        switch (mode.value) {
         case GateMode::once:
             if (_armed) {
                 openFor(n_open);
@@ -412,9 +414,9 @@ private:
             if (_samplesLeftClosed == 0UZ) {
                 closeGate();
                 _samplesLeftClosed = n_delay;
-            } else if (_retrigger == Retrigger::restart) {
+            } else if (retrigger.value == Retrigger::restart) {
                 _samplesLeftClosed = n_delay;
-            } else if (_retrigger == Retrigger::extend) {
+            } else if (retrigger.value == Retrigger::extend) {
                 _samplesLeftClosed += n_delay;
             } else {
                 n_triggers_ignored = n_triggers_ignored + 1U;

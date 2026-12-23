@@ -21,6 +21,7 @@
 namespace gr::blocks::trigger {
 
 enum class PatternWhen : std::uint8_t { enters, leaves, holds };
+enum class PatternLogic : std::uint8_t { all, any };
 
 GR_REGISTER_BLOCK("gr::blocks::trigger::PatternTrigger", gr::blocks::trigger::PatternTrigger, [T], [ int16_t, int32_t, float, double ])
 
@@ -45,8 +46,8 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
     A<std::pmr::string, "pattern", Doc<"one character per channel: 1 high, 0 low, X any (unknown included)">>                                                                   pattern;
     A<std::pmr::vector<T>, "thresholds", Doc<"per channel; a single value applies to all">>                                                                                     thresholds;
     A<T, "hysteresis", Doc<"full width of every comparator's band, centred on its threshold">>                                                                                  hysteresis{};
-    A<std::pmr::string, "when", Doc<"enters|leaves|holds">>                                                                                                                     when                 = std::pmr::string("enters");
-    A<std::pmr::string, "logic", Doc<"all|any: every channel's term, or at least one (X ignored)">>                                                                             logic                = std::pmr::string("all");
+    A<PatternWhen, "when", Doc<"the moment of the pattern that is reported">>                                                                                                   when                 = PatternWhen::enters;
+    A<PatternLogic, "logic", Doc<"every channel's term, or at least one (X ignored)">>                                                                                          logic                = PatternLogic::all;
     A<gr::Size_t, "duration min samples", Doc<"'holds': samples to stand, 0 = unset">>                                                                                          duration_min_samples = 0U;
     A<float, "duration min seconds", Doc<"seconds, 0 = unset">>                                                                                                                 duration_min_seconds = 0.f;
     A<gr::Size_t, "skew samples", Doc<"samples a term stays satisfied after its channel left the state, so channels that differ in delay still coincide; 0 = the same sample">> skew_samples         = 0U;
@@ -61,7 +62,6 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
 
     GR_MAKE_REFLECTABLE(PatternTrigger, in, evtOut, n_inputs, pattern, thresholds, hysteresis, when, logic, duration_min_samples, duration_min_seconds, skew_samples, sample_rate, trigger_name, context, n_triggers, n_rejected, n_gaps, n_abandoned, n_events_dropped);
 
-    PatternWhen                 _when = PatternWhen::enters;
     std::vector<DigitalLine<T>> _lines;
     /** '1', '0' or 'X' per channel */
     std::vector<char> _required;
@@ -83,7 +83,6 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
         if (newSettings.contains("n_inputs") && oldSettings.find_value("n_inputs") != newSettings.find_value("n_inputs")) {
             in.resize(n_inputs);
         }
-        _when = gr::meta::parseEnum<PatternWhen>(when.value).value_or(PatternWhen::enters);
 
         const std::size_t channels = in.size();
         _lines.assign(channels, DigitalLine<T>{});
@@ -194,18 +193,18 @@ private:
         }
         if (*verdict) {
             ++_matchedFor;
-            if (_when == PatternWhen::enters && !_reported) {
+            if (when.value == PatternWhen::enters && !_reported) {
                 report(offset);
-            } else if (_when == PatternWhen::holds && !_reported && stoodLongEnough()) {
+            } else if (when.value == PatternWhen::holds && !_reported && stoodLongEnough()) {
                 report(offset);
             }
             return;
         }
 
         if (_matchedFor > 0UZ) {
-            if (_when == PatternWhen::leaves) {
+            if (when.value == PatternWhen::leaves) {
                 report(offset);
-            } else if (_when == PatternWhen::holds && !_reported) {
+            } else if (when.value == PatternWhen::holds && !_reported) {
                 n_rejected = n_rejected + 1U;
             }
         }
@@ -231,7 +230,7 @@ private:
 
     /** three-valued: false AND unknown is false, true OR unknown is true, otherwise unknown stays unknown */
     [[nodiscard]] std::optional<bool> evaluate() const {
-        const bool any       = logic.value == "any";
+        const bool any       = logic.value == PatternLogic::any;
         bool       undecided = false;
         for (std::size_t channel = 0UZ; channel < _required.size(); ++channel) {
             if (_required[channel] == 'X') {
@@ -260,7 +259,7 @@ private:
         n_triggers              = n_triggers + 1U;
         const std::size_t at    = _streamIndex + offset;
         gr::property_map  found = datedTrigger(_time, at, 0.f, 0.f, trigger_name.value, context.value);
-        if (_when == PatternWhen::holds) { // decided once the pattern had stood: the reference is its first matching sample
+        if (when.value == PatternWhen::holds) { // decided once the pattern had stood: the reference is its first matching sample
             gr::property_map details;
             details.reserve(detail::kReferenceKeys, static_cast<std::uint32_t>(128UZ + trigger_name.value.size()));
             details[gr::tag::kTriggerName.key()]   = trigger_name.value;

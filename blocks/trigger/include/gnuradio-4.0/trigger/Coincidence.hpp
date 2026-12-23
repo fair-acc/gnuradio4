@@ -27,7 +27,7 @@
 
 namespace gr::blocks::trigger {
 
-enum class CoincidenceLogic : std::uint8_t { automatic, any, all, atLeast, exactly, exclusive };
+enum class CoincidenceLogic : std::uint8_t { any, all, atLeast, exactly, exclusive };
 
 enum class CoincidenceTime : std::uint8_t { first, last };
 
@@ -47,18 +47,18 @@ struct Coincidence : gr::Block<Coincidence> {
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 
-    A<std::pmr::vector<std::pmr::string>, "filters", Doc<"one trigger filter per condition; at most 8">>                                             filters;
-    A<std::pmr::string, "veto filter", Doc<"an event matching this suppresses a report">>                                                            veto_filter;
-    A<std::pmr::string, "logic", Doc<"any|all|atLeast|exactly|exclusive">>                                                                           logic         = std::pmr::string("all");
-    A<gr::Size_t, "k", Doc<"how many conditions 'atLeast' and 'exactly' ask for">>                                                                   k             = 1U;
-    A<double, "window", Doc<"s, how far apart contributing events may be">>                                                                          window        = 0.;
-    A<double, "holdoff", Doc<"s, dead time after a report, 0 = none">>                                                                               holdoff       = 0.;
-    A<double, "max lateness", Doc<"s, how long after its trigger_time an event may be decided; earlier ones wait as long">>                          max_lateness  = 0.;
-    A<std::pmr::string, "resolve", Doc<"first|last: which event dates the composite">>                                                               resolve       = std::pmr::string("first");
-    A<std::pmr::string, "on incomplete", Doc<"drop|emit_partial for an incomplete group">>                                                           on_incomplete = std::pmr::string("drop");
-    A<std::pmr::string, "reference", Doc<"decision|start: the time events are dated by, the start tuple of a delayed decision or its trigger_time">> reference     = std::pmr::string("decision");
-    gr::TriggerName                                                                                                                                  trigger_name;
-    gr::Context                                                                                                                                      context;
+    A<std::pmr::vector<std::pmr::string>, "filters", Doc<"one trigger filter per condition; at most 8">>                           filters;
+    A<std::pmr::string, "veto filter", Doc<"an event matching this suppresses a report">>                                          veto_filter;
+    A<CoincidenceLogic, "logic", Doc<"how many of the conditions make a coincidence">>                                             logic         = CoincidenceLogic::all;
+    A<gr::Size_t, "k", Doc<"how many conditions 'atLeast' and 'exactly' ask for">>                                                 k             = 1U;
+    A<double, "window", Doc<"s, how far apart contributing events may be">>                                                        window        = 0.;
+    A<double, "holdoff", Doc<"s, dead time after a report, 0 = none">>                                                             holdoff       = 0.;
+    A<double, "max lateness", Doc<"s, how long after its trigger_time an event may be decided; earlier ones wait as long">>        max_lateness  = 0.;
+    A<CoincidenceTime, "resolve", Doc<"which event dates the composite">>                                                          resolve       = CoincidenceTime::first;
+    A<IncompleteEvent, "on incomplete", Doc<"what becomes of an incomplete group">>                                                on_incomplete = IncompleteEvent::drop;
+    A<EventReference, "reference", Doc<"the time events are dated by, the start tuple of a delayed decision or its trigger_time">> reference     = EventReference::decision;
+    gr::TriggerName                                                                                                                trigger_name;
+    gr::Context                                                                                                                    context;
 
     mutable A<gr::Size_t, "n coincidences", Doc<"composites reported">>                                                                           n_coincidences   = 0U;
     mutable A<gr::Size_t, "n vetoed", Doc<"composites a veto suppressed">>                                                                        n_vetoed         = 0U;
@@ -71,10 +71,6 @@ struct Coincidence : gr::Block<Coincidence> {
     constexpr static std::size_t kMaxConditions = 8UZ;
     constexpr static std::size_t kMaxWithin     = 64UZ;
 
-    CoincidenceLogic _logic     = CoincidenceLogic::all;
-    CoincidenceTime  _resolve   = CoincidenceTime::first;
-    bool             _partial   = false;
-    EventReference   _reference = EventReference::decision;
     /** CRC32C of each condition's trigger name: a kernel holds no strings, and a fixed array of hashes crosses by value */
     std::array<std::uint32_t, kMaxConditions> _conditions{};
     gr::Size_t                                _nConditions = 0U;
@@ -85,7 +81,7 @@ struct Coincidence : gr::Block<Coincidence> {
     detail::InlineText                        _context{};
     gr::Size_t                                _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(Coincidence, evtIn, evtOut, filters, veto_filter, logic, k, window, holdoff, max_lateness, resolve, on_incomplete, reference, trigger_name, context, n_coincidences, n_vetoed, n_undated, n_incomplete, n_pending, n_events_dropped, _logic, _resolve, _partial, _reference, _conditions, _nConditions, _byNameOnly, _veto, _hasVeto, _name, _context, _settings_epoch);
+    GR_MAKE_REFLECTABLE(Coincidence, evtIn, evtOut, filters, veto_filter, logic, k, window, holdoff, max_lateness, resolve, on_incomplete, reference, trigger_name, context, n_coincidences, n_vetoed, n_undated, n_incomplete, n_pending, n_events_dropped, _conditions, _nConditions, _byNameOnly, _veto, _hasVeto, _name, _context, _settings_epoch);
 
     struct Contribution {
         std::size_t   condition;
@@ -133,11 +129,6 @@ struct Coincidence : gr::Block<Coincidence> {
     }
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _logic     = parseLogic(logic.value);
-        _resolve   = gr::meta::parseEnum<CoincidenceTime>(resolve.value).value_or(CoincidenceTime::first);
-        _partial   = on_incomplete == "emit_partial";
-        _reference = gr::meta::parseEnum<EventReference>(reference.value).value_or(EventReference::decision);
-
         if (filters.value.size() > kMaxConditions) {
             const std::string message = std::format("{} filters exceed the {} the block holds; the rest are ignored", filters.value.size(), kMaxConditions);
             detail::reportError(*this, "settingsChanged()", message);
@@ -192,12 +183,7 @@ struct Coincidence : gr::Block<Coincidence> {
     }
 
 private:
-    [[nodiscard]] static CoincidenceLogic parseLogic(std::string_view text) noexcept {
-        const auto named = gr::meta::parseEnum<CoincidenceLogic>(text);
-        return named && *named != CoincidenceLogic::automatic ? *named : CoincidenceLogic::all;
-    }
-
-    [[nodiscard]] bool decidesOnArrival() const noexcept { return _logic == CoincidenceLogic::any || _logic == CoincidenceLogic::all || _logic == CoincidenceLogic::atLeast || _logic == CoincidenceLogic::automatic; }
+    [[nodiscard]] bool decidesOnArrival() const noexcept { return logic.value == CoincidenceLogic::any || logic.value == CoincidenceLogic::all || logic.value == CoincidenceLogic::atLeast; }
 
     [[nodiscard]] static std::uint32_t nameHash(std::string_view triggerName) noexcept { return gr::crc::computeScalar<gr::crc::Flavour::CRC32C_CASTAGNOLI>(std::as_bytes(std::span(triggerName.data(), triggerName.size()))); }
 
@@ -273,7 +259,7 @@ private:
             n_undated = n_undated + 1U;
             return;
         }
-        const std::uint64_t at = referenceTimeOf(event, *stamp, _reference);
+        const std::uint64_t at = referenceTimeOf(event, *stamp, reference.value);
         _eventTime             = std::max(_eventTime, at);
 
         /** on the host the store has held events back for `max_lateness`; a kernel has no store and keeps its groups open that long instead */
@@ -299,7 +285,7 @@ private:
     /** the earliest contribution anchors a group; once event time is past its window no later arrival can join it */
     void closeExpired(std::uint64_t slack, auto& evtOutSpan, std::size_t& nEmitted) const {
         while (_nWithin > 0UZ && _eventTime > _within[0].at + detail::nanoseconds(window.value) + slack) {
-            if (decidesOnArrival() && !_partial) {
+            if (decidesOnArrival() && on_incomplete.value == IncompleteEvent::drop) {
                 consume(1U); // judged on arrival; the anchor found no partner
                 continue;
             }
@@ -319,11 +305,11 @@ private:
             consume(group.members);
             return;
         }
-        const bool exclusiveBreached = _logic == CoincidenceLogic::exclusive && group.satisfied > 1UZ;
-        const bool exactlyBreached   = _logic == CoincidenceLogic::exactly && group.satisfied > static_cast<std::size_t>(k);
+        const bool exclusiveBreached = logic.value == CoincidenceLogic::exclusive && group.satisfied > 1UZ;
+        const bool exactlyBreached   = logic.value == CoincidenceLogic::exactly && group.satisfied > static_cast<std::size_t>(k);
         const bool tooMany           = exclusiveBreached || exactlyBreached;
         const bool complete          = satisfies(group.satisfied);
-        const bool partial           = !complete && !tooMany && _partial && group.satisfied < static_cast<std::size_t>(_nConditions);
+        const bool partial           = !complete && !tooMany && on_incomplete.value == IncompleteEvent::emitPartial && group.satisfied < static_cast<std::size_t>(_nConditions);
         if (!complete && !partial) {
             consume(consumesAll ? group.members : 1U);
             return;
@@ -351,7 +337,7 @@ private:
         if (group.picks == 0U) {
             return _eventTime;
         }
-        return _resolve == CoincidenceTime::first ? earliest : latest;
+        return resolve.value == CoincidenceTime::first ? earliest : latest;
     }
 
     [[nodiscard]] bool inHoldoff(const Group& group) const { return _reportedUntil && compositeTime(group) < *_reportedUntil; }
@@ -379,13 +365,12 @@ private:
     }
 
     [[nodiscard]] bool satisfies(std::size_t satisfied) const noexcept {
-        switch (_logic) {
+        switch (logic.value) {
         case CoincidenceLogic::any: return satisfied >= 1UZ;
         case CoincidenceLogic::atLeast: return satisfied >= static_cast<std::size_t>(k);
         case CoincidenceLogic::exactly: return satisfied == static_cast<std::size_t>(k);
         case CoincidenceLogic::exclusive: return satisfied == 1UZ;
-        case CoincidenceLogic::all:
-        case CoincidenceLogic::automatic: return _nConditions > 0U && satisfied == static_cast<std::size_t>(_nConditions);
+        case CoincidenceLogic::all: return _nConditions > 0U && satisfied == static_cast<std::size_t>(_nConditions);
         }
         return false;
     }

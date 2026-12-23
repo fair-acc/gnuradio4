@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/trigger/Predicate.hpp>
 #include <gnuradio-4.0/trigger/SamplePredicate.hpp>
@@ -19,7 +20,7 @@ const boost::ut::suite<"SamplePredicate"> _samplePredicate = [] {
 
     "a predicate without an expression is the comparison against the threshold"_test = [] {
         primitives::SamplePredicate<float> predicate;
-        expect(!predicate.configure("less", "", 0.5f).has_value());
+        expect(!predicate.configure(Comparison::less, "", 0.5f).has_value());
         expect(predicate(0.2f));
         expect(!predicate(0.7f));
         expect(predicate.hostOnlyReason().empty()) << "a comparison runs anywhere";
@@ -27,7 +28,7 @@ const boost::ut::suite<"SamplePredicate"> _samplePredicate = [] {
 
     "an expression decides on the host, the comparison in a kernel"_test = [] {
         primitives::SamplePredicate<float> predicate;
-        expect(!predicate.configure("greater", "x * x > threshold", 0.25f).has_value()) << fatal;
+        expect(!predicate.configure(Comparison::greater, "x * x > threshold", 0.25f).has_value()) << fatal;
         expect(predicate(-0.6f)) << "0.36 > 0.25, which the comparison 'greater' alone would refuse";
         expect(!predicate(0.4f)) << "0.16 <= 0.25";
         expect(!predicate.hostOnlyReason().empty());
@@ -37,7 +38,7 @@ const boost::ut::suite<"SamplePredicate"> _samplePredicate = [] {
 
     "an expression that does not compile is refused and the comparison kept"_test = [] {
         primitives::SamplePredicate<float> predicate;
-        expect(predicate.configure("greater", "x >", 0.5f).has_value());
+        expect(predicate.configure(Comparison::greater, "x >", 0.5f).has_value());
         expect(predicate(0.7f));
         expect(!predicate(0.3f));
         expect(predicate.hostOnlyReason().empty());
@@ -45,7 +46,7 @@ const boost::ut::suite<"SamplePredicate"> _samplePredicate = [] {
 
     "an expression on integer samples is refused and the comparison kept"_test = [] {
         primitives::SamplePredicate<int> predicate;
-        expect(predicate.configure("greater", "x > 3", 3).has_value());
+        expect(predicate.configure(Comparison::greater, "x > 3", 3).has_value());
         expect(predicate(4));
         expect(!predicate(3));
     };
@@ -138,6 +139,14 @@ const boost::ut::suite<"SampleFilter refusals"> _sampleFilterRefusal = [] {
         gr::trigger_test::ErrorMessages sent{fixture.scheduler()};
         expect(fixture.run().has_value());
         expect(eq(sent.countContaining("sideways"), 1UZ));
+    };
+
+    "an unknown predicate is refused and the previous one kept"_test = [] {
+        SampleFilter<float> block({{"predicate", std::string("less")}, {"threshold", 5.}});
+        expect(block.settings().init().empty());
+        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"predicate", std::string("sideways")}}).contains("predicate"));
+        expect(block.predicate.value == Comparison::less);
     };
 };
 } // namespace qa_sample_filter

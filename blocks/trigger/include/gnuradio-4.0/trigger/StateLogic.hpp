@@ -74,7 +74,7 @@ False AND unknown is false, true OR unknown is true, otherwise unknown propagate
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 
     A<std::pmr::vector<std::pmr::string>, "filters", Doc<"one interval filter per state, '[enter, exit]': holds from enter to exit, unknown until the first of either; at most 8">> filters;
-    A<std::pmr::string, "operation", Doc<"allOf|anyOf|notOf, which negates the first filter">>                                                                                      operation        = std::pmr::string("allOf");
+    A<StateOperation, "operation", Doc<"how the states combine; notOf negates the first filter">>                                                                                   operation        = StateOperation::allOf;
     A<std::pmr::string, "entry name", Doc<"event name when the combination becomes true, dated by the event that made it so">>                                                      entry_name       = std::pmr::string("state_entry");
     A<std::pmr::string, "exit name", Doc<"event name when the combination stops being true (false or unknown), dated by the event that ended it">>                                  exit_name        = std::pmr::string("state_exit");
     mutable A<gr::Size_t, "n undated", Doc<"events with no trigger_time">>                                                                                                          n_undated        = 0U;
@@ -82,12 +82,11 @@ False AND unknown is false, true OR unknown is true, otherwise unknown propagate
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    StateOperation                     _operation = StateOperation::allOf;
     std::array<MatchState, kMaxStates> _states{};
     gr::Size_t                         _nStates        = 0U;
     gr::Size_t                         _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(StateLogic, evtIn, evtOut, filters, operation, entry_name, exit_name, n_undated, n_events_dropped, _operation, _states, _nStates, _settings_epoch);
+    GR_MAKE_REFLECTABLE(StateLogic, evtIn, evtOut, filters, operation, entry_name, exit_name, n_undated, n_events_dropped, _states, _nStates, _settings_epoch);
 
     mutable std::array<MatchState, kMaxStates> _matching{};
     mutable std::array<Truth, kMaxStates>      _truths{};
@@ -103,7 +102,6 @@ False AND unknown is false, true OR unknown is true, otherwise unknown propagate
     }
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _operation = gr::meta::parseEnum<StateOperation>(operation.value).value_or(StateOperation::allOf);
         if (filters.value.size() > kMaxStates) {
             const std::string message = std::format("{} filters exceed the {} the block holds; the rest are ignored", filters.value.size(), kMaxStates);
             detail::reportError(*this, "settingsChanged()", message);
@@ -167,7 +165,7 @@ private:
             }
         }
         const Truth before = _combined;
-        _combined          = combine(_operation, std::span<const Truth>(_truths.data(), _nStates));
+        _combined          = combine(operation.value, std::span<const Truth>(_truths.data(), _nStates));
         const bool entered = before != Truth::yes && _combined == Truth::yes;
         const bool exited  = before == Truth::yes && _combined != Truth::yes;
         if (!entered && !exited) {
