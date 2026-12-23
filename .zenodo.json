@@ -107,7 +107,13 @@
     {
       "identifier": "https://github.com/fair-acc/gnuradio4",
       "relation": "isSupplementTo",
+      "resource_type": "software",
       "scheme": "url"
+    }
+  ],
+  "grants": [
+    {
+      "id": "10.13039/501100000780::101275935"
     }
   ]
 }
