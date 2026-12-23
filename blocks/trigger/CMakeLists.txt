@@ -85,3 +85,7 @@ endif()
 if(ENABLE_BENCHMARKS)
   add_subdirectory(benchmarks)
 endif()
+
+if(ENABLE_EXAMPLES)
+  add_subdirectory(src)
+endif()
