@@ -2,6 +2,7 @@
 #define GNURADIO_TAG_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <exception> // for std::terminate
 #include <limits>
@@ -10,6 +11,7 @@
 #include <span>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/meta/formatter.hpp>
@@ -182,6 +184,8 @@ inline constexpr DefaultTag<"user_data", property_map, "", "opaque user data, ta
 inline constexpr DefaultTag<"local_time", uint64_t, "ns", "host UTC time-stamp inside trigger_meta_info, for metering propagation delays"> kLocalTime;
 inline constexpr DefaultTag<"context", std::string, "", "multiplexing key selecting a settings context">                                   kContext;
 inline constexpr DefaultTag<"ctx_time", std::uint64_t, "ns", "UTC time at which the context applies">                                      kContextTime;
+inline constexpr DefaultTag<"ctx_expire", std::uint64_t, "ns", "UTC time: timed settings before it expire, of contexts not seen since">    kContextExpire;
+inline constexpr DefaultTag<"ctx_reset", bool, "", "reset block state, keeping its settings">                                              kContextReset;
 inline constexpr DefaultTag<"reset_default", bool, "", "reset block state to the stored default">                                          kResetDefaults;
 inline constexpr DefaultTag<"store_default", bool, "", "store block settings as the default">                                              kStoreDefaults;
 inline constexpr DefaultTag<"end_of_stream", bool, "", "end of stream: the receiver changes to DONE">                                      kEndOfStream;
@@ -199,7 +203,7 @@ inline constexpr DefaultTag<"axis_name", Tensor<pmt::Value>, "", "per tensor dim
     return key;
 }
 
-inline constexpr auto kDefaultTagList = std::make_tuple(kSampleRate, kFrameRate, kFrequency, kBandwidth, kFrequencyMin, kFrequencyMax, kEstSampleRate, kEstFrameRate, kSignalName, kNumChannels, kSignalQuantity, kSignalUnit, kSignalMin, kSignalMax, kNDroppedSamples, kRxOverflow, kTriggerName, kTriggerTime, kTriggerTimeError, kTriggerOffset, kTriggerMetaInfo, kTriggerStopTime, kTriggerPre, kTriggerPost, kAcquisitionFlags, kUserData, kContext, kContextTime, kLocalTime, kResetDefaults, kStoreDefaults, kEndOfStream, kAxisOrigin, kAxisStep, kAxisPeriodic, kAxisUnit, kAxisName);
+inline constexpr auto kDefaultTagList = std::make_tuple(kSampleRate, kFrameRate, kFrequency, kBandwidth, kFrequencyMin, kFrequencyMax, kEstSampleRate, kEstFrameRate, kSignalName, kNumChannels, kSignalQuantity, kSignalUnit, kSignalMin, kSignalMax, kNDroppedSamples, kRxOverflow, kTriggerName, kTriggerTime, kTriggerTimeError, kTriggerOffset, kTriggerMetaInfo, kTriggerStopTime, kTriggerPre, kTriggerPost, kAcquisitionFlags, kUserData, kContext, kContextTime, kContextExpire, kContextReset, kLocalTime, kResetDefaults, kStoreDefaults, kEndOfStream, kAxisOrigin, kAxisStep, kAxisPeriodic, kAxisUnit, kAxisName);
 inline constexpr auto kDefaultTags    = std::apply([](const auto&... tags) { return std::array<std::string_view, sizeof...(tags)>{tags.shortKey()...}; }, kDefaultTagList);
 template<typename TTag>
 [[nodiscard]] consteval bool hasCanonicalKey(const TTag& tag) {
@@ -226,6 +230,13 @@ inline void put(property_map& map, const DefaultTag<Key, TPmt, Unit, Description
     constexpr fixed_string kKey = kTagPrefix + Key;
     auto*                  res  = map.resource();
     map.insert_or_assign(kKey.view(), pmt::Value(std::forward<T>(value), res));
+}
+
+/** a `gr:ctx_expire` naming a context but no time (`gr:trigger_time`, `gr:ctx_time`) expires what that context selects; nothing switches to it */
+[[nodiscard]] inline bool isTargetedExpiry(const property_map_view& map, std::string_view contextKey = kContext.key()) {
+    // one `contains` site, not four: a WebGPU kernel inlines every call site, within wasm2wgsl's size budget
+    const std::array<std::pair<std::string_view, bool>, 4UZ> expectedPresence{{{kContextExpire.key(), true}, {contextKey, true}, {kTriggerTime.key(), false}, {kContextTime.key(), false}}};
+    return std::ranges::all_of(expectedPresence, [&map](const auto& entry) { return map.contains(entry.first) == entry.second; });
 }
 
 } // namespace tag

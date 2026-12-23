@@ -758,6 +758,22 @@ blocks:
         const auto                 graph = gr::loadGrc(yaml, context->registry);
         expect(graph.has_value()) << (graph.has_value() ? std::string{} : std::string(graph.error().message));
     };
+
+    "a context stored without a time stays untimed after save and load, so an expiry keeps it"_test = [&] {
+        gr::Graph  graph;
+        auto&      block = graph.emplaceBlock<gr::testing::ArraySink<double>>();
+        const auto t100  = std::uint64_t{100};
+        expect(block.settings().set({{"name", "untimed"}}, gr::SettingsCtx{std::uint64_t{0}, "ctx_untimed"}).empty());
+        expect(block.settings().set({{"name", "timed"}}, gr::SettingsCtx{t100, "ctx_timed"}).empty());
+
+        const auto reloaded = loadGrcOrFail(context->registry, gr::saveGrc(graph, context->registry));
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*reloaded, [](const auto node) {
+            node->settings().autoUpdate(gr::property_map{gr::tag::kContextExpire(std::numeric_limits<std::uint64_t>::max())});
+            const auto stored = node->settings().getStoredAll();
+            expect(stored.contains("ctx_untimed")) << "an untimed context must survive an expiry after a reload";
+            expect(!stored.contains("ctx_timed")) << "a timed context not seen since the expiry time must expire";
+        });
+    };
 };
 
 const boost::ut::suite SettingsTests = [] {
@@ -824,7 +840,7 @@ const boost::ut::suite SettingsTests = [] {
             const auto& stored = node->settings().getStoredAll();
             expect(eq(node->settings().getNStoredParameters(), 6UZ));
             for (const auto& [ctx, ctxParameters] : stored) {
-                for (const auto& [ctxTime, settingsMap] : ctxParameters) {
+                for (const auto& [ctxTime, settingsMap, timed] : ctxParameters) {
                     std::string expectedName = "ArraySink0";
                     if (ctxTime.context == "1" && ctxTime.time == now) {
                         expectedName = "ArraySink1";

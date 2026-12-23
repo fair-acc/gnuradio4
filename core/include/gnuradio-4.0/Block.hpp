@@ -693,7 +693,7 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  * - `kLifeCycleState`: Manages and reports the block's lifecycle state.
  * - `kSetting` & `kStagedSetting`: Handle real-time and non-real-time configuration adjustments.
  * - `kStoreDefaults` & `kResetDefaults`: Facilitate storing and reverting to default settings.
- * - `kActiveContext`: Returns current active context and allows to set a new one
+ * - `kActiveContext`: Returns the stored context that applies (`context`, `ctx_time`) and the latest context tag's (`live_context`, `live_ctx_time`); Set activates one
  * - `kSettingsCtx`: Manages Settings Contexts Add/Remove/Get
  * - `kSettingsContexts`: Returns all Contextxs
  * - `kMetaInformation`: returns static meta-information (i.e. Annotated<> interfaces, constraints, etc...) (N.B. does not affect Block operation)
@@ -1255,6 +1255,10 @@ public:
     /// `publish(map)` receives the input blob itself when nothing is substituted (no copy), a rebuilt `property_map` otherwise, and is not called for an empty tag
     void forwardedTag(const ValueMapView& tagMap, auto&& publish) noexcept {
         if (tagMap.empty()) {
+            return;
+        }
+        if (gr::tag::isTargetedExpiry(tagMap)) { // its context names what expires, not the block's
+            publish(tagMap);
             return;
         }
         const bool          resamples                = rescalesRates();

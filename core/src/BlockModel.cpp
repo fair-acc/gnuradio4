@@ -25,11 +25,11 @@ void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block) {
         if (ctx.empty()) { // skip default context
             continue;
         }
-        for (const auto& [ctxTime, settingsMap] : ctxParameters) {
+        for (const SettingsBase::CtxSettingsPair& version : ctxParameters) {
             property_map ctxParam;
-            ctxParam.emplace(std::string_view{gr::tag::kContext}, ctxTime.context);
-            ctxParam.emplace(std::string_view{gr::tag::kContextTime}, ctxTime.time);
-            ctxParam.emplace(serialization_fields::kBlockParameters, writeParameters(settingsMap));
+            ctxParam.emplace(std::string_view{gr::tag::kContext}, version.context.context);
+            ctxParam.emplace(std::string_view{gr::tag::kContextTime}, version.timed ? version.context.time : std::uint64_t{0}); // 0: untimed, stamped again on load
+            ctxParam.emplace(serialization_fields::kBlockParameters, writeParameters(version.settings));
             ctxParamsSeq.emplace_back(std::move(ctxParam));
         }
     }

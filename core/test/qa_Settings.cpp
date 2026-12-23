@@ -1063,20 +1063,6 @@ const boost::ut::suite CtxSettingsTests = [] {
         expect(eq(gr::test::getValueOrFail<float>(settings.getStored("scaling_factor").value()), -1.f));
     };
 
-    auto matchPred = [](std::string_view table, std::string_view search, std::size_t attempt) -> std::optional<bool> {
-        if (!search.starts_with("FAIR.SELECTOR.")) {
-            return std::nullopt;
-        }
-        if (attempt >= search.length()) {
-            return std::nullopt;
-        }
-        auto [it1, it2] = std::ranges::mismatch(search, table);
-        if (std::distance(search.begin(), it1) == static_cast<std::ptrdiff_t>(search.length() - attempt) && std::distance(search.begin(), it1) == static_cast<std::ptrdiff_t>(table.length())) {
-            return true;
-        }
-        return false;
-    };
-
     "CtxSettings lookups and removals that find nothing"_test = [] {
         Graph               testGraph;
         auto&               block     = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"name", "TestName0"}, {"scaling_factor", 0.f}});
@@ -1094,10 +1080,25 @@ const boost::ut::suite CtxSettingsTests = [] {
         expect(not settings.getStoredAll().contains("stored_ctx"));
     };
 
+    "a specific selector whose versions all lie in the future does not shadow its parent"_test = [&] {
+        Graph                   testGraph;
+        auto&                   block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto                    settings = CtxSettings(block);
+        constexpr std::uint64_t kNow     = 1'000'000U;
+        constexpr std::uint64_t kLater   = 2'000'000U;
+        expect(settings.set({{"scaling_factor", 103}}, SettingsCtx(kNow, "FAIR.SELECTOR.C=1")).empty());
+        expect(settings.set({{"scaling_factor", 101}}, SettingsCtx(kLater, "FAIR.SELECTOR.C=1:S=1")).empty());
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", SettingsCtx(kNow, "FAIR.SELECTOR.C=1:S=1:P=1")).value()), 103)) << "now: the parent, the specific one is not valid yet";
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", SettingsCtx(kLater, "FAIR.SELECTOR.C=1:S=1:P=1")).value()), 101)) << "later: the specific one";
+        expect(settings.set({{"scaling_factor", 100}}, SettingsCtx(kNow)).empty());
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", SettingsCtx(kNow, "FAIR.SELECTOR.C=2")).value()), 100)) << "and the default when no selector holds a valid version";
+        expect(settings.getStored("scaling_factor", SettingsCtx(kNow - 1U, "FAIR.SELECTOR.C=1:S=1")) == std::nullopt) << "before every version: nothing";
+    };
+
     "CtxSettings Matching"_test = [&] {
         Graph      testGraph;
         auto&      block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
-        auto       settings = CtxSettings(block, matchPred);
+        auto       settings = CtxSettings(block);
         const auto timeNow  = std::chrono::system_clock::now();
         const auto ctx0     = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=1:S=1:P=1");
         expect(settings.set({{"scaling_factor", 101}}, ctx0).empty()) << "successful set returns empty map";
@@ -1111,22 +1112,181 @@ const boost::ut::suite CtxSettingsTests = [] {
         expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx1).value()), 102));
         expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx2).value()), 103));
 
-        // matching by using the custom predicate (no exact matching possible anymore)
+        // no exact match: the most specific stored selector that the context matches
         const auto ctx3 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=1:S=1:P=2");
         expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx3).value()), 102)); // no setting for 'P=2' -> fall back to "FAIR.SELECTOR.C=1:S=1"
         const auto ctx4 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=1:S=2:P=2");
         expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx4).value()), 103)); // no setting for 'S=2' and 'P=2' -> fall back to "FAIR.SELECTOR.C=1"
 
-        // doesn't exist
-        auto ctx5 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=2:S=2:P=2");
-        expect(settings.getStored("scaling_factor", ctx5) == std::nullopt);
+        // no stored selector matches: the default context, once it holds settings
+        const auto ctx5 = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "FAIR.SELECTOR.C=2:S=2:P=2");
+        expect(settings.getStored("scaling_factor", ctx5) == std::nullopt) << "nothing to fall back to yet";
+        expect(settings.set({{"scaling_factor", 100}}, SettingsCtx(settings::convertTimePointToUint64Ns(timeNow))).empty());
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctx5).value()), 100)) << "the default context";
+        const auto noSelector = SettingsCtx(settings::convertTimePointToUint64Ns(timeNow), "context A");
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", noSelector).value()), 100)) << "also for a context that is no selector";
+    };
+
+    "CtxSettings: the FAIR hierarchy decides between matching selectors, not the number of components"_test = [] {
+        Graph      testGraph;
+        auto&      block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto       settings = CtxSettings(block);
+        const auto now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        const auto store    = [&](std::string_view selector, int value) {
+            const property_map refused = settings.set({{"scaling_factor", value}}, SettingsCtx(now, std::string(selector)));
+            expect(refused.empty()) << selector;
+        };
+        const auto resolved = [&](std::string_view context) {
+            const auto stored = settings.getStored("scaling_factor", SettingsCtx(now, std::string(context)));
+            return gr::test::getValueOrFail<int>(stored.value());
+        };
+        store("FAIR.SELECTOR.C=1", 1);
+        store("FAIR.SELECTOR.C=1:T=5", 15);
+        store("FAIR.SELECTOR.C=1:S=2:T=5", 125);
+        store("FAIR.SELECTOR.P=3", 3);
+
+        expect(eq(resolved("FAIR.SELECTOR.C=1:S=2:P=3:T=5"), 3)) << "a set process outranks chain, sequence and group together";
+        expect(eq(resolved("FAIR.SELECTOR.C=1:S=2:P=4:T=5"), 125)) << "then a set sequence";
+        expect(eq(resolved("FAIR.SELECTOR.C=1:S=7:T=5"), 15)) << "the timing group breaks the tie between two chain selectors";
+        expect(eq(resolved("FAIR.SELECTOR.C=1:S=7:T=6"), 1));
+        expect(eq(resolved("fair.selector.c=1:s=7"), 1)) << "a context in any case";
+    };
+
+    "CtxSettings: a selector as specific as a stored one that a context could match as well, or a broken one, is refused"_test = [] {
+        Graph      testGraph;
+        auto&      block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto       settings = CtxSettings(block);
+        const auto now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        expect(settings.set({{"scaling_factor", 12}}, SettingsCtx(now, "FAIR.SELECTOR.C=1:S=2")).empty());
+        expect(settings.set({{"scaling_factor", 13}}, SettingsCtx(now + 1U, "FAIR.SELECTOR.C=1:S=2")).empty()) << "a new version of the same selector";
+        for (const std::string_view refused : {"FAIR.SELECTOR.S=2:C=1", "FAIR.SELECTOR.C=1:S=2:P=ALL", "FAIR.SELECTOR.C=x", "FAIR.SELECTOR.C=1:C=2"}) {
+            const property_map failed = settings.set({{"scaling_factor", 99}}, SettingsCtx(now, std::string(refused)));
+            expect(failed.contains("scaling_factor")) << refused;
+            expect(!settings.getStoredAll().contains(refused)) << refused;
+        }
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", SettingsCtx(now + 2U, "FAIR.SELECTOR.C=1:S=2:P=9")).value()), 13));
+
+        expect(!settings.set({{"scaling_factor", 99}}, SettingsCtx(now, "FAIR.SELECTOR.S=2")).empty()) << "a set chain breaks no tie: C=1:S=2:P=1 matches both";
+        expect(settings.set({{"scaling_factor", 25}}, SettingsCtx(now, "FAIR.SELECTOR.S=2:T=5")).empty()) << "a set group does";
+        const auto groupFive = SettingsCtx(now + 2U, "FAIR.SELECTOR.C=1:S=2:P=9:T=5");
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", groupFive).value()), 25));
+    };
+
+    "CtxSettings: a block without contexts of its own keeps its settings when a context tag matches nothing"_test = [] {
+        Graph testGraph;
+        auto& block    = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"sample_rate", 1.f}});
+        auto  settings = CtxSettings(block);
+        settings.autoUpdate(property_map{{std::string(gr::tag::kSampleRate.shortKey()), 2.f}});
+        std::ignore = settings.applyStagedParameters();
+
+        settings.autoUpdate(property_map{{std::string(gr::tag::kContext.shortKey()), std::string("FAIR.SELECTOR.C=9")}});
+        const property_map staged = settings.stagedParameters();
+        expect(eq(staged.size(), 1UZ) && staged.contains("context")) << "only the block's own context setting, not the stored default context again";
+        std::ignore = settings.applyStagedParameters();
+        expect(eq(block.sample_rate.value, 2.f));
+    };
+
+    "CtxSettings: a context that matches nothing activates the default context, not the previous one"_test = [] {
+        Graph      testGraph;
+        auto&      block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto       settings = CtxSettings(block);
+        const auto now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        expect(settings.set({{"scaling_factor", 1}}, SettingsCtx(now)).empty());
+        expect(settings.set({{"scaling_factor", 2}}, SettingsCtx(now, "FAIR.SELECTOR.C=2")).empty());
+
+        expect(eq(settings.activateContext(SettingsCtx(now, "FAIR.SELECTOR.C=2:S=1")).value_or(SettingsCtx{}).context, std::string("FAIR.SELECTOR.C=2")));
+        const std::optional<SettingsCtx> fallback = settings.activateContext(SettingsCtx(now, "FAIR.SELECTOR.C=3:S=1"));
+        expect(fallback.has_value() && fallback->context.empty()) << "C=3 matches no stored selector";
+        expect(settings.activeContext().context.empty());
+    };
+
+    "ActiveContext replies with the stored context a context tag resolved to, and with the tag's live context and time"_test = [] {
+        Graph      testGraph;
+        auto&      block = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        const auto now   = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        expect(block.settings().set({{"scaling_factor", 1}}, SettingsCtx(now)).empty());
+        expect(block.settings().set({{"scaling_factor", 2}}, SettingsCtx(now, "FAIR.SELECTOR.C=1:S=2")).empty());
+
+        const std::string   live     = "FAIR.SELECTOR.C=1:S=2:P=3:T=4";
+        const std::uint64_t liveTime = now + 1'000ULL;
+        block.settings().autoUpdate(property_map{tag::kContext(live), tag::kContextTime(liveTime)});
+
+        const std::optional<Message> reply = block.propertyCallbackActiveContext(message::make(message::Command::Get, {.endpoint = block::property::kActiveContext}));
+        expect(fatal(reply.has_value()));
+        const std::expected<ValueMapView, Error> payload = message::data(*reply);
+        expect(fatal(payload.has_value()));
+        expect(eq(payload->value_or<std::string_view>(gr::tag::kContext.key(), ""), std::string_view{"FAIR.SELECTOR.C=1:S=2"})) << "the stored selector the tag resolved to";
+        expect(eq(payload->value_or<std::uint64_t>(gr::tag::kContextTime.key(), 0ULL), now)) << "the stored selector's valid-from time";
+        expect(eq(payload->value_or<std::string_view>("live_context", ""), std::string_view{live}));
+        expect(eq(payload->value_or<std::uint64_t>("live_ctx_time", 0ULL), liveTime));
+
+        expect(block.settings().removeContext(SettingsCtx(now, "FAIR.SELECTOR.C=1:S=2")));
+        expect(block.settings().activeContext().context.empty()) << "removing the active context falls back to the default";
+        expect(eq(block.settings().liveContext().context, live)) << "the stream's context is unchanged by a settings edit";
+    };
+
+    "CtxSettings: a new context inherits what it does not set from the stored default context"_test = [] {
+        Graph      testGraph;
+        auto&      block    = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"scaling_factor", 1.f}});
+        auto       settings = CtxSettings(block);
+        const auto now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        expect(settings.set({{"scaling_factor", 7.f}, {"sample_rate", 7.f}}, SettingsCtx(now)).empty());
+        expect(settings.set({{"scaling_factor", 9.f}}, SettingsCtx(now, "FAIR.SELECTOR.C=4")).empty());
+
+        const auto inherited = [&](std::string_view key) { return settings.getStored(std::string(key), SettingsCtx(now, "FAIR.SELECTOR.C=4")); };
+        expect(eq(gr::test::getValueOrFail<float>(inherited("scaling_factor").value()), 9.f));
+        expect(eq(gr::test::getValueOrFail<float>(inherited("sample_rate").value()), 7.f)) << "not the construction default 1";
+    };
+
+    "CtxSettings: storing settings for context B while A is active leaves A active"_test = [] {
+        Graph      testGraph;
+        auto&      block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto       settings = CtxSettings(block);
+        const auto now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        const auto ctxA     = SettingsCtx(now, "FAIR.SELECTOR.C=1");
+        const auto ctxB     = SettingsCtx(now, "FAIR.SELECTOR.C=2");
+        expect(settings.set({{"scaling_factor", 1}}, ctxA).empty());
+        expect(settings.activateContext(ctxA).has_value());
+
+        expect(settings.set({{"scaling_factor", 2}}, ctxB).empty());
+        expect(eq(settings.activeContext().context, ctxA.context)) << "an edit of B activates nothing";
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", ctxB).value()), 2));
+    };
+
+    "CtxSettings: versions expire against the time of the latest context tag, not the wall clock"_test = [] {
+        Graph                   testGraph;
+        auto&                   block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto                    settings = CtxSettings(block);
+        constexpr std::uint64_t kSecond  = 1'000'000'000ULL; // tag times near the epoch: wall-clock expiry would drop every one
+        const auto              tagAt    = [&settings](std::uint64_t time) {
+            const property_map tag{{std::string(gr::tag::kContext.shortKey()), std::string("A")}, {std::string(gr::tag::kContextTime.shortKey()), time}};
+            settings.autoUpdate(tag);
+        };
+        settings.expiry_time = 10U * kSecond;
+        tagAt(1U * kSecond);
+        expect(settings.set({{"scaling_factor", 1}}, SettingsCtx(1U * kSecond, "A")).empty());
+        tagAt(5U * kSecond);
+        expect(settings.set({{"scaling_factor", 15}}, SettingsCtx(15U * kSecond, "A")).empty());
+        const auto versionsOfA = [&settings] {
+            const auto stored = settings.getStoredAll();
+            const auto found  = stored.find(std::string_view{"A"});
+            if (found == stored.end()) {
+                return std::vector<std::uint64_t>{};
+            }
+            return std::ranges::to<std::vector>(std::views::transform(found->second, [](const auto& version) { return version.context.time; }));
+        };
+        expect(eq(versionsOfA().size(), 2UZ)) << "at 5 s, neither version is 10 s old";
+
+        tagAt(20U * kSecond);
+        expect(settings.set({{"scaling_factor", 30}}, SettingsCtx(30U * kSecond, "A")).empty());
+        expect(versionsOfA() == std::vector<std::uint64_t>{15U * kSecond, 30U * kSecond}) << "at 20 s, the version of 1 s has expired";
     };
 
     "CtxSettings Drop-In Settings replacement"_test = [&] {
         // the multiplexed Settings can be used as a drop-in replacement for "normal" Settings
         Graph testGraph;
         auto& block = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"name", "TestName"}, {"scaling_factor", 2.f}});
-        auto  s     = CtxSettings<std::remove_reference<decltype(block)>::type>(block, matchPred);
+        auto  s     = CtxSettings<std::remove_reference<decltype(block)>::type>(block);
         block.setSettings(s);
         auto ctx0 = SettingsCtx(settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()));
         expect(block.settings().set({{"name", "TestNameAlt"}, {"scaling_factor", 42.f}}, ctx0).empty()) << "successful set returns empty map";
@@ -1808,6 +1968,182 @@ const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
         expect(eq(gr::message::endpoint(messages[0]), std::string("reset()")));
         expect(!gr::message::data(messages[0]).has_value()) << fatal;
         expect(gr::message::data(messages[0]).error().message.contains("cannot reset while armed"));
+    };
+};
+
+struct GainRememberingReset : gr::Block<GainRememberingReset> {
+    gr::PortIn<float>  in{};
+    gr::PortOut<float> out{};
+
+    gr::Annotated<float, "gain"> gain = 1.f;
+
+    GR_MAKE_REFLECTABLE(GainRememberingReset, in, out, gain);
+
+    std::vector<float> _gainAtReset;
+
+    [[nodiscard]] constexpr float processOne(float value) const noexcept { return value; }
+
+    void reset() { _gainAtReset.push_back(gain.value); }
+};
+
+const boost::ut::suite<"context expiry and state reset"> _contextExpiry = [] {
+    using namespace boost::ut;
+    using namespace gr;
+    using namespace gr::testing;
+    constexpr std::uint64_t kSecond = 1'000'000'000U;
+
+    const auto storedContexts = [](const auto& settings) { return std::ranges::to<std::vector<std::string>>(settings.getStoredAll() | std::views::keys); };
+    const auto contextTag     = [](std::string context, std::uint64_t time) { return property_map{tag::kContext(std::move(context)), tag::kContextTime(time)}; };
+
+    "an expiry with a context and a time removes the timed settings of every other context not seen since, then switches"_test = [&] {
+        Graph testGraph;
+        auto& block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto  settings = CtxSettings(block);
+        for (const std::string context : {"A", "B", "C", "D"}) {
+            expect(settings.set({{"scaling_factor", static_cast<int>(context[0])}}, SettingsCtx(1U * kSecond, context)).empty());
+        }
+        for (const auto& [context, seconds] : std::array{std::pair{"A", 2U}, std::pair{"B", 3U}, std::pair{"C", 4U}, std::pair{"A", 10U}}) {
+            settings.autoUpdate(contextTag(context, seconds * kSecond));
+            std::ignore = settings.applyStagedParameters();
+        }
+
+        property_map expiring = contextTag("D", 11U * kSecond);
+        expiring.insert_or_assign(std::string_view{tag::kContextExpire.key()}, 5U * kSecond);
+        settings.autoUpdate(expiring);
+        expect(storedContexts(settings) == std::vector<std::string>{"A", "D"}) << "B, last seen at 3 s, and C at 4 s expire; A was seen at 10 s; D, never seen and stored at 1 s, is the tag's own context";
+        expect(eq(settings.activeContext().context, std::string("D")));
+        std::ignore = settings.applyStagedParameters();
+        expect(eq(block.scaling_factor.value, static_cast<int>('D')));
+    };
+
+    "an expiry with a context but no time removes only what that context selects, and switches to nothing"_test = [&] {
+        Graph testGraph;
+        auto& block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto  settings = CtxSettings(block);
+        for (const std::string context : {"FAIR.SELECTOR.C=1", "FAIR.SELECTOR.C=1:S=2", "FAIR.SELECTOR.C=2", "B", "BB"}) {
+            expect(settings.set({{"scaling_factor", 1}}, SettingsCtx(1U * kSecond, context)).empty());
+        }
+        settings.autoUpdate(contextTag("FAIR.SELECTOR.C=2", 20U * kSecond));
+        std::ignore = settings.applyStagedParameters();
+
+        const auto targetedExpiry = [](std::string target, std::uint64_t before) { return property_map{tag::kContext(std::move(target)), tag::kContextExpire(before)}; };
+        settings.autoUpdate(targetedExpiry("FAIR.SELECTOR.C=1:S=*", 5U * kSecond));
+        expect(storedContexts(settings) == std::vector<std::string>{"B", "BB", "FAIR.SELECTOR.C=2"}) << "C=1:S=* selects C=1 and C=1:S=2, though both were never seen after 1 s";
+        expect(eq(settings.activeContext().context, std::string("FAIR.SELECTOR.C=2")));
+        expect(eq(settings.liveContext().context, std::string("FAIR.SELECTOR.C=2"))) << "the stream's context is unchanged";
+        expect(!settings.stagedParameters().contains("context")) << "a targeted expiry does not set the block's context setting";
+
+        settings.autoUpdate(targetedExpiry("B", 5U * kSecond));
+        expect(storedContexts(settings) == std::vector<std::string>{"BB", "FAIR.SELECTOR.C=2"}) << "a plain name selects only itself";
+        settings.autoUpdate(targetedExpiry("BB", 1U * kSecond));
+        expect(storedContexts(settings) == std::vector<std::string>{"BB", "FAIR.SELECTOR.C=2"}) << "a version stored at the expiry time is not before it";
+        expect(eq(std::string_view{block.context.value}, std::string_view{"FAIR.SELECTOR.C=2"}));
+    };
+
+    "an expiry alone removes the timed settings of every context not seen since; untimed and later versions and the default stay"_test = [&] {
+        Graph               testGraph;
+        auto&               block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto                settings = CtxSettings(block);
+        const std::uint64_t wallTime = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+        const std::uint64_t before   = wallTime + 3600U * kSecond;
+        expect(settings.set({{"scaling_factor", 0}}, SettingsCtx(1U * kSecond)).empty());
+        expect(settings.set({{"scaling_factor", 1}}, SettingsCtx(1U * kSecond, "timed")).empty());
+        expect(settings.set({{"scaling_factor", 2}}, SettingsCtx(0ULL, "untimed")).empty());
+        expect(settings.set({{"scaling_factor", 3}}, SettingsCtx(1U * kSecond, "renewed")).empty());
+        expect(settings.set({{"scaling_factor", 4}}, SettingsCtx(before + 1U, "renewed")).empty());
+        expect(settings.set({{"scaling_factor", 5}}, SettingsCtx(1U * kSecond, "seen later")).empty());
+        settings.autoUpdate(contextTag("renewed", 2U * kSecond));
+        settings.autoUpdate(contextTag("seen later", before + 2U));
+
+        settings.autoUpdate(property_map{tag::kContextExpire(before)});
+        expect(storedContexts(settings) == std::vector<std::string>{"", "renewed", "seen later", "untimed"});
+        const auto stored  = settings.getStoredAll();
+        const auto renewed = stored.find(std::string_view{"renewed"});
+        expect(eq(renewed->second.size(), 1UZ)) << "seen at 2 s, its version of 1 s expires";
+        expect(eq(renewed->second.back().context.time, before + 1U)) << "the later-dated one survives";
+        expect(eq(gr::test::getValueOrFail<int>(settings.getStored("scaling_factor", SettingsCtx(before + 1U, "timed")).value()), 0)) << "an expired context falls back to the default";
+    };
+
+    "a context never seen counts as last seen at its newest version's time"_test = [&] {
+        Graph testGraph;
+        auto& block    = testGraph.emplaceBlock<SettingsChangeRecorder<int>>({{"scaling_factor", 42}});
+        auto  settings = CtxSettings(block);
+        expect(settings.set({{"scaling_factor", 1}}, SettingsCtx(2U * kSecond, "old")).empty());
+        expect(settings.set({{"scaling_factor", 2}}, SettingsCtx(8U * kSecond, "new")).empty());
+        settings.autoUpdate(property_map{tag::kContextExpire(5U * kSecond)});
+        expect(storedContexts(settings) == std::vector<std::string>{"new"});
+    };
+
+    "expiring the active context changes nothing until the next context tag, which then falls back to the default"_test = [&] {
+        Graph               testGraph;
+        auto&               block    = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"scaling_factor", 1.f}});
+        SettingsBase&       settings = block.settings();
+        const std::uint64_t base     = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()) + 3600U * kSecond; // after the default's wall-clock version
+        std::ignore                  = settings.applyStagedParameters();
+        expect(settings.set({{"sample_rate", 7.f}}, SettingsCtx(base + 1U * kSecond, "X")).empty());
+        settings.autoUpdate(contextTag("X", base + 2U * kSecond));
+        std::ignore = settings.applyStagedParameters();
+        expect(eq(block.sample_rate.value, 7.f)) << fatal;
+
+        settings.autoUpdate(property_map{tag::kContextExpire(base + 10U * kSecond)});
+        expect(storedContexts(settings) == std::vector<std::string>{""});
+        expect(eq(settings.activeContext().context, std::string("X")));
+        settings.autoUpdate(property_map{tag::kSampleRate(3.f)});
+        std::ignore = settings.applyStagedParameters();
+        expect(eq(block.sample_rate.value, 7.f)) << "X's client-set value still holds against the stream";
+
+        settings.autoUpdate(contextTag("X", base + 12U * kSecond));
+        std::ignore = settings.applyStagedParameters();
+        expect(settings.activeContext().context.empty());
+        expect(eq(block.sample_rate.value, 1.f)) << "the default, not X's expired 7";
+        settings.autoUpdate(property_map{tag::kSampleRate(3.f)});
+        std::ignore = settings.applyStagedParameters();
+        expect(eq(block.sample_rate.value, 3.f)) << "the default follows the stream";
+    };
+
+    "a state reset calls reset() and keeps the settings; with a context switch the context's settings apply first"_test = [&] {
+        Graph                 testGraph;
+        GainRememberingReset& block = testGraph.emplaceBlock<GainRememberingReset>();
+        std::ignore                 = block.settings().applyStagedParameters();
+        expect(block.settings().set({{"gain", 5.f}}, SettingsCtx(1U * kSecond, "A")).empty());
+
+        property_map switching = contextTag("A", 2U * kSecond);
+        switching.insert_or_assign(std::string_view{tag::kContextReset.key()}, true);
+        block.settings().autoUpdate(switching);
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block._gainAtReset == std::vector<float>{5.f}) << "reset() sees A's gain";
+
+        block.settings().autoUpdate(property_map{tag::kContextReset(true)});
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block._gainAtReset == std::vector<float>{5.f, 5.f});
+        expect(eq(block.gain.value, 5.f)) << "not the default 1";
+
+        block.settings().autoUpdate(contextTag("A", 3U * kSecond));
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block._gainAtReset.size(), 2UZ)) << "a context tag alone resets nothing";
+
+        expect(block.settings().setStaged(property_map{tag::kContextReset(true)}).empty()) << "a client may stage it, too";
+        std::ignore = block.settings().applyStagedParameters();
+        expect(eq(block._gainAtReset.size(), 3UZ));
+    };
+
+    "a forwarded expiry keeps the context it names, not the one the block runs in"_test = [] {
+        Graph      testGraph;
+        auto&      src   = testGraph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(10)}, {"verbose_console", false}});
+        auto&      block = testGraph.emplaceBlock<SettingsChangeRecorder<float>>();
+        auto&      sink  = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"verbose_console", false}});
+        const auto at    = [](std::size_t index, property_map map) { return gr::testing::OwningTag{index, std::move(map)}; };
+        src._tags        = {at(0UZ, {tag::kContext(std::string("A"))}), at(5UZ, {tag::kContext(std::string("B")), tag::kContextExpire(std::uint64_t{1U})})};
+        expect(testGraph.connect<"out", "in">(src, block).has_value());
+        expect(testGraph.connect<"out", "in">(block, sink).has_value());
+        scheduler::Simple<> sched;
+        expect(sched.exchange(std::move(testGraph)).has_value());
+        expect(sched.runAndWait().has_value());
+
+        expect(eq(std::string_view{block.context.value}, std::string_view{"A"})) << "the expiry switched nothing";
+        const auto expiry = std::ranges::find_if(sink._tags, [](const auto& received) { return received.map.contains(tag::kContextExpire.key()); });
+        expect(fatal(expiry != sink._tags.end()));
+        expect(eq(expiry->map.template value_or<std::string_view>(tag::kContext.key(), {}), std::string_view{"B"}));
     };
 };
 

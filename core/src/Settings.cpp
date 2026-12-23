@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <cassert>
+#include <ranges>
 
+#include <gnuradio-4.0/ContextSelector.hpp>
 #include <gnuradio-4.0/Settings.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 
@@ -10,6 +13,7 @@ void CtxSettingsBase::setChanged(bool b) noexcept { gr::atomic_ref(_changed).sto
 void CtxSettingsBase::setInitBlockParameters(const property_map& parameters) { _initBlockParameters = parameters; }
 
 const SettingsCtx& CtxSettingsBase::activeContext() const noexcept { return _activeCtx; }
+const SettingsCtx& CtxSettingsBase::liveContext() const noexcept { return _liveCtx; }
 
 const property_map& CtxSettingsBase::defaultParameters() const noexcept { return _defaultParameters; }
 
@@ -107,6 +111,14 @@ std::optional<SettingsCtx> CtxSettingsBase::activateContext(SettingsCtx ctx) {
     }
 
     const std::optional<SettingsCtx> bestMatchSettingsCtx = findBestMatchSettingsCtx(ctx);
+    constexpr std::size_t            kMaxWarnedContexts   = 16UZ;
+    const bool                       fellBackToDefault    = !ctx.context.empty() && bestMatchSettingsCtx.has_value() && bestMatchSettingsCtx->context.empty();
+    const bool                       storesOtherContexts  = _storedParameters.size() > 1UZ; // else every context-agnostic block would warn
+    const bool                       mayWarn              = fellBackToDefault && storesOtherContexts && _warnedContexts.size() < kMaxWarnedContexts;
+    if (mayWarn && !_warnedContexts.contains(std::string_view{ctx.context})) [[unlikely]] {
+        _warnedContexts.emplace(ctx.context);
+        gr::log::warning("block '{}': no settings for context '{}', the default context applies", _layout->blockName(_block), ctx.context);
+    }
     if (!bestMatchSettingsCtx || bestMatchSettingsCtx == _activeCtx) {
         return bestMatchSettingsCtx;
     }
@@ -177,6 +189,9 @@ bool CtxSettingsBase::removeContext(SettingsCtx ctx) {
 
     if (vec.empty()) {
         _storedParameters.erase(it);
+        if (const auto seen = _contextLastSeen.find(ctx.context); seen != _contextLastSeen.end()) {
+            _contextLastSeen.erase(seen);
+        }
     }
 
     if (_activeCtx.context == ctx.context) {
@@ -215,8 +230,11 @@ void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
     _initBlockParameters         = other._initBlockParameters;
     _autoUpdateParameters        = other._autoUpdateParameters;
     _autoUpdateRestoredOnRefusal = other._autoUpdateRestoredOnRefusal;
-    _matchPred                   = other._matchPred;
+    _latestTagTime               = other._latestTagTime;
+    _warnedContexts              = other._warnedContexts;
+    _contextLastSeen             = other._contextLastSeen;
     _activeCtx                   = other._activeCtx;
+    _liveCtx                     = other._liveCtx;
     _stagedParameters            = other._stagedParameters;
     _activeParameters            = other._activeParameters;
 }
@@ -231,38 +249,29 @@ void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
     _initBlockParameters         = std::move(other._initBlockParameters);
     _autoUpdateParameters        = std::move(other._autoUpdateParameters);
     _autoUpdateRestoredOnRefusal = std::move(other._autoUpdateRestoredOnRefusal);
-    _matchPred                   = std::exchange(other._matchPred, settings::nullMatchPred);
+    _latestTagTime               = std::exchange(other._latestTagTime, 0ULL);
+    _warnedContexts              = std::move(other._warnedContexts);
+    _contextLastSeen             = std::move(other._contextLastSeen);
     _activeCtx                   = std::exchange(other._activeCtx, {});
+    _liveCtx                     = std::exchange(other._liveCtx, {});
     _stagedParameters            = std::move(other._stagedParameters);
     _activeParameters            = std::move(other._activeParameters);
 }
 
-std::optional<std::string> CtxSettingsBase::findBestMatchCtx(std::string_view contextToSearch) const {
-    if (_storedParameters.empty()) {
-        return std::nullopt;
+std::optional<std::string> CtxSettingsBase::findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const {
+    const auto validAt       = [time](const auto& stored) { return !stored.second.empty() && (time == 0ULL || stored.second.front().context.time <= time); }; // versions are sorted by time
+    auto       validContexts = _storedParameters | std::views::filter(validAt) | std::views::keys;
+    if (const auto found = context_selector::bestMatch(validContexts, contextToSearch); found != validContexts.end()) {
+        return std::string(std::string_view{*found});
     }
-
-    // exact match
-    if (_storedParameters.find(contextToSearch) != _storedParameters.end()) {
-        return std::string(contextToSearch);
-    }
-
-    // retry until we either get a match or std::nullopt
-    for (std::size_t attempt = 0;; ++attempt) {
-        for (const auto& i : _storedParameters) {
-            const auto matches = _matchPred(i.first, contextToSearch, attempt);
-            if (!matches) {
-                return std::nullopt;
-            } else if (*matches) {
-                return std::string(std::string_view{i.first}); // return the best matched SettingsCtx.context
-            }
-        }
+    if (const auto defaultContext = _storedParameters.find(std::string_view{}); defaultContext != _storedParameters.end() && validAt(*defaultContext)) {
+        return std::string();
     }
     return std::nullopt;
 }
 
 std::optional<SettingsCtx> CtxSettingsBase::findBestMatchSettingsCtx(const SettingsCtx& ctx) const {
-    const auto bestMatchCtx = findBestMatchCtx(ctx.context);
+    const auto bestMatchCtx = findBestMatchCtx(ctx.context, ctx.time);
     if (bestMatchCtx == std::nullopt) {
         return std::nullopt;
     }
@@ -330,7 +339,7 @@ void CtxSettingsBase::resolveDuplicateTimestamp(SettingsCtx& ctx) {
     }
 }
 
-void CtxSettingsBase::addStoredParameters(const property_map& newParameters, const SettingsCtx& ctx) {
+void CtxSettingsBase::addStoredParameters(const property_map& newParameters, const SettingsCtx& ctx, bool timed) {
     if (!_autoUpdateParameters.contains(ctx)) {
         auto inherited             = getBestMatchAutoUpdateParameters(ctx);
         _autoUpdateParameters[ctx] = inherited ? std::move(*inherited) : allWritableBits();
@@ -340,7 +349,7 @@ void CtxSettingsBase::addStoredParameters(const property_map& newParameters, con
     std::vector<CtxSettingsPair>& sortedVectorForContext = _storedParameters[std::move(ctxKey)];
     // binary search and merge-sort
     auto it = std::ranges::lower_bound(sortedVectorForContext, ctx.time, std::less<>{}, [](const auto& pair) { return pair.context.time; });
-    sortedVectorForContext.insert(it, {ctx, newParameters});
+    sortedVectorForContext.insert(it, {ctx, newParameters, timed});
 }
 
 void CtxSettingsBase::amendStoredParameters(const property_map& staged, const property_map& kept) {
@@ -366,10 +375,11 @@ void CtxSettingsBase::removeExpiredStoredParameters() {
             _autoUpdateRestoredOnRefusal.erase(it->context);
         }
     };
-    std::uint64_t now = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+    std::uint64_t wallClock = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 #ifdef __EMSCRIPTEN__
-    now += _timePrecisionTolerance;
+    wallClock += _timePrecisionTolerance;
 #endif
+    const std::uint64_t now = _latestTagTime != 0ULL ? _latestTagTime : wallClock;
     for (auto& [ctx, vec] : _storedParameters) {
         // remove all expired parameters
         if (expiry_time != std::numeric_limits<std::uint64_t>::max()) {
@@ -395,6 +405,36 @@ void CtxSettingsBase::removeExpiredStoredParameters() {
                 vec.erase(vec.begin(), lower - 1);
             }
         }
+    }
+}
+
+void CtxSettingsBase::expireContexts(std::uint64_t before, std::optional<std::string_view> target, std::string_view exempt) {
+    const auto expires = [before](const CtxSettingsPair& version) { return version.timed && version.context.time < before; };
+    for (auto stored = _storedParameters.begin(); stored != _storedParameters.end();) {
+        const std::string_view        context{stored->first};
+        std::vector<CtxSettingsPair>& versions = stored->second;
+        const auto                    seen     = _contextLastSeen.find(context);
+        const std::uint64_t           lastSeen = seen != _contextLastSeen.end() ? seen->second : (versions.empty() ? 0ULL : versions.back().context.time); // never seen: its newest version's time
+        const bool                    covered  = target ? context_selector::selects(*target, context).value_or(*target == context) : context != exempt && lastSeen < before;
+        if (context.empty() || !covered) {
+            ++stored;
+            continue;
+        }
+        for (const CtxSettingsPair& version : versions | std::views::filter(expires)) {
+            if (version.context != _activeCtx) { // the active context's bits hold until the next switch
+                _autoUpdateParameters.erase(version.context);
+                _autoUpdateRestoredOnRefusal.erase(version.context);
+            }
+        }
+        std::erase_if(versions, expires);
+        if (!versions.empty()) {
+            ++stored;
+            continue;
+        }
+        if (seen != _contextLastSeen.end()) {
+            _contextLastSeen.erase(seen);
+        }
+        stored = _storedParameters.erase(stored);
     }
 }
 
@@ -436,6 +476,9 @@ std::optional<SettingsCtx> CtxSettingsBase::createSettingsCtxFromTag(const prope
         }
         if (ctx.time == 0ULL) {
             ctx.time = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+#ifdef __EMSCRIPTEN__
+            ctx.time += _timePrecisionTolerance;
+#endif
         }
         return ctx;
     } else {
@@ -481,7 +524,7 @@ property_map CtxSettingsBase::stage(const property_map& parameters) {
                 gr::log::warning(*error);
                 ret.insert_or_assign(fieldKey, value);
             }
-        } else if (isDefaultsControl(fieldKey)) {
+        } else if (isDefaultsControl(fieldKey) || fieldKey == gr::tag::kContextReset.shortKey()) {
             stageDefaultsControl(fieldKey, value, _stagedParameters);
         } else {
             ret.insert_or_assign(fieldKey, value);
@@ -511,12 +554,23 @@ property_map CtxSettingsBase::init() {
 property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ctx) {
     property_map    refused;
     std::lock_guard lg(_mutex);
+    const bool      timed = ctx.time != 0ULL;
     if (ctx.time == 0ULL) {
         ctx.time = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
     }
 #ifdef __EMSCRIPTEN__
     resolveDuplicateTimestamp(ctx);
 #endif
+    if (!context_selector::isValid(ctx.context)) {
+        gr::log::warning("block '{}': settings context '{}' is not a valid context selector and is refused", _layout->blockName(_block), ctx.context);
+        return parameters;
+    }
+    auto storedContexts = _storedParameters | std::views::keys;
+    if (const auto rival = context_selector::ambiguousWith(storedContexts, ctx.context); rival != storedContexts.end()) {
+        const std::string_view rivalContext{*rival};
+        gr::log::warning("block '{}': context '{}' refused: as specific as the stored '{}', and a context matches both", _layout->blockName(_block), ctx.context, rivalContext);
+        return parameters;
+    }
     property_map newParameters = getBestMatchStoredParameters(ctx).value_or(_defaultParameters);
     if (!_autoUpdateParameters.contains(ctx)) {
         auto inherited             = getBestMatchAutoUpdateParameters(ctx);
@@ -547,7 +601,7 @@ property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ct
             refused.insert_or_assign(fieldKey, value);
         }
     }
-    addStoredParameters(newParameters, ctx);
+    addStoredParameters(newParameters, ctx, timed);
     removeExpiredStoredParameters();
 
     if (property_map* metaInformation = blockMetaInformation()) { // what could not be matched to a setting is kept as meta-information
@@ -565,7 +619,7 @@ void CtxSettingsBase::resetDefaults() {
 #ifdef __EMSCRIPTEN__
     resolveDuplicateTimestamp(ctx);
 #endif
-    addStoredParameters(_defaultParameters, ctx);
+    addStoredParameters(_defaultParameters, ctx, false);
     std::ignore = activateContext();
     std::ignore = applyStagedParameters();
 
@@ -592,7 +646,7 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
                 continue;
             }
             const std::string_view fieldKey = gr::tag::settingsKey(*it);
-            if (findRow(fieldKey) != nullptr || isDefaultsControl(fieldKey) || fieldKey == gr::tag::kContext.shortKey()) {
+            if (findRow(fieldKey) != nullptr || isDefaultsControl(fieldKey) || isContextControl(fieldKey)) {
                 return true;
             }
         }
@@ -609,18 +663,47 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
         return;
     }
 
-    std::lock_guard lg(_mutex);
-    const auto      tagCtx      = createSettingsCtxFromTag(tagMap);
-    const auto      previousCtx = _activeCtx; // capture before activateContext may change it
+    std::lock_guard                    lg(_mutex);
+    const std::optional<std::uint64_t> expiresBefore = [&tagMap] -> std::optional<std::uint64_t> {
+        for (const auto& [key, value] : tagMap) {
+            if (gr::tag::settingsKey(key) == gr::tag::kContextExpire.shortKey()) {
+                const auto time = pmt::convert_safely<std::uint64_t>(value);
+                return time ? std::optional<std::uint64_t>(*time) : std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }();
+    const std::optional<std::string> tagContext    = contextInTag(tagMap);
+    const bool                       targetsExpiry = expiresBefore.has_value() && tagContext.has_value() && !contextTimeInTag(tagMap).has_value(); // expires what the context selects, switches to nothing
+    const auto                       tagCtx        = targetsExpiry ? std::nullopt : createSettingsCtxFromTag(tagMap);
+    const auto                       previousCtx   = _activeCtx; // capture before activateContext may change it
+    if (expiresBefore.has_value()) {
+        const std::string exempt = tagCtx.has_value() ? findBestMatchCtx(tagCtx->context, tagCtx->time).value_or(std::string()) : std::string(); // the stored context the tag switches to
+        expireContexts(*expiresBefore, targetsExpiry ? std::optional<std::string_view>(*tagContext) : std::nullopt, exempt);
+    }
+    if (tagCtx.has_value()) {
+        _latestTagTime = contextTimeInTag(tagMap).value_or(_latestTagTime);
+        _liveCtx       = *tagCtx;
+    }
 
-    SettingsCtx ctx;
-    if (tagCtx != std::nullopt) {
-        ctx = activateContext(tagCtx.value()).value_or(_activeCtx); // `_activeCtx` is read after activateContext, which may switch it
-    } else {
-        ctx = _activeCtx;
+    SettingsCtx ctx = _activeCtx;
+    if (tagCtx.has_value()) {
+        const std::optional<SettingsCtx> resolved = activateContext(*tagCtx);
+        if (resolved.has_value() && !resolved->context.empty()) {
+            _contextLastSeen.insert_or_assign(std::pmr::string(resolved->context, _contextLastSeen.get_allocator().resource()), tagCtx->time);
+        }
+        ctx = resolved.value_or(_activeCtx); // `_activeCtx` is read after activateContext, which may switch it
     }
 
     const bool activeCtxChanged = previousCtx != ctx;
+    if (activeCtxChanged) {
+        const auto previousVersions = _storedParameters.find(std::string_view{previousCtx.context});
+        const bool previousExpired  = previousVersions == _storedParameters.end() || !std::ranges::contains(previousVersions->second, previousCtx, &CtxSettingsPair::context);
+        if (previousExpired) {
+            _autoUpdateParameters.erase(previousCtx);
+            _autoUpdateRestoredOnRefusal.erase(previousCtx);
+        }
+    }
 
     // fuzzy-match auto-update parameters (exact lookup may fail due to timestamp mismatch)
     auto [paramIt, inserted] = _autoUpdateParameters.try_emplace(ctx);
@@ -633,9 +716,12 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
     bool wasChanged = false;
     for (const auto& [key, value] : tagMap) {
         const std::string_view stripped = gr::tag::settingsKey(key);
-        if (isDefaultsControl(stripped)) {
+        if (isDefaultsControl(stripped) || stripped == gr::tag::kContextReset.shortKey()) {
             stageDefaultsControl(stripped, value, _stagedParameters);
             wasChanged = true;
+            continue;
+        }
+        if (targetsExpiry && stripped == gr::tag::kContext.shortKey()) {
             continue;
         }
         if (const SettingRow* row = findRow(stripped); row != nullptr && followsTag[rowIndex(*row)]) {
@@ -661,11 +747,12 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
 
 ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
     ApplyStagedParametersResult result;
-    const auto [resetRequested, storeRequested] = [this] {
+    const auto [resetRequested, storeRequested, stateResetRequested] = [this] {
         std::lock_guard lg(_mutex);
-        const bool      reset = _stagedParameters.erase(gr::tag::kResetDefaults.shortKey()) > 0UZ;
-        const bool      store = _stagedParameters.erase(gr::tag::kStoreDefaults.shortKey()) > 0UZ;
-        return std::pair{reset, store};
+        const bool      reset      = _stagedParameters.erase(gr::tag::kResetDefaults.shortKey()) > 0UZ;
+        const bool      store      = _stagedParameters.erase(gr::tag::kStoreDefaults.shortKey()) > 0UZ;
+        const bool      stateReset = _stagedParameters.erase(gr::tag::kContextReset.shortKey()) > 0UZ;
+        return std::tuple{reset, store, stateReset};
     }();
     if (resetRequested) {
         resetDefaults();
@@ -674,7 +761,12 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
         }
         return result;
     }
-    std::lock_guard lg(_mutex);
+    const gr::on_scope_exit resetStateAfterApplying{[this, stateResetRequested] { // after `lg` releases the mutex, as resetDefaults() calls reset()
+        if (stateResetRequested && _layout->reset != nullptr) {
+            _layout->reset(_block);
+        }
+    }};
+    std::lock_guard         lg(_mutex);
 
     const bool   hasSettingsChanged = _layout->acceptsSettings != nullptr;
     property_map oldSettings;

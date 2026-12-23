@@ -165,6 +165,45 @@ const boost::ut::suite<"Events"> _events = [] {
         expect(eq(text.view().size(), text.chars.size() - 1UZ)) << "truncated, still terminated";
     };
 
+    "a delayed decision in a device slot keeps its root keys and context with ctx_time; its start tuple whole for every selector that parses"_test = [] {
+        constexpr std::string_view kLongestEventName = "GTK7BC1L_TO_PLTKMH2__GU"; // the longest name in the FAIR event list
+        const auto                 inSlot            = [&](std::string_view context, std::array<std::byte, gr::kDeviceEventSlotBytes>& slot) {
+            gr::property_map decision;
+            decision.insert_or_assign(gr::tag::kTriggerName.key(), std::string(kLongestEventName));
+            decision.insert_or_assign(gr::tag::kTriggerTime.key(), std::uint64_t{7U});
+            decision.insert_or_assign(gr::tag::kTriggerOffset.key(), 0.5f);
+            decision.insert_or_assign(gr::tag::kTriggerTimeError.key(), std::uint64_t{3U});
+            decision.insert_or_assign(gr::tag::kContext.key(), std::string(context));
+            decision.insert_or_assign(gr::tag::kContextTime.key(), std::uint64_t{5U});
+            gr::property_map start;
+            start.insert_or_assign(gr::tag::kTriggerName.key(), std::string(kLongestEventName));
+            start.insert_or_assign(gr::tag::kTriggerTime.key(), std::uint64_t{2U});
+            start.insert_or_assign(gr::tag::kTriggerOffset.key(), 0.25f);
+            gr::property_map_view event     = gr::formatEvent(slot, primitives::kEventKeys);
+            const auto            withStart = [&](gr::property_map_view& details) { return primitives::writeReference(details, gr::property_map_view{start}); };
+            expect(primitives::writeEvent(event, kLongestEventName, gr::property_map_view{decision}, primitives::kReferenceKeys, withStart)) << "the event stands";
+            expect(eq(event.value_or<std::uint64_t>(gr::tag::kTriggerTime.key(), 0U), 7U));
+            expect(eq(event.value_or<float>(gr::tag::kTriggerOffset.key(), 0.f), 0.5f));
+            expect(eq(event.value_or<std::uint64_t>(gr::tag::kTriggerTimeError.key(), 0U), 3U));
+            expect(eq(event.get_if<std::string_view>(gr::tag::kContext.key()).value_or(std::string_view{}), context));
+            expect(eq(event.value_or<std::uint64_t>(gr::tag::kContextTime.key(), 0U), 5U));
+            const auto details = event.get_if<gr::property_map_view>(gr::tag::kTriggerMetaInfo.key());
+            if (!details) {
+                return 0UZ;
+            }
+            expect(details->contains(gr::tag::kTriggerName.key())) << "kept keys are the leading ones: the start's name first";
+            return details->size();
+        };
+        // BPCID 22 bit, GID 12 bit, SID 12 bit, BPID 14 bit, as the FAIR timing message carries them
+        constexpr std::string_view                                                        kLongestFairSelector = "FAIR.SELECTOR.C=4194303:T=4095:S=4095:P=16383";
+        constexpr std::string_view                                                        kLongestParsed       = "FAIR.SELECTOR.C=2147483647:T=2147483647:S=2147483647:P=2147483647";
+        alignas(gr::pmt::kBlobAlignment) std::array<std::byte, gr::kDeviceEventSlotBytes> slot{};
+        expect(eq(inSlot(kLongestFairSelector, slot), std::size_t{primitives::kReferenceKeys})) << "no key of the start tuple left out";
+        expect(eq(inSlot(kLongestParsed, slot), std::size_t{primitives::kReferenceKeys})) << "nor of the longest selector that parses";
+        const std::string overlong(gr::kDeviceEventSlotBytes / 3UZ, 'x');
+        expect(inSlot(overlong, slot) < std::size_t{primitives::kReferenceKeys}) << "trigger_meta_info degrades from the end, the event does not fail";
+    };
+
     "a held event is a copy of its image, and one beyond a device slot is refused there"_test = [] {
         const gr::property_map small = primitives::makeEvent("edge");
         primitives::HeldEvent  held;

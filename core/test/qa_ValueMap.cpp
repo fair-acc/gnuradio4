@@ -26,9 +26,12 @@ const boost::ut::suite<"ValueMap - canonical key registry"> _registry_suite = []
     namespace k = gr::pmt::keys;
     using gr::pmt::Value;
 
-    "the registry holds the tag keys, then the message keys"_test = [] {
-        expect(eq(k::kCanonical.size(), 72UZ));
-        expect(eq(k::kTagKeys.size(), 37UZ));
+    "the registry holds the tag keys, then the message keys, then the appended tag keys"_test = [] {
+        expect(eq(k::kCanonical.size(), 74UZ));
+        expect(eq(k::kTagKeys.size(), 39UZ));
+        expect(eq(k::lookupShortId("ctx_expire"), std::uint16_t{0x0049}));
+        expect(eq(k::lookupShortId("ctx_reset"), std::uint16_t{0x004A}));
+        expect(k::isMessageKeyId(0x0048) && !k::isMessageKeyId(0x0049));
     };
 
     "the estimated frame rate, bandwidth and band edges are canonical, after acquisition_flags"_test = [] {
