@@ -150,7 +150,7 @@ void sendDeferredError(TBlock& block) noexcept {
     }
 }
 
-inline constexpr std::uint32_t    kEventKeys         = 6U;
+inline constexpr std::uint32_t    kEventKeys         = 7U;
 inline constexpr std::string_view kIncompleteTrigger = "a trigger lacking 'gr:trigger_time' or 'gr:trigger_offset' was acted on";
 
 /// an empty `trigger_name` takes the block's `name` when the block starts, set as a setting so that no upstream tag renames it
@@ -191,6 +191,7 @@ template<typename TDetails = std::remove_cvref_t<decltype(kNoDetails)>>
     copy.template operator()<float>(gr::tag::kTriggerOffset.key());
     copy.template operator()<std::uint64_t>(gr::tag::kTriggerTimeError.key());
     copy.template operator()<std::string_view>(gr::tag::kContext.key());
+    copy.template operator()<std::uint64_t>(gr::tag::kContextTime.key());
     if (nDetails == 0U || !complete) {
         return complete;
     }
