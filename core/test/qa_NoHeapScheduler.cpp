@@ -5,9 +5,11 @@
 
 #include <boost/ut.hpp>
 
+#include <gnuradio-4.0/DeviceGroup.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/MemoryAllocators.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/basic/Loop.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
 using namespace boost::ut;
@@ -47,6 +49,19 @@ struct GlobalNewSentinel {
 
 [[gnu::noinline]] void operator delete(void* p) noexcept { std::free(p); }
 [[gnu::noinline]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+struct CountPasses : gr::Block<CountPasses> {
+    gr::PortIn<float>  in;
+    gr::PortOut<float> out;
+    GR_MAKE_REFLECTABLE(CountPasses, in, out);
+
+    std::size_t passes = 0UZ;
+
+    [[nodiscard]] float processOne(float x) noexcept {
+        ++passes;
+        return x;
+    }
+};
 
 const boost::ut::suite<"Graph + Scheduler heap-discipline tracking"> _noHeapSched = [] {
     // no construction/wiring budget asserted: env-dependent (thread-pool worker count scales with cores); belongs to featGraphOnMcu.
@@ -106,6 +121,59 @@ const boost::ut::suite<"Graph + Scheduler heap-discipline tracking"> _noHeapSche
         expect(gt(performed, 0UZ)) << "superloop must actually execute work";
         expect(eq(hits, 0UZ)) << "steady-state superloop must not reach ::operator new";
         expect(eq(growth, 0UZ)) << "steady-state superloop must not grow the bump arena";
+
+        std::ignore = sched.changeStateTo(gr::lifecycle::State::REQUESTED_STOP);
+        std::ignore = sched.changeStateTo(gr::lifecycle::State::STOPPED);
+    };
+
+    // a region (a group running its members from work(), here a Repeat loop) adds no thread and no runtime allocation;
+    // no result falls in the window, since a result's tag costs what any tag costs (~3 KB on the default resource)
+    "a region's steady-state passes allocate no runtime memory"_test = [] {
+        auto                arenaPtr = std::make_unique<gr::pmr::OwnedStaticArenaResource<1UZ << 23U>>();
+        auto&               arena    = *arenaPtr;
+        gr::ResourceProfile profile{.data = &arena, .tag = &arena, .mechanics = &arena};
+
+        gr::Graph inner;
+        auto&     loop = inner.emplaceBlock<gr::basic::Loop<float>>({{"name", std::string("loop")}, {"max_iterations", gr::Size_t{1'000'000U}}});
+        auto&     body = inner.emplaceBlock<CountPasses>({{"name", std::string("body")}});
+        expect(inner.connect<"out", "in">(loop, body).has_value());
+        expect(inner.connect<"out", "next">(body, loop).has_value());
+        auto region = gr::makeDeviceGroup(std::move(inner), {"loop:more", "loop:test"});
+        expect(region.has_value()) << fatal;
+
+        gr::Graph         graph(profile);
+        auto&             src = graph.emplaceBlock<gr::testing::NullSource<float>>();
+        auto&             snk = graph.emplaceBlock<gr::testing::NullSink<float>>();
+        const std::string regionName(graph.addBlock(std::move(region->block))->uniqueName());
+        expect(graph.emplaceEdge(std::string_view(src.unique_name), "out", std::string_view(regionName), "loop:in", 4096UZ, 0, "src->region").has_value());
+        expect(graph.emplaceEdge(std::string_view(regionName), "loop:result", std::string_view(snk.unique_name), "in", 4096UZ, 0, "region->snk").has_value());
+
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> sched;
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.changeStateTo(gr::lifecycle::State::INITIALISED).has_value());
+        expect(sched.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << "externalStep start() must prime to RUNNING without spawning a worker";
+
+        gr::allocator::pmr::ScopedDefaultResource scoped(&arena);
+        for (int i = 0; i < 8; ++i) {
+            std::ignore = sched.step();
+        }
+        const std::size_t usedAfterWarmup = arena.used();
+
+        const std::size_t passesAfterWarmup = body.passes;
+        std::size_t       hits              = 0UZ;
+        {
+            GlobalNewSentinel sentinel;
+            for (int cycle = 0; cycle < 10'000; ++cycle) {
+                std::ignore = sched.step();
+            }
+            hits = sentinel.delta();
+        }
+        const std::size_t growth = arena.used() - usedAfterWarmup;
+        const std::size_t passes = body.passes - passesAfterWarmup;
+        std::fputs(std::format("[diag] region steady-state passes: {}, global-new hits: {}, arena growth: {} bytes\n", passes, hits, growth).c_str(), stderr);
+        expect(gt(passes, 0UZ)) << "the region must actually make passes";
+        expect(eq(hits, 0UZ)) << "a region's steady-state passes must not reach ::operator new";
+        expect(eq(growth, 0UZ)) << "a region's steady-state passes must not grow the bump arena";
 
         std::ignore = sched.changeStateTo(gr::lifecycle::State::REQUESTED_STOP);
         std::ignore = sched.changeStateTo(gr::lifecycle::State::STOPPED);
