@@ -16,6 +16,7 @@ gr_add_block_library(
           include/gnuradio-4.0/filter/FractionalDelay.hpp
           include/gnuradio-4.0/filter/Hilbert.hpp
           include/gnuradio-4.0/filter/MovingAverage.hpp
+          include/gnuradio-4.0/filter/OccurrenceDifference.hpp
           include/gnuradio-4.0/filter/PhaseUnwrap.hpp
           include/gnuradio-4.0/filter/DriftResampler.hpp
           include/gnuradio-4.0/filter/FrequencyEstimator.hpp

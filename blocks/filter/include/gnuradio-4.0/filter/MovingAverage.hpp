@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <format>
 #include <memory_resource>
 #include <span>
 #include <vector>
@@ -13,6 +14,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/device/ParallelFor.hpp>
 #include <gnuradio-4.0/meta/DeviceAnnotations.hpp>
 
@@ -594,6 +596,151 @@ using MovingAverage = Average<T, statistic, false>;
 
 template<typename T, Statistic statistic = Statistic::mean>
 using ExponentialAverage = Average<T, statistic, true>;
+
+GR_REGISTER_BLOCK(gr::filter::DataSetAverage, [T], [ float, double ])
+
+template<std::floating_point T>
+struct DataSetAverage : Block<DataSetAverage<T>> {
+    using Description = Doc<R""(@brief the mean and the variance of each position over the last `n_frames` DataSets, as one DataSet of two signals.
+
+The input holds one signal; the output holds its mean, then its biased variance in the unit squared, each with the newest input's axes, timestamp, meta information and timing events.
+`n_datasets` in the meta information counts the DataSets averaged: until the window fills, the ones seen so far.
+A DataSet flagged `incomplete` (a range cut short) is left out and counted in `n_incomplete`, so it does not restart the window.
+A DataSet flagged `ctx_reset` (its branch now serves another context) restarts the window, even when left out; the next output carries the flag on.
+A DataSet of another length restarts the window at that length and is counted in `n_restarts`; an empty DataSet, one of several signals, or one too long to hold `n_frames` of stops the block with an error.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kAverage>;
+    using Kernel      = detail::PositionAverage<T, Statistic::variance, false>;
+
+    PortIn<DataSet<T>>         in;
+    PortOut<DataSet<T>, Async> out;
+
+    Annotated<gr::Size_t, "window length", Doc<"DataSets averaged">, Limits<1U, MovingAverage<T>::kMaxLength>> n_frames     = 16U;
+    Annotated<gr::Size_t, "n restarts", Doc<"windows restarted by a DataSet of another length">>               n_restarts   = 0U;
+    Annotated<gr::Size_t, "n incomplete", Doc<"DataSets flagged incomplete, left out of the window">>          n_incomplete = 0U;
+
+    GR_MAKE_REFLECTABLE(DataSetAverage, in, out, n_frames, n_restarts, n_incomplete);
+
+    std::pmr::vector<T> _ring;
+    std::pmr::vector<T> _centre;
+    std::pmr::vector<T> _spread;
+    std::size_t         _head          = 0UZ;
+    std::size_t         _count         = 0UZ;
+    bool                _resetUnpassed = false; // a `ctx_reset` seen on a DataSet left out, for the next output
+
+    gr::work::Status processBulk(InputSpanLike auto& inSpan, OutputSpanLike auto& outSpan) {
+        std::size_t taken   = 0UZ;
+        std::size_t emitted = 0UZ;
+        for (; taken < inSpan.size() && emitted < outSpan.size(); ++taken) {
+            const DataSet<T>& input = inSpan[taken];
+            if (flagged(input, gr::tag::kContextReset.shortKey())) {
+                _centre.clear();
+                _resetUnpassed = true;
+            }
+            if (flagged(input, "incomplete")) {
+                n_incomplete = n_incomplete + 1U;
+                continue;
+            }
+            const std::size_t   length     = input.signal_values.size();
+            const std::uint64_t heldValues = std::uint64_t{length} * n_frames.value;
+            if (input.signal_names.size() != 1UZ || length == 0UZ || heldValues > MovingAverage<T>::kMaxStateSamples) [[unlikely]] {
+                this->emitErrorMessage("processBulk()", std::format("a DataSet of {} signals and {} values, over {} DataSets: one signal of at least one value, and at most {} values held, can be averaged", input.signal_names.size(), length, n_frames.value, MovingAverage<T>::kMaxStateSamples));
+                this->requestStop();
+                ++taken;
+                break;
+            }
+            outSpan[emitted] = averaged(input);
+            if (std::exchange(_resetUnpassed, false)) {
+                gr::tag::setAcquisitionFlag(outSpan[emitted].meta_information[0], gr::tag::kContextReset.shortKey());
+                outSpan[emitted].meta_information[1] = outSpan[emitted].meta_information[0];
+            }
+            ++emitted;
+        }
+        std::ignore = inSpan.consume(taken);
+        outSpan.publish(emitted);
+        return gr::work::Status::OK;
+    }
+
+    void reset() {
+        _centre.clear();
+        _resetUnpassed = false;
+        n_restarts     = 0U;
+        n_incomplete   = 0U;
+    }
+
+    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (gr::settings::changesValue(oldSettings, newSettings, "n_frames")) {
+            _centre.clear(); // the next DataSet sizes a new window
+        }
+    }
+
+    [[nodiscard]] static bool flagged(const DataSet<T>& dataSet, std::string_view flag) {
+        if (dataSet.meta_information.empty()) {
+            return false;
+        }
+        const auto details = property_map_view{dataSet.meta_information.front()}.get_if<property_map_view>(gr::tag::kTriggerMetaInfo.key());
+        const auto flags   = details ? details->get_if<property_map_view>(gr::tag::kAcquisitionFlags.key()) : std::optional<property_map_view>{};
+        return flags && flags->contains(flag);
+    }
+
+    [[nodiscard]] DataSet<T> averaged(const DataSet<T>& input) {
+        const std::size_t length = input.signal_values.size();
+        if (length != _centre.size()) {
+            n_restarts = n_restarts + (_centre.empty() ? 0U : 1U); // the first DataSet sizes the window
+            _centre.assign(length, T{0});
+            _spread.assign(length, T{0});
+            _ring.assign(length * n_frames.value, T{0});
+            _head  = 0UZ;
+            _count = 0UZ;
+        }
+
+        DataSet<T> result = input;
+        result.signal_values.resize(2UZ * length);
+        const Kernel kernel{.input = input.signal_values.data(), //
+            .output                = result.signal_values.data() + length,
+            .ring                  = _ring.data(),
+            .centre                = _centre.data(),
+            .spread                = _spread.data(),
+            .frameSize             = length,
+            .window                = n_frames.value,
+            .decimation            = 1UZ,
+            .nOut                  = 1UZ,
+            .head                  = _head,
+            .count                 = _count,
+            .alpha                 = T{0}};
+        using V             = stdx::native_simd<T>;
+        const auto forLanes = [&kernel](auto&& body) {
+            std::size_t lane = 0UZ;
+            for (; lane + V::size() <= kernel.nLanes(); lane += V::size()) {
+                body.template operator()<V>(lane);
+            }
+            for (; lane < kernel.nLanes(); ++lane) {
+                body.template operator()<T>(lane);
+            }
+        };
+        kernel.foldInto(0UZ, forLanes);
+        forLanes([&kernel]<typename TV>(std::size_t lane) { kernel.template emit<TV>(lane, 0UZ); });
+        std::ranges::copy(_centre, result.signal_values.begin());
+        _head  = (_head + 1UZ) % n_frames.value;
+        _count = std::min(_count + 1UZ, static_cast<std::size_t>(n_frames.value));
+
+        const std::pmr::string& name = input.signal_names.front();
+        const std::pmr::string  unit = input.signal_units.empty() ? std::pmr::string() : input.signal_units.front();
+        result.signal_names          = {std::pmr::string(std::format("{} mean", name)), std::pmr::string(std::format("{} variance", name))};
+        result.signal_units          = {unit, unit.empty() ? unit : std::pmr::string(std::format("({})²", unit))};
+        result.signal_quantities.resize(2UZ, input.signal_quantities.empty() ? std::pmr::string() : input.signal_quantities.front());
+        result.signal_ranges.resize(2UZ);
+        for (std::size_t signal = 0UZ; signal < 2UZ; ++signal) {
+            const auto [low, high]       = std::ranges::minmax(std::span(result.signal_values).subspan(signal * length, length));
+            result.signal_ranges[signal] = Range<T>{.min = low, .max = high};
+        }
+        property_map meta = input.meta_information.empty() ? property_map{} : input.meta_information.front();
+        meta.insert_or_assign(kDataSetCountKey, static_cast<gr::Size_t>(_count));
+        result.meta_information.assign(2UZ, meta);
+        const auto events = input.timing_events.empty() ? std::pmr::vector<typename DataSet<T>::idx_pmt_map>{} : input.timing_events.front();
+        result.timing_events.assign(2UZ, events);
+        return result;
+    }
+};
 
 } // namespace gr::filter
 

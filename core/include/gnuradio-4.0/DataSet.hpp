@@ -6,6 +6,7 @@
 #include <map>
 #include <memory_resource>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -15,6 +16,8 @@
 #include "Tag.hpp"
 
 namespace gr {
+
+inline constexpr std::string_view kDataSetCountKey = "n_datasets"; // meta_information key: the DataSets an aggregate, such as an average, combines
 
 struct LayoutRight {};
 
