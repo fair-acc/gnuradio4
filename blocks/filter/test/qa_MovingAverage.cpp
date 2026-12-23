@@ -14,6 +14,7 @@
 
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetHelper.hpp>
 #include <gnuradio-4.0/filter/MovingAverage.hpp>
 #include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/test/DeviceTestHelper.hpp>
@@ -471,10 +472,159 @@ static_assert(!gr::filter::detail::Averageable<float, Statistic::sum, true>, "an
 static_assert(std::same_as<gr::filter::MovingAverage<std::complex<float>, Statistic::rms>::TOut, float>);
 static_assert(std::same_as<gr::filter::MovingAverage<std::complex<float>, Statistic::sum>::TOut, std::complex<float>>);
 
+[[nodiscard]] gr::DataSet<float> currentOf(std::vector<float> values) {
+    gr::DataSet<float> dataSet;
+    dataSet.signal_names      = {"current"};
+    dataSet.signal_quantities = {"current"};
+    dataSet.signal_units      = {"A"};
+    dataSet.extents           = {static_cast<std::int32_t>(values.size())};
+    dataSet.axis_names        = {"index"};
+    dataSet.axis_units        = {""};
+    dataSet.axis_values       = {std::views::iota(0, dataSet.extents[0]) | std::views::transform([](int i) { return static_cast<float>(i); }) | std::ranges::to<std::pmr::vector<float>>()};
+    dataSet.signal_values.assign(values.begin(), values.end());
+    dataSet.signal_ranges.resize(1UZ);
+    dataSet.meta_information.resize(1UZ);
+    dataSet.timing_events.resize(1UZ);
+    return dataSet;
+}
+
+[[nodiscard]] std::vector<float> valuesOf(const gr::DataSet<float>& dataSet) { return {dataSet.signal_values.begin(), dataSet.signal_values.end()}; }
+
+/** a running `DataSetAverage` fed and read through ports */
+struct AverageRig {
+    gr::filter::DataSetAverage<float> block;
+    gr::PortOut<gr::DataSet<float>>   source;
+    gr::PortIn<gr::DataSet<float>>    sink;
+
+    explicit AverageRig(gr::property_map settings) : block(std::move(settings)) {
+        expect(source.connect(block.in).has_value()) << fatal;
+        expect(block.out.connect(sink).has_value()) << fatal;
+        block.init(block.progress);
+        expect(block.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << fatal;
+    }
+
+    [[nodiscard]] std::vector<gr::DataSet<float>> feed(const std::vector<gr::DataSet<float>>& inputs) {
+        {
+            auto span = source.streamWriter().reserve<gr::SpanReleasePolicy::ProcessAll>(inputs.size());
+            std::ranges::copy(inputs, span.begin());
+            span.publish(inputs.size());
+        }
+        std::ignore = block.work(inputs.size());
+        auto out    = sink.streamReader().get<gr::SpanReleasePolicy::ProcessAll>(sink.streamReader().available());
+        return {out.begin(), out.end()};
+    }
+};
+
+const auto dataSetForm = [] {
+    using gr::filter::DataSetAverage;
+    constexpr float kTolerance = 1e-6f;
+    const auto      closeTo    = [](const std::vector<float>& got, const std::vector<float>& want) { return std::ranges::equal(got, want, [](float a, float b) { return std::abs(a - b) <= kTolerance * std::max(1.f, std::abs(b)); }); };
+    const auto      countOf    = [](const gr::DataSet<float>& averaged) { return averaged.meta_information[0].value_or<gr::Size_t>(gr::kDataSetCountKey, 0U); };
+
+    "positions k, 2k and 3k over the DataSets k = 1 to 4 average to 2.5 p, with the biased variance 1.25 p^2"_test = [&] {
+        AverageRig rig({{"n_frames", gr::Size_t(4)}});
+        const auto averaged = rig.feed({currentOf({1.f, 2.f, 3.f}), currentOf({2.f, 4.f, 6.f}), currentOf({3.f, 6.f, 9.f}), currentOf({4.f, 8.f, 12.f})});
+        expect(fatal(eq(averaged.size(), 4UZ)));
+        const gr::DataSet<float>& last = averaged.back();
+        expect(closeTo(valuesOf(last), {2.5f, 5.f, 7.5f, 1.25f, 5.f, 11.25f})) << std::format("{}", valuesOf(last));
+        expect(gr::dataset::checkConsistency(last, "averaged").has_value()) << "a meta information and a timing event entry per signal";
+        expect(last.signal_names == std::pmr::vector<std::pmr::string>{"current mean", "current variance"});
+        expect(last.signal_units == std::pmr::vector<std::pmr::string>{"A", "(A)²"});
+        expect(eq(countOf(last), 4U));
+        expect(last.signal_ranges.size() == 2UZ && last.signal_ranges[1].max == 11.25f);
+    };
+
+    "with n_frames 2 the third DataSet pushes out the first: 2 and 3 average to 2.5, variance 0.25"_test = [&] {
+        AverageRig rig({{"n_frames", gr::Size_t(2)}});
+        const auto averaged = rig.feed({currentOf({1.f}), currentOf({2.f}), currentOf({3.f})});
+        expect(fatal(eq(averaged.size(), 3UZ)));
+        expect(closeTo(valuesOf(averaged.back()), {2.5f, 0.25f})) << std::format("{}", valuesOf(averaged.back()));
+        expect(eq(countOf(averaged.back()), 2U));
+    };
+
+    "a DataSet of another length restarts the window there, and the restart is counted"_test = [&] {
+        AverageRig rig({{"n_frames", gr::Size_t(4)}});
+        const auto averaged = rig.feed({currentOf({1.f, 1.f}), currentOf({3.f, 3.f}), currentOf({5.f})});
+        expect(fatal(eq(averaged.size(), 3UZ)));
+        expect(closeTo(valuesOf(averaged.back()), {5.f, 0.f})) << "nothing of the shorter window's predecessors";
+        expect(eq(countOf(averaged.back()), 1U));
+        expect(eq(rig.block.n_restarts.value, 1U)) << "the first DataSet sizes the window, it does not restart it";
+        rig.block.reset();
+        expect(eq(rig.block.n_restarts.value, 0U));
+        const auto afterReset = rig.feed({currentOf({7.f})});
+        expect(afterReset.size() == 1UZ && closeTo(valuesOf(afterReset.front()), {7.f, 0.f})) << "reset empties the window";
+    };
+
+    "a DataSet flagged incomplete is left out and counted: the window keeps its history"_test = [&] {
+        gr::DataSet<float> cut = currentOf({9.f});
+        cut.meta_information[0].insert_or_assign(gr::tag::kTriggerMetaInfo.key(), gr::property_map{{std::string(gr::tag::kAcquisitionFlags.key()), gr::property_map{{"incomplete", true}}}});
+        AverageRig rig({{"n_frames", gr::Size_t(4)}});
+        const auto averaged = rig.feed({currentOf({1.f, 1.f}), currentOf({3.f, 3.f}), cut, currentOf({5.f, 5.f})});
+        expect(fatal(eq(averaged.size(), 3UZ))) << "nothing put out for the cut DataSet";
+        expect(closeTo(valuesOf(averaged.back()), {3.f, 3.f, 8.f / 3.f, 8.f / 3.f})) << "1, 3 and 5: mean 3, biased variance 8/3";
+        expect(eq(rig.block.n_incomplete.value, 1U));
+        expect(eq(rig.block.n_restarts.value, 0U));
+    };
+
+    "a DataSet flagged ctx_reset restarts the window without counting a restart; a mere context change does not"_test = [&] {
+        const auto flaggedAs = [](gr::DataSet<float> dataSet, std::initializer_list<std::string_view> flags) {
+            for (const std::string_view flag : flags) {
+                gr::tag::setAcquisitionFlag(dataSet.meta_information[0], flag);
+            }
+            return dataSet;
+        };
+        const auto inContext = [](gr::DataSet<float> dataSet, std::string context) {
+            dataSet.meta_information[0].insert_or_assign(gr::tag::kContext.key(), std::move(context));
+            return dataSet;
+        };
+        AverageRig rig({{"n_frames", gr::Size_t(4)}});
+        const auto averaged = rig.feed({inContext(currentOf({1.f}), "B"), inContext(currentOf({3.f}), "D"), flaggedAs(inContext(currentOf({8.f}), "D"), {gr::tag::kContextReset.shortKey()}), currentOf({10.f})});
+        expect(fatal(eq(averaged.size(), 4UZ)));
+        expect(closeTo(valuesOf(averaged[1]), {2.f, 1.f})) << "D's first DataSet averages with B's: no flag, no restart";
+        expect(closeTo(valuesOf(averaged[2]), {8.f, 0.f})) << "the flagged DataSet starts the window";
+        expect(closeTo(valuesOf(averaged[3]), {9.f, 1.f}));
+        expect(eq(rig.block.n_restarts.value, 0U));
+
+        const auto cutAndReset = rig.feed({flaggedAs(currentOf({20.f}), {"incomplete", gr::tag::kContextReset.shortKey()}), currentOf({30.f})});
+        expect(fatal(eq(cutAndReset.size(), 1UZ))) << "the cut DataSet is left out";
+        expect(closeTo(valuesOf(cutAndReset[0]), {30.f, 0.f})) << "but its flag still restarted the window";
+        expect(DataSetAverage<float>::flagged(cutAndReset[0], gr::tag::kContextReset.shortKey())) << "and goes out with the next average";
+        expect(eq(rig.block.n_incomplete.value, 1U));
+    };
+
+    "the newest DataSet's timestamp, context and ctx_time carry over"_test = [&] {
+        const auto occurrence = [](std::string_view context, std::uint64_t ctxTime, std::int64_t timestamp) {
+            gr::DataSet<float> dataSet = currentOf({1.f});
+            dataSet.timestamp          = timestamp;
+            dataSet.meta_information[0].insert_or_assign(gr::tag::kContext.key(), std::string(context));
+            dataSet.meta_information[0].insert_or_assign(gr::tag::kContextTime.key(), ctxTime);
+            return dataSet;
+        };
+        AverageRig rig({{"n_frames", gr::Size_t(4)}});
+        const auto averaged = rig.feed({occurrence("A", 1000U, 10), occurrence("B", 2000U, 20)});
+        expect(fatal(eq(averaged.size(), 2UZ)));
+        expect(eq(averaged.back().timestamp, 20));
+        expect(eq(averaged.back().meta_information[0].value_or<std::string_view>(gr::tag::kContext.key(), std::string_view{}), std::string_view{"B"}));
+        expect(eq(averaged.back().meta_information[0].value_or<std::uint64_t>(gr::tag::kContextTime.key(), 0U), 2000U));
+    };
+
+    "a DataSet of two signals, or an empty one, stops the block: neither it nor anything after it is put out"_test = [] {
+        gr::DataSet<float> twoSignals = currentOf({1.f, 2.f});
+        twoSignals.signal_names       = {"current", "voltage"};
+        for (const gr::DataSet<float>& refused : {twoSignals, currentOf({})}) {
+            AverageRig rig({});
+            const auto out = rig.feed({refused, currentOf({1.f})});
+            expect(out.empty()) << "the output only ever holds averages";
+            expect(rig.block.state() == gr::lifecycle::State::STOPPED) << "the stop requested in processBulk is settled by the same work() call";
+        }
+    };
+};
+
 } // namespace
 
 int main() {
     "MovingAverage and ExponentialAverage"_test = definitions;
     "MovingAverage on every domain"_test        = domains;
+    "DataSetAverage"_test                       = dataSetForm;
     return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0;
 }

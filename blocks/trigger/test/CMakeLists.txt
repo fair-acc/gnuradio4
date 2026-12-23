@@ -38,6 +38,7 @@ if(TARGET gnuradio-expression)
   add_trigger_test(qa_Gating)
   add_trigger_test(qa_Predicate)
   add_trigger_test(qa_Routing)
+  target_link_libraries(qa_Routing PRIVATE gr-filter)
   add_trigger_test(qa_TriggerDevice)
 endif()
 

@@ -7,6 +7,8 @@
 #include <vector>
 
 #include <gnuradio-4.0/basic/Mux.hpp>
+#include <gnuradio-4.0/basic/StreamToDataSet.hpp>
+#include <gnuradio-4.0/filter/MovingAverage.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
 #include <gnuradio-4.0/testing/EventScript.hpp>
@@ -697,6 +699,131 @@ const boost::ut::suite<"Demux spare outputs"> _demuxSpareOutputs = [] {
         expect(resets == std::vector<std::size_t>{0UZ, room}) << std::format("A's claim and B's, each once: {}", resets);
         expect(eq(rest.streamReader().available(), 0UZ)) << "the claim waits on its output, not on unmatched";
         expect(eq(split.n_no_free_output_runs.value, 0U));
+    };
+};
+
+enum class Expiry : std::uint8_t { withNewContext, targeted, none };
+
+struct PoolOutcome {
+    std::array<std::vector<float>, 3UZ>              sums;           // per spare output, a running sum of its samples
+    std::array<std::vector<gr::DataSet<float>>, 3UZ> averages;       // per spare output, its captures averaged
+    std::array<std::vector<std::string>, 3UZ>        storedContexts; // per spare output, those its capture block holds settings for
+    std::size_t                                      unmatched        = 0UZ;
+    gr::Size_t                                       noFreeOutputRuns = 0U;
+};
+
+constexpr std::size_t   kOccurrence = 10UZ; // samples per occurrence of a context
+constexpr std::uint64_t kMs         = 1'000'000U;
+constexpr std::uint64_t kAnchorNs   = 1'700'000'000'000'000'000U;
+
+/** occurrence k of `pattern` starts at sample 10 k and 10 k ms in the context of its letter, over a ramp (sample s is s), into a context Demux of three spare outputs;
+ * each output feeds a running sum, and a capture (2 samples before each occurrence, 5 from it) holding a `signal_name` per context, averaged */
+[[nodiscard]] PoolOutcome runPool(std::string_view pattern, Expiry expiry) {
+    using namespace boost::ut;
+    gr::testing::GraphFixture fixture;
+    const auto                nSamples = static_cast<gr::Size_t>((pattern.size() + 1UZ) * kOccurrence);
+    auto&                     source   = fixture.emplace<gr::testing::TagSource<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, {"n_samples_max", nSamples}, {"mark_tag", false}});
+    const std::uint64_t       before   = kAnchorNs + 85U * kMs; // after the last B (70 ms) and the C (80 ms), before the As that follow
+    bool                      firstD   = true;
+    for (std::size_t k = 0UZ; k < pattern.size(); ++k) {
+        const std::uint64_t at   = kAnchorNs + k * kOccurrence * kMs;
+        const bool          newD = pattern[k] == 'D' && std::exchange(firstD, false);
+        if (newD && expiry == Expiry::targeted) {
+            source._tags.push_back({k * kOccurrence - 5UZ, {gr::tag::kContext(std::string("B")), gr::tag::kContextExpire(before)}});
+        }
+        gr::property_map tag{gr::tag::kTriggerName(std::string("bpc")), gr::tag::kTriggerTime(at), gr::tag::kContext(std::string(1UZ, pattern[k])), gr::tag::kContextTime(at)};
+        if (newD && expiry == Expiry::withNewContext) {
+            tag.insert_or_assign(std::string_view{gr::tag::kContextExpire.key()}, before);
+        }
+        source._tags.push_back({k * kOccurrence, std::move(tag)});
+    }
+    auto& split = fixture.emplace<Demux<float, 0UZ, Routing::context>>({{"contexts", std::vector<std::string>{}}, {"n_spare_outputs", gr::Size_t{3U}}});
+    auto& rest  = fixture.emplace<Collect>();
+    expect(fixture.connect<"out", "in">(source, split).has_value());
+    expect(fixture.graph.connect(split, gr::PortDefinition{std::string("unmatched")}, rest, gr::PortDefinition{std::string("in")}).has_value());
+
+    std::array<Collect*, 3UZ>                              sums{};
+    std::array<gr::basic::StreamToDataSet<float>*, 3UZ>    captures{};
+    std::array<gr::testing::DataSetCollector<float>*, 3UZ> averages{};
+    for (std::size_t output = 0UZ; output < 3UZ; ++output) {
+        auto& sum        = fixture.emplace<RunningSum>();
+        sums[output]     = &fixture.emplace<Collect>();
+        captures[output] = &fixture.emplace<gr::basic::StreamToDataSet<float>>({{"filter", std::string("bpc")}, {"n_pre", gr::Size_t{2U}}, {"n_post", gr::Size_t{5U}}});
+        auto& average    = fixture.emplace<gr::filter::DataSetAverage<float>>({{"n_frames", gr::Size_t{4U}}});
+        averages[output] = &fixture.emplace<gr::testing::DataSetCollector<float>>();
+        for (const std::string context : {"A", "B", "C", "D"}) {
+            expect(captures[output]->settings().set({{"signal_name", context}}, gr::SettingsCtx(kAnchorNs - 1000U * kMs, context)).empty());
+        }
+        const gr::PortDefinition port{std::format("out#{}", output)};
+        expect(fixture.graph.connect(split, port, sum, gr::PortDefinition{std::string("in")}).has_value());
+        expect(fixture.graph.connect(split, port, *captures[output], gr::PortDefinition{std::string("in")}).has_value());
+        expect(fixture.connect<"out", "in">(sum, *sums[output]).has_value());
+        expect(fixture.connect<"out", "in">(*captures[output], average).has_value());
+        expect(fixture.connect<"out", "in">(average, *averages[output]).has_value());
+    }
+    expect(fixture.run().has_value()) << "the graph finishes";
+
+    PoolOutcome outcome;
+    outcome.unmatched        = rest._samples.size();
+    outcome.noFreeOutputRuns = split.n_no_free_output_runs.value;
+    for (std::size_t output = 0UZ; output < 3UZ; ++output) {
+        outcome.sums[output]           = sums[output]->_samples;
+        outcome.averages[output]       = averages[output]->_sets;
+        outcome.storedContexts[output] = std::ranges::to<std::vector<std::string>>(captures[output]->settings().getStoredAll() | std::views::keys);
+    }
+    return outcome;
+}
+
+/** the running sum restarted at the first sample of the last `n` samples */
+[[nodiscard]] bool restartedFor(const std::vector<float>& sums, std::size_t n, float firstSample) { return sums.size() >= n && sums[sums.size() - n] == firstSample; }
+
+/** the newest average holds one capture, of the context of `name`, of samples from `firstSample` on only */
+[[nodiscard]] bool averagesOnlyFrom(const std::vector<gr::DataSet<float>>& averages, std::string_view name, float firstSample) {
+    if (averages.empty()) {
+        return false;
+    }
+    const gr::DataSet<float>& newest = averages.back();
+    const std::size_t         length = newest.signal_values.size() / 2UZ;
+    const bool                fresh  = newest.meta_information[0].value_or<gr::Size_t>(gr::kDataSetCountKey, 0U) == 1U;
+    const bool                own    = std::ranges::all_of(std::span(newest.signal_values).first(length), [firstSample](float mean) { return mean >= firstSample; });
+    return fresh && own && std::string_view{newest.signal_names[0]} == std::format("{} mean", name);
+}
+
+const boost::ut::suite<"Demux spare outputs, end to end"> _demuxSpareOutputsEndToEnd = [] {
+    using namespace boost::ut;
+
+    "ABABBAABCAAAAAA, then D with an expiry after the last B and C: D takes B's output and starts over, A keeps its own and its settings"_test = [] {
+        const PoolOutcome found = runPool("ABABBAABCAAAAAADDAB", Expiry::withNewContext);
+        expect(eq(found.unmatched, 0UZ));
+        expect(eq(found.noFreeOutputRuns, 0U));
+        expect(restartedFor(found.sums[1], 2UZ * kOccurrence, 150.f)) << std::format("D's sum starts at its first sample, 150: {}", found.sums[1]);
+        expect(eq(found.sums[1].back(), 3190.f)) << "the samples 150 to 169, none of B";
+        expect(averagesOnlyFrom(found.averages[1], "D", 150.f)) << "D's average, under D's pre-stored signal name, holds no capture of B";
+        expect(found.storedContexts[1] == std::vector<std::string>{"", "D"}) << "on B's former branch only D's settings survive";
+        expect(found.storedContexts[0] == std::vector<std::string>{"", "A"}) << "A, seen after the expiry time, keeps its settings";
+        expect(!found.averages[0].empty() && found.averages[0].back().signal_names[0] == "A mean") << "A's captures still carry A's settings";
+        expect(restartedFor(found.sums[2], 2UZ * kOccurrence, 180.f)) << std::format("a returning B takes C's freed output and starts over: {}", found.sums[2]);
+    };
+
+    "ABABBAABCAAAAAA, an expiry of B alone, then D: D takes B's output and starts over, C keeps its own"_test = [] {
+        const PoolOutcome found = runPool("ABABBAABCAAAAAADDAB", Expiry::targeted);
+        expect(restartedFor(found.sums[1], 2UZ * kOccurrence, 150.f)) << std::format("{}", found.sums[1]);
+        expect(eq(found.sums[1].back(), 3190.f));
+        expect(averagesOnlyFrom(found.averages[1], "D", 150.f));
+        expect(found.storedContexts[1] == std::vector<std::string>{"", "A", "C", "D"}) << "only B's settings expire";
+        expect(found.storedContexts[0] == std::vector<std::string>{"", "A", "C", "D"});
+        expect(eq(found.noFreeOutputRuns, 1U)) << "the returning B finds A, D and C holding the three outputs";
+        expect(eq(found.unmatched, 2UZ * kOccurrence));
+    };
+
+    "ABABBAABCAAAAAA, then D without an expiry: D finds no free output and B's branch keeps its state"_test = [] {
+        const PoolOutcome found = runPool("ABABBAABCAAAAAADDAB", Expiry::none);
+        expect(eq(found.noFreeOutputRuns, 2U)) << "both runs of D";
+        expect(eq(found.unmatched, 2UZ * kOccurrence));
+        expect(restartedFor(found.sums[1], 2UZ * kOccurrence, 1860.f)) << std::format("B's sum goes on from 1680, its earlier samples: {}", found.sums[1]);
+        for (const std::vector<std::string>& stored : found.storedContexts) {
+            expect(stored == std::vector<std::string>{"", "A", "B", "C", "D"});
+        }
     };
 };
 
