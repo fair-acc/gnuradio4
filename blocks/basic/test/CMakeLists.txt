@@ -1,6 +1,7 @@
 add_ut_test(qa_Converter)
 add_ut_test(qa_SwapEndianness)
 add_ut_test(qa_Mux)
+add_ut_test(qa_Loop)
 add_ut_test(qa_Repeat)
 add_ut_test(qa_KeepMInN)
 add_ut_test(qa_StreamToTensor)
