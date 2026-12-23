@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="270" viewBox="0 0 800 270" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif"><defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6f8c"/></marker><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2a8c8c"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7b4f9e"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b8792a"/></marker><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7a9a"/></marker><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8a96a3"/></marker></defs><rect x="1" y="1" width="798" height="268" rx="12" fill="#f8fafb" stroke="#dfe5ea"/>
+<rect x="16" y="98" width="76" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="54.0" y="122.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">value</text>
+<rect x="16" y="152" width="76" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="54.0" y="176.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">select</text>
+<rect x="116" y="18" width="560" height="236" rx="10" fill="#f3edf7" stroke="#7b4f9e" stroke-width="1.5"/>
+<text x="130" y="40" font-size="14" fill="#7b4f9e" text-anchor="start" font-weight="bold">Case</text>
+<rect x="146" y="104" width="96" height="70" rx="7" fill="#ffffff" stroke="#7b4f9e" stroke-width="1.3"/>
+<text x="194.0" y="143.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="bold">Case</text>
+<path d="M 92 118 L 146 118" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<text x="104" y="112" font-size="11.5" fill="#2b6f8c" text-anchor="middle" font-weight="normal">in</text>
+<path d="M 92 172 L 120 172 L 120 160 L 146 160" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<rect x="320" y="56" width="180" height="40" rx="7" fill="#ffffff" stroke="#2e7a9a" stroke-width="1.3"/>
+<text x="410.0" y="80.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">branch 0</text>
+<rect x="320" y="170" width="180" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="410.0" y="194.5" font-size="13" fill="#5b6b7a" text-anchor="middle" font-weight="normal">branch 1</text>
+<path d="M 242 118 L 280 118 L 280 76 L 320 76" fill="none" stroke="#2e7a9a" stroke-width="1.6" marker-end="url(#a4)"/>
+<text x="300" y="70" font-size="11.5" fill="#2e7a9a" text-anchor="middle" font-weight="normal">out#0</text>
+<path d="M 242 160 L 280 160 L 280 190 L 320 190" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<text x="300" y="204" font-size="11.5" fill="#8a96a3" text-anchor="middle" font-weight="normal">out#1</text>
+<path d="M 500 76 L 540 76 L 540 132 L 242 132" fill="none" stroke="#2e7a9a" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a4)"/>
+<text x="570" y="108" font-size="11.5" fill="#2e7a9a" text-anchor="middle" font-weight="normal">next#0</text>
+<path d="M 500 190 L 540 190 L 540 146 L 242 146" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<text x="570" y="172" font-size="11.5" fill="#8a96a3" text-anchor="middle" font-weight="normal">next#1</text>
+<path d="M 194 174 L 194 234 L 696 234" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<text x="420" y="229" font-size="11.5" fill="#2b6f8c" text-anchor="middle" font-weight="normal">result</text>
+<rect x="700" y="214" width="88" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="744.0" y="238.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">out</text>
+</svg>

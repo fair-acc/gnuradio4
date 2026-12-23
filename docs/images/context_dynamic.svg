@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="300" viewBox="0 0 860 300" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif"><defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6f8c"/></marker><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2a8c8c"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7b4f9e"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b8792a"/></marker><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7a9a"/></marker><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8a96a3"/></marker></defs><rect x="1" y="1" width="858" height="298" rx="12" fill="#f8fafb" stroke="#dfe5ea"/>
+<text x="24" y="70" font-size="13" fill="#1f2d3a" text-anchor="start" font-weight="bold">context</text>
+<text x="24" y="120" font-size="13" fill="#1f2d3a" text-anchor="start" font-weight="normal">out#0</text>
+<text x="24" y="160" font-size="13" fill="#1f2d3a" text-anchor="start" font-weight="normal">out#1</text>
+<text x="24" y="200" font-size="13" fill="#1f2d3a" text-anchor="start" font-weight="normal">out#2</text>
+<rect x="96" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="112.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="96" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="112.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="96" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="96" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="131" y="50" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="147.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="131" y="100" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="131" y="140" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="147.0" y="159.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="131" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="166" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="182.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="166" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="182.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="166" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="166" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="201" y="50" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="217.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="201" y="100" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="201" y="140" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="217.0" y="159.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="201" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="236" y="50" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="252.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="236" y="100" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="236" y="140" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="252.0" y="159.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="236" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="271" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="287.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="271" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="287.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="271" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="271" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="306" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="322.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="306" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="322.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="306" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="306" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="341" y="50" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="357.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="341" y="100" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="341" y="140" width="32" height="30" rx="5" fill="#b8792a"/>
+<text x="357.0" y="159.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">B</text>
+<rect x="341" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="376" y="50" width="32" height="30" rx="5" fill="#7b4f9e"/>
+<text x="392.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">C</text>
+<rect x="376" y="100" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="376" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="376" y="180" width="32" height="30" rx="5" fill="#7b4f9e"/>
+<text x="392.0" y="199.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">C</text>
+<rect x="411" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="427.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="411" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="427.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="411" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="411" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="446" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="462.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="446" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="462.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="446" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="446" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="481" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="497.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="481" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="497.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="481" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="481" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="516" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="532.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="516" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="532.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="516" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="516" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="551" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="567.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="551" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="567.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="551" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="551" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="586" y="50" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="602.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="586" y="100" width="32" height="30" rx="5" fill="#2e7a9a"/>
+<text x="602.0" y="119.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">A</text>
+<rect x="586" y="140" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="586" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="621" y="50" width="32" height="30" rx="5" fill="#2a8c8c"/>
+<text x="637.0" y="69.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">D</text>
+<rect x="621" y="100" width="32" height="30" rx="5" fill="#eef1f4"/>
+<rect x="621" y="140" width="32" height="30" rx="5" fill="#2a8c8c"/>
+<text x="637.0" y="159.5" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">D</text>
+<rect x="621" y="180" width="32" height="30" rx="5" fill="#eef1f4"/>
+<line x1="619" y1="40" x2="619" y2="214" stroke="#2a8c8c" stroke-width="1.6" stroke-dasharray="4 3"/>
+<text x="615" y="36" font-size="11.5" fill="#2a8c8c" text-anchor="end" font-weight="normal">gr:ctx_expire = T</text>
+<text x="663" y="160" font-size="11.5" fill="#5b6b7a" text-anchor="start" font-weight="normal">D takes B's freed output, reset first</text>
+<text x="663" y="200" font-size="11.5" fill="#5b6b7a" text-anchor="start" font-weight="normal">C freed, idle</text>
+<text x="663" y="120" font-size="11.5" fill="#5b6b7a" text-anchor="start" font-weight="normal">A keeps its own</text>
+<text x="24" y="244" font-size="12" fill="#5b6b7a" text-anchor="start" font-weight="normal">n_spare_outputs = 3, contexts = []: each context takes a free spare output and keeps it until it expires;</text>
+<text x="24" y="264" font-size="12" fill="#5b6b7a" text-anchor="start" font-weight="normal">D's first run opens with gr:ctx_reset, so no B sample reaches D's sums and averages;</text>
+<text x="24" y="284" font-size="12" fill="#5b6b7a" text-anchor="start" font-weight="normal">without gr:ctx_expire, D goes to unmatched as noFreeOutput.</text>
+</svg>

@@ -51,17 +51,17 @@ Each block's header carries its own marble diagram.
 
 **Event algebra**
 
-| block             | Rx                                      | emits                                                                                             |
-| ----------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `EventFilter`     | [filter](https://rxmarbles.com/#filter) | the events a filter names                                                                         |
-| `Count`           | [count](https://rxmarbles.com/#count)   | every nth, once at the nth, or n within an interval; plus `rate`                                  |
-| `Then`            | ·                                       | B within [min, max) after A, one per A, and an A that waited in vain; without A, a gap between Bs |
-| `While<T>`        | ·                                       | an event, if a line was at the required level at its time                                         |
-| `Coincidence`     | ·                                       | N conditions within ±Δt: `any`/`all`/`atLeast`/`exactly`/`exclusive`, veto                        |
-| `StateLogic`      | ·                                       | entry and exit of `allOf`/`anyOf`/`notOf` over interval states, three-valued                      |
-| `EventStatistics` | ·                                       | running mean, standard deviations, min, max, count, last of an event field (module `measurement`) |
-| `TimeInterval<T>` | ·                                       | Δt as a sample: `toReference`/`nearest`/`paired`/`toPrevious`/`tie`                               |
-| `EventBuilder<T>` | [zip](https://rxmarbles.com/#zip)       | fragments matched by timestamp or id, as one `DataSet`                                            |
+| block             | Rx                                      | emits                                                                                                                                                    |
+| ----------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EventFilter`     | [filter](https://rxmarbles.com/#filter) | the events a filter names                                                                                                                                |
+| `Count`           | [count](https://rxmarbles.com/#count)   | every nth, once at the nth, or n within an interval; plus `rate`                                                                                         |
+| `Then`            | ·                                       | B within [min, max) after A, one per A, and an A that waited in vain; without A, a gap between Bs; with `on_other = disarm` only a B directly after an A |
+| `While<T>`        | ·                                       | an event, if a line was at the required level at its time                                                                                                |
+| `Coincidence`     | ·                                       | N conditions within ±Δt: `any`/`all`/`atLeast`/`exactly`/`exclusive`, veto                                                                               |
+| `StateLogic`      | ·                                       | entry and exit of `allOf`/`anyOf`/`notOf` over interval states, three-valued                                                                             |
+| `EventStatistics` | ·                                       | running mean, standard deviations, min, max, count, last of an event field (module `measurement`)                                                        |
+| `TimeInterval<T>` | ·                                       | Δt as a sample: `toReference`/`nearest`/`paired`/`toPrevious`/`tie`                                                                                      |
+| `EventBuilder<T>` | [zip](https://rxmarbles.com/#zip)       | fragments matched by timestamp or id, as one `DataSet`                                                                                                   |
 
 **Gating, routing, rate**
 
@@ -85,7 +85,7 @@ Each block's header carries its own marble diagram.
 | `SkipLast<T>`                          | [skipLast](https://rxmarbles.com/#skipLast)                                                  | a segment without its last n samples                                              |
 | `Pairwise<T>`                          | [pairwise](https://rxmarbles.com/#pairwise)                                                  | each sample beside its predecessor, on two outputs                                |
 | `SequenceEqual<T>`                     | [sequenceEqual](https://rxmarbles.com/#sequenceEqual)                                        | one verdict per segment                                                           |
-| `basic::Demux<T, 0, Routing::context>` | ·                                                                                            | the stream routed by its context tag, or `select_key`                             |
+| `basic::Demux<T, 0, Routing::context>` | ·                                                                                            | the stream routed by its context tag, or `select_key`; the rest on `unmatched`    |
 | `PredicateSwitch<T>`                   | ·                                                                                            | each sample to the first predicate that holds                                     |
 | `basic::Mux<T, 0, Routing::context>`   | [merge](https://rxmarbles.com/#merge)                                                        | the states put back into one stream, by context                                   |
 | `TriggerWatchdog<T>`                   | ·                                                                                            | an outage and a recovery, or an absence after an anchor; can tell a gate to close |
@@ -116,6 +116,8 @@ These run on the device their `compute_domain` names and answer as on the host (
 `Gate`, `TakeN`, `SkipN`, `TakeWhile`, `SkipWhile`, `ElementAt`, `TakeLast`, `SkipLast`, `SampleFilter`, `SampleAndHold`, `Scan`, `Pairwise`,
 `Distinct`, `DistinctUntilChanged`, `Debounce`, `Throttle`, `DelayWhen`, `Repeat`, `SequenceEqual`,
 and in `blocks/measurement` `MeasurementCondition` and `EventStatistics`.
+
+A context selector among the `contexts` of the context `Mux` and `Demux`, by default FAIR's timing selector, claims every context it matches, the most specific one winning (`docs/USER_API_Tag_mechanics.md`, "Contexts").
 
 These stay on the host: `PatternTrigger`, `PredicateSwitch`, `EventToTag`, `EventToMessage`, `EventBuilder`, `MultiChannelRecorder`, the `Buffer*` blocks, `Measure`, the context `Mux`/`Demux`, `StreamToDataSet` and `StreamFilter`.
 

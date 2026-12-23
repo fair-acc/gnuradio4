@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="290" viewBox="0 0 800 290" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif"><defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6f8c"/></marker><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2a8c8c"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7b4f9e"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b8792a"/></marker><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7a9a"/></marker><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8a96a3"/></marker></defs><rect x="1" y="1" width="798" height="288" rx="12" fill="#f8fafb" stroke="#dfe5ea"/>
+<rect x="16" y="120" width="70" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="51.0" y="144.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">θ₀</text>
+<rect x="110" y="18" width="560" height="250" rx="10" fill="#fbf3e6" stroke="#b8792a" stroke-width="1.5"/>
+<text x="124" y="40" font-size="14" fill="#b8792a" text-anchor="start" font-weight="bold">Loop</text>
+<rect x="140" y="112" width="96" height="56" rx="7" fill="#ffffff" stroke="#b8792a" stroke-width="1.3"/>
+<text x="188.0" y="144.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="bold">Loop</text>
+<path d="M 86 140 L 140 140" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<text x="98" y="133" font-size="11.5" fill="#2b6f8c" text-anchor="middle" font-weight="normal">in</text>
+<rect x="290" y="120" width="100" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="340.0" y="144.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Trial</text>
+<rect x="410" y="120" width="100" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="460.0" y="144.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Evaluate</text>
+<rect x="530" y="120" width="100" height="40" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="580.0" y="144.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Update</text>
+<path d="M 236 140 L 290 140" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<text x="263" y="133" font-size="11.5" fill="#2b6f8c" text-anchor="middle" font-weight="normal">out</text>
+<path d="M 390 140 L 410 140" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 510 140 L 530 140" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 630 140 L 650 140 L 650 210 L 214 210 L 214 168" fill="none" stroke="#b8792a" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a3)"/>
+<text x="430" y="204" font-size="11.5" fill="#b8792a" text-anchor="middle" font-weight="normal">next</text>
+<rect x="290" y="56" width="100" height="34" rx="7" fill="#ffffff" stroke="#7b4f9e" stroke-width="1.3"/>
+<text x="340.0" y="77.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Converged?</text>
+<path d="M 200 112 L 200 73 L 290 73" fill="none" stroke="#7b4f9e" stroke-width="1.6" marker-end="url(#a2)"/>
+<text x="245" y="67" font-size="11.5" fill="#7b4f9e" text-anchor="middle" font-weight="normal">test</text>
+<path d="M 340 56 L 340 46 L 176 46 L 176 110" fill="none" stroke="#7b4f9e" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a2)"/>
+<text x="258" y="40" font-size="11.5" fill="#7b4f9e" text-anchor="middle" font-weight="normal">more</text>
+<path d="M 162 168 L 162 245 L 690 245" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<text x="470" y="239" font-size="11.5" fill="#2b6f8c" text-anchor="middle" font-weight="normal">result</text>
+<rect x="694" y="222" width="96" height="46" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="742.0" y="249.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">θ*</text>
+</svg>
