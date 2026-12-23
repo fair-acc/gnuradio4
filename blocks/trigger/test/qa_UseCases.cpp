@@ -6,11 +6,15 @@
 #include <vector>
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
+#include <gnuradio-4.0/basic/StreamToDataSet.hpp>
 #include <gnuradio-4.0/test/EventMarbles.hpp>
 #include <gnuradio-4.0/test/GraphFixture.hpp>
+#include <gnuradio-4.0/testing/TagMonitors.hpp>
 #include <gnuradio-4.0/trigger/Coincidence.hpp>
+#include <gnuradio-4.0/trigger/EventReduce.hpp>
 #include <gnuradio-4.0/trigger/MultiChannelRecorder.hpp>
 #include <gnuradio-4.0/trigger/SchmittTrigger.hpp>
+#include <gnuradio-4.0/trigger/TagToEvent.hpp>
 #include <gnuradio-4.0/trigger/ValueTrigger.hpp>
 
 #include "Marble.hpp"
@@ -379,5 +383,59 @@ const boost::ut::suite<"use case #2: multi-rate acquisition on one clock, replay
     };
 };
 } // namespace qa_use_case_2
+
+namespace qa_use_case_3 {
+using namespace gr::blocks::trigger;
+using gr::testing::OwningTag;
+
+constexpr std::uint64_t kAnchorNs   = 1'800'000'000'000'000'000U;
+constexpr std::size_t   kBpcSamples = 10UZ; // at 1 kHz, 10 ms per beam process
+
+/** beam process k of `pattern` starts at sample 10 k and at 10 k ms, in the context named by its letter */
+[[nodiscard]] std::vector<OwningTag> beamProcesses(std::string_view pattern) {
+    std::vector<OwningTag> tags;
+    for (std::size_t k = 0UZ; k < pattern.size(); ++k) {
+        const std::uint64_t startNs = kAnchorNs + k * kBpcSamples * 1'000'000U;
+        tags.push_back(OwningTag{k * kBpcSamples, {gr::tag::kTriggerName(std::string("bpc")), gr::tag::kTriggerTime(startNs), gr::tag::kTriggerOffset(0.f), gr::tag::kContext(std::string(1UZ, pattern[k])), gr::tag::kContextTime(startNs)}});
+    }
+    tags.front().map.insert_or_assign(gr::tag::kSampleRate.key(), 1'000.f); // the rate that places a dated event on its sample
+    return tags;
+}
+
+const boost::ut::suite<"use case #3: a capture of each transition from context A to context B"> _transitions = [] {
+    using namespace boost::ut;
+
+    "context tags into TagToEvent, Then and StreamToDataSet capture each B right after an A, one DataSet each with its context and ctx_time"_test = [] {
+        constexpr std::string_view kPattern = "ABAABBABCBAAB";
+        gr::testing::GraphFixture  fixture;
+        auto&                      source = fixture.emplace<gr::testing::TagSource<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, {"n_samples_max", static_cast<gr::Size_t>(kPattern.size() * kBpcSamples)}, {"mark_tag", false}});
+        source._tags                      = beamProcesses(kPattern);
+        auto& bridge                      = fixture.emplace<TagToEvent<float>>({{"filter", std::string("bpc")}});
+        auto& then                        = fixture.emplace<Then>({{"arm_filter", std::string("bpc/A")}, {"trigger_filter", std::string("bpc/B")}, {"on_other", std::string("disarm")}, {"on_repeat", std::string("restart")}, {"trigger_name", std::string("transition")}});
+        auto& capture                     = fixture.emplace<gr::basic::StreamToDataSet<float>>({{"filter", std::string("transition")}, {"n_pre", gr::Size_t{2U}}, {"n_post", gr::Size_t{3U}}});
+        auto& sink                        = fixture.emplace<gr::testing::TagSink<gr::DataSet<float>, gr::testing::ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", true}});
+        expect(fixture.connect<"out", "in">(source, bridge).has_value());
+        expect(fixture.connect<"out", "in">(bridge, capture).has_value());
+        expect(fixture.connect<"evtOut", "evtIn">(bridge, then).has_value());
+        expect(fixture.connect<"evtOut", "evtIn">(then, capture).has_value());
+        expect(fixture.connect<"out", "in">(capture, sink).has_value());
+        expect(fixture.run().has_value());
+
+        std::vector<std::string>   contexts;
+        std::vector<std::uint64_t> ctxTimesMs;
+        std::vector<float>         firstValues;
+        for (const gr::DataSet<float>& range : sink._samples) {
+            const gr::property_map& meta = range.meta_information[0];
+            contexts.emplace_back(meta.value_or<std::string_view>(gr::tag::kContext.key(), std::string_view{"<none>"}));
+            ctxTimesMs.push_back((meta.value_or<std::uint64_t>(gr::tag::kContextTime.key(), kAnchorNs) - kAnchorNs) / 1'000'000U);
+            firstValues.push_back(range.signal_values.empty() ? -1.f : range.signal_values.front());
+        }
+        expect(eq(sink._samples.size(), 4UZ)) << "B at beam processes 1, 4, 7 and 12; at 5 and 9 no A waits, the B before used it";
+        expect(contexts == std::vector<std::string>(4UZ, "B"));
+        expect(ctxTimesMs == std::vector<std::uint64_t>{10U, 40U, 70U, 120U}) << "each capture names the beam process it shows";
+        expect(firstValues == std::vector<float>{8.f, 38.f, 68.f, 118.f}) << "two samples before each B";
+    };
+};
+} // namespace qa_use_case_3
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

@@ -622,6 +622,39 @@ const boost::ut::suite<"EventStatistics (F9)"> _eventStatistics = [] {
         expect(approx(found[1].sdPopulation, 1., 1e-6));
     };
 
+    "an event carrying the full trigger tuple, a FAIR selector context and its ctx_time, still gets every figure and keeps its context"_test = [] {
+        constexpr std::string_view    kContext = "FAIR.SELECTOR.C=1:S=2:P=3:T=4";
+        std::vector<gr::property_map> events;
+        std::uint64_t                 at = kStreamStart;
+        for (const double value : {1., 3.}) {
+            gr::property_map event                               = valueEvent("v", at, value);
+            event[std::string(gr::tag::kTriggerOffset.key())]    = 0.5f;
+            event[std::string(gr::tag::kTriggerTimeError.key())] = std::uint64_t{10U};
+            event[std::string(gr::tag::kContext.key())]          = std::string(kContext);
+            event[std::string(gr::tag::kContextTime.key())]      = at;
+            events.push_back(std::move(event));
+            at += kMs;
+        }
+        gr::testing::GraphFixture fixture;
+        auto&                     script = fixture.emplace<EventScript>();
+        script._events                   = std::move(events);
+        auto& block                      = fixture.emplace<gr::blocks::measurement::EventStatistics>({{"trigger_name", std::string("statistics_of_a_long_trigger_name")}});
+        auto& tap                        = fixture.emplace<EventTap>();
+        expect(fixture.graph.connect(script, gr::PortDefinition{std::string("evtOut")}, block, gr::PortDefinition{std::string("evtIn")}).has_value());
+        expect(fixture.graph.connect(block, gr::PortDefinition{std::string("evtOut")}, tap, gr::PortDefinition{std::string("evtIn")}).has_value());
+        expect(fixture.run().has_value());
+
+        const std::vector<Statistics> found = statisticsOf(tap);
+        expect(eq(found.size(), 2UZ)) << fatal << "one report per value, its figures not crowded out by the tuple";
+        expect(eq(found[1].count, gr::Size_t{2U}));
+        expect(approx(found[1].mean, 2., 1e-12));
+        expect(found[1].sdSample.has_value() && approx(*found[1].sdSample, std::sqrt(2.), 1e-12)) << "the sample sd of 1 and 3 is sqrt(2)";
+        expect(eq(found[1].minimum, 1.) && eq(found[1].maximum, 3.) && eq(found[1].last, 3.));
+        const gr::property_map_view report{tap._events.back()};
+        expect(report.value_or<std::string_view>(gr::tag::kContext.key(), "") == kContext) << "the report keeps the occurrence's context";
+        expect(eq(numberOr<std::uint64_t>(report, gr::tag::kContextTime.key(), 0U), kStreamStart + kMs)) << "and its ctx_time";
+    };
+
     "only events matching the filter and carrying the field count, wherever the field sits"_test = [] {
         const auto found = reduce(
             {

@@ -347,6 +347,20 @@ struct Outcome {
         {"min_delay", minMs * 1e-3}, {"max_delay", maxMs * 1e-3}, {"bounds", std::move(bounds)}, {"on_repeat", std::move(onRepeat)}};
 }
 
+/** one "bpc" event per letter of `pattern`, its context that letter, the k-th at k ms */
+[[nodiscard]] std::vector<gr::property_map> contextsAtMs(std::string_view pattern) {
+    std::vector<gr::property_map> events;
+    for (std::size_t k = 0UZ; k < pattern.size(); ++k) {
+        gr::property_map event                      = eventNamed("bpc", kStreamStart + (k + 1UZ) * kMs);
+        event[std::string(gr::tag::kContext.key())] = std::string(1UZ, pattern[k]);
+        events.push_back(std::move(event));
+    }
+    return events;
+}
+
+/** A = a "bpc" in context A, B = one in context B, no deadline */
+[[nodiscard]] gr::property_map transitionsFromAToB() { return gr::property_map{{"arm_filter", std::string("bpc/A")}, {"trigger_filter", std::string("bpc/B")}}; }
+
 /** only the timeouts of A = "arm" after B = "edge" go out; delays in ms */
 [[nodiscard]] gr::property_map watchFor(double maxMs, double latenessMs = 0.) { return gr::property_map{{"arm_filter", std::string("arm")}, {"trigger_filter", std::string("edge")}, {"max_delay", maxMs * 1e-3}, {"max_lateness", latenessMs * 1e-3}, {"report", std::string("timeout")}}; }
 
@@ -611,6 +625,47 @@ const boost::ut::suite<"Then"> _then = [] {
         std::ignore = then.settings().applyStagedParameters();
         expect(gr::testing::applySettings(then, {{"max_delay", 0.}}).empty());
         expect(eq(then.max_delay.value, 0.5)) << "a wait of no time would report every gap as a timeout";
+    };
+
+    "on_other = disarm: B counts only right after A, so an armed A, a C and a B report nothing"_test = [] {
+        gr::property_map adjacent                   = transitionsFromAToB();
+        adjacent["on_other"]                        = std::string("disarm");
+        const auto                    withoutOption = follow(contextsAtMs("ACB"), transitionsFromAToB());
+        const auto                    withOption    = follow(contextsAtMs("ACB"), adjacent);
+        std::vector<gr::property_map> aXb           = contextsAtMs("AB");
+        aXb.insert(std::next(aXb.begin()), gr::trigger_test::undatedEvent("bpc"));
+        const auto undatedBetween = follow(aXb, adjacent);
+        expect(eq(withoutOption.sequences, 1U)) << "ignore: the C in between does not matter";
+        expect(eq(withOption.sequences, 0U)) << "disarm: the C cancels the wait";
+        expect(eq(withOption.disarmed, 1U));
+        expect(eq(undatedBetween.sequences, 1U)) << "an undated event says nothing about order and cancels nothing";
+    };
+
+    "on_other = disarm finds each B that follows an A directly in ABAABBABCBAAB, dated after the last A"_test = [] {
+        gr::property_map adjacent        = transitionsFromAToB();
+        adjacent["on_other"]             = std::string("disarm");
+        adjacent["on_repeat"]            = std::string("restart");
+        const auto                 found = follow(contextsAtMs("ABAABBABCBAAB"), adjacent);
+        std::vector<std::uint64_t> bAtMs;
+        std::vector<std::uint64_t> aAtMs;
+        for (const gr::property_map& report : found.events) {
+            const gr::property_map_view view{report};
+            const auto                  meta = view.get_if<gr::property_map_view>(gr::tag::kTriggerMetaInfo.key());
+            expect(fatal(meta.has_value()));
+            bAtMs.push_back((view.value_or<std::uint64_t>(gr::tag::kTriggerTime.key(), 0U) - kStreamStart) / kMs);
+            aAtMs.push_back((meta->value_or<std::uint64_t>(gr::tag::kTriggerTime.key(), 0U) - kStreamStart) / kMs);
+        }
+        expect(bAtMs == std::vector<std::uint64_t>{2U, 5U, 8U, 13U}) << "at 6 and 10 no A waits: the B at 5 and at 8 used it";
+        expect(aAtMs == std::vector<std::uint64_t>{1U, 4U, 7U, 12U}) << "restart: the A right before each B, not the first of a run";
+    };
+
+    "on_other = disarm without an arm_filter is refused: every event would be a B or open the next window"_test = [] {
+        gr::testing::GraphFixture fixture;
+        auto&                     then = fixture.emplace<Then>({{"trigger_filter", std::string("edge")}, {"max_delay", 0.5}});
+        then.settings().init();
+        std::ignore = then.settings().applyStagedParameters();
+        std::ignore = gr::testing::applySettings(then, {{"on_other", std::string("disarm")}});
+        expect(then.on_other.value == OnOther::ignore);
     };
 };
 } // namespace qa_then

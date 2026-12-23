@@ -39,6 +39,15 @@ enum class RecordMode : std::uint8_t { normal, single, automatic };
 enum class Rearm : std::uint8_t { automatic, manual };
 enum class RecorderStage : std::uint8_t { priming, unarmed, armed, awaitingSamples, holdoff, stopped };
 
+/** a recording keeps the `context` and `ctx_time` of the tag or event that opened it, so it can be processed per context and occurrence */
+inline void copyOccurrence(const property_map_view& from, property_map& into) {
+    for (const std::string_view occurrenceKey : {gr::tag::kContext.key(), gr::tag::kContextTime.key()}) {
+        if (const auto value = from.find_value(occurrenceKey)) {
+            into.insert_or_assign(occurrenceKey, *value);
+        }
+    }
+}
+
 } // namespace gr::blocks::trigger
 
 namespace gr::blocks::trigger::detail {

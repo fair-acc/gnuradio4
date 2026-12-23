@@ -34,10 +34,11 @@ struct RecordedSpan {
     std::uint64_t preNs      = 0U;
     std::uint64_t postNs     = 0U;
     /** ended by max_duration or a rate change; an unclosed window carries it until closed */
-    bool truncated   = false;
-    bool rateChanged = false;
-    bool forced      = false; /// opened by `force_filter`
-    bool automatic   = false; /// opened by `auto_timeout`, not by a decision
+    bool             truncated   = false;
+    bool             rateChanged = false;
+    bool             forced      = false; /// opened by `force_filter`
+    bool             automatic   = false; /// opened by `auto_timeout`, not by a decision
+    gr::property_map occurrence;          /// the opening event's `context` and `ctx_time`
 };
 
 enum class Opened : std::uint8_t { opened, merged, ignored, lost, unplaceable }; /// what a decision did to the windows
@@ -423,10 +424,11 @@ private:
         const std::size_t                  stop      = stopNs ? placeAt(*stopNs).value_or(start) : start;
         const bool                         openEnded = _closeFiltered;
         const std::size_t                  maxLength = max_duration > 0.f ? toSamples(detail::nanoseconds(static_cast<double>(max_duration))).value_or(_reach) : _reach;
-        const RecordedSpan                 span{.startIndex = start, .startNs = startNs, .stopNs = stopNs.value_or(0U), .preNs = pre->second, .postNs = post->second, .truncated = openEnded, .rateChanged = false, .forced = origin.forced, .automatic = origin.automatic};
-        const std::size_t                  first    = start >= pre->first ? start - pre->first : 0UZ;
-        const std::size_t                  closesAt = openEnded ? start + maxLength : std::max(start, stop) + post->first;
-        const bool                         partial  = start < pre->first;
+        RecordedSpan                       span{.startIndex = start, .startNs = startNs, .stopNs = stopNs.value_or(0U), .preNs = pre->second, .postNs = post->second, .truncated = openEnded, .rateChanged = false, .forced = origin.forced, .automatic = origin.automatic, .occurrence = {}};
+        copyOccurrence(event, span.occurrence);
+        const std::size_t first    = start >= pre->first ? start - pre->first : 0UZ;
+        const std::size_t closesAt = openEnded ? start + maxLength : std::max(start, stop) + post->first;
+        const bool        partial  = start < pre->first;
 
         if (const auto current = newestWindow(); current && current->closesAt > start && retrigger.value != RecordRetrigger::parallel) {
             if (retrigger.value == RecordRetrigger::ignore) {
@@ -616,7 +618,7 @@ private:
             set.signal_values.insert(set.signal_values.end(), channels[channel].begin(), channels[channel].end());
         }
         set.signal_ranges.resize(channels.size());
-        set.meta_information.resize(channels.size());
+        set.meta_information.assign(channels.size(), span.occurrence);
         set.timing_events.resize(channels.size());
         for (auto& info : set.meta_information) {
             info.insert_or_assign(std::string_view{"n_pre"}, static_cast<gr::Size_t>(before));

@@ -34,6 +34,8 @@ struct StreamFilterImpl : Block<StreamFilterImpl<T, streamOut, TMatcher>, NoTagP
     using Description = Doc<R"(@brief Selects ranges from an input stream using trigger tags and publishes them as either a stream or DataSet<T>.
 One merged tag (every key seen, the newest value winning, a setting's key carrying its current value) is published once at the next output position.
 A tag in the selected range keeps its sample position, in `DataSet::timing_events` for StreamToDataSet.
+A tag carrying `gr:ctx_expire` is published whole, in order with the merged ones; StreamToDataSet turns `gr:ctx_reset` into the acquisition flag `ctx_reset` of the next DataSet it opens.
+Each range is a DataSet of its own, whose meta information holds the `gr:context` and `gr:ctx_time` of the trigger that opened it.
 A dated start on `evtIn` that arrives after its sample still opens on that sample while the held samples reach it; later ones, and late stops, act at once and are counted.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
@@ -89,6 +91,8 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
     HistoryBuffer<T>                                 _history{MIN_BUFFER_SIZE + n_pre};
     std::deque<std::pair<std::size_t, property_map>> _historyTags; // owning: Tag is view-only, history outlives the input span whose blob it aliases
     property_map                                     _mergedForwardedTag;
+    std::vector<property_map>                        _mergedTagsToForward;       // closed by a `gr:ctx_expire`, never merged into: a targeted expiry's context would read as a switch
+    bool                                             _stateResetPending = false; // a `gr:ctx_reset` seen, for the next DataSet opened
     TMatcher                                         _matcher{};
     property_map                                     _armState;
     property_map                                     _forceState;
@@ -159,7 +163,10 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
     std::deque<DataSet<T>>                                                          _tempDataSets;
     std::conditional_t<streamOut, property_map, std::deque<property_map>>           _filterState;
 
-    void start() { _eventsConnected = evtIn.isConnected(); }
+    void start() {
+        _eventsConnected = evtIn.isConnected();
+        _mergedTagsToForward.clear();
+    }
 
     void reset() {
         _filterState.clear();
@@ -190,7 +197,9 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
             _accState.clear();
         }
         _historyTags.clear();
+        _history.reset();
         _mergedForwardedTag.clear();
+        _stateResetPending = false;
     }
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
@@ -417,13 +426,18 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         const bool        imposed                               = _tempDataSets.empty() && (forcedBy(matchedTag) || forcedBy(underEvent) || (!detectedStart && autoDue()));
         const std::size_t lateBy                                = placedLateBy(matchedTagIndex.has_value(), detectedStart, false); // a stop is seen per range, below
         const bool        startTrigger                          = admits(detectedStart, imposed, lateBy);
+        _stateResetPending                                      = _stateResetPending || std::ranges::any_of(inTags, [](const Tag& tag) { return tag.index == 0UZ && tag.map.contains(gr::tag::kContextReset.key()); });
         if (startTrigger) {
             _tempDataSets.emplace_back();
             initNewDataSet(_tempDataSets.back());
+            gr::blocks::trigger::copyOccurrence(matchedTag.map, _tempDataSets.back().meta_information[0]);
             const std::uint64_t nowNs      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
             _tempDataSets.back().timestamp = static_cast<std::int64_t>(_time.at(_spanIndex - lateBy).value_or(nowNs));
             if (imposed) {
-                setAcquisitionFlag(_tempDataSets.back().meta_information[0], _origin);
+                gr::tag::setAcquisitionFlag(_tempDataSets.back().meta_information[0], _origin);
+            }
+            if (std::exchange(_stateResetPending, false)) {
+                gr::tag::setAcquisitionFlag(_tempDataSets.back().meta_information[0], gr::tag::kContextReset.shortKey());
             }
 
             _accState.emplace_back();
@@ -478,7 +492,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
                     ds.signal_values.insert(ds.signal_values.end(), std::make_reverse_iterator(oldest), std::make_reverse_iterator(newest));
                     fillAxisValues(ds, -static_cast<int>(nPreSamplesToCopy), nPreSamplesToCopy + nLateTaken);
                     if (nPreSamplesToCopy < n_pre.value) {
-                        setAcquisitionFlag(ds.meta_information[0], "incomplete"); // a range reaching before the first held sample is cut, never padded
+                        gr::tag::setAcquisitionFlag(ds.meta_information[0], "incomplete"); // a range reaching before the first held sample is cut, never padded
                     }
                     accState.isPreActive = false;
                     accState.nPreSamples = nPreSamplesToCopy;
@@ -660,7 +674,7 @@ private:
         if (!imposed) {
             _origin = {};
         } else if constexpr (streamOut) {
-            setAcquisitionFlag(_mergedForwardedTag, _origin);
+            gr::tag::setAcquisitionFlag(_mergedForwardedTag, _origin);
         }
         return true;
     }
@@ -704,22 +718,6 @@ private:
             return available;
         }
         return std::min(available, _lastAdmittedAt + *wait - _samplesTakenIn);
-    }
-
-    /** sets `trigger_meta_info.acquisition_flags.<flag>`, keeping what the map already holds */
-    static void setAcquisitionFlag(property_map& meta, std::string_view flag) {
-        const std::string_view key{gr::tag::kTriggerMetaInfo.key()};
-        property_map           details;
-        if (const auto existing = property_map_view{meta}.get_if<property_map>(key)) {
-            details = *existing;
-        }
-        property_map flags;
-        if (const auto existing = property_map_view{details}.get_if<property_map>(gr::tag::kAcquisitionFlags.key())) {
-            flags = *existing;
-        }
-        flags.insert_or_assign(flag, true);
-        details.insert_or_assign(std::string_view{gr::tag::kAcquisitionFlags.key()}, std::move(flags));
-        meta.insert_or_assign(key, std::move(details));
     }
 
     void noteStage() {
@@ -860,8 +858,18 @@ private:
     void mergeForwardedTags(const std::vector<Tag>& tags) {
         for (const Tag& tag : tags) {
             this->forwardedTag(tag.map, [this](const auto& forwarded) {
+                const bool expires = forwarded.contains(gr::tag::kContextExpire.key());
+                if (expires && !_mergedForwardedTag.empty()) {
+                    _mergedTagsToForward.push_back(std::exchange(_mergedForwardedTag, {}));
+                }
                 for (const auto& [key, value] : forwarded) {
+                    if (!streamOut && std::string_view{key} == gr::tag::kContextReset.key()) {
+                        continue; // the DataSet's `ctx_reset` flag carries it
+                    }
                     _mergedForwardedTag.insert_or_assign(key, value);
+                }
+                if (expires) {
+                    _mergedTagsToForward.push_back(std::exchange(_mergedForwardedTag, {}));
                 }
             });
         }
@@ -877,6 +885,10 @@ private:
     }
 
     void publishMergedForwardedTag(OutputSpanLike auto& outSpan) {
+        for (const property_map& merged : _mergedTagsToForward) {
+            outSpan.publishTag(merged, 0UZ);
+        }
+        _mergedTagsToForward.clear();
         if (!_mergedForwardedTag.empty()) {
             outSpan.publishTag(_mergedForwardedTag, 0UZ);
             _mergedForwardedTag.clear();

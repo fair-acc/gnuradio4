@@ -547,6 +547,94 @@ const boost::ut::suite<"StreamToDataSet dating"> streamToDataSetDating = [] {
         expect(eq(stamps.size(), 1UZ)) << fatal;
         expect(stamps[0] >= before && stamps[0] <= after);
     };
+
+    "each occurrence of a context is a DataSet of its own, holding the context and ctx_time of the trigger that opened it"_test = [] {
+        constexpr std::string_view kA         = "FAIR.SELECTOR.C=1:S=1:P=1";
+        constexpr std::string_view kB         = "FAIR.SELECTOR.C=1:S=1:P=2";
+        const auto                 occurrence = [](std::size_t index, std::string_view context, std::uint64_t ctxTimeNs) { return OwningTag{index, {tag::kTriggerName(std::string("CMD_BP_START")), tag::kContext(std::string(context)), tag::kContextTime(ctxTimeNs)}}; };
+        Graph                      graph;
+        auto&                      tagSrc = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, {"n_samples_max", gr::Size_t{40U}}, {"mark_tag", false}});
+        tagSrc._tags                      = {occurrence(5, kA, 1000U), occurrence(15, kB, 2000U), occurrence(25, kA, 3000U)};
+        auto& toDataSet                   = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", std::format("CMD_BP_START/{}", kA)}, {"n_post", gr::Size_t{5U}}});
+        auto& dataSetSink                 = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", true}});
+        expect(graph.connect<"out", "in">(tagSrc, toDataSet).has_value());
+        expect(graph.connect<"out", "in">(toDataSet, dataSetSink).has_value());
+        scheduler::Simple sched;
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(dataSetSink._samples.size(), 2UZ))) << "A at 5 and A at 25, not B";
+        std::vector<std::uint64_t> ctxTimes;
+        for (const DataSet<float>& range : dataSetSink._samples) {
+            const property_map& meta = range.meta_information[0];
+            expect(eq(meta.value_or<std::string_view>(tag::kContext.key(), std::string_view{}), kA));
+            ctxTimes.push_back(meta.value_or<std::uint64_t>(tag::kContextTime.key(), 0U));
+        }
+        expect(ctxTimes == std::vector<std::uint64_t>{1000U, 3000U}) << "two occurrences of one context, told apart by ctx_time";
+    };
+
+    "a ctx_reset becomes the ctx_reset flag of the next DataSet, opened without samples from before it; an expiry goes on whole"_test = [] {
+        const auto occurrence = [](std::size_t index, std::uint64_t ctxTimeNs) { return OwningTag{index, {tag::kTriggerName(std::string("CMD_BP_START")), tag::kContext(std::string("A")), tag::kContextTime(ctxTimeNs)}}; };
+        OwningTag  resetting  = occurrence(15, 2000U);
+        resetting.map.insert_or_assign(tag::kContextReset.key(), true);
+        Graph graph;
+        auto& tagSrc      = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, {"n_samples_max", gr::Size_t{30U}}, {"mark_tag", false}});
+        tagSrc._tags      = {occurrence(5, 1000U), OwningTag{10, {tag::kContext(std::string("B")), tag::kContextExpire(std::uint64_t{1500U})}}, resetting};
+        auto& toDataSet   = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", std::string("CMD_BP_START/A")}, {"n_pre", gr::Size_t{2U}}, {"n_post", gr::Size_t{5U}}});
+        auto& dataSetSink = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", true}});
+        expect(graph.connect<"out", "in">(tagSrc, toDataSet).has_value());
+        expect(graph.connect<"out", "in">(toDataSet, dataSetSink).has_value());
+        scheduler::Simple sched;
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(dataSetSink._samples.size(), 2UZ)));
+        const auto flagged = [](const DataSet<float>& range, std::string_view flag) {
+            const auto details = property_map_view{range.meta_information[0]}.get_if<property_map_view>(tag::kTriggerMetaInfo.key());
+            const auto flags   = details ? details->get_if<property_map_view>(tag::kAcquisitionFlags.key()) : std::optional<property_map_view>{};
+            return flags && flags->contains(flag);
+        };
+        const DataSet<float>& before = dataSetSink._samples[0];
+        const DataSet<float>& after  = dataSetSink._samples[1];
+        expect(!flagged(before, tag::kContextReset.shortKey()));
+        expect(std::ranges::equal(before.signal_values, std::vector{3.f, 4.f, 5.f, 6.f, 7.f, 8.f, 9.f}));
+        expect(flagged(after, tag::kContextReset.shortKey()));
+        expect(flagged(after, "incomplete")) << "the reset emptied the history the pre-samples come from";
+        expect(std::ranges::equal(after.signal_values, std::vector{15.f, 16.f, 17.f, 18.f, 19.f})) << std::format("no sample from before the reset: {}", after.signal_values);
+        const auto carrying = [&dataSetSink](std::string_view key) { return std::ranges::count_if(dataSetSink._tags, [key](const OwningTag& published) { return published.map.contains(key); }); };
+        expect(eq(carrying(tag::kContextReset.key()), 0)) << "the flag carries it, not a tag";
+        const auto expiry = std::ranges::find_if(dataSetSink._tags, [](const OwningTag& published) { return published.map.contains(tag::kContextExpire.key()); });
+        expect(expiry != dataSetSink._tags.end() && expiry->map.value_or<std::string_view>(tag::kContext.key(), {}) == "B") << "the expiry goes on with its own target, not merged into A's tag";
+    };
+
+    "a tag that starts D and expires the others goes out after the older tags it follows, without its ctx_reset"_test = [](bool resets) {
+        OwningTag older{5, {tag::kTriggerName(std::string("CMD_BP_START")), tag::kContext(std::string("A")), tag::kContextTime(std::uint64_t{1000U})}};
+        OwningTag combined{15, {tag::kTriggerName(std::string("CMD_BP_START")), tag::kContext(std::string("D")), tag::kContextTime(std::uint64_t{2000U}), tag::kContextExpire(std::uint64_t{1500U})}};
+        if (resets) {
+            combined.map.insert_or_assign(tag::kContextReset.key(), true);
+        }
+        Graph graph;
+        auto& tagSrc      = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, {"n_samples_max", gr::Size_t{30U}}, {"mark_tag", false}});
+        tagSrc._tags      = {older, combined};
+        auto& toDataSet   = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", std::string("CMD_BP_START/D")}, {"n_pre", gr::Size_t{0U}}, {"n_post", gr::Size_t{5U}}});
+        auto& dataSetSink = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", true}});
+        expect(graph.connect<"out", "in">(tagSrc, toDataSet).has_value());
+        expect(graph.connect<"out", "in">(toDataSet, dataSetSink).has_value());
+        scheduler::Simple sched;
+        expect(sched.exchange(std::move(graph)).has_value());
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(dataSetSink._samples.size(), 1UZ)));
+        const auto contextOf = [](const OwningTag& published) { return published.map.value_or<std::string_view>(tag::kContext.key(), {}); };
+        const auto expiry    = std::ranges::find_if(dataSetSink._tags, [](const OwningTag& published) { return published.map.contains(tag::kContextExpire.key()); });
+        expect(fatal(expiry != dataSetSink._tags.end()));
+        expect(eq(contextOf(*expiry), std::string_view{"D"}));
+        expect(!expiry->map.contains(tag::kContextReset.key())) << "the DataSet's flag carries it";
+        if (!resets) {
+            expect(std::ranges::any_of(dataSetSink._tags.begin(), expiry, [&contextOf](const OwningTag& published) { return contextOf(published) == "A"; })) << "A's tag goes out first";
+        }
+        expect(std::ranges::none_of(std::next(expiry), dataSetSink._tags.end(), [&contextOf](const OwningTag& published) { return contextOf(published) == "A"; })) << "downstream ends in D";
+    } | std::vector{false, true};
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }
