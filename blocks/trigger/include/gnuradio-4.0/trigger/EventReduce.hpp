@@ -452,6 +452,7 @@ private:
 enum class DelayBounds : std::uint8_t { closed, open, minOpen, maxOpen };
 enum class Report : std::uint8_t { sequence, timeout, both };
 enum class OnRepeat : std::uint8_t { ignore, restart };
+enum class OnOther : std::uint8_t { ignore, disarm };
 
 GR_REGISTER_BLOCK(gr::blocks::trigger::Then)
 
@@ -478,13 +479,14 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
     A<Report, "report", Doc<"which events go out">>                                                                                                           report       = Report::both;
     A<double, "max lateness", Doc<"s, how long after its trigger_time an event may be decided; earlier ones wait as long">>                                   max_lateness = 0.;
     A<OnRepeat, "on repeat", Doc<"an A while waiting">>                                                                                                       on_repeat    = OnRepeat::ignore;
+    A<OnOther, "on other", Doc<"any other dated event while waiting; disarm needs an arm_filter">>                                                            on_other     = OnOther::ignore;
     A<EventReference, "reference", Doc<"the time A and B are dated by, the start tuple of a delayed decision or its trigger_time">>                           reference    = EventReference::decision;
     gr::TriggerName                                                                                                                                           trigger_name;
     A<std::pmr::string, "timeout name", Doc<"event name for an A no B followed, dated at its deadline">>                                                      timeout_name = std::pmr::string("then_timeout");
 
     mutable A<gr::Size_t, "n sequences", Doc<"B reported after an A">>                                                             n_sequences      = 0U;
     mutable A<gr::Size_t, "n timeouts", Doc<"A that waited past max_delay">>                                                       n_timeouts       = 0U;
-    mutable A<gr::Size_t, "n disarmed", Doc<"A that a disarm_filter event cancelled">>                                             n_disarmed       = 0U;
+    mutable A<gr::Size_t, "n disarmed", Doc<"A that a disarm_filter event, or with on_other = disarm any other event, cancelled">> n_disarmed       = 0U;
     mutable A<gr::Size_t, "n ignored", Doc<"B with no A waiting, or earlier than min_delay">>                                      n_ignored        = 0U;
     mutable A<gr::Size_t, "n undated", Doc<"events with no trigger_time">>                                                         n_undated        = 0U;
     mutable A<gr::Size_t, "n events dropped", Doc<"events the store had no room for">>                                             n_events_dropped = 0U;
@@ -501,7 +503,7 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
     bool       _watches        = false; /// no arm_filter, a trigger_filter and a deadline: each B opens the wait for the next
     gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(Then, evtIn, evtOut, arm_filter, trigger_filter, disarm_filter, min_delay, max_delay, bounds, report, max_lateness, on_repeat, reference, trigger_name, timeout_name, n_sequences, n_timeouts, n_disarmed, n_ignored, n_undated, n_events_dropped, n_pending, //
+    GR_MAKE_REFLECTABLE(Then, evtIn, evtOut, arm_filter, trigger_filter, disarm_filter, min_delay, max_delay, bounds, report, max_lateness, on_repeat, on_other, reference, trigger_name, timeout_name, n_sequences, n_timeouts, n_disarmed, n_ignored, n_undated, n_events_dropped, n_pending, //
         _arm, _trigger, _disarm, _hasArm, _hasTrigger, _hasDisarm, _watches, _settings_epoch);
 
     mutable MatchState        _arming{};
@@ -536,6 +538,10 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
             const std::string message     = std::format("without an arm_filter the block watches the gaps between trigger_filter events, which needs max_delay > 0; keeping {} s", previousMax);
             detail::reportError(*this, "settingsChanged()", message);
             max_delay = previousMax;
+        }
+        if (on_other.value == OnOther::disarm && !_hasArm) {
+            detail::reportError(*this, "settingsChanged()", "on_other = disarm needs an arm_filter: without one every event is a B or opens the next window; on_other is set to ignore");
+            on_other = OnOther::ignore;
         }
         _watches = !_hasArm && _hasTrigger && max_delay > 0.;
         _events.clear();
@@ -662,6 +668,11 @@ private:
             if (_watches) { // the next window opens at this B
                 arm(event, at);
             }
+            return;
+        }
+        if (on_other.value == OnOther::disarm && !_armedBy.empty()) {
+            n_disarmed = n_disarmed + 1U;
+            _armedBy.clear();
             return;
         }
         if (_watches && _armedBy.empty() && !_timedOut) { // the first dated event, of any name, opens the first window

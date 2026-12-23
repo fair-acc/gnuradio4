@@ -217,6 +217,29 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         }
     };
 
+    "a recording keeps the context and ctx_time of the decision that opened it"_test = [&] {
+        gr::testing::GraphFixture fixture;
+        auto&                     low                     = fixture.emplace<MarbleSource<float>>({{"script", std::string("a b T:c d e f g |")}, {"sample_values", lowValues}, {"sample_tags", tagsFor()}});
+        auto&                     script                  = fixture.emplace<EventScript>();
+        gr::property_map          inModeB                 = eventNamed("interlock", kStreamStart);
+        inModeB[std::string(gr::tag::kContext.key())]     = std::string("B");
+        inModeB[std::string(gr::tag::kContextTime.key())] = kStreamStart - 5U;
+        script._events                                    = {inModeB};
+        script._stopWhenDone                              = false;
+        auto& recorder                                    = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"n_pre", 2U}, {"n_post", 2U}, {"sample_rate", kSampleRate}});
+        auto& sets                                        = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
+
+        expect(fixture.graph.connect(low, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
+        expect(fixture.graph.connect(script, gr::PortDefinition{std::string("evtOut")}, recorder, gr::PortDefinition{std::string("evtIn")}).has_value());
+        expect(fixture.graph.connect(recorder, gr::PortDefinition{std::string("out")}, sets, gr::PortDefinition{std::string("in")}).has_value());
+        expect(fixture.run().has_value());
+
+        expect(eq(sets._collected.size(), 1UZ)) << fatal;
+        const gr::property_map& info = sets._collected.front().meta_information.at(0);
+        expect(eq(info.value_or<std::string_view>(gr::tag::kContext.key(), ""), std::string_view("B"))) << "stored and processed per mode";
+        expect(eq(info.value_or<std::uint64_t>(gr::tag::kContextTime.key(), 0U), kStreamStart - 5U)) << "and per occurrence of that mode";
+    };
+
     "a decision that carries no time cannot place a window"_test = [&] {
         gr::testing::GraphFixture fixture;
         auto&                     low    = fixture.emplace<MarbleSource<float>>({{"script", std::string("a b T:c d e |")}, {"sample_values", lowValues}, {"sample_tags", tagsFor()}});

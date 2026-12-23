@@ -239,6 +239,22 @@ inline void put(property_map& map, const DefaultTag<Key, TPmt, Unit, Description
     return std::ranges::all_of(expectedPresence, [&map](const auto& entry) { return map.contains(entry.first) == entry.second; });
 }
 
+/** sets `trigger_meta_info.acquisition_flags.<flag>`, keeping what the map already holds */
+inline void setAcquisitionFlag(property_map& map, std::string_view flag) {
+    const std::string_view key{kTriggerMetaInfo.key()};
+    property_map           details;
+    if (const auto existing = property_map_view{map}.get_if<property_map>(key)) {
+        details = *existing;
+    }
+    property_map flags;
+    if (const auto existing = property_map_view{details}.get_if<property_map>(kAcquisitionFlags.key())) {
+        flags = *existing;
+    }
+    flags.insert_or_assign(flag, true);
+    details.insert_or_assign(std::string_view{kAcquisitionFlags.key()}, std::move(flags));
+    map.insert_or_assign(key, std::move(details));
+}
+
 } // namespace tag
 
 /** the setting of a block that carries a DefaultTag: its type, unit and documentation are the tag's, so each is defined once; `gr::SampleRate sample_rate;` */
