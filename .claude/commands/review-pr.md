@@ -6,8 +6,8 @@ Use `/review-pr` for a quick pre-merge scan across all concerns.
 Use individual review commands (`/review-correctness`, `/review-perf`, etc.) for deep-dive
 analysis of a specific concern.
 
-Perform a concise review covering correctness, performance, API design, safety,
-simplification opportunities, and test coverage.
+Perform a concise review in the order `CORE_REVIEW_GUIDELINE.md` sets: narration, simplicity and the GR4 rules first,
+then correctness and tests, security and safety, API design and performance.
 
 ## Scope
 

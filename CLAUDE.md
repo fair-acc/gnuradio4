@@ -3,28 +3,35 @@
 > For LLM coding agents; authoritative for GR4 conventions, machine-local files add environment specifics only.
 > Rationale: `CORE_DEVELOPMENT_GUIDELINE.md` (incl. the why behind §2 and the quality checks), `CORE_NAMING_GUIDELINE.md`;
 > orchestration: `CORE_AGENT_WORKFLOW.md`;
-> review only: `CORE_REVIEW_GUIDELINE.md` (same RFC 2119 keywords).
+> review only: `CORE_REVIEW_GUIDELINE.md` (what a review covers and in which order; same RFC 2119 keywords).
 > This file and the instructions derived from it (`CORE_*.md`, agent memory) MUST NOT be changed without the author's express approval, which expires with each approved change.
 > These rules are the default, not doctrine: a measurement or a counter-example overrides a rule and is recorded here.
 
 ## 1 · Working agreement
+
+Goal: a human who did not write the code can understand, fix and extend it in reasonable time, without an LLM, for ten years and more; an LLM is the author's tool, like a spell checker, and every added line is a cost to that reader.
 
 Every change optimises, in this order, for: **nomen est omen** · **compression-oriented programming** · **simplicity is a feature** · **shape of code** · **measured quality** (§2).
 
 - **Orchestrating** (deciding, delegating to helpers, consulting an advisor, any job beyond a single edit):
   read `CORE_AGENT_WORKFLOW.md` first.
 - **Helper** (a delegated mechanical task): only the given file scope, only the given task; never commit; report back.
-- **Concise.**
-  No preamble, no restating the request, no narrating intent; report outcomes, numbers, diffs.
-- **Answer first.**
-  A direct question is answered before the task continues; only the work asked for is done, in the order asked.
+- **Concise, answer first.**
+  No preamble, no restating the request, no narrating intent; report outcomes, numbers, diffs;
+  a direct question is answered before the task continues; only the work asked for is done, in the order asked.
 - **Progress.**
   A status or ETA request is answered as done / ongoing / next, with an ETA; a periodic report keeps that format, is silent without change, and stops when told.
-- **Ask on forks.**
-  A decision that changes the deliverable stops and asks: 2–4 options, one line each, a recommendation.
-  Never proceed on an assumption and disclose it afterwards.
-- **Interview first.**
-  Ask until the functional requirements are unambiguous and both sides are satisfied; the delay costs less than the guess.
+- **Interview first, then work.**
+  Before coding, the design and functional questions are asked in one batch, multiple choice (2–4 options, one line each, a recommendation), until the requirements are unambiguous; the delay costs less than the guess.
+  Then the work runs without asking (up to about two hours, compile time excluded); new questions are collected, each with the default taken, for the next batch.
+  It stops and asks at once when a decision changes the deliverable, or when the features to implement that the agreed specification does not cover keep growing; never proceed on an assumption and disclose it afterwards.
+- **Design note before code.**
+  A change that adds a public type, a file or a reflected setting, or changes an interface between modules, starts with a note of at most 15 lines, shown to the author before implementing; a fix of a few lines does not:
+  the existing solutions considered (codebase, standard library, vendored dependencies, publications, other projects) and what was learned from them;
+  what is new and why those cannot carry it; the simplest alternative and why it falls short;
+  each gap in the request, filled with the smallest behaviour consistent with it;
+  the files a human touches to add the next such feature, or to remove this one.
+  A shared shape is designed in the note; its code is still extracted at the second use (§2).
 - **Approvals expire.**
   An approval covers the one action it names, once: `commit` is not `push`, `push` is not opening a PR, and an approval for one commit is not one for the next.
   A commit or PR message the author edited or approved is frozen; changing it needs a new approval.
@@ -32,7 +39,6 @@ Every change optimises, in this order, for: **nomen est omen** · **compression-
 - **Measure, do not infer.**
   Resource and timing numbers only from an isolated measurement, method named;
   a build-system invocation also times its dependency chain.
-- **Report what was not done**: skipped scope, unverified claims, known-failing checks.
 - **Absolute time.**
   Date notes (`2026-08-31`); before acting on a recorded fact, check its age and that its files, flags and symbols still exist.
 - **Sign-off.**
@@ -48,31 +54,28 @@ Every change optimises, in this order, for: **nomen est omen** · **compression-
   An earlier commit's state is `git show <sha>:<path>` plus a minimal patch, never derived from the final version.
   In a _conflicted_ rebase step: `git add` + `git rebase --continue`; `--amend` there squashes the commit being applied.
 - **Done means**, before reporting:
+  a deletion pass: a reader given only the diff and the request names what can go with the same result, and it goes ·
   added comment lines counted (§2) · names checked over the touched files (§2, §3) ·
   message without extra heading, list of edits, verification narrative, image or hash (§10) · `-s` and no other trailer ·
   formatters run · builds `-Werror` on the toolchains the change reaches ·
   `devtools/code-metrics.sh` and `devtools/naming-check` run before and after; a figure enters the message only for a regression (§2) or when the change exists to move it ·
-  what was not done, skipped or unverified is listed.
+  what was not done, skipped, unverified or known to fail is listed.
 
 ## 2 · Design
 
 **Nomen est omen.**
 Code is the single source of truth;
 meaning MUST be in names, units and roles included (`bufferSeconds`, `kMaxCaptureCallbackSeconds`).
-A comment that restates the code MUST be deleted — one whose words are the identifiers of the next few lines, or a paraphrase of them;
-a name that needs a comment MUST be renamed — type, function, method, parameter and variable alike: rename first, comment only what the list below allows.
+A name that needs a comment MUST be renamed — type, function, method, parameter and variable alike.
 No narrative comments, change-log prose or README sections on internals: reasoning goes into the commit message.
 Functionality and contracts MUST be readable from the code and its `qa_` file, which is part of the contract.
-New and touched code carries no comment by default;
-a comment stays only where a reviewer would otherwise ask why, and is then one line (a brief on a public type or a state machine: ≤5 lines).
-A comment MAY carry only:
+New and touched code carries no comment by default; one stays only where a reviewer would otherwise ask why, is one line (a brief on a public type or a state machine: ≤5 lines), and carries only:
 
 - the contract of an interface (abstract class, concept, type-erased callable): pre/postconditions, invariants, ownership, threading, ordering;
 - on a declaration, one line a name cannot hold: unit, range, meaning of an empty value;
 - a one-line why for a non-obvious algorithmic, regulatory or workaround choice, naming its source.
 
-It MUST NOT say what the code does, what it replaced, or why an edit was made.
-Before reporting done, the comment lines the diff adds are counted and each one that fails this test is deleted.
+A comment that says what the code does (its identifiers or a paraphrase of them), what it replaced, or why an edit was made is deleted ("Done means", §1).
 
 **Compression-oriented programming**, by default (Muratori, "Semantic Compression", 2014).
 Code MUST be written straight first, where it is needed.
@@ -221,8 +224,8 @@ Write: `using Description = Doc<"...">` (one functional sentence, the only requi
 short `gr::Doc<"...">` phrases on reflected settings, units in `gr::Unit<>`;
 the comments §2 allows; nothing else.
 User documentation: a one-paragraph summary, `### TL;DR`, then examples of the use (collapsible when long); design rationale goes into the commit message, not the page.
-Acknowledge notable algorithms, adapted components and source papers (IEEE style);
-generated code reproduces known work silently, and the acknowledgement is the author's responsibility.
+Learning from existing solutions is encouraged; code is not copied: an algorithm is implemented from its documented publication (paper, standard, specification), never from another project's code.
+The commit message names that publication (IEEE style: authors, title, DOI or URL); the source is looked up, never cited from memory.
 Never: method-level `@brief`/`@param`/`@return`;
 change logs; commented-out code;
 ASCII art, banners, separators;
@@ -272,6 +275,7 @@ the same for every dependency and any signature recalled from memory
 `const boost::ut::suite<"BlockName"> tests = [] { "scenario sentence"_test = [] { /* arrange, act, expect */ }; };` Every public type needs a `qa_` file;
 every `processOne`/`processBulk` path, tag propagation and `settingsChanged` behaviour covered, plus edge cases (empty, single sample, maximum buffer, type boundaries);
 test names are scenario sentences;
+one test per behaviour, at the lowest level that shows it; cases that differ only in data are rows of one table;
 no `sleep` as synchronisation: code that depends on time takes it as a parameter;
 state on a scheduler-owned thread is observed by bounded polling with a deadline and a failure message.
 Ground truth is independent — a specification, an analytic result, a second implementation — never the code under test;
@@ -295,7 +299,7 @@ Hot paths get a `bm_<Unit>.cpp` on the benchmark harness (`bench/`), measured be
 ## 9 · Building
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-15
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-16
 cmake --build build --parallel <N>
 ctest --test-dir build --output-on-failure
 ```
@@ -312,14 +316,14 @@ Formatters MUST run before committing through `./formatFiles.sh`, which pins the
 never adjust whitespace by hand.
 Code is shaped by named values, not by a column limit:
 a line that reaches a formatter's limit is split into named values.
-Before committing: build and test with GCC 15 and Clang, plus Emscripten and AdaptiveCpp where the change reaches them (toolchain order GCC 15, Clang 21, Emscripten, AdaptiveCpp, GCC 16).
+Before committing: build and test with GCC 16 and Clang, plus Emscripten and AdaptiveCpp where the change reaches them, and GCC 15 as the oldest supported compiler (toolchain order GCC 16, Clang 21, Emscripten, AdaptiveCpp, GCC 15).
 
 ## 10 · Commits and pull requests
 
 Commit message = pull-request description: terse, high-level, functional, Markdown, `--cleanup=verbatim` (keeps `###`).
 Title: one short line, `type(scope): ` then the effect for a user; no file, symbol or count lists.
 Body, each part only when it carries something:
-a summary of at most three sentences: what now works and why, plus any changed behaviour, migration or regressed figure a reviewer must weigh;
+a summary of at most three sentences: what now works and why, plus any changed behaviour, migration or regressed figure a reviewer must weigh, and the sources §5 asks for (body text, not a trailer);
 for a new feature or API, `### TL;DR` with a short example of the new use (` ```cpp `, ` ```bash `), and for a block a ` ```text ` ImGraph of the simplest graph per mode and a schematic sample layout.
 No other heading, no list of edits, no image: the pull-request description MAY add images, the commit message MUST NOT.
 A commit is named by its title, never by its hash.
