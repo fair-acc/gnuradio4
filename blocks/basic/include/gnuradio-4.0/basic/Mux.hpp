@@ -3,13 +3,17 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <complex>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -19,6 +23,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/ContextSelector.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/basic/PortCollection.hpp>
@@ -152,6 +157,18 @@ void publishWithRate(auto& outSpan, const auto& forwarded, std::size_t offset, f
     if (!withRate.empty()) {
         outSpan.publishTag(withRate, offset);
     }
+}
+
+/** refuses `contexts` with an entry an earlier one already claims: the same spelling, or an equally specific context selector some context matches as well */
+[[nodiscard]] inline std::expected<void, gr::Error> checkContexts(const std::vector<std::string>& contexts) {
+    for (std::size_t i = 1UZ; i < contexts.size(); ++i) {
+        const std::span<const std::string> earlier{contexts.data(), i};
+        const bool                         spelledAlike = std::ranges::contains(earlier, contexts[i]);
+        if (spelledAlike || context_selector::ambiguousWith(earlier, contexts[i]) != earlier.end()) {
+            return std::unexpected(gr::Error(std::format("contexts refused: '{}' claims what an earlier entry already claims", contexts[i])));
+        }
+    }
+    return {};
 }
 } // namespace detail
 
@@ -397,8 +414,9 @@ Without back_pressure every connected input moves on by the same count, so input
     std::vector<gr::PortIn<T, gr::Async>> in;
     gr::PortOut<T>                        out;
 
-    A<std::vector<std::string>, "contexts", Doc<"one context per input, in input order">> contexts;
-    A<bool, "back pressure", Doc<"true: do not consume from un-selected inputs">>         back_pressure = false;
+    A<std::vector<std::string>, "contexts", Doc<"one context per input, in input order; a context selector claims every context it matches">> contexts;
+
+    A<bool, "back pressure", Doc<"true: do not consume from un-selected inputs">> back_pressure = false;
 
     A<gr::Size_t, "n switches", Doc<"context changes acted on">>              n_switches  = 0U;
     A<gr::Size_t, "n dropped", Doc<"samples read from an un-selected input">> n_dropped   = 0U;
@@ -412,11 +430,15 @@ Without back_pressure every connected input moves on by the same count, so input
 
     void start() { _selected = kNothingSelected; }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
         if (newSettings.contains("contexts") && oldSettings.find_value("contexts") != newSettings.find_value("contexts")) {
+            if (std::expected<void, gr::Error> checked = detail::checkContexts(contexts.value); !checked) {
+                return checked;
+            }
             in.resize(contexts.value.size());
             _selected = kNothingSelected;
         }
+        return {};
     }
 
     template<gr::InputSpanLike TInput>
@@ -446,10 +468,10 @@ Without back_pressure every connected input moves on by the same count, so input
 private:
     void select(const gr::property_map_view& event) {
         const auto named = event.template get_if<std::string_view>(std::string_view{gr::tag::kContext.key()});
-        if (!named) {
+        if (!named || gr::tag::isTargetedExpiry(event)) {
             return;
         }
-        const auto found = std::ranges::find(contexts.value, *named);
+        const auto found = context_selector::bestMatch(contexts.value, *named);
         if (found == contexts.value.end()) {
             n_unmatched = n_unmatched + 1U;
             return;
@@ -626,84 +648,232 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     }
 };
 
+/// why a run reached the context `Demux`'s `unmatched` output; the tag opening the run carries it under `kUnmatchedReasonKey`
+enum class UnmatchedReason : std::uint8_t { beforeFirstContext, unknownContext, invalidSelector, noActiveContext, noFreeOutput };
+inline constexpr std::string_view kUnmatchedReasonKey = "unmatched_reason";
+
 template<typename T>
 requires(std::is_arithmetic_v<T> || meta::complex_like<T>)
 struct Demux<T, 0UZ, Routing::context> : gr::Block<Demux<T, 0UZ, Routing::context>, gr::NoTagPropagation> {
     using Description = Doc<R"(@brief route a stream to the output its context tag (or any `select_key`) names, sample-exact
 
-    in      ─a─a─R:a─a─a─F:b─b─▶    (no RxMarbles equivalent: Rx routes by predicate, not by tag)
-    out#0   ──────R:a─a─a──────▶    contexts = RAMP, FLATTOP
-    out#1   ─────────────F:b─b─▶
+    in        ─a─a─R:a─a─a─F:b─b─Z:c─c─▶    (no RxMarbles equivalent: Rx routes by predicate, not by tag)
+    out#0     ──────R:a─a─a────────────▶    contexts = RAMP, FLATTOP
+    out#1     ─────────────F:b─b───────▶
+    unmatched ─a─a─────────────────Z:c─c▶   before the first context, and a context no output claims
+
+An empty context ends the one before it (timing lost, a gap between beam processes): its run goes to `unmatched` as `noActiveContext`, never extending the last context.
+
+A context selector among `contexts` claims every context it matches, the most specific one winning.
+A context no entry claims takes one of `n_spare_outputs` outputs after them and keeps it, its first run opening with `gr:ctx_reset`, until a `gr:ctx_expire` frees it;
+with every spare output taken, its run goes to `unmatched` as `noFreeOutput`.
+A `gr:ctx_expire` reaches every output, an idle one with its next run.
+Each run on `unmatched` opens with a tag naming its context and its `unmatched_reason`.
+A tag carrying the select key or a trigger travels with its run; any other tag describes the stream and reaches every output.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSplit, gr::BlockShape::splitting>;
 
     template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
     using A = gr::Annotated<U, description, Arguments...>;
 
-    gr::EventPortIn                        evtIn;
-    gr::PortIn<T>                          in;
-    std::vector<gr::PortOut<T, gr::Async>> out;
+    gr::EventPortIn                         evtIn;
+    gr::PortIn<T>                           in;
+    std::vector<gr::PortOut<T, gr::Async>>  out;
+    gr::PortOut<T, gr::Async, gr::Optional> unmatched;
 
-    A<std::vector<std::string>, "contexts", Doc<"one context per output, in output order">>   contexts;
+    A<std::vector<std::string>, "contexts", Doc<"one context per output, in output order; a context selector claims every context it matches">> contexts;
+    A<gr::Size_t, "n spare outputs", Doc<"outputs after `contexts`, each claimed by a context no entry claims until `gr:ctx_expire` frees it">> n_spare_outputs = 0U;
+
     A<std::string, "select key", Doc<"tag or event key whose string value names the output">> select_key = std::string(gr::tag::kContext.key());
 
-    A<gr::Size_t, "n switches", Doc<"context changes acted on">>                     n_switches  = 0U;
-    A<gr::Size_t, "n unmatched", Doc<"samples with no output, or before the first">> n_unmatched = 0U;
+    A<gr::Size_t, "n switches", Doc<"context changes acted on">>                                                    n_switches                  = 0U;
+    A<gr::Size_t, "n unmatched", Doc<"samples no context output claims, before the first context included">>        n_unmatched                 = 0U;
+    A<gr::Size_t, "n before first context runs", Doc<"runs on `unmatched` before the first context">>               n_before_first_context_runs = 0U;
+    A<gr::Size_t, "n unknown context runs", Doc<"runs on `unmatched` whose context no output claims">>              n_unknown_context_runs      = 0U;
+    A<gr::Size_t, "n invalid selector runs", Doc<"runs on `unmatched` whose context breaks the selector grammar">>  n_invalid_selector_runs     = 0U;
+    A<gr::Size_t, "n no active context runs", Doc<"runs on `unmatched` after an empty context ended the last one">> n_no_active_context_runs    = 0U;
+    A<gr::Size_t, "n no free output runs", Doc<"runs on `unmatched` whose context found every spare output taken">> n_no_free_output_runs       = 0U;
 
-    GR_MAKE_REFLECTABLE(Demux, evtIn, in, out, contexts, select_key, n_switches, n_unmatched);
+    GR_MAKE_REFLECTABLE(Demux, evtIn, in, out, unmatched, contexts, n_spare_outputs, select_key, n_switches, n_unmatched, n_before_first_context_runs, n_unknown_context_runs, n_invalid_selector_runs, n_no_active_context_runs, n_no_free_output_runs);
 
-    std::size_t                                           _streamIndex = 0UZ;
-    std::size_t                                           _selected    = kNothingSelected;
-    std::vector<std::pair<std::size_t, gr::property_map>> _switches;
-    std::vector<std::size_t>                              _published;
+    enum class TagRole : std::uint8_t { switching, expiring, followsRun, describesStream };
+    struct PendingTag {
+        std::size_t      index;
+        gr::property_map map;
+        TagRole          role;
+    };
+    struct UnmatchedRun {
+        UnmatchedReason  reason;
+        gr::property_map opening;
+    };
+    struct Route {
+        std::size_t     destination;
+        UnmatchedReason reason; // why, if `destination` is `unmatched`
+    };
+    struct Spare {
+        std::string   context;       // empty: free
+        std::uint64_t lastSeen = 0U; // UTC ns of the latest run of `context`
+    };
 
-    constexpr static std::size_t kNothingSelected = std::numeric_limits<std::size_t>::max();
+    std::size_t                                          _streamIndex = 0UZ;
+    std::size_t                                          _selected    = kUnmatched;
+    std::optional<UnmatchedRun>                          _unopenedRun;              // opened with its first sample, so a run of no samples leaves no trace
+    std::optional<gr::property_map>                      _switching;                // the tag that selected the current run, routed again when `contexts` change
+    bool                                                 _contextRunOpened = false; // a context output's run also opens with its first sample: a run left waiting leaves no tag
+    std::vector<PendingTag>                              _pending;
+    std::vector<std::size_t>                             _published;
+    std::optional<std::size_t>                           _actedTagIndex; // a sample left for want of space arrives again with tags already acted on
+    std::vector<Spare>                                   _spares;
+    std::vector<bool>                                    _resetDue;     // per output: its next run opens with `gr:ctx_reset`
+    std::map<std::size_t, std::vector<gr::property_map>> _heldExpiries; // by destination: published with its next run, not on an idle output
+
+    constexpr static std::size_t kUnmatched = std::numeric_limits<std::size_t>::max();
 
     void start() {
         _streamIndex = 0UZ;
-        _selected    = kNothingSelected;
+        _selected    = kUnmatched;
+        _unopenedRun = UnmatchedRun{UnmatchedReason::beforeFirstContext, {}};
+        _switching.reset();
+        _contextRunOpened = false;
+        _actedTagIndex.reset();
+        _spares.assign(n_spare_outputs.value, Spare{});
+        _resetDue.assign(out.size(), false);
+        _heldExpiries.clear();
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (newSettings.contains("contexts") && oldSettings.find_value("contexts") != newSettings.find_value("contexts")) {
-            out.resize(contexts.value.size());
-            _selected = kNothingSelected;
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        const bool contextsChanged = gr::settings::changesValue(oldSettings, newSettings, "contexts");
+        if (contextsChanged || gr::settings::changesValue(oldSettings, newSettings, "n_spare_outputs")) {
+            if (std::expected<void, gr::Error> checked = detail::checkContexts(contexts.value); !checked) {
+                return checked;
+            }
+            const std::size_t previousFixed = out.size() - std::min(out.size(), _spares.size());
+            const std::size_t previousSize  = out.size();
+            out.resize(contexts.value.size() + n_spare_outputs.value);
+            _spares.resize(n_spare_outputs.value);
+            for (Spare& spare : _spares) {
+                if (context_selector::bestMatch(contexts.value, spare.context) != contexts.value.end()) {
+                    spare = Spare{};
+                }
+            }
+            _resetDue.resize(out.size(), false);
+            if (previousFixed != contexts.value.size()) { // from here on, a port that stays serves another context
+                const std::size_t changesHands = std::min(previousFixed, contexts.value.size());
+                std::fill(_resetDue.begin() + static_cast<std::ptrdiff_t>(changesHands), _resetDue.begin() + static_cast<std::ptrdiff_t>(std::max(changesHands, std::min(previousSize, out.size()))), true);
+            }
+            std::erase_if(_heldExpiries, [this](const auto& held) { return held.first >= out.size() && held.first != kUnmatched; });
+            if (_switching) {
+                if (const Route route = routeOf(*_switching); route.destination != _selected) {
+                    openRun(route);
+                }
+            }
         }
+        return {};
     }
 
     template<gr::OutputSpanLike TOutput>
-    gr::work::Status processBulk(gr::InputSpanLike auto& evtSpan, gr::InputSpanLike auto& inSpan, std::span<TOutput>& outs) {
+    gr::work::Status processBulk(gr::InputSpanLike auto& evtSpan, gr::InputSpanLike auto& inSpan, std::span<TOutput>& outs, gr::OutputSpanLike auto& unmatchedSpan) {
         gather(evtSpan, inSpan);
-        _published.assign(outs.size(), 0UZ);
+        _published.assign(outs.size() + 1UZ, 0UZ); // the last entry counts `unmatched`
+        const bool keepsUnmatched = unmatched.isConnected();
+        const auto slotOf         = [&outs](std::size_t destination) { return std::min(destination, outs.size()); };
+        const auto publishOn      = [&](std::size_t destination, const gr::property_map& map) {
+            const std::size_t slot = slotOf(destination);
+            if (slot < outs.size()) {
+                outs[slot].publishTag(map, _published[slot]);
+            } else if (keepsUnmatched) {
+                unmatchedSpan.publishTag(map, _published[slot]);
+            }
+        };
 
-        std::size_t consumed   = 0UZ;
-        std::size_t nextSwitch = 0UZ;
+        std::size_t consumed = 0UZ;
+        std::size_t next     = 0UZ;
         while (consumed < inSpan.size()) {
             const std::size_t absolute = _streamIndex + consumed;
-            while (nextSwitch < _switches.size() && _switches[nextSwitch].first <= absolute) {
-                select(_switches[nextSwitch].second, outs);
-                ++nextSwitch;
+            for (; next < _pending.size() && _pending[next].index <= absolute; ++next) {
+                const PendingTag& tag = _pending[next];
+                _actedTagIndex        = tag.index;
+                switch (tag.role) {
+                case TagRole::switching: {
+                    _switching = tag.map;
+                    const gr::property_map_view        view{tag.map};
+                    const std::optional<std::uint64_t> expiry = expiryOf(view);
+                    if (expiry) {
+                        expire(*expiry, std::nullopt, view.template value_or<std::string_view>(std::string_view{select_key.value}, {}));
+                    }
+                    const Route route = routeOf(tag.map);
+                    if (expiry) { // the destination expires with the whole tag, its own context exempt; the others only by time
+                        const gr::property_map untargeted{gr::tag::kContextExpire(*expiry)};
+                        holdForEvery(untargeted, outs.size(), route.destination);
+                    }
+                    if (route.destination != _selected) {
+                        n_switches = n_switches + 1U;
+                    }
+                    openRun(route);
+                    break;
+                }
+                case TagRole::expiring: {
+                    const gr::property_map_view view{tag.map};
+                    const auto                  target = view.template get_if<std::string_view>(std::string_view{select_key.value});
+                    const std::uint64_t         before = expiryOf(view).value_or(0U);
+                    expire(before, target ? std::optional<std::string_view>(*target) : std::nullopt, {});
+                    gr::property_map expiryOnly{gr::tag::kContextExpire(before)};
+                    if (target) {
+                        expiryOnly.insert_or_assign(std::string_view{select_key.value}, std::string(*target));
+                    }
+                    holdForEvery(expiryOnly, outs.size(), std::nullopt);
+                    break;
+                }
+                case TagRole::followsRun: publishOn(_selected, tag.map); break;
+                case TagRole::describesStream:
+                    for (std::size_t destination = 0UZ; destination <= outs.size(); ++destination) {
+                        publishOn(destination, tag.map);
+                    }
+                    break;
+                }
             }
 
-            const std::size_t until = nextSwitch < _switches.size() ? _switches[nextSwitch].first : _streamIndex + inSpan.size();
-            std::size_t       run   = until - absolute;
-            if (_selected >= outs.size()) {
-                n_unmatched = n_unmatched + static_cast<gr::Size_t>(run);
-                consumed += run;
-                continue;
-            }
-            run = std::min(run, outs[_selected].size() - _published[_selected]);
+            const std::size_t until       = next < _pending.size() ? _pending[next].index : _streamIndex + inSpan.size();
+            const std::size_t slot        = slotOf(_selected);
+            const bool        toUnmatched = slot == outs.size();
+            const bool        drops       = toUnmatched && !keepsUnmatched;
+            const std::size_t capacity    = toUnmatched ? unmatchedSpan.size() : outs[slot].size();
+            const std::size_t space       = drops ? until - absolute : capacity - _published[slot];
+            const std::size_t run         = std::min(until - absolute, space);
             if (run == 0UZ) {
                 break;
             }
-            std::ranges::copy(inSpan | std::views::drop(consumed) | std::views::take(run), outs[_selected].begin() + static_cast<std::ptrdiff_t>(_published[_selected]));
-            _published[_selected] += run;
+            if (const auto held = _heldExpiries.find(_selected); held != _heldExpiries.end()) {
+                for (const gr::property_map& expiry : held->second) {
+                    publishOn(_selected, expiry);
+                }
+                _heldExpiries.erase(held);
+            }
+            if (toUnmatched) {
+                openUnmatchedRun(publishOn);
+                n_unmatched = n_unmatched + static_cast<gr::Size_t>(run);
+            } else if (!std::exchange(_contextRunOpened, true)) {
+                if (slot < _resetDue.size() && _resetDue[slot]) {
+                    gr::property_map opening = *_switching;
+                    opening.insert_or_assign(std::string_view{gr::tag::kContextReset.key()}, true);
+                    publishOn(_selected, opening);
+                    _resetDue[slot] = false;
+                } else {
+                    publishOn(_selected, *_switching);
+                }
+            }
+            if (!drops) {
+                auto destination = toUnmatched ? unmatchedSpan.begin() : outs[slot].begin();
+                std::ranges::copy(inSpan | std::views::drop(consumed) | std::views::take(run), destination + static_cast<std::ptrdiff_t>(_published[slot]));
+                _published[slot] += run;
+            }
             consumed += run;
         }
 
         for (std::size_t channel = 0UZ; channel < outs.size(); ++channel) {
             outs[channel].publish(_published[channel]);
         }
+        unmatchedSpan.publish(keepsUnmatched ? _published.back() : 0UZ);
         _streamIndex += consumed;
         if (!inSpan.consume(consumed)) {
             return gr::work::Status::ERROR;
@@ -713,39 +883,148 @@ struct Demux<T, 0UZ, Routing::context> : gr::Block<Demux<T, 0UZ, Routing::contex
 
 private:
     void gather(gr::InputSpanLike auto& evtSpan, const gr::InputSpanLike auto& inSpan) {
-        _switches.clear();
+        _pending.clear();
+        const auto roleOf = [this](const gr::property_map_view& map) {
+            const std::string_view selectKey{select_key.value};
+            if (map.contains(std::string_view{gr::tag::kContextExpire.key()}) && (!map.contains(selectKey) || gr::tag::isTargetedExpiry(map, selectKey))) {
+                return TagRole::expiring;
+            }
+            if (map.contains(selectKey)) {
+                return TagRole::switching;
+            }
+            return map.contains(std::string_view{gr::tag::kTriggerName.key()}) ? TagRole::followsRun : TagRole::describesStream;
+        };
         for (const gr::property_map_view& event : evtSpan) {
-            if (!event.empty() && event.contains(std::string_view{select_key.value})) {
-                _switches.emplace_back(_streamIndex, gr::property_map{event});
+            if (event.empty()) {
+                continue;
+            }
+            if (const TagRole role = roleOf(event); role == TagRole::switching || role == TagRole::expiring) {
+                _pending.push_back({_streamIndex, gr::property_map{event}, role});
             }
         }
         std::ignore = evtSpan.consume(evtSpan.size());
 
         for (const auto& tag : inSpan.rawTags()) {
-            if (tag.map.contains(std::string_view{select_key.value})) {
-                _switches.emplace_back(_streamIndex + (tag.index - inSpan.streamIndex), gr::property_map{gr::property_map_view{tag.map}});
+            if (tag.index < inSpan.streamIndex || gr::detail::endsStream(tag)) { // the framework ends every output's stream itself
+                continue;
+            }
+            const std::size_t index = _streamIndex + (tag.index - inSpan.streamIndex);
+            if (!_actedTagIndex.has_value() || index > *_actedTagIndex) {
+                _pending.push_back({index, gr::property_map{gr::property_map_view{tag.map}}, roleOf(gr::property_map_view{tag.map})});
             }
         }
-        std::ranges::stable_sort(_switches, {}, [](const auto& entry) { return entry.first; });
+        std::ranges::stable_sort(_pending, {}, &PendingTag::index);
     }
 
-    template<gr::OutputSpanLike TOutput>
-    void select(const gr::property_map& switching, std::span<TOutput>& outs) {
+    /// a fixed entry of `contexts`, else the spare output this context holds, else a free one it claims
+    [[nodiscard]] Route routeOf(const gr::property_map& switching) {
         const gr::property_map_view view{switching};
-        const auto                  named = view.template get_if<std::string_view>(std::string_view{select_key.value});
-        const std::size_t           found = named.has_value() ? indexOf(*named) : kNothingSelected;
-        if (found != _selected) {
-            n_switches = n_switches + 1U;
+        const auto                  named   = view.template get_if<std::string_view>(std::string_view{select_key.value});
+        const auto                  found   = named.has_value() ? context_selector::bestMatch(contexts.value, *named) : contexts.value.end();
+        const bool                  invalid = named.has_value() && !context_selector::isValid(*named);
+        const bool                  ended   = named.has_value() && named->empty();
+        if (found != contexts.value.end()) {
+            return {static_cast<std::size_t>(std::ranges::distance(contexts.value.begin(), found)), UnmatchedReason::unknownContext};
         }
-        _selected = found;
-        if (_selected < outs.size()) {
-            outs[_selected].publishTag(switching, _published[_selected]);
+        const bool claims = named.has_value() && !ended && !invalid && !_spares.empty();
+        if (claims) {
+            auto spare = std::ranges::find(_spares, *named, &Spare::context);
+            if (spare == _spares.end()) {
+                spare = std::ranges::find_if(_spares, [](const Spare& candidate) { return candidate.context.empty(); });
+                if (spare != _spares.end()) {
+                    spare->context            = std::string(*named);
+                    const std::size_t claimed = contexts.value.size() + static_cast<std::size_t>(std::ranges::distance(_spares.begin(), spare));
+                    _resetDue.resize(std::max(_resetDue.size(), claimed + 1UZ), false);
+                    _resetDue[claimed] = true;
+                }
+            }
+            if (spare != _spares.end()) {
+                spare->lastSeen = timeOf(view);
+                return {contexts.value.size() + static_cast<std::size_t>(std::ranges::distance(_spares.begin(), spare)), UnmatchedReason::unknownContext};
+            }
+        }
+        const auto reasonOf = [&] {
+            if (ended) {
+                return UnmatchedReason::noActiveContext;
+            }
+            if (invalid) {
+                return UnmatchedReason::invalidSelector;
+            }
+            return claims ? UnmatchedReason::noFreeOutput : UnmatchedReason::unknownContext;
+        };
+        return {kUnmatched, reasonOf()};
+    }
+
+    [[nodiscard]] static std::optional<std::uint64_t> expiryOf(const gr::property_map_view& map) {
+        const std::uint64_t* before = map.get_if<std::uint64_t>(gr::tag::kContextExpire.key());
+        return before != nullptr ? std::optional(*before) : std::nullopt;
+    }
+
+    /// trigger_time, else ctx_time, else the wall clock, as settings date a context tag
+    [[nodiscard]] static std::uint64_t timeOf(const gr::property_map_view& map) {
+        for (const std::string_view key : {std::string_view{gr::tag::kTriggerTime.key()}, std::string_view{gr::tag::kContextTime.key()}}) {
+            if (const std::uint64_t* time = map.get_if<std::uint64_t>(key)) {
+                return *time;
+            }
+        }
+        return settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
+    }
+
+    void expire(std::uint64_t before, std::optional<std::string_view> target, std::string_view exempt) {
+        for (Spare& spare : _spares) {
+            const bool covered = target ? context_selector::selects(*target, spare.context).value_or(*target == spare.context) : spare.context != exempt;
+            if (!spare.context.empty() && spare.lastSeen < before && covered) {
+                spare = Spare{};
+            }
         }
     }
 
-    [[nodiscard]] std::size_t indexOf(std::string_view context) const {
-        const auto found = std::ranges::find(contexts.value, context);
-        return found == contexts.value.end() ? kNothingSelected : static_cast<std::size_t>(std::ranges::distance(contexts.value.begin(), found));
+    /// one held per output and target, the latest time winning: an output idle for long holds a bounded few
+    void holdForEvery(const gr::property_map& expiry, std::size_t nOutputs, std::optional<std::size_t> except) {
+        const std::string_view selectKey{select_key.value};
+        const auto             targetOf = [selectKey](const gr::property_map& map) { return gr::property_map_view{map}.template value_or<std::string_view>(selectKey, {}); };
+        const std::uint64_t    before   = expiryOf(gr::property_map_view{expiry}).value_or(0U);
+        const auto             hold     = [&](std::size_t destination) {
+            if (except == destination) {
+                return;
+            }
+            std::vector<gr::property_map>& held       = _heldExpiries[destination];
+            const auto                     sameTarget = std::ranges::find_if(held, [&](const gr::property_map& other) { return targetOf(other) == targetOf(expiry); });
+            if (sameTarget == held.end()) {
+                held.push_back(expiry);
+            } else if (expiryOf(gr::property_map_view{*sameTarget}).value_or(0U) <= before) {
+                *sameTarget = expiry;
+            }
+        };
+        for (std::size_t destination = 0UZ; destination < nOutputs; ++destination) {
+            hold(destination);
+        }
+        hold(kUnmatched);
+    }
+
+    void openRun(const Route& route) {
+        _selected         = route.destination;
+        _contextRunOpened = false;
+        if (_selected == kUnmatched) {
+            _unopenedRun = UnmatchedRun{route.reason, *_switching};
+        }
+    }
+
+    void openUnmatchedRun(const auto& publishOn) {
+        if (!_unopenedRun) {
+            return;
+        }
+        gr::property_map opening = std::move(_unopenedRun->opening);
+        opening.insert_or_assign(std::string(kUnmatchedReasonKey), std::string(gr::meta::enumName(_unopenedRun->reason).value_or("")));
+        publishOn(kUnmatched, opening);
+        switch (_unopenedRun->reason) {
+        case UnmatchedReason::beforeFirstContext: n_before_first_context_runs = n_before_first_context_runs + 1U; break;
+        case UnmatchedReason::unknownContext: n_unknown_context_runs = n_unknown_context_runs + 1U; break;
+        case UnmatchedReason::invalidSelector: n_invalid_selector_runs = n_invalid_selector_runs + 1U; break;
+        case UnmatchedReason::noActiveContext: n_no_active_context_runs = n_no_active_context_runs + 1U; break;
+        case UnmatchedReason::noFreeOutput: n_no_free_output_runs = n_no_free_output_runs + 1U; break;
+        }
+        _unopenedRun.reset();
     }
 };
 
