@@ -102,6 +102,59 @@ auto unmanaged = graph.groupBlocks(blocks, "");                                 
 A registered name is the portable key: flow-graph files, messages and remote clients use it.
 A C++ type name is spelled as written where the type is used, so one type can have several (`gr::meta::type_name<gr::scheduler::Simple<>>()` spells `gr::scheduler::Simple<>`, which is not a registered name); code that selects a type by text passes the registered name.
 
+### Loop and case regions
+
+A sub-graph runs in one of three ways, chosen by its scheduler:
+
+![three ways to run one sub-graph: transparently by the parent's scheduler, synchronously from the group's own work() as a → b → c, and threaded by a nested scheduler on its own thread](images/region_runners.svg)
+
+- transparent: a plain `gr::Graph` (`groupBlocks(blocks, "")`), whose members the parent's scheduler runs with its own blocks;
+- synchronous: `gr::DeviceGroup`, which runs its members in order from its own `work()`, with no thread of its own and on one compute domain;
+- threaded: a nested scheduler (`groupBlocks(blocks, "gr::scheduler::Simple<…>")`) on a thread of its own.
+
+A region is a sub-graph run by `gr::DeviceGroup` whose members include a `gr::basic::Loop` or `gr::basic::Case`, its head.
+Values enter on the head's `in` and leave on its `result`; a `Loop` tags each result with `stop_reason` (`limit`, `converged`, `cancelled` or `error`) and `n_passes`.
+Each value on a `Loop`'s `cancel` ends one invocation before its next pass, one that arrives between invocations the next one before its first; a body answer tagged `error` ends its invocation at once, its text forwarded under `error`.
+An edge into a `Loop`'s `next` closes the body: it carries the loop's state to the next pass, is never primed, and is not a feedback edge in time like a primed loop at the top level.
+
+![a Loop region: Loop sends the value on out through Trial, Evaluate and Update back to next; its test output feeds Converged?, which answers on more; result leaves the region](images/region_loop.svg)
+
+`Loop` decides before each pass: Repeat N has no test, While tests before every pass, Until (`test_first = false`) runs at least once; Repeat(0) and a While false at the start return the initial value without running the body.
+An edge into a `Case`'s `next#k` returns branch `k`'s answer, which the head publishes on `result`.
+
+![a Case region: the value and its selector enter Case, which sends it on out#0 or out#1 to branch 0 or branch 1, takes the answer back on next#0 or next#1 and publishes it on result](images/region_case.svg)
+
+`Case` takes no new value until the selected branch answered, so results keep their order; its end of stream reaches every branch, so the group finishes.
+
+![nested regions inside one partition: a Loop region whose body is a Case region with branch 0 and branch 1, followed by Update, which returns on next; a Reduce after the loop](images/region_nesting.svg)
+
+Regions nest: a group runs a member group like any member, and each level keeps its own state and stop reason.
+A `DeviceGroup` runs its members synchronously from `work()` on one compute domain, so a region placed on a device keeps its values and loop state there.
+
+```yaml
+- id: SUBGRAPH
+  parameters:
+    name: region
+    compute_domain: host
+  scheduler:
+    id: gr::DeviceGroup
+  graph:
+    blocks:
+      - id: gr::basic::Loop<float32>
+        parameters:
+          name: loop
+          max_iterations: !!uint32 3
+      - id: gr::testing::Copy<float32>
+        parameters:
+          name: body
+    connections:
+      - [loop, out, body, in]
+      - [body, out, loop, next]
+    exported_ports:
+      - [loop, INPUT, in, in]
+      - [loop, OUTPUT, result, result]
+```
+
 ### A private registry
 
 A private registry isolates a test, a graph whose module version pins conflict with another's, or an `EMBEDDED` host.

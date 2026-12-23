@@ -9,7 +9,7 @@ The transports differ in latency and accuracy, not in meaning: a map built for o
 1. **The root tuple.** `trigger_name` (string), `trigger_time` (`uint64_t`, UTC ns since 1970), `trigger_offset` (`float`, s) are always sent together; `trigger_meta_info` (`property_map`) is optional.
 2. **One trigger, one moment.** `trigger_time + trigger_offset` is the moment the trigger names: `trigger_offset` holds the sub-ns residual, or a small correction such as an analogue group delay, where the float's resolution is no issue.
 3. **A tag sits on the first sample at or after its moment**, so its event lies less than one sample before the sample it is attached to.
-4. **The root holds only canonical keys:** the tuple, `context`, `trigger_time_error`, and the window keys `trigger_stop_time`, `trigger_pre`, `trigger_post`.
+4. **The root holds only canonical keys:** the tuple, `context` and `ctx_time` (kept by every event derived from a trigger), `trigger_time_error`, and the window keys `trigger_stop_time`, `trigger_pre`, `trigger_post`.
    Everything specific to a block (a start tuple, counts, a measured value, a state) lives in `trigger_meta_info`, which is present only when it holds such content.
 5. **A delayed decision is dated when it is decided.**
    A pulse is known only at its trailing edge, a timeout only at its deadline: that is its `trigger_time`.
@@ -158,8 +158,10 @@ Every block that selects triggers takes the same filter (`open_filter`, `filter`
 | `!noise`, `edge/!calibration` | every name, or context, the rest does not match                                             |
 | `[start, stop]`               | an interval: its start and its stop                                                         |
 | `[start, ^stop]`              | an interval that closes on the first tag after the run of `stop`s; a `^` comes before a `!` |
+| `beam_in/FAIR.SELECTOR.C=1`   | that name in every context the context selector matches                                     |
 
 An empty filter selects everything in `TagToEvent` and `EventFilter`.
+A context the selector grammar claims, with the default one that starts with `FAIR.SELECTOR.`, matches as a settings context does (`USER_API_Tag_mechanics.md`, "Contexts"); a filter whose selector breaks the grammar is refused.
 A filter compiles once, in `settingsChanged`, into a trivially copyable state, so the same match runs on the host and in a kernel.
 A **predicate** (`SampleFilter`, `TakeWhile`, `SkipWhile`, `PredicateSwitch`) is an ExprTk expression over `x`, the sample, and, through `gr::algorithm::Expression`, the block's settings by their `snake_case` name and the fields of the tags seen so far by their short key (`sample_rate` reads `gr:sample_rate`); an expression keeps a block on the host.
 ExprTk reports by throwing, so a build with `-DGR_ENABLE_EXCEPTIONS=OFF` leaves these four blocks out.
@@ -192,6 +194,50 @@ With `reference = start` the recorder anchors at that A, so its window `[A - n_p
 `StreamToDataSet` (or `StreamFilter` for a stream out) is the single-channel alternative to the recorder, cut between a start and a stop tag (`filter = "[start, stop]"`).
 `Then` with no `arm_filter` watches the gaps between B events instead: a gap longer than `max_delay` is one timeout (`report = sequence|timeout|both`).
 Runnable versions are in `blocks/trigger/test/qa_UseCases.cpp` and `blocks/measurement/test/qa_Measure.cpp`.
+
+## A composed example over contexts
+
+Beam processes arrive as context tags (`trigger_name` `bpc`, `context`, `ctx_time`).
+Each B is compared with the A before it, averaged over the last 16 occurrences of each, and every B that directly follows an A is captured:
+
+![the A and the B occurrences each captured and averaged, their averages compared as B − A, and every A → B transition captured as one DataSet](images/context_aggregation.svg)
+
+<details><summary>text view</summary>
+
+```text
+  adc ─┬─▶ StreamToDataSet "bpc/A" ─▶ DataSetAverage ─▶ a ─┐
+       ├─▶ StreamToDataSet "bpc/B" ─▶ DataSetAverage ─▶ b ─┴─▶ OccurrenceDifference ─▶ B − A and its variance
+       └─▶ TagToEvent "bpc" ─┬─ out ────────────────────────────┐
+                             └─ evtOut ─▶ Then ── "transition" ─┴─▶ StreamToDataSet ─▶ one DataSet per A → B
+```
+
+</details>
+
+```cpp
+using namespace gr::blocks::trigger;
+auto& captureA   = graph.emplaceBlock<gr::basic::StreamToDataSet<float>>({{"filter", "bpc/A"}, {"n_pre", 2U}, {"n_post", 5U}});
+auto& captureB   = graph.emplaceBlock<gr::basic::StreamToDataSet<float>>({{"filter", "bpc/B"}, {"n_pre", 2U}, {"n_post", 5U}});
+auto& averageA   = graph.emplaceBlock<gr::filter::DataSetAverage<float>>({{"n_frames", 16U}});
+auto& averageB   = graph.emplaceBlock<gr::filter::DataSetAverage<float>>({{"n_frames", 16U}});
+auto& difference = graph.emplaceBlock<gr::filter::OccurrenceDifference<float>>({{"max_age", 30.}});
+auto& bridge     = graph.emplaceBlock<TagToEvent<float>>({{"filter", "bpc"}});
+auto& then       = graph.emplaceBlock<Then>({{"arm_filter", "bpc/A"}, {"trigger_filter", "bpc/B"}, {"on_other", "disarm"}, {"on_repeat", "restart"}, {"trigger_name", "transition"}});
+auto& capture    = graph.emplaceBlock<gr::basic::StreamToDataSet<float>>({{"filter", "transition"}, {"n_pre", 2U}, {"n_post", 3U}});
+```
+
+`StreamToDataSet` cuts one DataSet per occurrence; its meta information holds the `context` and `ctx_time` of the tag that opened it, so two occurrences of one context stay apart.
+`DataSetAverage` keeps, per position, the mean and the biased variance over the last `n_frames` DataSets, their number in `n_datasets`;
+it passes on the newest DataSet's meta information, so an average carries the `ctx_time` of its latest occurrence, the time `OccurrenceDifference` pairs on and names `a_ctx_time` for the A side.
+A DataSet flagged `incomplete` (cut at the start of the stream) is left out and counted in `n_incomplete`; one of another length restarts the window (`n_restarts`).
+`OccurrenceDifference` pairs each B with the A of the latest `ctx_time` not after its own and at most `max_age` older,
+and emits mean_B − mean_A and var_B/(n_B − 1) + var_A/(n_A − 1), the variance of that difference, on the overlap of the two axes.
+A pair with a side of one DataSet adds no variance for it and is flagged `single_dataset`.
+A B is decided once A has shown an occurrence later than it by more than `max_lateness`, or A has ended, so the difference lags by one A.
+While `n_overflow` stays 0, the result depends neither on which input runs ahead nor on how its DataSets are grouped into work calls;
+an input holding `max_pending` has its oldest judged without waiting, with what the other input has shown, counted in `n_overflow`.
+`Then` with `on_other = disarm` captures only a B that directly follows an A: any other event disarms it, so `TagToEvent` passes only the beam-process events (`filter = "bpc"`).
+`ABAABBABCBAAB` gives four captures, at the 2nd, 5th, 8th and 13th occurrence (not the 6th, a B after a B; not the 10th, a B after a C).
+Runnable versions are in `blocks/trigger/test/qa_UseCases.cpp` (use case #3) and `blocks/filter/test/qa_OccurrenceDifference.cpp`.
 
 ## Acknowledgement
 

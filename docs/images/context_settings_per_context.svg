@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="238" viewBox="0 0 780 238" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif"><defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6f8c"/></marker><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2a8c8c"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7b4f9e"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b8792a"/></marker><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7a9a"/></marker><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8a96a3"/></marker></defs><rect x="1" y="1" width="778" height="236" rx="12" fill="#f8fafb" stroke="#dfe5ea"/>
+<rect x="24" y="40" width="110" height="44" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="79.0" y="66.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Source</text>
+<rect x="170" y="40" width="110" height="44" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="225.0" y="66.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Filter</text>
+<rect x="330" y="40" width="110" height="44" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="385.0" y="66.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">FFT</text>
+<rect x="490" y="40" width="110" height="44" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="545.0" y="66.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Detect</text>
+<rect x="650" y="40" width="110" height="44" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="705.0" y="66.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">Sink</text>
+<path d="M 134 62 L 170 62" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 280 62 L 330 62" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 440 62 L 490 62" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 600 62 L 650 62" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<text x="152.0" y="32" font-size="12" fill="#2e7a9a" text-anchor="middle" font-weight="bold">ctx = A</text>
+<text x="150" y="148" font-size="12.5" fill="#8a96a3" text-anchor="end" font-weight="bold">default</text>
+<rect x="170" y="130" width="110" height="26" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="225.0" y="147.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">100 kHz</text>
+<rect x="330" y="130" width="110" height="26" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="385.0" y="147.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">4096</text>
+<rect x="490" y="130" width="110" height="26" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="545.0" y="147.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">0.1</text>
+<text x="150" y="180" font-size="12.5" fill="#2e7a9a" text-anchor="end" font-weight="bold">A</text>
+<rect x="170" y="162" width="110" height="26" rx="7" fill="#e6f0f5" stroke="#2e7a9a" stroke-width="1.3"/>
+<text x="225.0" y="179.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="bold">50 kHz</text>
+<rect x="330" y="162" width="110" height="26" rx="7" fill="#e6f0f5" stroke="#2e7a9a" stroke-width="1.3"/>
+<text x="385.0" y="179.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="bold">8192</text>
+<rect x="490" y="162" width="110" height="26" rx="7" fill="#e6f0f5" stroke="#2e7a9a" stroke-width="1.3"/>
+<text x="545.0" y="179.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="bold">0.05</text>
+<text x="150" y="212" font-size="12.5" fill="#b8792a" text-anchor="end" font-weight="bold">B</text>
+<rect x="170" y="194" width="110" height="26" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="225.0" y="211.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">200 kHz</text>
+<rect x="330" y="194" width="110" height="26" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="385.0" y="211.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">4096</text>
+<rect x="490" y="194" width="110" height="26" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="545.0" y="211.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">0.2</text>
+<text x="225" y="120" font-size="11.5" fill="#5b6b7a" text-anchor="middle" font-weight="normal" font-style="italic">cutoff</text>
+<path d="M 225 84 L 225 108" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<text x="385" y="120" font-size="11.5" fill="#5b6b7a" text-anchor="middle" font-weight="normal" font-style="italic">size</text>
+<path d="M 385 84 L 385 108" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<text x="545" y="120" font-size="11.5" fill="#5b6b7a" text-anchor="middle" font-weight="normal" font-style="italic">threshold</text>
+<path d="M 545 84 L 545 108" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+</svg>

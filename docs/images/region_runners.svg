@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="230" viewBox="0 0 780 230" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif"><defs><marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2b6f8c"/></marker><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2a8c8c"/></marker><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7b4f9e"/></marker><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b8792a"/></marker><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7a9a"/></marker><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8a96a3"/></marker></defs><rect x="1" y="1" width="778" height="228" rx="12" fill="#f8fafb" stroke="#dfe5ea"/>
+<rect x="20" y="16" width="236" height="198" rx="10" fill="#f1f3f5" stroke="#8a96a3" stroke-width="1.5"/>
+<text x="34" y="38" font-size="14" fill="#8a96a3" text-anchor="start" font-weight="bold">transparent</text>
+<rect x="40" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="65.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">a</text>
+<rect x="112" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="137.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">b</text>
+<rect x="184" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="209.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">c</text>
+<path d="M 90 158 L 112 158" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 162 158 L 184 158" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<rect x="40" y="54" width="196" height="30" rx="7" fill="#ffffff" stroke="#8a96a3" stroke-width="1.3"/>
+<text x="138.0" y="73.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">parent scheduler</text>
+<rect x="272" y="16" width="236" height="198" rx="10" fill="#fbf3e6" stroke="#b8792a" stroke-width="1.5"/>
+<text x="286" y="38" font-size="14" fill="#b8792a" text-anchor="start" font-weight="bold">synchronous</text>
+<rect x="292" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="317.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">a</text>
+<rect x="364" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="389.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">b</text>
+<rect x="436" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="461.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">c</text>
+<path d="M 342 158 L 364 158" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 414 158 L 436 158" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<rect x="292" y="54" width="196" height="30" rx="7" fill="#ffffff" stroke="#b8792a" stroke-width="1.3"/>
+<text x="390.0" y="73.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">work(): a → b → c</text>
+<rect x="524" y="16" width="236" height="198" rx="10" fill="#f3edf7" stroke="#7b4f9e" stroke-width="1.5"/>
+<text x="538" y="38" font-size="14" fill="#7b4f9e" text-anchor="start" font-weight="bold">threaded</text>
+<rect x="544" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="569.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">a</text>
+<rect x="616" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="641.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">b</text>
+<rect x="688" y="140" width="50" height="36" rx="7" fill="#ffffff" stroke="#9aa7b4" stroke-width="1.3"/>
+<text x="713.0" y="162.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">c</text>
+<path d="M 594 158 L 616 158" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<path d="M 666 158 L 688 158" fill="none" stroke="#2b6f8c" stroke-width="1.6" marker-end="url(#a0)"/>
+<rect x="544" y="54" width="196" height="30" rx="7" fill="#ffffff" stroke="#7b4f9e" stroke-width="1.3"/>
+<text x="642.0" y="73.5" font-size="13" fill="#1f2d3a" text-anchor="middle" font-weight="normal">own thread</text>
+<path d="M 70 84 L 65 138" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<path d="M 138 84 L 137 138" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<path d="M 206 84 L 209 138" fill="none" stroke="#8a96a3" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#a5)"/>
+<path d="M 390 84 L 390 138" fill="none" stroke="#b8792a" stroke-width="1.6" marker-end="url(#a3)"/>
+<path d="M 642 84 L 642 138" fill="none" stroke="#7b4f9e" stroke-width="1.6" marker-end="url(#a2)"/>
+</svg>

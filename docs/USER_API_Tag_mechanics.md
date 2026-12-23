@@ -19,7 +19,8 @@ Tag keys follow the [SigMF](https://sigmf.org/) standard where applicable, to si
 - **Canonical settings**: a setting named like a canonical key (`sample_rate`, `frequency`, ...) follows that tag and is announced downstream as that tag;
   declare it through its alias (`gr::SampleRate sample_rate;`), which fixes type, unit and documentation; another type fails to compile.
 - **Rates**: a resampling block rescales `gr:sample_rate` (and `gr:frame_rate`) by its chunk ratio; a framing block keeps `gr:sample_rate` and rescales `gr:frame_rate`.
-- **Contexts** (`gr:context`, timed by `gr:trigger_time` or `gr:ctx_time`) switch entire settings presets at a sample, so a pipeline shifts coherently between operating modes.
+- **Contexts** (`gr:context`, timed by `gr:trigger_time` or `gr:ctx_time`) switch entire settings presets at a sample, so a pipeline shifts coherently between operating modes;
+  context multiplexing gives multi-mission support: one flow graph serves several independently configured missions, each context one mission instance.
 
 ---
 
@@ -412,12 +413,43 @@ A numerical block takes the signal's rate from `gr:sample_rate` (bin spacing f�
 
 ## Contexts — modal settings switching
 
+In GR4, context (ctx) multiplexing provides multi-mission support: one flow graph can serve several independently configured missions, with each ctx representing a mission instance.
+This terminology is also used in operational RF spectrum monitoring and satellite communications, where shared equipment supports multiple monitoring tasks or spacecraft missions.
+
 The `gr:context` and `gr:trigger_time` keys switch settings coherently across a pipeline.
 A context is a named operating mode (e.g. `"calibration"`, `"measurement"`, `"beam_A"`) with a UTC time-stamp.
+Machines and experiments run as a repeating sequence of such modes (cycles, beam processes, users, shots, scan points, calibration phases), and a result is only meaningful within the mode it was taken in.
+
+![three uses: an event recorder storing one DataSet per mode A and B, packets routed by a Case to one of two decoders, and a Loop iterating a decoder until it converges](images/context_use_cases.svg)
+
+- **RF**: pulses, bursts and dwells each carry their own waveform, frequency and gain; every block switches at the tagged pulse, and the returns of each mode are integrated, compared and kept apart.
+- **Event recorders**: transient and post-mortem capture, one DataSet per trigger or interlock with its pre- and post-trigger samples, stored and processed per mode and occurrence.
+- **Packets**: each frame goes to the decoder for its header type and the results keep their order (`Case`); a decoder iterates until its check passes or a limit is hit (`Loop`), see [Loop and case regions](USER_API_Block_Modules.md#loop-and-case-regions).
+
+![occurrences A B A A B B A B C B A A B in time, the A and the B rows, the A → B transitions marked, and C sent to the unmatched output](images/context_occurrences.svg)
+
+Each tag opens a new occurrence: A → A and B → B are two occurrences, not one continued interval.
+
+<details><summary>text view</summary>
+
+```text
+occurrence    1  2  3  4  5  6  7  8  9 10 11 12 13
+context       A  B  A  A  B  B  A  B  C  B  A  A  B
+A only        A     A  A        A           A  A
+B only           B        B  B     B     B        B
+A → B            ●        ●        ●              ●
+unmatched                             C
+```
+
+</details>
 
 1. **Store settings for a context**: `settings().set(params, gr::SettingsCtx{.time = ..., .context = "measurement"})` stores the settings (not yet applied) for that context.
 2. **Activate via tag**: when a tag with a `gr:context` key arrives, `autoUpdate` calls `activateContext(ctx)`, which looks up the best-matching stored settings for that context and stages them.
 3. **Pipeline coherence**: the same tag propagates through the graph, and each block activates its own stored settings for that context, so the entire pipeline switches at the tagged sample.
+
+![a context tag travelling with the samples through Filter, FFT and Detect, each block switching to its settings stored for context A at the tagged sample](images/context_settings_per_context.svg)
+
+<details><summary>text view</summary>
 
 ```text
   timing source                     block A                block B
@@ -432,12 +464,105 @@ A context is a named operating mode (e.g. `"calibration"`, `"measurement"`, `"be
   After tag:   gain=0.5, filter=LP      ← "cal" context activated simultaneously
 ```
 
+</details>
+
 Typical uses: beam switching in accelerator control (optics settings per beam), calibration sequences, multi-mission instruments switching between targets.
 The context string is arbitrary; the settings of each context are stored independently and activated on demand.
+A plain context, such as `cal`, `obs/3C273` for a radio telescope, `slot_7` for a digital telecom frame or `dwell_2` for a radar, matches only the context of that exact spelling.
+A context selector names a set of contexts and matches each of them; its grammar is an exchangeable default, `gr::DefaultContextSelector` in `ContextSelector.hpp`.
+The shipped default is FAIR's timing selector, `FAIR.SELECTOR.C=1:S=2:P=3:T=4` (chain, sequence, process, timing group; `ALL`, `-1`, `*` or a missing component matches any, so `C=1` and `C=1:S=*` select the same), which matches component by component, in any letter case.
+A context falls back through the hierarchy:
+
+1. the stored context of exactly that spelling;
+2. else the most specific stored selector it matches, by the selector's rank: for FAIR's, the deepest level set decides, a set process before a set sequence before a set chain, and a set timing group breaks a tie;
+3. else the default context `""`; a block that stores other contexts as well logs this once per context.
+
+Another domain needs no selector for plain contexts.
+A grammar of its own, `RADAR.<mode><dwell>` for instance, is one small trivially copyable type that meets the `gr::ContextSelector` concept, plus one changed line, the alias:
+
+```cpp
+struct RadarSelector {
+    static constexpr bool                         isSelector(std::string_view context) noexcept; // claims a spelling: "RADAR."
+    static constexpr std::optional<RadarSelector> parse(std::string_view context) noexcept;      // nullopt: malformed
+    constexpr bool matches(const RadarSelector& pattern) const noexcept;                         // this concrete context lies in `pattern`
+    constexpr bool isCompatibleWith(const RadarSelector& other) const noexcept;                  // some context matches both
+    constexpr int  rank() const noexcept;                                                        // >= 0, higher is more specific
+};
+using DefaultContextSelector = RadarSelector; // ContextSelector.hpp
+```
+
+The exchange is made at compile time and reaches the settings, the trigger filters and the context `Demux` alike, in a device kernel as well; `qa_FairSelector.cpp` defines such a type in full.
+
+`set()` refuses, with a warning, a selector that breaks the grammar, and one that ranks as high as a stored selector that some context matches as well (`C=1:S=2`, `S=2:C=1` or `C=1:S=2:P=ALL` beside `S=2`), since which of the two applies would be arbitrary; it returns the parameters it did not store.
+Storing settings activates nothing: an edit of context B while A runs leaves A active.
+The `ActiveContext` reply carries both: `context` and `ctx_time` name the stored context that applies, `live_context` and `live_ctx_time` the context and time of the latest context tag, as the stream carries it.
+A block switches at the tagged sample; one that keeps its chunks whole (`input_chunk_size` above 1, or `ForwardTagPropagation`) switches at the first chunk start at or after it, since a chunk has one setting.
+A stored version expires `expiry_time` after its own time, measured on the clock the stream runs on: the time of the latest context tag applied (`gr:trigger_time`, else `gr:ctx_time`); before the first such tag, the host's wall clock.
+A version stored without a time carries the host's wall clock, so a replayed recording selects only the versions dated at or before its tags.
+
+A context `Demux` partitions a stream by context, so that each context gets its own copy of a branch, whose state (a filter's memory, a moving average) never mixes the samples of two contexts:
+
+![a Demux sending context A and context B each to its own instance of one sub-graph, and unmatched runs with their reason to an exception output](images/context_partition.svg)
+
+<details><summary>text view</summary>
+
+```text
+  in ─z─A─B─A─C─▶ Demux<float32, 0, context>     contexts = [A, B]
+                   ├─ out#0 ─────▶ branch_A      one instance of one sub-graph type per context,
+                   ├─ out#1 ─────▶ branch_B      each with state of its own
+                   └─ unmatched ─▶ z and C       each run opened by a tag with its unmatched_reason
+```
+
+</details>
+
+The graph file lists the copies: one block per instance of the same sub-graph type, each connected to its output of the `Demux`.
+Every run starts on its output with the context tag that opened it, `gr:ctx_time` included, so two occurrences of one context are never read as one interval.
+
+### New and expired contexts
+
+A mission can start or end while the graph runs, so the contexts are not always known in advance.
+The `Demux` keeps `n_spare_outputs` outputs after those of `contexts`, each with its own branch: a context that no entry of `contexts` claims takes a free spare output and keeps it until it expires.
+Its first run on that output opens with `gr:ctx_reset`, so the branch starts clean: every block calls its `reset()` and keeps its settings, applying the new context's settings first.
+`StreamToDataSet` passes the reset on as the acquisition flag `ctx_reset` of the next DataSet it opens, and `DataSetAverage` and `OccurrenceDifference` restart on that flag, so no average or difference mixes two contexts.
+A block without `reset()` keeps its state.
+With every spare output taken, a new context's runs go to `unmatched` with the reason `noFreeOutput`.
+
+Expiry frees outputs and stored settings: a tag carrying `gr:ctx_expire` (`std::uint64_t`, ns UTC, on the clock of `gr:ctx_time`) removes the settings versions stored with an explicit time before it, and the `Demux` frees the spare outputs of the contexts it expires.
+Settings stored without a time, and those of the default context `""`, never expire this way.
+
+| tag                                                       | effect                                                                                 |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `gr:context` + `gr:ctx_time` (or `gr:trigger_time`)       | switch to the context                                                                  |
+| `gr:context` + `gr:ctx_time` + `gr:ctx_expire` = T        | switch, and expire every other context not seen since T; the tag's own is exempt       |
+| `gr:context` + `gr:ctx_expire` = T, without `gr:ctx_time` | expire only what the context selects (`C=1:S=*` all of chain 1, `B` only B); no switch |
+| `gr:ctx_expire` = T alone                                 | expire every context not seen since T                                                  |
+
+A context is seen when a context tag resolves to it; one never seen counts from the time of its newest stored version.
+Expiry runs before the switch of the same tag, and expiring the running context changes nothing until the next context tag, which falls back as described above.
+
+![contexts A B A B B A A B C A A A A A A, then D: B and C expire, D takes a freed output and starts from a reset branch](images/context_dynamic.svg)
+
+<details><summary>text view</summary>
+
+```text
+  context     A B A B B A A B C A A A A A A D …        n_spare_outputs = 3, contexts = []
+  out#0       A   A     A A     A A A A A A           A keeps its output and its settings
+  out#1         B   B B     B             D           D's tag: gr:ctx_expire = T, after the last B and C
+  out#2                       C                       freed, idle
+  D's first run on out#1 opens with gr:ctx_reset: no B sample in D's sums and averages
+  without gr:ctx_expire, D goes to unmatched as noFreeOutput
+```
+
+</details>
+
+Tags on one sample stay separate tags through a block, unless it merges them (`MergeTagPropagation`), so a targeted expiry and the switch to the next context may share a sample.
 
 - `gr:context` (string): the mode name, which settings to apply;
 - `gr:trigger_time` (`std::uint64_t`, ns UTC) in the same tag, else `gr:ctx_time`: when they take effect, for a switch synchronised across the pipeline;
   without either, the host's `std::chrono::system_clock::now()` when the tag is applied.
+
+- `gr:ctx_expire` (`std::uint64_t`, ns UTC): settings and spare outputs of contexts not seen since then expire, see [New and expired contexts](#new-and-expired-contexts);
+- `gr:ctx_reset` (`bool`): reset block state, keeping its settings.
 
 A message or a flow-graph file names the time `ctx_time`.
 
@@ -560,6 +685,8 @@ The meaning is the tag's `description()`, also the `Doc<>` of its alias.
 | `user_data`          | `kUserData`         |                   | `property_map`                     |      | opaque user-provided metadata, not interpreted as settings                    |
 | `context`            | `kContext`          | `Context`         | `std::string` → `std::pmr::string` |      | multiplexing key selecting a settings context                                 |
 | `ctx_time`           | `kContextTime`      |                   | `std::uint64_t`                    | ns   | UTC time at which the context applies                                         |
+| `ctx_expire`         | `kContextExpire`    |                   | `std::uint64_t`                    | ns   | UTC time: timed settings before it expire, of contexts not seen since         |
+| `ctx_reset`          | `kContextReset`     |                   | `bool`                             |      | reset block state, keeping its settings                                       |
 | `local_time`         | `kLocalTime`        |                   | `std::uint64_t`                    | ns   | host UTC time-stamp inside trigger_meta_info, for metering propagation delays |
 | `reset_default`      | `kResetDefaults`    |                   | `bool`                             |      | reset block state to the stored default                                       |
 | `store_default`      | `kStoreDefaults`    |                   | `bool`                             |      | store block settings as the default                                           |
