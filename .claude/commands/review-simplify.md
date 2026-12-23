@@ -9,6 +9,8 @@ If an argument is provided, treat it as a git range (e.g. `HEAD~3`, `main..featu
 
 ## Focus
 
+- Lines, functions, types, settings or tests that can be deleted with the same user-visible result
+- Code that re-implements something the codebase, the standard library or a vendored dependency already has (name it)
 - Raw loops replaceable with `std::ranges` / `std::algorithms`
 - Nested `if`/`else` collapsible with early returns or guard clauses
 - Verbose patterns replaceable with structured bindings
