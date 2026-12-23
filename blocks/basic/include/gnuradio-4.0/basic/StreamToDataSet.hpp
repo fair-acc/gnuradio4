@@ -281,7 +281,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
     void publishReports(OutputSpanLike auto& evtOutSpan) {
         std::size_t published = 0UZ;
         while (published < evtOutSpan.size() && !_busyNotices.empty()) {
-            if (!gr::emit(evtOutSpan, published, property_map_view{_busyNotices.front()})) {
+            if (!gr::emit(evtOutSpan, published, _busyNotices.front())) {
                 break;
             }
             _busyNotices.pop_front();

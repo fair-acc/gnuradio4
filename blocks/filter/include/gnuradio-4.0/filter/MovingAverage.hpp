@@ -677,8 +677,8 @@ A DataSet of another length restarts the window at that length and is counted in
         if (dataSet.meta_information.empty()) {
             return false;
         }
-        const auto details = property_map_view{dataSet.meta_information.front()}.get_if<property_map_view>(gr::tag::kTriggerMetaInfo.key());
-        const auto flags   = details ? details->get_if<property_map_view>(gr::tag::kAcquisitionFlags.key()) : std::optional<property_map_view>{};
+        const std::optional<property_map_view> details = dataSet.meta_information.front().template get_if<property_map_view>(gr::tag::kTriggerMetaInfo.key());
+        const std::optional<property_map_view> flags   = details ? details->get_if<property_map_view>(gr::tag::kAcquisitionFlags.key()) : std::nullopt;
         return flags && flags->contains(flag);
     }
 

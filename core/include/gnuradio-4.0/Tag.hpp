@@ -243,11 +243,11 @@ inline void put(property_map& map, const DefaultTag<Key, TPmt, Unit, Description
 inline void setAcquisitionFlag(property_map& map, std::string_view flag) {
     const std::string_view key{kTriggerMetaInfo.key()};
     property_map           details;
-    if (const auto existing = property_map_view{map}.get_if<property_map>(key)) {
+    if (const auto existing = map.get_if<property_map>(key)) {
         details = *existing;
     }
     property_map flags;
-    if (const auto existing = property_map_view{details}.get_if<property_map>(kAcquisitionFlags.key())) {
+    if (const auto existing = details.get_if<property_map>(kAcquisitionFlags.key())) {
         flags = *existing;
     }
     flags.insert_or_assign(flag, true);

@@ -317,8 +317,8 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
         const std::size_t ready   = state.events.ready();
         std::size_t       handled = 0UZ;
         for (const gr::blocks::trigger::StoredEvent& stored : state.events.ordered() | std::views::take(ready)) {
-            const property_map_view          event{stored.event};
-            const std::optional<std::size_t> at = stored.dated() ? state.time.indexAt(*stored.at) : std::nullopt;
+            const property_map_view&         event = stored.event;
+            const std::optional<std::size_t> at    = stored.dated() ? state.time.indexAt(*stored.at) : std::nullopt;
             if (at && *at >= heldEnd) {
                 break; // its sample has not arrived yet
             }
