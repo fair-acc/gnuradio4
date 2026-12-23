@@ -529,6 +529,7 @@ struct BlockBase {
     void*            _blockSelf                  = nullptr;
     const Accessors* _accessors                  = nullptr;
     std::size_t      _repliesDroppedOnFullMsgOut = 0UZ;
+    std::string      _refusalsBeforeStart; // reported while `msgOut` was not yet connected (construction), sent when the block starts
 
     // Hook for GraphWrapper to handle subgraph export port messages on any block type
     using SubgraphExportHandler                  = std::optional<Message> (*)(void* context, Message);
@@ -565,6 +566,7 @@ struct BlockBase {
 
     void reportRefusedSettings(const property_map& refused) noexcept;
     void reportRefusedSettings(std::string_view reason) noexcept;
+    void sendRefusalsKeptBeforeStart() noexcept;
 
     /// the deferred settings notification and the heartbeat, each sent only to its subscribers
     void publishPendingNotifications();
@@ -2326,6 +2328,9 @@ public:
             drainDeviceWork(); // ERROR is reachable from any state and also lets the block's buffers go
         }
         const std::expected<void, Error> transition = lifecycle::StateMachine<Derived>::changeStateTo(newState, location);
+        if (transition && newState == RUNNING) {
+            sendRefusalsKeptBeforeStart();
+        }
         if (transition && newState == INITIALISED) {
             _deviceShadow.epoch = device::DeviceBlockShadow::kNeverRefreshed;
             _deviceContext      = nullptr; // the decision is scoped to a run too, or a restart inherits the last one

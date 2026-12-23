@@ -42,7 +42,19 @@ void BlockBase::reportRefusedSettings(const property_map& refused) noexcept {
 
 void BlockBase::reportRefusedSettings(std::string_view reason) noexcept {
     gr::log::warning("{}: {}", cbName(), reason);
+    const bool beforeStart = cbState() == lifecycle::State::IDLE || cbState() == lifecycle::State::INITIALISED;
+    if (beforeStart && !_accessors->messageOut(_blockSelf).isConnected()) {
+        _refusalsBeforeStart += _refusalsBeforeStart.empty() ? reason : gr::format("; {}", reason);
+        return;
+    }
     emitMessage("settings", property_map{{message::key::kWarning, std::string(reason)}});
+}
+
+void BlockBase::sendRefusalsKeptBeforeStart() noexcept {
+    if (_refusalsBeforeStart.empty()) [[likely]] {
+        return;
+    }
+    emitMessage("settings", property_map{{message::key::kWarning, std::exchange(_refusalsBeforeStart, {})}});
 }
 
 void BlockBase::publishPendingNotifications() {
@@ -214,6 +226,7 @@ std::optional<Message> BlockBase::propertyCallbackSettings(Message message) {
     }
 
     if (message::cmd(message) == Get) {
+        cbSettings().updateActiveParameters(); // a value the block wrote itself, such as a counter, is read as it is now
         return toReply(message, cbSettings().get());
     }
 

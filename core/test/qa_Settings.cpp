@@ -1603,6 +1603,19 @@ struct BlockRefusingReset : gr::Block<BlockRefusingReset> {
 
     std::expected<void, gr::Error> reset() { return std::unexpected(gr::Error("cannot reset while armed")); }
 };
+struct BlockCountingItself : gr::Block<BlockCountingItself> {
+    gr::PortIn<float>  in{};
+    gr::PortOut<float> out{};
+
+    gr::Annotated<gr::Size_t, "n_seen"> n_seen = 0U;
+
+    GR_MAKE_REFLECTABLE(BlockCountingItself, in, out, n_seen);
+
+    [[nodiscard]] float processOne(float value) noexcept {
+        ++n_seen.value;
+        return value;
+    }
+};
 } // namespace
 
 const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
@@ -1630,6 +1643,49 @@ const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
         expect(eq(gr::message::endpoint(messages[0]), std::string("settings")));
         expect(gr::message::data(messages[0]).has_value()) << "a notice: an Error stops the graph under block_error_policy = stopGraph" << fatal;
         expect(eq(gr::message::data(messages[0])->value_or<std::string>(gr::message::key::kWarning, std::string()), std::string("accept is false; keeping the previous settings")));
+    };
+
+    "a refusal made before the block starts reaches its client once it starts, and only then"_test = [] {
+        BlockRefusingTogether block;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(block, {{"label", "second"}, {"accept", false}}).empty()) << "refused while msgOut is not yet connected";
+        gr::MsgPortIn notices;
+        expect(block.msgOut.connect(notices).has_value()) << fatal;
+        expect(gr::testing::consumeAllReplyMessages(notices).empty()) << "nothing is sent before the block starts";
+        expect(block.changeStateTo(gr::lifecycle::State::INITIALISED).has_value()) << fatal;
+        expect(block.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << fatal;
+        const std::vector<gr::Message> messages = gr::testing::consumeAllReplyMessages(notices);
+        expect(eq(messages.size(), 1UZ)) << "one notice once running" << fatal;
+        expect(eq(gr::message::data(messages[0])->value_or<std::string>(gr::message::key::kWarning, std::string()), std::string("accept is false; keeping the previous settings")));
+    };
+
+    "a running block whose message port is not connected keeps no refusal"_test = [] {
+        BlockRefusingTogether block;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block.changeStateTo(gr::lifecycle::State::INITIALISED).has_value()) << fatal;
+        expect(block.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << fatal;
+        expect(gr::testing::applySettings(block, {{"accept", false}}).empty());
+        expect(block._refusalsBeforeStart.empty()) << "only logged: nobody will ever start it to send this";
+    };
+
+    "a settings Get returns the value a block wrote itself since the last apply"_test = [] {
+        BlockCountingItself block;
+        gr::MsgPortOut      toBlock;
+        gr::MsgPortIn       replies;
+        expect(toBlock.connect(block.msgIn).has_value()) << fatal;
+        expect(block.msgOut.connect(replies).has_value()) << fatal;
+        block.settings().init();
+        std::ignore = block.settings().applyStagedParameters();
+        for (std::size_t i = 0UZ; i < 3UZ; ++i) {
+            std::ignore = block.processOne(1.f);
+        }
+        gr::emit<gr::message::Command::Get>(toBlock, gr::property_map{}, {.endpoint = gr::block::property::kSetting, .serviceName = block.unique_name});
+        block.processScheduledMessages();
+        const std::vector<gr::Message> messages = gr::testing::consumeAllReplyMessages(replies);
+        expect(eq(messages.size(), 1UZ)) << "one reply" << fatal;
+        expect(eq(gr::message::data(messages[0]).value_or(gr::ValueMapView{}).value_or<gr::Size_t>("n_seen", 0U), gr::Size_t{3U})) << "three samples counted since the apply, not the 0 it applied";
     };
 
     "the stored set holds what was put back, so the next activation does not refuse again"_test = [] {
