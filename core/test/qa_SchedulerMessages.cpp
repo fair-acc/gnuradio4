@@ -4,6 +4,7 @@
 #include <iterator>
 #include <utility>
 
+#include <gnuradio-4.0/DeviceGroup.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
@@ -418,6 +419,64 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(eq(scheduler.graph().edges().size(), 2UZ)) << "crossing edges are moved into the subgraph";
 
         expect(!jobListsContain(scheduler.scheduler(), copy.unique_name.value())) << "a subscheduler runs itself, so it shouldn't be in the parent's job lists";
+    };
+
+    constexpr static auto groupBlocksIntoDeviceGroup = []<ExecutionPolicy policy> {
+        BlockRegistry registry;
+        expect(registry.insert<gr::DeviceGroup>().has_value()) << fatal;
+
+        Graph flow;
+        auto& source = flow.emplaceBlock<SlowSource<float>>();
+        auto& copy   = flow.emplaceBlock<Copy<float>>();
+        auto& sink   = flow.emplaceBlock<CountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, copy).has_value()) << fatal;
+        expect(flow.connect<"out", "in">(copy, sink).has_value()) << fatal;
+
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "the graph runs before grouping";
+
+        Tensor<Value> uniqueNames;
+        uniqueNames.push_back(Value(std::string(copy.unique_name.value())));
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
+            {{gr::message::key::kType, "gr::DeviceGroup"}, {gr::message::key::kUniqueNames, uniqueNames}, {gr::message::key::kProperties, property_map{{"name", "region"s}}}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
+
+        const auto progressAfterGroup = sink.progress->value();
+        expect(awaitCondition(4s, [&sink, progressAfterGroup] { return sink.progress->value() > progressAfterGroup; })) << "the group runs its member, already running when grouped";
+        const auto blocks = scheduler.graph().blocks();
+        const auto group  = std::ranges::find_if(blocks, [](const auto& block) { return block->blockCategory() == gr::block::Category::ScheduledBlockGroup; });
+        expect(group != blocks.end()) << fatal;
+        expect(eq((*group)->name(), std::string_view("region"))) << "the group takes the request's properties";
+    };
+
+    "a kGroupBlocks request into a gr::DeviceGroup of a running graph creates the group with the request's properties, and the data keeps flowing, singlethreaded"_test = [] { groupBlocksIntoDeviceGroup.operator()<ExecutionPolicy::singleThreaded>(); };
+    "a kGroupBlocks request into a gr::DeviceGroup of a running graph creates the group with the request's properties, and the data keeps flowing, multithreaded"_test  = [] { groupBlocksIntoDeviceGroup.operator()<ExecutionPolicy::multiThreaded>(); };
+
+    "a gr::DeviceGroup grouped into a running multithreaded graph that refuses to start sends its reason to the client and stops the graph with an error"_test = [] {
+        BlockRegistry registry;
+        expect(registry.insert<gr::DeviceGroup>().has_value()) << fatal;
+
+        Graph flow;
+        auto& source      = flow.emplaceBlock<SlowSource<float>>();
+        auto& copy        = flow.emplaceBlock<Copy<float>>();
+        auto& sink        = flow.emplaceBlock<CountingSink<float>>();
+        auto& transparent = flow.emplaceBlock<gr::Graph>();
+        expect(flow.connect<"out", "in">(source, copy).has_value()) << fatal;
+        expect(flow.connect<"out", "in">(copy, sink).has_value()) << fatal;
+
+        TestScheduler<ExecutionPolicy::multiThreaded> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "the graph runs before grouping";
+
+        Tensor<Value> uniqueNames;
+        uniqueNames.push_back(Value(std::string(copy.unique_name.value())));
+        uniqueNames.push_back(Value(std::string(transparent.unique_name.value())));
+        gr::emit<Set>(scheduler.toScheduler, {{gr::message::key::kType, "gr::DeviceGroup"}, {gr::message::key::kUniqueNames, uniqueNames}}, {.endpoint = scheduler::property::kGroupBlocks, .serviceName = scheduler.unique_name()});
+        const auto carriesRefusal = [](const Message& message) {
+            const auto payload = gr::message::data(message);
+            return !payload.has_value() && payload.error().message.contains("transparent block group");
+        };
+        const std::optional<Message> refusal = testing::waitForReply(scheduler.fromScheduler, carriesRefusal, 10s);
+        expect(refusal.has_value()) << "the client is told why the group did not start";
+        expect(awaitCondition(10s, [&scheduler] { return scheduler.state() == lifecycle::State::ERROR; })) << std::format("the graph stops with an error, in {}", gr::meta::enumName(scheduler.state()).value_or("?"));
     };
 
     "Group block into *managed* subgraph, singlethreaded"_test         = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(); };

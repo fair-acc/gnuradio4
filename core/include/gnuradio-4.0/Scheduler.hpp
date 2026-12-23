@@ -1746,7 +1746,8 @@ protected:
             }
 
             // create the subgraph and move blocks into it
-            grouped = targetGraph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry());
+            const property_map parameters(messageData.get_if(message::key::kProperties).value_or(ValueMapView{}));
+            grouped = targetGraph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry(), parameters);
 
             // if the blocks have been grouped into a new scheduler, we must
             // stop referencing these blocks forever as they are now

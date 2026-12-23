@@ -472,8 +472,8 @@ public:
 
     [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties, const BlockRegistry& registry = globalBlockRegistry());
 
-    /// an empty schedulerTypename groups into a plain, unmanaged gr::Graph sub-graph; a scheduler name into a sub-graph that scheduler manages
-    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry = globalBlockRegistry(), log::CallSite location = {});
+    /// an empty schedulerTypename groups into a plain, unmanaged gr::Graph sub-graph; a scheduler name into a sub-graph that scheduler manages, created with `parameters`
+    [[nodiscard]] std::expected<std::shared_ptr<BlockModel>, Error> groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry = globalBlockRegistry(), const property_map& parameters = {}, log::CallSite location = {});
 
     /// Take blocks in a subgraph and move them into this graph, and delete the subgraph block. Does not touch blocks or ports at all, it only modifies the contents
     /// of _blocks and _edges of this graph and the subgraph. Some edges are left in a WaitingToBeConnected state.
@@ -1237,8 +1237,13 @@ gr::Graph flatten(GraphLike auto const& root, log::CallSite location = {}) {
     gr::graph::forEachBlock<traverseCategory>(root, [&flattenedGraph](const std::shared_ptr<BlockModel>& block) { flattenedGraph.addBlock(block, false); });
     std::ranges::for_each(root.edges(), [&flattenedGraph, &location](const Edge& edge) { std::ignore = flattenedGraph.addEdge(edge, location); }); // add edges from root graph
 
-    // add edges related to blocks in flattened Graph
-    gr::graph::forEachBlock<traverseCategory>(root, [&flattenedGraph, &location](const std::shared_ptr<BlockModel>& block) { std::ranges::for_each(block->edges(), [&flattenedGraph, &location](const Edge& edge) { std::ignore = flattenedGraph.addEdge(edge, location); }); });
+    // add edges related to blocks in flattened Graph; a group not traversed keeps its interior edges, its scheduler's own
+    gr::graph::forEachBlock<traverseCategory>(root, [&flattenedGraph, &location](const std::shared_ptr<BlockModel>& block) {
+        if (traverseCategory != All && block->blockCategory() == ScheduledBlockGroup) {
+            return;
+        }
+        std::ranges::for_each(block->edges(), [&flattenedGraph, &location](const Edge& edge) { std::ignore = flattenedGraph.addEdge(edge, location); });
+    });
 
     flattenedGraph._ownsEdges = false;
     return flattenedGraph;

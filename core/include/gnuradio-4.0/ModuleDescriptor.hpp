@@ -68,14 +68,9 @@ std::expected<BlockModel*, Error> createBlock(const CreateContext&, const proper
     return new BlockWrapper<TBlock>(parameters);
 }
 
+/// a block that schedules its own members: a scheduler, which runs them on a thread of its own, or a DeviceGroup, which runs them from work()
 template<typename T>
-concept SchedulerLike = BlockLike<T> && requires(T& scheduler, const T& constScheduler) {
-    scheduler.requestWorkQuiescenceAll();
-    scheduler.releaseWorkQuiescenceAll();
-    scheduler.blockUntilWorking();
-    constScheduler.isProcessing();
-    constScheduler.progressHandle();
-};
+concept SchedulerLike = BlockLike<T> && T::blockCategory == block::Category::ScheduledBlockGroup;
 
 template<typename T>
 concept SubGraphLike = std::same_as<T, Graph>;

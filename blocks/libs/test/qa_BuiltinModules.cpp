@@ -86,18 +86,18 @@ const boost::ut::suite<"attachBuiltinModules"> builtinModulesTests = [] {
         }
     };
 
-    "the built-in modules provide the core schedulers and the plain sub-graph by name"_test = [] {
+    "the built-in modules provide the core schedulers, the device group and the plain sub-graph by name"_test = [] {
         gr::BlockRegistry registry;
         expect(gr::module::attachBuiltinModules(registry).has_value());
         constexpr std::array kSchedulerNames = {"gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreaded>"sv, //
             "gr::scheduler::BreadthFirst<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::BreadthFirst<gr::scheduler::ExecutionPolicy::multiThreaded>"sv,                         //
-            "gr::scheduler::DepthFirst<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::DepthFirst<gr::scheduler::ExecutionPolicy::multiThreaded>"sv};
+            "gr::scheduler::DepthFirst<gr::scheduler::ExecutionPolicy::singleThreaded>"sv, "gr::scheduler::DepthFirst<gr::scheduler::ExecutionPolicy::multiThreaded>"sv, "gr::DeviceGroup"sv};
         for (const std::string_view name : kSchedulerNames) {
             expect(registry.containsScheduler(name)) << name;
             expect(registry.createScheduler(name, gr::property_map{}).has_value()) << name;
         }
         const gr::BlockRegistry::Snapshot snapshot = registry.snapshot();
-        expect(eq(std::ranges::distance(snapshot.schedulers()), 6L));
+        expect(eq(std::ranges::distance(snapshot.schedulers()), 7L));
         expect(registry.containsSubGraph("gr::Graph"sv));
         expect(eq(std::ranges::distance(snapshot.subgraphs()), 1L));
     };
