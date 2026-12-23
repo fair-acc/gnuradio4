@@ -123,18 +123,17 @@ struct Scan : gr::Block<Scan<T>> {
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
 
-    A<std::pmr::string, "operation", Doc<"last|sum|product|minimum|maximum|mean|count">>    operation = std::pmr::string("sum");
+    A<FoldOperation, "operation", Doc<"the running value published">>                       operation = FoldOperation::sum;
     A<std::pmr::string, "reset filter", Doc<"trigger filter restarting it, empty = never">> reset_filter;
     A<std::pmr::string, "match mode", Doc<"'pulse' or 'interval'">>                         match_mode;
 
     mutable A<gr::Size_t, "n resets", Doc<"restarts acted on">> n_resets = 0U;
 
-    Accumulation       _mode = Accumulation::sum;
     detail::MatchState _reset{};
     bool               _resettable     = false;
     gr::Size_t         _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(Scan, in, out, operation, reset_filter, match_mode, n_resets, _mode, _reset, _resettable, _settings_epoch);
+    GR_MAKE_REFLECTABLE(Scan, in, out, operation, reset_filter, match_mode, n_resets, _reset, _resettable, _settings_epoch);
 
     mutable Fold<T>            _fold{};
     mutable detail::MatchState _resetMatching{};
@@ -143,7 +142,6 @@ struct Scan : gr::Block<Scan<T>> {
     void start() { _stateEpoch = std::numeric_limits<gr::Size_t>::max(); }
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _mode           = foldNamed(operation.value);
         _resettable     = detail::compileOptionalFilter(*this, reset_filter.value, match_mode.value, _reset);
         _settings_epoch = _settings_epoch + 1U;
     }
@@ -163,8 +161,8 @@ struct Scan : gr::Block<Scan<T>> {
 
         auto foldRun = [&](std::size_t from, std::size_t until) {
             for (std::size_t i = from; i < until; ++i) {
-                _fold.add(inSpan[i], _mode);
-                outSpan[i] = _fold.value(_mode);
+                _fold.add(inSpan[i], operation.value);
+                outSpan[i] = _fold.value(operation.value);
             }
         };
         auto restartOn = [&](const gr::property_map_view& tag, std::size_t /*at*/) {

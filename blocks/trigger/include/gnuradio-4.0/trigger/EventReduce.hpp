@@ -29,13 +29,9 @@
 
 namespace gr::blocks::trigger {
 
-enum class Accumulation : std::uint8_t { automatic, last, sum, product, minimum, maximum, mean, count, all, any };
-
-[[nodiscard]] inline Accumulation foldNamed(std::string_view text) noexcept {
-    const auto named        = gr::meta::parseEnum<Accumulation>(text);
-    const bool foldsSamples = named && *named != Accumulation::automatic && *named != Accumulation::all && *named != Accumulation::any;
-    return foldsSamples ? *named : Accumulation::sum;
-}
+/** the block ids of `Accumulate`: `automatic` folds by its `operation` setting */
+enum class Accumulation : std::uint8_t { automatic, last, all, any };
+enum class FoldOperation : std::uint8_t { last, sum, product, minimum, maximum, mean, count };
 
 /** the running reduction of a segment by `Accumulate` and of a run by `Scan`; trivially copyable, so a kernel holds it */
 template<typename T>
@@ -44,26 +40,26 @@ struct Fold {
     double      sum    = 0.;
     std::size_t n      = 0UZ;
 
-    constexpr void add(const T& sample, Accumulation mode) noexcept {
+    constexpr void add(const T& sample, FoldOperation mode) noexcept {
         sum += static_cast<double>(sample);
         if (n == 0UZ) {
             folded = sample;
         } else {
             switch (mode) {
-            case Accumulation::product: folded = static_cast<T>(folded * sample); break;
-            case Accumulation::minimum: folded = std::min(folded, sample); break;
-            case Accumulation::maximum: folded = std::max(folded, sample); break;
-            case Accumulation::sum: folded = static_cast<T>(folded + sample); break;
+            case FoldOperation::product: folded = static_cast<T>(folded * sample); break;
+            case FoldOperation::minimum: folded = std::min(folded, sample); break;
+            case FoldOperation::maximum: folded = std::max(folded, sample); break;
+            case FoldOperation::sum: folded = static_cast<T>(folded + sample); break;
             default: folded = sample; break;
             }
         }
         ++n;
     }
 
-    [[nodiscard]] constexpr T value(Accumulation mode) const noexcept {
+    [[nodiscard]] constexpr T value(FoldOperation mode) const noexcept {
         switch (mode) {
-        case Accumulation::mean: return static_cast<T>(sum / static_cast<double>(n));
-        case Accumulation::count: return static_cast<T>(n);
+        case FoldOperation::mean: return static_cast<T>(sum / static_cast<double>(n));
+        case FoldOperation::count: return static_cast<T>(n);
         default: return folded;
         }
     }
@@ -96,8 +92,8 @@ struct Accumulate : gr::Block<Accumulate<T, accumulation>, gr::NoTagPropagation>
     gr::PortOut<TOut, gr::Async> out;
 
     A<std::pmr::string, "segment filter", Doc<"trigger filter ending a segment, empty = never; a segment ends on the first of it, n_samples or timeout">> segment_filter;
-    A<std::pmr::string, "operation", Doc<"last|sum|product|minimum|maximum|mean|count">>                                                                  operation   = std::pmr::string("sum");
-    A<std::pmr::string, "predicate", Doc<"greater|greaterEqual|less|lessEqual|equal|notEqual">>                                                           predicate   = std::pmr::string("greater");
+    A<FoldOperation, "operation", Doc<"how a segment reduces to one value">>                                                                              operation   = FoldOperation::sum;
+    A<Comparison, "predicate", Doc<"the test against threshold of the all and any ids">>                                                                  predicate   = Comparison::greater;
     A<T, "threshold", Doc<"what each sample is compared against">>                                                                                        threshold   = T{};
     A<gr::Size_t, "n samples", Doc<"samples per segment, 0 = trigger ends it">>                                                                           n_samples   = 1024U;
     A<float, "timeout", Doc<"s, segment duration; <=0 = unset">>                                                                                          timeout     = 0.f;
@@ -109,13 +105,11 @@ struct Accumulate : gr::Block<Accumulate<T, accumulation>, gr::NoTagPropagation>
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    MatchState   _ends{};
-    bool         _filtered       = false;
-    Accumulation _mode           = accumulation;
-    Comparison   _compare        = Comparison::greater;
-    gr::Size_t   _settings_epoch = 0U;
+    MatchState _ends{};
+    bool       _filtered       = false;
+    gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(Accumulate, evtIn, in, out, segment_filter, operation, predicate, threshold, n_samples, timeout, sample_rate, n_segments, n_pending, n_results_dropped, _ends, _filtered, _mode, _compare, _settings_epoch);
+    GR_MAKE_REFLECTABLE(Accumulate, evtIn, in, out, segment_filter, operation, predicate, threshold, n_samples, timeout, sample_rate, n_segments, n_pending, n_results_dropped, _ends, _filtered, _settings_epoch);
 
     constexpr static std::size_t kMaxResults = 256UZ;
 
@@ -139,17 +133,7 @@ struct Accumulate : gr::Block<Accumulate<T, accumulation>, gr::NoTagPropagation>
     }
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _filtered = detail::compileOptionalFilter(*this, segment_filter.value, std::string_view{}, _ends);
-        if constexpr (accumulation == Accumulation::automatic) {
-            _mode = foldNamed(operation.value);
-        }
-        if (const auto named = parseComparison(predicate.value)) {
-            _compare = *named;
-        } else {
-            const std::string message = std::format("predicate '{}' refused (not a comparison name); keeping '{}'", predicate.value, gr::meta::enumName(_compare).value_or(""));
-            detail::reportError(*this, "settingsChanged()", message);
-            predicate = std::pmr::string(gr::meta::enumName(_compare).value_or(""));
-        }
+        _filtered       = detail::compileOptionalFilter(*this, segment_filter.value, std::string_view{}, _ends);
         _settings_epoch = _settings_epoch + 1U;
     }
 
@@ -189,6 +173,15 @@ struct Accumulate : gr::Block<Accumulate<T, accumulation>, gr::NoTagPropagation>
     }
 
 private:
+    /** `all` and `any` publish their truth and only count the fold's samples */
+    [[nodiscard]] constexpr FoldOperation foldOperation() const noexcept {
+        if constexpr (accumulation == Accumulation::automatic) {
+            return operation.value;
+        } else {
+            return FoldOperation::last;
+        }
+    }
+
     [[nodiscard]] bool accepts(const gr::property_map_view& candidate) const { return _filtered && detail::acceptsTrigger(_ending, true, candidate); }
 
     void processRun(const gr::InputSpanLike auto& inSpan, std::size_t from, std::size_t until, auto& outSpan, std::size_t& emitted) const {
@@ -203,14 +196,14 @@ private:
     }
 
     void fold(const T& sample) const {
-        _fold.add(sample, _mode);
+        _fold.add(sample, foldOperation());
         if constexpr (kIsTruth) {
             const bool holds = compare(sample);
             _truth           = accumulation == Accumulation::all ? (_truth && holds) : (_truth || holds);
         }
     }
 
-    [[nodiscard]] bool compare(const T& sample) const { return holds(_compare, sample, threshold.value); }
+    [[nodiscard]] bool compare(const T& sample) const { return holds(predicate.value, sample, threshold.value); }
 
     void close(auto& outSpan, std::size_t& emitted) const {
         if constexpr (kIsTruth) {
@@ -221,7 +214,7 @@ private:
                 restart();
                 return;
             }
-            deliver(_fold.value(_mode), outSpan, emitted);
+            deliver(_fold.value(foldOperation()), outSpan, emitted);
             n_segments = n_segments + 1U;
         }
         restart();
@@ -248,7 +241,7 @@ private:
     }
 };
 
-enum class CountMode : std::uint8_t { automatic, every, nth, within };
+enum class CountMode : std::uint8_t { every, nth, within };
 enum class CountWindow : std::uint8_t { tumbling, sliding };
 
 GR_REGISTER_BLOCK(gr::blocks::trigger::Count)
@@ -270,14 +263,14 @@ struct Count : gr::Block<Count, gr::NoTagPropagation> {
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 
-    A<std::pmr::string, "filter", Doc<"filter naming the counted trigger, empty = all">>                                                                                      filter;
-    A<std::pmr::string, "reset filter", Doc<"an event matching this starts the count over and is not itself counted; empty = never">>                                         reset_filter;
-    A<std::pmr::string, "mode", Doc<"every|nth|within">>                                                                                                                      mode         = std::pmr::string("every");
-    A<gr::Size_t, "n", Doc<"prescale for 'every', occurrence for 'nth', matches for 'within'; >=1">>                                                                          n            = 1U;
-    A<double, "interval", Doc<"s, the time 'within' counts over">>                                                                                                            interval     = 0.;
-    A<double, "max lateness", Doc<"s, how long after its trigger_time an event may be decided; earlier ones wait as long">>                                                   max_lateness = 0.;
-    A<std::pmr::string, "window", Doc<"tumbling|sliding, for 'within': opens at the first match and restarts after interval, or holds the last n; consumed once it reports">> window       = std::pmr::string("tumbling");
-    gr::TriggerName                                                                                                                                                           trigger_name;
+    A<std::pmr::string, "filter", Doc<"filter naming the counted trigger, empty = all">>                                                                             filter;
+    A<std::pmr::string, "reset filter", Doc<"an event matching this starts the count over and is not itself counted; empty = never">>                                reset_filter;
+    A<CountMode, "mode", Doc<"which matches report: every n-th, only the n-th, or n within interval">>                                                               mode         = CountMode::every;
+    A<gr::Size_t, "n", Doc<"prescale for 'every', occurrence for 'nth', matches for 'within'; >=1">>                                                                 n            = 1U;
+    A<double, "interval", Doc<"s, the time 'within' counts over">>                                                                                                   interval     = 0.;
+    A<double, "max lateness", Doc<"s, how long after its trigger_time an event may be decided; earlier ones wait as long">>                                          max_lateness = 0.;
+    A<CountWindow, "window", Doc<"for 'within': tumbling opens at the first match and restarts after interval, sliding holds the last n; consumed once it reports">> window       = CountWindow::tumbling;
+    gr::TriggerName                                                                                                                                                  trigger_name;
 
     mutable A<gr::Size_t, "n matches", Doc<"matching events seen">>                                         n_matches        = 0U;
     mutable A<gr::Size_t, "n emitted", Doc<"counts reported">>                                              n_emitted        = 0U;
@@ -289,15 +282,14 @@ struct Count : gr::Block<Count, gr::NoTagPropagation> {
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    MatchState  _accept{};
-    MatchState  _reset{};
-    bool        _filtered       = false;
-    bool        _resettable     = false;
-    CountMode   _mode           = CountMode::every;
-    CountWindow _window         = CountWindow::tumbling;
-    gr::Size_t  _settings_epoch = 0U;
+    MatchState _accept{};
+    MatchState _reset{};
+    bool       _filtered       = false;
+    bool       _resettable     = false;
+    CountMode  _mode           = CountMode::every;
+    gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(Count, evtIn, evtOut, filter, reset_filter, mode, n, interval, max_lateness, window, trigger_name, n_matches, n_emitted, rate, n_undated, n_events_dropped, n_pending, n_resets, _accept, _reset, _filtered, _resettable, _mode, _window, _settings_epoch);
+    GR_MAKE_REFLECTABLE(Count, evtIn, evtOut, filter, reset_filter, mode, n, interval, max_lateness, window, trigger_name, n_matches, n_emitted, rate, n_undated, n_events_dropped, n_pending, n_resets, _accept, _reset, _filtered, _resettable, _mode, _settings_epoch);
 
     constexpr static std::size_t kMaxWithin = 64UZ;
 
@@ -319,8 +311,7 @@ struct Count : gr::Block<Count, gr::NoTagPropagation> {
             detail::reportError(*this, "settingsChanged()", message);
             n = previous == 0U ? 1U : previous;
         }
-        _mode   = gr::meta::parseEnum<CountMode>(mode.value).value_or(CountMode::every);
-        _window = gr::meta::parseEnum<CountWindow>(window.value).value_or(CountWindow::tumbling);
+        _mode = mode.value;
         if (_mode == CountMode::within && (n > kMaxWithin || interval <= 0.)) {
             const std::string message = std::format("'within' needs 1 <= n <= {} and an interval > 0 s (n = {}, interval = {} s); counting 'every' instead", kMaxWithin, n.value, interval.value);
             detail::reportError(*this, "settingsChanged()", message);
@@ -419,7 +410,6 @@ private:
         switch (_mode) {
         case CountMode::nth: return n_matches.value == every;
         case CountMode::within: return withinReached(event);
-        case CountMode::automatic:
         case CountMode::every: return n_matches.value % every == 0U;
         }
         return false;
@@ -436,7 +426,7 @@ private:
             const std::int64_t apart = static_cast<std::int64_t>(*at) - static_cast<std::int64_t>(held);
             return (apart < 0 ? -apart : apart) <= span;
         };
-        if (_window == CountWindow::tumbling) {
+        if (window.value == CountWindow::tumbling) {
             if (_nWithin > 0UZ && !spanned(_within[0])) {
                 _nWithin = 0UZ;
             }
@@ -461,6 +451,7 @@ private:
 
 enum class DelayBounds : std::uint8_t { closed, open, minOpen, maxOpen };
 enum class Report : std::uint8_t { sequence, timeout, both };
+enum class OnRepeat : std::uint8_t { ignore, restart };
 
 GR_REGISTER_BLOCK(gr::blocks::trigger::Then)
 
@@ -483,11 +474,11 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
     A<std::pmr::string, "disarm filter", Doc<"trigger filter that cancels a wait, empty = none">>                                                             disarm_filter;
     A<double, "min delay", Doc<"s, earliest B after A">>                                                                                                      min_delay    = 0.;
     A<double, "max delay", Doc<"s, latest B after A; 0 = no deadline">>                                                                                       max_delay    = 0.;
-    A<std::pmr::string, "bounds", Doc<"closed|open|minOpen|maxOpen: which ends of the delay range are open">>                                                 bounds       = std::pmr::string("maxOpen");
-    A<std::pmr::string, "report", Doc<"sequence|timeout|both: which events go out">>                                                                          report       = std::pmr::string("both");
+    A<DelayBounds, "bounds", Doc<"which ends of the delay range are open">>                                                                                   bounds       = DelayBounds::maxOpen;
+    A<Report, "report", Doc<"which events go out">>                                                                                                           report       = Report::both;
     A<double, "max lateness", Doc<"s, how long after its trigger_time an event may be decided; earlier ones wait as long">>                                   max_lateness = 0.;
-    A<std::pmr::string, "on repeat", Doc<"ignore|restart: an A while waiting">>                                                                               on_repeat    = std::pmr::string("ignore");
-    A<std::pmr::string, "reference", Doc<"decision|start: the time A and B are dated by, the start tuple of a delayed decision or its trigger_time">>         reference    = std::pmr::string("decision");
+    A<OnRepeat, "on repeat", Doc<"an A while waiting">>                                                                                                       on_repeat    = OnRepeat::ignore;
+    A<EventReference, "reference", Doc<"the time A and B are dated by, the start tuple of a delayed decision or its trigger_time">>                           reference    = EventReference::decision;
     gr::TriggerName                                                                                                                                           trigger_name;
     A<std::pmr::string, "timeout name", Doc<"event name for an A no B followed, dated at its deadline">>                                                      timeout_name = std::pmr::string("then_timeout");
 
@@ -501,21 +492,17 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    MatchState     _arm{};
-    MatchState     _trigger{};
-    MatchState     _disarm{};
-    bool           _hasArm         = false;
-    bool           _hasTrigger     = false;
-    bool           _hasDisarm      = false;
-    bool           _restarts       = false;
-    bool           _watches        = false; /// no arm_filter, a trigger_filter and a deadline: each B opens the wait for the next
-    DelayBounds    _bounds         = DelayBounds::maxOpen;
-    Report         _report         = Report::both;
-    EventReference _reference      = EventReference::decision;
-    gr::Size_t     _settings_epoch = 0U;
+    MatchState _arm{};
+    MatchState _trigger{};
+    MatchState _disarm{};
+    bool       _hasArm         = false;
+    bool       _hasTrigger     = false;
+    bool       _hasDisarm      = false;
+    bool       _watches        = false; /// no arm_filter, a trigger_filter and a deadline: each B opens the wait for the next
+    gr::Size_t _settings_epoch = 0U;
 
     GR_MAKE_REFLECTABLE(Then, evtIn, evtOut, arm_filter, trigger_filter, disarm_filter, min_delay, max_delay, bounds, report, max_lateness, on_repeat, reference, trigger_name, timeout_name, n_sequences, n_timeouts, n_disarmed, n_ignored, n_undated, n_events_dropped, n_pending, //
-        _arm, _trigger, _disarm, _hasArm, _hasTrigger, _hasDisarm, _restarts, _watches, _bounds, _report, _reference, _settings_epoch);
+        _arm, _trigger, _disarm, _hasArm, _hasTrigger, _hasDisarm, _watches, _settings_epoch);
 
     mutable MatchState        _arming{};
     mutable MatchState        _triggering{};
@@ -536,10 +523,6 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
         _hasArm     = detail::compileOptionalFilter(*this, arm_filter.value, std::string_view{}, _arm);
         _hasTrigger = detail::compileOptionalFilter(*this, trigger_filter.value, std::string_view{}, _trigger);
         _hasDisarm  = detail::compileOptionalFilter(*this, disarm_filter.value, std::string_view{}, _disarm);
-        _restarts   = on_repeat.value == "restart";
-        _bounds     = gr::meta::parseEnum<DelayBounds>(bounds.value).value_or(DelayBounds::maxOpen);
-        _report     = gr::meta::parseEnum<Report>(report.value).value_or(Report::both);
-        _reference  = gr::meta::parseEnum<EventReference>(reference.value).value_or(EventReference::decision);
         if (max_delay > 0. && min_delay > max_delay) {
             const double      previousMin = oldSettings.value_or<double>("min_delay", 0.);
             const double      previousMax = oldSettings.value_or<double>("max_delay", 0.);
@@ -611,7 +594,7 @@ private:
 
     [[nodiscard]] bool tooEarly(std::int64_t elapsedNs) const noexcept {
         const auto minimum = static_cast<std::int64_t>(detail::nanoseconds(min_delay));
-        const bool open    = _bounds == DelayBounds::open || _bounds == DelayBounds::minOpen;
+        const bool open    = bounds.value == DelayBounds::open || bounds.value == DelayBounds::minOpen;
         return open ? elapsedNs <= minimum : elapsedNs < minimum;
     }
 
@@ -620,7 +603,7 @@ private:
             return false;
         }
         const auto maximum = static_cast<std::int64_t>(detail::nanoseconds(max_delay));
-        const bool open    = _bounds == DelayBounds::open || _bounds == DelayBounds::maxOpen;
+        const bool open    = bounds.value == DelayBounds::open || bounds.value == DelayBounds::maxOpen;
         return open ? elapsedNs >= maximum : elapsedNs > maximum;
     }
 
@@ -640,7 +623,7 @@ private:
             n_undated = n_undated + 1U;
             return; // an undated event can neither arm, nor follow, nor show that time has passed
         }
-        const std::uint64_t at = referenceTimeOf(event, *stamp, _reference);
+        const std::uint64_t at = referenceTimeOf(event, *stamp, reference.value);
         if (!_armedBy.empty() && tooLate(since(at, _armedAt))) {
             expire(evtOutSpan, emitted);
         }
@@ -653,7 +636,7 @@ private:
             return;
         }
         if (_hasArm && detail::matches(_arming, event)) {
-            if (_armedBy.empty() || _restarts) {
+            if (_armedBy.empty() || on_repeat.value == OnRepeat::restart) {
                 arm(event, at);
             }
             return;
@@ -664,7 +647,7 @@ private:
                 return;
             }
             if (!_armedBy.empty()) {
-                if (_report != Report::timeout) {
+                if (report.value != Report::timeout) {
                     const auto withA = [&](gr::property_map_view& details) { return detail::writeReference(details, _armedBy.view()); };
                     if (gr::emit(evtOutSpan, emitted, detail::kEventKeys, [&](gr::property_map_view& sequence) { return detail::writeEvent(sequence, trigger_name.value, event, detail::kReferenceKeys, withA); }).has_value()) {
                         ++emitted;
@@ -687,7 +670,7 @@ private:
     }
 
     void expire(auto& evtOutSpan, std::size_t& emitted) const {
-        if (_report != Report::sequence) {
+        if (report.value != Report::sequence) {
             const std::uint64_t deadline = _armedAt + detail::nanoseconds(max_delay);
             const auto          withA    = [&](gr::property_map_view& details) { return detail::writeReference(details, _armedBy.view()); };
             const auto          dated    = [&](gr::property_map_view& timeout) { return detail::writeEvent(timeout, timeout_name.value, gr::property_map_view{}, detail::kReferenceKeys, withA) && timeout.try_emplace(gr::tag::kTriggerTime.key(), deadline); };
@@ -702,7 +685,6 @@ private:
 };
 
 enum class BuilderKey : std::uint8_t { timestamp, eventId };
-enum class IncompleteEvent : std::uint8_t { drop, emitPartial };
 
 GR_REGISTER_BLOCK(gr::blocks::trigger::EventBuilder, [T], [ int16_t, int32_t, float, double ])
 
@@ -726,12 +708,12 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
     gr::EventPortOut                        evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<gr::DataSet<T>, gr::Async>  out;
 
-    A<gr::Size_t, "n inputs", Doc<"fragments that make one event">, gr::Limits<1U, 64U>> n_inputs      = 0U;
-    A<std::pmr::string, "key", Doc<"timestamp|event_id: what identifies the event">>     key           = std::pmr::string("timestamp");
-    A<double, "tolerance", Doc<"s, max timestamp difference for the same event">>        tolerance     = 0.;
-    A<double, "timeout", Doc<"s, lead time before judged incomplete">>                   timeout       = 1e-3;
-    A<std::pmr::string, "on incomplete", Doc<"drop|emit_partial">>                       on_incomplete = std::pmr::string("drop");
-    A<gr::Size_t, "max pending", Doc<"events assembling before the oldest is judged">>   max_pending   = 16U;
+    A<gr::Size_t, "n inputs", Doc<"fragments that make one event">, gr::Limits<1U, 64U>>        n_inputs      = 0U;
+    A<BuilderKey, "key", Doc<"what identifies the event">>                                      key           = BuilderKey::timestamp;
+    A<double, "tolerance", Doc<"s, max timestamp difference for the same event">>               tolerance     = 0.;
+    A<double, "timeout", Doc<"s, lead time before judged incomplete">>                          timeout       = 1e-3;
+    A<IncompleteEvent, "on incomplete", Doc<"what becomes of an event with fragments missing">> on_incomplete = IncompleteEvent::drop;
+    A<gr::Size_t, "max pending", Doc<"events assembling before the oldest is judged">>          max_pending   = 16U;
 
     A<gr::Size_t, "n events">                                                               n_events     = 0U;
     A<gr::Size_t, "n incomplete", Doc<"events judged with fragments missing">>              n_incomplete = 0U;
@@ -754,12 +736,8 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
     std::deque<Assembling>     _pending;
     detail::PendingEvents      _reports;
     std::deque<gr::DataSet<T>> _assembled;
-    BuilderKey                 _key          = BuilderKey::timestamp;
-    IncompleteEvent            _onIncomplete = IncompleteEvent::drop;
 
     void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        _key          = key.value == "event_id" ? BuilderKey::eventId : BuilderKey::timestamp;
-        _onIncomplete = on_incomplete.value == "emit_partial" ? IncompleteEvent::emitPartial : IncompleteEvent::drop;
         if (newSettings.contains("n_inputs") && oldSettings.find_value("n_inputs") != newSettings.find_value("n_inputs")) {
             in.resize(n_inputs);
             _pending.clear();
@@ -785,7 +763,7 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
 
 private:
     [[nodiscard]] std::optional<std::int64_t> keyOf(const gr::DataSet<T>& fragment) const {
-        if (_key == BuilderKey::eventId) {
+        if (key.value == BuilderKey::eventId) {
             if (fragment.meta_information.empty()) {
                 return std::nullopt;
             }
@@ -839,7 +817,7 @@ private:
         const std::int64_t window = static_cast<std::int64_t>(detail::nanoseconds(tolerance));
         return std::ranges::find_if(_pending, [&](const Assembling& event) {
             const std::int64_t apart = event.at > at ? event.at - at : at - event.at;
-            return _key == BuilderKey::eventId ? event.at == at : apart <= window;
+            return key.value == BuilderKey::eventId ? event.at == at : apart <= window;
         });
     }
 
@@ -851,7 +829,7 @@ private:
     }
 
     void judgeOlderThan(std::int64_t at) {
-        if (timeout <= 0. || _key == BuilderKey::eventId) {
+        if (timeout <= 0. || key.value == BuilderKey::eventId) {
             return;
         }
         const std::int64_t horizon = static_cast<std::int64_t>(detail::nanoseconds(timeout));
@@ -863,7 +841,7 @@ private:
 
     void judge(Assembling& event) {
         n_incomplete = n_incomplete + 1U;
-        if (_onIncomplete != IncompleteEvent::emitPartial) {
+        if (on_incomplete.value != IncompleteEvent::emitPartial) {
             n_dropped = n_dropped + 1U;
             return;
         }
