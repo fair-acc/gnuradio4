@@ -33,14 +33,10 @@ struct SamplePredicate {
     T                               _sample = T{};
     typename ExpressionFor<T>::type _expression;
 
-    [[nodiscard]] std::optional<std::string> configure(std::string_view predicate, std::string_view expression, T threshold_) {
-        threshold = threshold_;
-        compiled  = false;
-        if (const auto named = parseComparison(predicate)) {
-            comparison = *named;
-        } else {
-            return std::format("predicate '{}' refused (not a comparison name); keeping '{}'", predicate, gr::meta::enumName(comparison).value_or(""));
-        }
+    [[nodiscard]] std::optional<std::string> configure(Comparison predicate, std::string_view expression, T threshold_) {
+        threshold  = threshold_;
+        compiled   = false;
+        comparison = predicate;
         if (expression.empty()) {
             return std::nullopt;
         }

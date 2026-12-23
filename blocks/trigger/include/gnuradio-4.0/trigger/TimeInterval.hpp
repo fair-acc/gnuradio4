@@ -24,7 +24,7 @@
 
 namespace gr::blocks::trigger {
 
-enum class IntervalMode : std::uint8_t { automatic, toReference, nearest, paired, toPrevious, tie };
+enum class IntervalMode : std::uint8_t { toReference, nearest, paired, toPrevious, tie };
 
 GR_REGISTER_BLOCK("gr::blocks::trigger::TimeInterval", gr::blocks::trigger::TimeInterval, [T], [ double, gr::UncertainValue<double> ])
 
@@ -44,7 +44,7 @@ struct TimeInterval : gr::Block<TimeInterval<T>, gr::NoTagPropagation> {
     gr::EventPortIn evtIn;
     gr::PortOut<T>  out;
 
-    A<std::pmr::string, "mode", Doc<"toReference|nearest|paired|toPrevious|tie">>                                           mode = std::pmr::string("toReference");
+    A<IntervalMode, "mode", Doc<"which two events an interval spans">>                                                      mode = IntervalMode::toReference;
     A<std::pmr::string, "reference filter", Doc<"trigger filter naming the reference events">>                              reference_filter;
     A<std::pmr::string, "measure filter", Doc<"measured-event filter; empty = everything else">>                            measure_filter;
     A<double, "nominal period", Doc<"s, the ideal grid 'tie' measures against">>                                            nominal_period   = 0.;
@@ -58,14 +58,13 @@ struct TimeInterval : gr::Block<TimeInterval<T>, gr::NoTagPropagation> {
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    IntervalMode _mode = IntervalMode::toReference;
-    MatchState   _reference{};
-    MatchState   _measured{};
-    bool         _hasReferenceFilter = false;
-    bool         _hasMeasureFilter   = false;
-    gr::Size_t   _settings_epoch     = 0U;
+    MatchState _reference{};
+    MatchState _measured{};
+    bool       _hasReferenceFilter = false;
+    bool       _hasMeasureFilter   = false;
+    gr::Size_t _settings_epoch     = 0U;
 
-    GR_MAKE_REFLECTABLE(TimeInterval, evtIn, out, mode, reference_filter, measure_filter, nominal_period, max_interval, max_lateness, n_intervals, n_unmatched, n_undated, n_events_dropped, n_pending, _mode, _reference, _measured, _hasReferenceFilter, _hasMeasureFilter, _settings_epoch);
+    GR_MAKE_REFLECTABLE(TimeInterval, evtIn, out, mode, reference_filter, measure_filter, nominal_period, max_interval, max_lateness, n_intervals, n_unmatched, n_undated, n_events_dropped, n_pending, _reference, _measured, _hasReferenceFilter, _hasMeasureFilter, _settings_epoch);
 
     struct Awaiting {
         std::uint64_t                at;
@@ -93,7 +92,6 @@ struct TimeInterval : gr::Block<TimeInterval<T>, gr::NoTagPropagation> {
     mutable EventStore                         _events;
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        _mode               = parseMode(mode.value);
         _hasReferenceFilter = detail::compileOptionalFilter(*this, reference_filter.value, std::string_view{}, _reference);
         _hasMeasureFilter   = detail::compileOptionalFilter(*this, measure_filter.value, std::string_view{}, _measured);
         _settings_epoch     = _settings_epoch + 1U;
@@ -195,11 +193,6 @@ private:
         }
     }
 
-    [[nodiscard]] static IntervalMode parseMode(std::string_view text) noexcept {
-        const auto named = gr::meta::parseEnum<IntervalMode>(text);
-        return named && *named != IntervalMode::automatic ? *named : IntervalMode::toReference;
-    }
-
     [[nodiscard]] bool isReference(const gr::property_map_view& event) const { return _hasReferenceFilter && detail::matches(_referenceMatching, event); }
 
     [[nodiscard]] bool isMeasured(const gr::property_map_view& event) const { return !_hasMeasureFilter || detail::matches(_measuredMatching, event); }
@@ -226,7 +219,7 @@ private:
         const std::uint64_t error  = stated ? *stated : 0U;
 
         if (isReference(event)) {
-            if (_mode == IntervalMode::nearest) {
+            if (mode.value == IntervalMode::nearest) {
                 resolveAwaiting(at, error);
             }
             _lastReference      = at;
@@ -237,7 +230,7 @@ private:
             return std::nullopt;
         }
 
-        switch (_mode) {
+        switch (mode.value) {
         case IntervalMode::nearest: {
             if (_nAwaiting == kMaxAwaiting) {
                 _awaitingFirst = (_awaitingFirst + 1UZ) % kMaxAwaiting;
@@ -284,8 +277,7 @@ private:
             _lastReference        = std::nullopt;
             return withinLimit(interval) ? std::optional{asOutput(interval, error, _lastReferenceError)} : countUnmatched();
         }
-        case IntervalMode::toReference:
-        case IntervalMode::automatic: {
+        case IntervalMode::toReference: {
             if (!_lastReference) {
                 n_unmatched = n_unmatched + 1U;
                 return std::nullopt;

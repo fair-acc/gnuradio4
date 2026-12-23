@@ -574,20 +574,38 @@ const boost::ut::suite<"ValueTrigger conditions, dated"> _specified = [] {
         expect(eq(trigger.n_unmeasurable.value, 1U));
     };
 
-    "an unknown edge or duration comparison is refused, the previous value kept, and an error message sent"_test = [&] {
+    "an unknown edge or duration comparison is refused, the default kept, and an error message sent"_test = [&] {
         gr::property_map badEdge = edgeAt1;
         badEdge["edge"]          = std::string("sideways");
-        const auto found         = measured<ValueCondition::level>({0.f, 0.f, 2.f, 2.f, 0.f, 0.f, 2.f}, badEdge);
+        ValueTrigger<float, ValueCondition::level> level(badEdge);
+        expect(level.settings().init().contains("edge"));
+        std::ignore = level.settings().applyStagedParameters();
+        expect(level.edge.value == EdgeSelection::rising);
+        const auto found = measured<ValueCondition::level>({0.f, 0.f, 2.f, 2.f, 0.f, 0.f, 2.f}, badEdge);
         expect(eq(found.events.size(), 2UZ)) << "the two rising edges of the kept 'rising'" << fatal;
         expect(eq(found.errors.size(), 1UZ)) << fatal;
         expect(found.errors[0].contains("sideways"));
 
         gr::property_map badComparison      = levelAt1;
         badComparison["duration_condition"] = std::string("sideways");
-        const auto second                   = measured<ValueCondition::pulseWidth>({0.f, 2.f, 0.f}, badComparison);
+        ValueTrigger<float, ValueCondition::pulseWidth> pulse(badComparison);
+        expect(pulse.settings().init().contains("duration_condition"));
+        std::ignore = pulse.settings().applyStagedParameters();
+        expect(pulse.duration_condition.value == DurationCondition::none);
+        const auto second = measured<ValueCondition::pulseWidth>({0.f, 2.f, 0.f}, badComparison);
         expect(eq(second.events.size(), 1UZ)) << "the untested pulse" << fatal;
         expect(eq(second.errors.size(), 1UZ)) << fatal;
         expect(second.errors[0].contains("sideways"));
+    };
+
+    "no duration test loads by name and is saved by name"_test = [&] {
+        gr::property_map settings      = levelAt1;
+        settings["duration_condition"] = std::string("none");
+        ValueTrigger<float, ValueCondition::pulseWidth> pulse(settings);
+        expect(pulse.settings().init().empty());
+        std::ignore = pulse.settings().applyStagedParameters();
+        expect(pulse.duration_condition.value == DurationCondition::none);
+        expect(eq(pulse.settings().get("duration_condition").value_or(gr::pmt::Value{}).value_or(std::string()), std::string("none")));
     };
 };
 

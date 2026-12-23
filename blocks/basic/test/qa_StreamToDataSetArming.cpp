@@ -71,13 +71,13 @@ struct ManualRig {
 [[nodiscard]] gr::property_map named(std::string name) { return gr::property_map{{gr::testing::kTriggerKey, std::move(name)}}; }
 
 struct Outcome {
-    std::size_t              sets     = 0UZ;
-    gr::Size_t               captured = 0U;
-    gr::Size_t               refused  = 0U;
-    gr::Size_t               busy     = 0U;
-    std::vector<std::string> origins; /// per set, the acquisition flag that says why it opened without a start trigger, else ""
-    std::vector<float>       firsts;  /// per set, its first sample, which the ramp makes its stream index
-    std::string              stage;
+    std::size_t                        sets     = 0UZ;
+    gr::Size_t                         captured = 0U;
+    gr::Size_t                         refused  = 0U;
+    gr::Size_t                         busy     = 0U;
+    std::vector<std::string>           origins; /// per set, the acquisition flag that says why it opened without a start trigger, else ""
+    std::vector<float>                 firsts;  /// per set, its first sample, which the ramp makes its stream index
+    gr::blocks::trigger::RecorderStage stage{};
 };
 
 [[nodiscard]] Outcome capture(std::vector<std::pair<std::size_t, gr::property_map>> tags, std::size_t nSamples, gr::property_map settings) {
@@ -277,7 +277,7 @@ const auto arming = [] {
         const auto found = capture(threeStarts, 20UZ, {{"mode", std::string("single")}});
         expect(eq(found.captured, 1U));
         expect(eq(found.refused, 2U)) << "the later starts are seen and turned down";
-        expect(eq(found.stage, std::string("stopped")));
+        expect(found.stage == gr::blocks::trigger::RecorderStage::stopped);
     };
 
     "a count holdoff refuses the next n starts after each admitted one"_test = [&] {
@@ -293,14 +293,14 @@ const auto arming = [] {
         expect(found.firsts == std::vector<float>{8.f}) << "the range starts at the forcing tag";
     };
 
-    "auto forces a range at each deadline without a start, flagged auto_timeout"_test = [&] {
-        const auto found = capture({}, 20UZ, {{"mode", std::string("auto")}, {"auto_timeout", 5e-3f}, {"sample_rate", 1000.f}});
+    "automatic mode forces a range at each deadline without a start, flagged auto_timeout"_test = [&] {
+        const auto found = capture({}, 20UZ, {{"mode", std::string("automatic")}, {"auto_timeout", 5e-3f}, {"sample_rate", 1000.f}});
         expect(found.firsts == std::vector<float>{5.f, 10.f, 15.f}) << "every 5 samples at 1 kHz, from the start and then from each forced range's start" << std::format("{}", found.firsts);
         expect(found.origins == std::vector<std::string>{"auto_timeout", "auto_timeout", "auto_timeout"}) << "none of them is evidence that a trigger matched";
     };
 
-    "a real start on auto's deadline is a real start, not a forced one"_test = [&] {
-        const auto found = capture({{5UZ, named("start")}}, 12UZ, {{"mode", std::string("auto")}, {"auto_timeout", 5e-3f}, {"sample_rate", 1000.f}});
+    "a real start on automatic mode's deadline is a real start, not a forced one"_test = [&] {
+        const auto found = capture({{5UZ, named("start")}}, 12UZ, {{"mode", std::string("automatic")}, {"auto_timeout", 5e-3f}, {"sample_rate", 1000.f}});
         expect(!found.origins.empty() && found.origins.front().empty()) << "the range at 5 was opened by its tag";
     };
 
@@ -314,7 +314,7 @@ const auto arming = [] {
         gr::testing::GraphFixture fixture;
         auto&                     source = fixture.emplace<TaggedRamp>();
         source._nSamples                 = 20UZ;
-        auto& filter                     = fixture.emplace<StreamFilter<float>>({{"filter", std::string("start")}, {"n_post", gr::Size_t(2)}, {"mode", std::string("auto")}, {"auto_timeout", 5e-3f}, {"sample_rate", 1000.f}});
+        auto& filter                     = fixture.emplace<StreamFilter<float>>({{"filter", std::string("start")}, {"n_post", gr::Size_t(2)}, {"mode", std::string("automatic")}, {"auto_timeout", 5e-3f}, {"sample_rate", 1000.f}});
         auto& sink                       = fixture.emplace<gr::testing::TagSink<float, ProcessFunction::USE_PROCESS_BULK>>();
         expect(fixture.connect<"out", "in">(source, filter).has_value());
         expect(fixture.connect<"out", "in">(filter, sink).has_value());
@@ -355,7 +355,7 @@ const auto arming = [] {
         expect(flags != nullptr && gr::property_map_view{*flags}.contains(std::string_view{"incomplete"}));
     };
 
-    "manual rearming re-opens a stopped single mode, auto does not"_test = [] {
+    "manual rearming re-opens a stopped single mode, automatic does not"_test = [] {
         const std::vector<std::pair<std::size_t, gr::property_map>> tags{
             {0UZ, named("arm")},
             {2UZ, named("start")},
@@ -372,19 +372,19 @@ const auto arming = [] {
     "the stage walks priming, armed, awaiting samples and stopped"_test = [] {
         ManualRig rig({{"filter", std::string("start")}, {"n_pre", gr::Size_t(2)}, {"n_post", gr::Size_t(3)}, {"mode", std::string("single")}});
         auto& [extract, source, events, sink] = rig;
-        std::vector<std::string> stages;
-        const auto               step = [&](bool withStart) {
+        std::vector<gr::blocks::trigger::RecorderStage> stages;
+        const auto                                      step = [&](bool withStart) {
             if (withStart) {
                 source.publishTag(gr::property_map_view{named("start")}, 0UZ);
             }
             auto samples = source.streamWriter().reserve<gr::SpanReleasePolicy::ProcessAll>(1UZ);
             samples[0]   = 1.f;
             samples.publish(1UZ);
-            std::ignore           = extract.work(1UZ);
-            const std::string now = extract.stage.value;
+            std::ignore                                  = extract.work(1UZ);
+            const gr::blocks::trigger::RecorderStage now = extract.stage.value;
             if (stages.empty()) {
                 stages.push_back(now);
-            } else if (stages.back().compare(now) != 0) {
+            } else if (stages.back() != now) {
                 stages.push_back(now);
             }
         };
@@ -396,7 +396,8 @@ const auto arming = [] {
         step(false);
         step(false);
         step(false);
-        expect(stages == std::vector<std::string>{"priming", "armed", "awaiting_samples", "stopped"}) << std::format("{}", stages.size());
+        using enum gr::blocks::trigger::RecorderStage;
+        expect(stages == std::vector{priming, armed, awaitingSamples, stopped}) << std::format("{}", stages.size());
     };
 
     "a dated event opens the range at the sample its trigger_time falls on, however the stream is cut"_test = [] {
@@ -438,15 +439,19 @@ const auto arming = [] {
         expect(eq(extract._undatedEvents, 1U));
     };
 
-    "a rearm mode other than auto or manual is refused and the previous one kept"_test = [] {
-        StreamToDataSet<float> extract({{"filter", std::string("start")}, {"rearm", std::string("manual")}});
+    "an unknown rearm or mode is refused and the previous one kept"_test = [] {
+        using gr::blocks::trigger::Rearm, gr::blocks::trigger::RecordMode;
+        StreamToDataSet<float> extract({{"filter", std::string("start")}, {"rearm", std::string("manual")}, {"mode", std::string("single")}});
         extract.settings().init();
         std::ignore = extract.settings().applyStagedParameters();
-        expect(eq(extract.rearm.value, std::string("manual"))) << fatal;
+        expect(extract.rearm.value == Rearm::manual) << fatal;
 
-        expect(gr::testing::applySettings(extract, {{"rearm", std::string("sometimes")}}).empty());
+        const gr::property_map refused = gr::testing::applySettings(extract, {{"rearm", std::string("sometimes")}, {"mode", std::string("sometimes")}});
 
-        expect(eq(extract.rearm.value, std::string("manual"))) << "an unknown mode must not fall back to auto in silence";
+        expect(refused.contains("rearm"));
+        expect(refused.contains("mode"));
+        expect(extract.rearm.value == Rearm::manual) << "an unknown value must not fall back to automatic in silence";
+        expect(extract.mode.value == RecordMode::single);
     };
 };
 

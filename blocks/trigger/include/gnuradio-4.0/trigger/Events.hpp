@@ -31,6 +31,13 @@ namespace gr::blocks::trigger {
 enum class EdgeSelection : std::uint8_t { rising, falling, both };
 /** a trigger while a run or window is open: ignore it, start the run again, or lengthen it */
 enum class Retrigger : std::uint8_t { ignore, restart, extend };
+/** what a closed gate or run does with a sample: consume it, or leave it until it opens again */
+enum class ClosedPolicy : std::uint8_t { drop, hold };
+enum class IncompleteEvent : std::uint8_t { drop, emitPartial };
+enum class DurationUnit : std::uint8_t { samples, seconds };
+enum class RecordMode : std::uint8_t { normal, single, automatic };
+enum class Rearm : std::uint8_t { automatic, manual };
+enum class RecorderStage : std::uint8_t { priming, unarmed, armed, awaitingSamples, holdoff, stopped };
 
 } // namespace gr::blocks::trigger
 

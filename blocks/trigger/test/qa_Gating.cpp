@@ -138,7 +138,7 @@ const boost::ut::suite<"Gate"> _gate = [] {
         expect(fixture.run().has_value());
 
         expect(eq(sent.countContaining("closed_policy"), 1UZ)) << "the refusal is reported as an error message";
-        expect(eq(std::string_view{gate.closed_policy.value}, std::string_view("drop"))) << "neither evtIn nor control is connected, so holding could never end";
+        expect(gate.closed_policy.value == ClosedPolicy::drop) << "neither evtIn nor control is connected, so holding could never end";
         expect(eq(sink.script(), completed("T:c"))) << "and the gate drops as it would have without the setting";
     };
 
@@ -164,7 +164,7 @@ const boost::ut::suite<"Gate"> _gate = [] {
     "a mode with no open run refuses to restart one"_test = [&] {
         gr::testing::GraphFixture fixture;
         auto&                     gate = fixture.emplace<Gate<float>>({{"mode", std::string("toggle")}, {"open_filter", std::string("start")}, {"retrigger", std::string("restart")}});
-        expect(eq(std::string_view{gate.retrigger.value}, std::string_view("ignore")));
+        expect(gate.retrigger.value == Retrigger::ignore);
     };
 
     "only toggle acts on both edges, so interval matching is refused elsewhere"_test = [&] {
@@ -381,7 +381,7 @@ const boost::ut::suite<"TakeWhile"> _takeWhile = [] {
         expect(found.empty());
     };
 
-    "an unknown predicate is refused with an error message and the previous one kept"_test = [] {
+    "an unknown predicate is refused with an error message and the default kept"_test = [] {
         gr::testing::GraphFixture fixture;
         auto&                     source = fixture.emplace<TagSource<float>>({{"n_samples_max", 3U}, {"values", std::vector<float>{1.f, 2.f, 3.f}}, {"mark_tag", false}});
         auto&                     block  = fixture.emplace<TakeWhile<float>>({{"predicate", std::string("sideways")}, {"threshold", 5.f}});
@@ -391,6 +391,14 @@ const boost::ut::suite<"TakeWhile"> _takeWhile = [] {
         gr::trigger_test::ErrorMessages sent{fixture.scheduler()};
         expect(fixture.run().has_value());
         expect(eq(sent.countContaining("sideways"), 1UZ));
+        expect(block.predicate.value == Comparison::less);
+    };
+
+    "an unknown predicate is refused at load and the default kept"_test = [] {
+        TakeWhile<float> block({{"predicate", std::string("sideways")}, {"threshold", 5.f}});
+        expect(block.settings().init().contains("predicate"));
+        std::ignore = block.settings().applyStagedParameters();
+        expect(block.predicate.value == Comparison::less);
     };
 
     "an expression overrides the comparison"_test = [] {

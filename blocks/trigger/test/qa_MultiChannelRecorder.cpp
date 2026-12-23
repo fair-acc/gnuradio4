@@ -67,7 +67,7 @@ struct Recorded {
         errors.texts().size(),
         recorder.n_unmatched.value,
         recorder.n_suppressed.value,
-        std::string(recorder.stage.value),
+        std::string(gr::meta::enumName(recorder.stage.value).value_or("")),
     };
 }
 
@@ -122,9 +122,10 @@ struct StepRig {
             auto samples = source.streamWriter().reserve<gr::SpanReleasePolicy::ProcessAll>(1UZ);
             samples[0]   = static_cast<float>(i);
             samples.publish(1UZ);
-            std::ignore = recorder.work(1UZ);
-            if (stages.empty() || stages.back() != std::string_view{recorder.stage.value}) {
-                stages.emplace_back(recorder.stage.value);
+            std::ignore                  = recorder.work(1UZ);
+            const std::string_view stage = gr::meta::enumName(recorder.stage.value).value_or("");
+            if (stages.empty() || stages.back() != stage) {
+                stages.emplace_back(stage);
             }
         }
         return stages;
@@ -395,10 +396,10 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         expect(eq(cut.sets.size(), 1UZ));
     };
 
-    "auto's deadlines and real decisions are taken in the order of their samples, however the stream is cut"_test = [&] {
+    "automatic mode's deadlines and real decisions are taken in the order of their samples, however the stream is cut"_test = [&] {
         // a deadline at sample 5 (5 ms after the start) and a decision at sample 7 give the same windows in one call or in many
         const std::vector<gr::property_map> decision{eventNamed("start", kStreamStart + 7'000'000U)};
-        const gr::property_map              settings{{"n_pre", 0U}, {"n_post", 1U}, {"mode", std::string("auto")}, {"auto_timeout", 5e-3f}};
+        const gr::property_map              settings{{"n_pre", 0U}, {"n_post", 1U}, {"mode", std::string("automatic")}, {"auto_timeout", 5e-3f}};
         const auto                          whole = record("T:a b c d e f g a b c d e f |", lowValues, decision, settings);
         const auto                          cut   = record("T:a b c d e f g a b c d e f |", lowValues, decision, settings, false, 3UZ);
         expect(startsOf(whole) == startsOf(cut));
@@ -442,9 +443,9 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         }
     };
 
-    "auto forces a window at each deadline without a decision, flagged auto_timeout"_test = [&] {
+    "automatic mode forces a window at each deadline without a decision, flagged auto_timeout"_test = [&] {
         // nothing to accept: deadlines every 2 ms from the stream's start, the first dated one at the anchor 'c'
-        const auto found = record("a b T:c d e f g |", lowValues, {}, {{"n_pre", 1U}, {"n_post", 1U}, {"mode", std::string("auto")}, {"auto_timeout", 2e-3f}});
+        const auto found = record("a b T:c d e f g |", lowValues, {}, {{"n_pre", 1U}, {"n_post", 1U}, {"mode", std::string("automatic")}, {"auto_timeout", 2e-3f}});
         expect(ge(found.sets.size(), 2UZ)) << fatal;
         expect(eq(static_cast<std::uint64_t>(found.sets[0].timestamp), kStreamStart)) << "sample 2, two samples after the start";
         expect(eq(static_cast<std::uint64_t>(found.sets[1].timestamp), kStreamStart + 2'000'000U));
@@ -566,7 +567,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         expect(eq(manualRearm.suppressed, 2U));
     };
 
-    "manual rearming re-opens a stopped single recorder, auto does not"_test = [&] {
+    "manual rearming re-opens a stopped single recorder, automatic does not"_test = [&] {
         const std::vector<gr::property_map> events{
             eventNamed("arm", kStreamStart),
             eventNamed("start", kStreamStart + 2'000'000U),
@@ -583,23 +584,37 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         gr::property_map manual      = base;
         manual[std::string("rearm")] = std::string("manual");
         expect(firstSamplesOf(record(ramp, indexValues(), events, manual)) == std::vector{2.f, 6.f}) << "the second arming allows a second single window";
-        expect(firstSamplesOf(record(ramp, indexValues(), events, base)) == std::vector{2.f}) << "auto: a single recorder stays stopped until reset";
+        expect(firstSamplesOf(record(ramp, indexValues(), events, base)) == std::vector{2.f}) << "automatic: a single recorder stays stopped until reset";
     };
 
     "an unknown rearm or reference is refused and the previous kept"_test = [&] {
         MultiChannelRecorder<float> recorder({{"n_inputs", 1U}, {"rearm", std::string("manual")}, {"reference", std::string("start")}});
         recorder.settings().init();
         std::ignore = recorder.settings().applyStagedParameters();
-        expect(eq(std::string(recorder.rearm.value), std::string("manual"))) << fatal;
-        expect(gr::testing::applySettings(recorder, {{"rearm", std::string("sometimes")}, {"reference", std::string("middle")}}).empty());
-        expect(eq(std::string(recorder.rearm.value), std::string("manual")));
-        expect(eq(std::string(recorder.reference.value), std::string("start")));
+        expect(recorder.rearm.value == Rearm::manual) << fatal;
+        const gr::property_map refused = gr::testing::applySettings(recorder, {{"rearm", std::string("sometimes")}, {"reference", std::string("middle")}});
+        expect(refused.contains("rearm"));
+        expect(refused.contains("reference")) << "an unknown enum name is refused at load";
+        expect(recorder.rearm.value == Rearm::manual);
+        expect(recorder.reference.value == EventReference::start);
+    };
+
+    "the automatic mode and the awaitingSamples stage load by name and are saved by name"_test = [] {
+        MultiChannelRecorder<float> recorder({{"n_inputs", 1U}, {"mode", std::string("automatic")}});
+        expect(recorder.settings().init().empty());
+        std::ignore = recorder.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(recorder, {{"stage", std::string("awaitingSamples")}}).empty()) << "the first apply resets the stage, so it is set after";
+        expect(recorder.mode.value == RecordMode::automatic);
+        expect(recorder.stage.value == RecorderStage::awaitingSamples);
+        const auto saved = [&](const std::string& key) { return recorder.settings().get(key).value_or(gr::pmt::Value{}).value_or(std::string()); };
+        expect(eq(saved("mode"), std::string("automatic")));
+        expect(eq(saved("stage"), std::string("awaitingSamples")));
     };
 
     "the stage walks priming, armed, awaiting samples and holdoff as the stream passes"_test = [&] {
         StepRig rig({{"n_inputs", 1U}, {"sample_rate", kSampleRate}, {"n_pre", 2U}, {"n_post", 2U}, {"holdoff_count", 1U}});
         rig.publishEvent(eventNamed("decision", kStreamStart + 3'000'000U));
-        const std::vector<std::string> expected{"priming", "armed", "awaiting_samples", "holdoff"};
+        const std::vector<std::string> expected{"priming", "armed", "awaitingSamples", "holdoff"};
         expect(rig.walk(9UZ) == expected);
         expect(eq(rig.recorder.n_recorded.value, 1U));
     };
@@ -615,7 +630,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         });
         rig.publishEvent(eventNamed("arm", kStreamStart + 1'000'000U));
         rig.publishEvent(eventNamed("decision", kStreamStart + 3'000'000U));
-        const std::vector<std::string> expected{"unarmed", "armed", "awaiting_samples", "stopped"};
+        const std::vector<std::string> expected{"unarmed", "armed", "awaitingSamples", "stopped"};
         expect(rig.walk(9UZ) == expected);
     };
 

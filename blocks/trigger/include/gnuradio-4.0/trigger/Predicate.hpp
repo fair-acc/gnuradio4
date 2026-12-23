@@ -47,10 +47,10 @@ struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
     gr::PortIn<T>             in;
     gr::PortOut<T, gr::Async> out;
 
-    A<std::pmr::string, "predicate", Doc<"greater|greaterEqual|less|lessEqual|equal|notEqual">> predicate = std::pmr::string(takes ? "less" : "greater");
-    A<T, "threshold", Doc<"what each sample is compared against">>                              threshold = T{};
-    A<std::pmr::string, "expression", Doc<"ExprTk in 'x' and 'threshold'; host only">>          expression;
-    A<std::pmr::string, "segment filter", Doc<"starts a segment, empty = one per stream">>      segment_filter;
+    A<Comparison, "predicate", Doc<"the test against threshold">>                          predicate = takes ? Comparison::less : Comparison::greater;
+    A<T, "threshold", Doc<"what each sample is compared against">>                         threshold = T{};
+    A<std::pmr::string, "expression", Doc<"ExprTk in 'x' and 'threshold'; host only">>     expression;
+    A<std::pmr::string, "segment filter", Doc<"starts a segment, empty = one per stream">> segment_filter;
 
     mutable A<gr::Size_t, "n passed", Doc<"samples emitted">>                     n_passed         = 0U;
     mutable A<gr::Size_t, "n skipped", Doc<"samples discarded">>                  n_skipped        = 0U;
@@ -58,12 +58,11 @@ struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
-    Comparison _comparison = takes ? Comparison::less : Comparison::greater;
     MatchState _starts{};
     bool       _segmented      = false;
     gr::Size_t _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(WhileHolds, evtIn, in, out, predicate, threshold, expression, segment_filter, n_passed, n_skipped, n_segments_ended, _comparison, _starts, _segmented, _settings_epoch);
+    GR_MAKE_REFLECTABLE(WhileHolds, evtIn, in, out, predicate, threshold, expression, segment_filter, n_passed, n_skipped, n_segments_ended, _starts, _segmented, _settings_epoch);
 
     mutable detail::SamplePredicate<T> _test;
     detail::ErrorMemory                _deferredError{};
@@ -80,7 +79,6 @@ struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
         if (const auto refused = _test.configure(predicate.value, expression.value, threshold.value)) {
             detail::reportError(*this, "settingsChanged()", *refused);
         }
-        _comparison     = _test.comparison;
         _segmented      = detail::compileOptionalFilter(*this, segment_filter.value, std::string_view{}, _starts);
         _settings_epoch = _settings_epoch + 1U;
     }
@@ -107,7 +105,7 @@ struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
             for (; tag != std::ranges::end(tags) && (*tag).index - inSpan.streamIndex <= seen; ++tag) {
                 _inRun = _inRun || (_segmented && detail::matches(_startsMatching, gr::property_map_view{(*tag).map}));
             }
-            const bool holds = _inRun && detail::passes<kOnHost>(_test, _comparison, inSpan[seen], threshold.value);
+            const bool holds = _inRun && detail::passes<kOnHost>(_test, predicate.value, inSpan[seen], threshold.value);
             if (_inRun && !holds) {
                 _inRun           = false;
                 n_segments_ended = n_segments_ended + 1U;
@@ -156,16 +154,14 @@ struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
 
-    A<std::pmr::string, "predicate", Doc<"greater|greaterEqual|less|lessEqual|equal|notEqual">>  predicate = std::pmr::string("greater");
+    A<Comparison, "predicate", Doc<"the test against threshold">>                                predicate = Comparison::greater;
     A<double, "threshold", Doc<"the value a sample is compared against">>                        threshold = 0.;
     A<std::pmr::string, "expression", Doc<"ExprTk in x and threshold, empty = use 'predicate'">> expression;
 
     mutable A<gr::Size_t, "n passed", Doc<"samples forwarded">>             n_passed  = 0U;
     mutable A<gr::Size_t, "n dropped", Doc<"samples that failed the test">> n_dropped = 0U;
 
-    Comparison _comparison = Comparison::greater;
-
-    GR_MAKE_REFLECTABLE(SampleFilter, in, out, predicate, threshold, expression, n_passed, n_dropped, _comparison);
+    GR_MAKE_REFLECTABLE(SampleFilter, in, out, predicate, threshold, expression, n_passed, n_dropped);
 
     mutable detail::SamplePredicate<T> _test;
     detail::ErrorMemory                _deferredError{};
@@ -176,7 +172,6 @@ struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
         if (const auto refused = _test.configure(predicate.value, expression.value, static_cast<T>(threshold))) {
             detail::reportError(*this, "settingsChanged()", *refused);
         }
-        _comparison = _test.comparison;
     }
 
     void reset() {
@@ -197,7 +192,7 @@ struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
             while (next != std::ranges::end(tags) && (*next).index <= inSpan.streamIndex + i) {
                 ++next;
             }
-            const bool passes = detail::passes<kOnHost>(_test, _comparison, inSpan[i], static_cast<T>(threshold));
+            const bool passes = detail::passes<kOnHost>(_test, predicate.value, inSpan[i], static_cast<T>(threshold));
             if (!passes) {
                 n_dropped = n_dropped + 1U;
                 continue;

@@ -42,12 +42,12 @@ struct Run : gr::Block<Run<T, forwardsTheRun>, gr::NoTagPropagation> {
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;
 
-    A<std::pmr::string, "filter", Doc<"trigger filter that starts a run">>                                                  filter;
-    A<std::pmr::string, "match mode", Doc<"'pulse' or 'interval'">>                                                         match_mode;
-    A<gr::Size_t, "n", Doc<"length of the run, in samples">>                                                                n             = 1U;
-    A<std::pmr::string, "retrigger", Doc<"ignore|restart|extend">>                                                          retrigger     = std::pmr::string("restart");
-    A<std::pmr::string, "policy", Doc<"drop|hold: what a closed run does with a sample, drop consumes it, hold leaves it">> policy        = std::pmr::string("drop");
-    A<bool, "initial state", Doc<"true = a run is already in progress">>                                                    initial_state = false;
+    A<std::pmr::string, "filter", Doc<"trigger filter that starts a run">>                                   filter;
+    A<std::pmr::string, "match mode", Doc<"'pulse' or 'interval'">>                                          match_mode;
+    A<gr::Size_t, "n", Doc<"length of the run, in samples">>                                                 n             = 1U;
+    A<Retrigger, "retrigger", Doc<"a trigger while a run is open">>                                          retrigger     = Retrigger::restart;
+    A<ClosedPolicy, "policy", Doc<"what a closed run does with a sample, drop consumes it, hold leaves it">> policy        = ClosedPolicy::drop;
+    A<bool, "initial state", Doc<"true = a run is already in progress">>                                     initial_state = false;
 
     mutable A<gr::Size_t, "n passed", Doc<"samples forwarded">>                           n_passed           = 0U;
     mutable A<gr::Size_t, "n suppressed", Doc<"samples consumed but not forwarded">>      n_suppressed       = 0U;
@@ -55,10 +55,9 @@ struct Run : gr::Block<Run<T, forwardsTheRun>, gr::NoTagPropagation> {
     mutable A<gr::Size_t, "n events dropped", Doc<"reports a full event output refused">> n_events_dropped   = 0U;
 
     detail::MatchState _matcher{};
-    Retrigger          _retrigger      = Retrigger::restart;
     gr::Size_t         _settings_epoch = 0U;
 
-    GR_MAKE_REFLECTABLE(Run, in, evtOut, out, filter, match_mode, n, retrigger, policy, initial_state, n_passed, n_suppressed, n_invalid_triggers, n_events_dropped, _matcher, _retrigger, _settings_epoch);
+    GR_MAKE_REFLECTABLE(Run, in, evtOut, out, filter, match_mode, n, retrigger, policy, initial_state, n_passed, n_suppressed, n_invalid_triggers, n_events_dropped, _matcher, _settings_epoch);
 
     mutable std::uint64_t      _remaining = 0U;
     mutable detail::MatchState _matching{};
@@ -73,11 +72,10 @@ struct Run : gr::Block<Run<T, forwardsTheRun>, gr::NoTagPropagation> {
 
     void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
         detail::compileFilterInto(*this, filter.value, match_mode.value, _matcher);
-        if (policy.value == "hold") {
+        if (policy.value == ClosedPolicy::hold) {
             detail::reportError(*this, "settingsChanged()", "'policy' = 'hold' refused (no asynchronous input could release a held sample); keeping 'drop'");
-            policy = std::pmr::string("drop");
+            policy = ClosedPolicy::drop;
         }
-        _retrigger      = gr::meta::parseEnum<Retrigger>(retrigger.value).value_or(Retrigger::ignore);
         _settings_epoch = _settings_epoch + 1U;
     }
 
@@ -124,9 +122,9 @@ struct Run : gr::Block<Run<T, forwardsTheRun>, gr::NoTagPropagation> {
                         detail::reportError(*this, "processBulk()", detail::kIncompleteTrigger);
                     }
                 }
-                if (_remaining == 0U || _retrigger == Retrigger::restart) {
+                if (_remaining == 0U || retrigger.value == Retrigger::restart) {
                     _remaining = n;
-                } else if (_retrigger == Retrigger::extend) {
+                } else if (retrigger.value == Retrigger::extend) {
                     _remaining += n;
                 }
                 report([&](gr::property_map_view& event) { return detail::writeEvent(event, forwardsTheRun ? "take" : "skip", condition); });

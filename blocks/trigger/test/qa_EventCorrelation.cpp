@@ -131,13 +131,21 @@ const boost::ut::suite<"Coincidence"> _coincidence = [] {
         expect(eq(both.coincidences, 0U)) << "two held, so it was never exclusive -- and nothing was reported and taken back";
     };
 
-    "emit_partial reports a group that closed short of every condition"_test = [] {
+    "emitPartial loads by name and is saved by name"_test = [] {
+        Coincidence coincidence({{"on_incomplete", std::string("emitPartial")}});
+        expect(coincidence.settings().init().empty());
+        std::ignore = coincidence.settings().applyStagedParameters();
+        expect(coincidence.on_incomplete.value == IncompleteEvent::emitPartial);
+        expect(eq(coincidence.settings().get("on_incomplete").value_or(gr::pmt::Value{}).value_or(std::string()), std::string("emitPartial")));
+    };
+
+    "emitPartial reports a group that closed short of every condition"_test = [] {
         std::vector<gr::property_map> events{eventNamed("a", 1'000'000'000U), eventNamed("a", 1'000'500'000U)};
 
         const auto dropped = combine(events, {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}});
         expect(eq(dropped.coincidences, 0U)) << "by default an incomplete group is simply not reported";
 
-        const auto partial = combine(std::move(events), {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emit_partial")}});
+        const auto partial = combine(std::move(events), {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emitPartial")}});
         expect(eq(partial.coincidences, 1U)) << "asked for it, the group is reported although b never came";
         expect(eq(partial.incomplete, 1U)) << "and counted as incomplete";
     };
@@ -153,7 +161,7 @@ const boost::ut::suite<"Coincidence"> _coincidence = [] {
         expect(!gr::trigger_test::carriesSource(whole.composite.events[0])) << "no source, at the root or in trigger_meta_info";
         expect(!complete.contains(std::string_view{"n_present"}) and !complete.contains(std::string_view{"n_expected"})) << "none of them at the root";
 
-        const auto partial = combine({eventNamed("a", 1'000'000'000U), eventNamed("a", 1'000'500'000U)}, {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emit_partial")}});
+        const auto partial = combine({eventNamed("a", 1'000'000'000U), eventNamed("a", 1'000'500'000U)}, {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emitPartial")}});
         expect(eq(partial.composite.events.size(), 1UZ)) << fatal;
         const auto partialMeta = gr::property_map_view{partial.composite.events[0]}.get_if<gr::property_map_view>(gr::tag::kTriggerMetaInfo.key());
         expect(partialMeta.has_value()) << fatal;
@@ -223,7 +231,7 @@ const boost::ut::suite<"Coincidence"> _coincidence = [] {
          * further work call once a stop has been requested, so this group can never be reported -- but it is visible
          */
         const auto found = combine({eventNamed("a", 1'000'000'000U)}, //
-            {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emit_partial")}});
+            {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emitPartial")}});
 
         expect(eq(found.coincidences, 0U)) << "nothing closed the window, so nothing was judged";
         expect(eq(found.pending, 1U)) << "and what was left open says so, rather than disappearing";
@@ -302,9 +310,9 @@ const boost::ut::suite<"Coincidence"> _coincidence = [] {
         expect(found.composite.times == std::vector<std::uint64_t>{1'000'000'000U, 1'000'000'020U}) << "each dated by its own earliest member";
     };
 
-    "emit_partial reports the closed group only and keeps the later events for theirs"_test = [] {
+    "emitPartial reports the closed group only and keeps the later events for theirs"_test = [] {
         const auto found = combine({eventNamed("a", 1'000'000'000U), eventNamed("a", 1'000'000'020U), eventNamed("heartbeat", 1'000'000'060U), eventNamed("b", 1'000'000'070U)}, //
-            {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emit_partial")}});
+            {{"filters", conditionsAB()}, {"logic", std::string("all")}, {"window", 50e-9}, {"on_incomplete", std::string("emitPartial")}});
         expect(eq(found.incomplete, 1U)) << "the a at 0 closed alone at 60 ns";
         expect(eq(found.coincidences, 2U)) << "and the a at 20 was not cleared with it: it meets the b at 70, 50 ns later";
     };
@@ -810,15 +818,26 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
 
     "an incomplete event can be published as it stands"_test = [] {
         const auto found = build({fragmentOf(kAt, "ch0", 4UZ)}, {fragmentOf(kAt + 500'000, "ch1", 4UZ)}, //
-            {{"tolerance", 50e-9}, {"timeout", 1e-6}, {"on_incomplete", std::string("emit_partial")}});
+            {{"tolerance", 50e-9}, {"timeout", 1e-6}, {"on_incomplete", std::string("emitPartial")}});
 
         expect(ge(found.events, 1UZ)) << "what was there is published rather than thrown away";
         expect(eq(found.dropped, 0U));
         expect(ge(found.incomplete, 1U)) << "and it is still counted as incomplete";
     };
 
+    "eventId and emitPartial load by name and are saved by name"_test = [] {
+        EventBuilder<float> builder({{"n_inputs", 2U}, {"key", std::string("eventId")}, {"on_incomplete", std::string("emitPartial")}});
+        expect(builder.settings().init().empty());
+        std::ignore = builder.settings().applyStagedParameters();
+        expect(builder.key.value == BuilderKey::eventId);
+        expect(builder.on_incomplete.value == IncompleteEvent::emitPartial);
+        const auto saved = [&](const std::string& key) { return builder.settings().get(key).value_or(gr::pmt::Value{}).value_or(std::string()); };
+        expect(eq(saved("key"), std::string("eventId")));
+        expect(eq(saved("on_incomplete"), std::string("emitPartial")));
+    };
+
     "an identifier can key the event instead of a time"_test = [] {
-        const auto found = build({fragmentOf(0, "ch0", 4UZ, 42U)}, {fragmentOf(0, "ch1", 4UZ, 42U)}, {{"key", std::string("event_id")}});
+        const auto found = build({fragmentOf(0, "ch0", 4UZ, 42U)}, {fragmentOf(0, "ch1", 4UZ, 42U)}, {{"key", std::string("eventId")}});
 
         expect(eq(found.events, 1UZ)) << "neither fragment carries a usable timestamp, and neither needs to";
         expect(eq(found.signals, 2UZ));

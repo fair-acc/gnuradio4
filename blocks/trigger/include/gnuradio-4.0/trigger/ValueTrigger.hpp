@@ -9,6 +9,7 @@
 #include <memory_resource>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockGlyphs.hpp>
@@ -27,7 +28,11 @@
 namespace gr::blocks::trigger {
 
 enum class ValueCondition : std::uint8_t { automatic, level, window, pulseWidth, runt, transition, slewRate, levelTimeout, edgeTimeout, interval };
-enum class DurationUnit : std::uint8_t { samples, seconds };
+/** what the `condition_mode` setting of the generic id offers: every `ValueCondition` but `automatic`, value for value */
+enum class ConditionMode : std::uint8_t { level = std::to_underlying(ValueCondition::level), window, pulseWidth, runt, transition, slewRate, levelTimeout, edgeTimeout, interval };
+static_assert(std::to_underlying(ConditionMode::interval) == std::to_underlying(ValueCondition::interval));
+/** a `Comparison` of the measured duration, one above its value, or no test */
+enum class DurationCondition : std::uint8_t { none, greater = std::to_underlying(Comparison::greater) + 1, greaterEqual, less, lessEqual, inside = std::to_underlying(Comparison::inside) + 1, outside };
 
 GR_REGISTER_BLOCK("gr::blocks::trigger::LevelTrigger", gr::blocks::trigger::ValueTrigger, ([T], gr::blocks::trigger::ValueCondition::level), [ int16_t, int32_t, float, double ])
 GR_REGISTER_BLOCK("gr::blocks::trigger::WindowTrigger", gr::blocks::trigger::ValueTrigger, ([T], gr::blocks::trigger::ValueCondition::window), [ int16_t, int32_t, float, double ])
@@ -81,44 +86,37 @@ A `dead_time` after a reported trigger holds off the decisions dated within it, 
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;
 
-    A<std::pmr::string, "condition", Doc<"level: edge; window: enter or leave [threshold, threshold_upper]; pulseWidth: completed pulse; runt: pulse back across its first threshold; transition: threshold to threshold_upper; slewRate: units/s over slew_samples; levelTimeout: level held for a duration; edgeTimeout: no edge for a duration; interval: between same-polarity edges (if automatic)">> condition_mode = std::pmr::string("level");
-    A<T, "threshold", Doc<"the level a crossing is measured against; the lower one of a window, runt or transition">>                                                                                                                                                                                                                                                                                      threshold{};
-    A<T, "upper threshold", Doc<"the second level, for window, runt and transition">>                                                                                                                                                                                                                                                                                                                      threshold_upper{};
-    A<T, "hysteresis", Doc<"full width of each comparator's band, centred on its level; >= 0; zero: high is x >= level">>                                                                                                                                                                                                                                                                                  hysteresis{};
-    A<std::pmr::string, "edge", Doc<"rising|falling|both: the edge, the pulse polarity, the level a timeout watches">>                                                                                                                                                                                                                                                                                     edge = std::pmr::string("rising");
-    A<std::pmr::string, "duration condition", Doc<"less|lessEqual|greater|greaterEqual|inside|outside; empty: no duration test">>                                                                                                                                                                                                                                                                          duration_condition;
-    A<double, "duration min", Doc<"read by greater, greaterEqual, inside and outside">>                                                                                                                                                                                                                                                                                                                    duration_min  = 0.;
-    A<double, "duration max", Doc<"read by less, lessEqual, inside and outside">>                                                                                                                                                                                                                                                                                                                          duration_max  = 0.;
-    A<std::pmr::string, "duration unit", Doc<"samples|seconds">>                                                                                                                                                                                                                                                                                                                                           duration_unit = std::pmr::string("samples");
-    A<gr::Size_t, "slew samples", Doc<"samples the rate is measured over; 1 to 64">>                                                                                                                                                                                                                                                                                                                       slew_samples  = 1U;
-    A<float, "slew min rate", Doc<"min rate, units/s">>                                                                                                                                                                                                                                                                                                                                                    slew_min_rate = 0.f;
-    A<float, "slew max rate", Doc<"max rate, units/s">>                                                                                                                                                                                                                                                                                                                                                    slew_max_rate = 0.f;
-    A<T, "clip level", Doc<"|sample| at or beyond it is clipped, so unknown for amplitude and width; the span is reported at once, flagged clipped in acquisition_flags, without a duration test; 0: off">>                                                                                                                                                                                                clip_level{};
-    A<double, "dead time", Doc<"minimum distance between reported triggers, in dead_time_unit">, Visible>                                                                                                                                                                                                                                                                                                  dead_time      = 0.;
-    A<std::pmr::string, "dead time unit", Doc<"samples|seconds">, Visible>                                                                                                                                                                                                                                                                                                                                 dead_time_unit = std::pmr::string("samples");
-    gr::SampleRate                                                                                                                                                                                                                                                                                                                                                                                         sample_rate    = 0.f;
-    gr::TriggerName                                                                                                                                                                                                                                                                                                                                                                                        trigger_name;
-    gr::Context                                                                                                                                                                                                                                                                                                                                                                                            context;
-    mutable A<gr::Size_t, "n triggers", Doc<"triggers emitted">>                                                                                                                                                                                                                                                                                                                                           n_triggers       = 0U;
-    mutable A<gr::Size_t, "n rejected", Doc<"completed measurements the duration test turned down, and decisions the dead time held off">>                                                                                                                                                                                                                                                                 n_rejected       = 0U;
-    mutable A<gr::Size_t, "n unmeasurable", Doc<"decisions that needed a sample_rate the block does not have: a duration in seconds, a slew rate, a dead time in seconds">>                                                                                                                                                                                                                                n_unmeasurable   = 0U;
-    mutable A<gr::Size_t, "n gaps", Doc<"gap tags seen; each discards what was partly measured">>                                                                                                                                                                                                                                                                                                          n_gaps           = 0U;
-    mutable A<gr::Size_t, "n abandoned", Doc<"pulses, runts and transitions cut short by a reversal or by unknown data">>                                                                                                                                                                                                                                                                                  n_abandoned      = 0U;
-    mutable A<gr::Size_t, "n events dropped", Doc<"triggers a full event output refused">>                                                                                                                                                                                                                                                                                                                 n_events_dropped = 0U;
+    A<ConditionMode, "condition", Doc<"level: edge; window: enter or leave [threshold, threshold_upper]; pulseWidth: completed pulse; runt: pulse back across its first threshold; transition: threshold to threshold_upper; slewRate: units/s over slew_samples; levelTimeout: level held for a duration; edgeTimeout: no edge for a duration; interval: between same-polarity edges (if automatic)">> condition_mode = ConditionMode::level;
+    A<T, "threshold", Doc<"the level a crossing is measured against; the lower one of a window, runt or transition">>                                                                                                                                                                                                                                                                                   threshold{};
+    A<T, "upper threshold", Doc<"the second level, for window, runt and transition">>                                                                                                                                                                                                                                                                                                                   threshold_upper{};
+    A<T, "hysteresis", Doc<"full width of each comparator's band, centred on its level; >= 0; zero: high is x >= level">>                                                                                                                                                                                                                                                                               hysteresis{};
+    A<EdgeSelection, "edge", Doc<"the edge, the pulse polarity, the level a timeout watches">>                                                                                                                                                                                                                                                                                                          edge               = EdgeSelection::rising;
+    A<DurationCondition, "duration condition", Doc<"how a measured duration is tested; none: no duration test">>                                                                                                                                                                                                                                                                                        duration_condition = DurationCondition::none;
+    A<double, "duration min", Doc<"read by greater, greaterEqual, inside and outside">>                                                                                                                                                                                                                                                                                                                 duration_min       = 0.;
+    A<double, "duration max", Doc<"read by less, lessEqual, inside and outside">>                                                                                                                                                                                                                                                                                                                       duration_max       = 0.;
+    A<DurationUnit, "duration unit", Doc<"unit of duration_min and duration_max">>                                                                                                                                                                                                                                                                                                                      duration_unit      = DurationUnit::samples;
+    A<gr::Size_t, "slew samples", Doc<"samples the rate is measured over; 1 to 64">>                                                                                                                                                                                                                                                                                                                    slew_samples       = 1U;
+    A<float, "slew min rate", Doc<"min rate, units/s">>                                                                                                                                                                                                                                                                                                                                                 slew_min_rate      = 0.f;
+    A<float, "slew max rate", Doc<"max rate, units/s">>                                                                                                                                                                                                                                                                                                                                                 slew_max_rate      = 0.f;
+    A<T, "clip level", Doc<"|sample| at or beyond it is clipped, so unknown for amplitude and width; the span is reported at once, flagged clipped in acquisition_flags, without a duration test; 0: off">>                                                                                                                                                                                             clip_level{};
+    A<double, "dead time", Doc<"minimum distance between reported triggers, in dead_time_unit">, Visible>                                                                                                                                                                                                                                                                                               dead_time      = 0.;
+    A<DurationUnit, "dead time unit", Doc<"unit of dead_time">, Visible>                                                                                                                                                                                                                                                                                                                                dead_time_unit = DurationUnit::samples;
+    gr::SampleRate                                                                                                                                                                                                                                                                                                                                                                                      sample_rate    = 0.f;
+    gr::TriggerName                                                                                                                                                                                                                                                                                                                                                                                     trigger_name;
+    gr::Context                                                                                                                                                                                                                                                                                                                                                                                         context;
+    mutable A<gr::Size_t, "n triggers", Doc<"triggers emitted">>                                                                                                                                                                                                                                                                                                                                        n_triggers       = 0U;
+    mutable A<gr::Size_t, "n rejected", Doc<"completed measurements the duration test turned down, and decisions the dead time held off">>                                                                                                                                                                                                                                                              n_rejected       = 0U;
+    mutable A<gr::Size_t, "n unmeasurable", Doc<"decisions that needed a sample_rate the block does not have: a duration in seconds, a slew rate, a dead time in seconds">>                                                                                                                                                                                                                             n_unmeasurable   = 0U;
+    mutable A<gr::Size_t, "n gaps", Doc<"gap tags seen; each discards what was partly measured">>                                                                                                                                                                                                                                                                                                       n_gaps           = 0U;
+    mutable A<gr::Size_t, "n abandoned", Doc<"pulses, runts and transitions cut short by a reversal or by unknown data">>                                                                                                                                                                                                                                                                               n_abandoned      = 0U;
+    mutable A<gr::Size_t, "n events dropped", Doc<"triggers a full event output refused">>                                                                                                                                                                                                                                                                                                              n_events_dropped = 0U;
 
-    ValueCondition      _condition      = condition == ValueCondition::automatic ? ValueCondition::level : condition;
     EdgeSelection       _edge           = EdgeSelection::rising;
-    bool                _timed          = false;
-    Comparison          _durationTest   = Comparison::greaterEqual;
-    double              _durationMin    = 0.;
-    double              _durationMax    = 0.;
-    DurationUnit        _durationUnit   = DurationUnit::samples;
-    DurationUnit        _deadTimeUnit   = DurationUnit::samples;
     bool                _inverted       = false; /// threshold_upper below threshold: refused
     gr::Size_t          _settings_epoch = 0U;
     detail::ErrorMemory _deferredError{};
 
-    GR_MAKE_REFLECTABLE(ValueTrigger, in, evtOut, out, condition_mode, threshold, threshold_upper, hysteresis, edge, duration_condition, duration_min, duration_max, duration_unit, slew_samples, slew_min_rate, slew_max_rate, clip_level, dead_time, dead_time_unit, sample_rate, trigger_name, context, n_triggers, n_rejected, n_unmeasurable, n_gaps, n_abandoned, n_events_dropped, _condition, _edge, _timed, _durationTest, _durationMin, _durationMax, _durationUnit, _deadTimeUnit, _inverted, _settings_epoch);
+    GR_MAKE_REFLECTABLE(ValueTrigger, in, evtOut, out, condition_mode, threshold, threshold_upper, hysteresis, edge, duration_condition, duration_min, duration_max, duration_unit, slew_samples, slew_min_rate, slew_max_rate, clip_level, dead_time, dead_time_unit, sample_rate, trigger_name, context, n_triggers, n_rejected, n_unmeasurable, n_gaps, n_abandoned, n_events_dropped, _edge, _inverted, _settings_epoch);
 
     /** what one sample decided, in absolute fractional sample positions: the decision and, for a delayed one, the moment it is about */
     struct Found {
@@ -153,21 +151,8 @@ A `dead_time` after a reported trigger holds off the decisions dated within it, 
         detail::nameTriggerAfterBlock(*this);
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if constexpr (condition == ValueCondition::automatic) {
-            if (const auto named = gr::meta::parseEnum<ValueCondition>(condition_mode.value); named && *named != ValueCondition::automatic) {
-                _condition = *named;
-            } else {
-                refuse(std::format("condition_mode '{}' is not a condition; keeping '{}'", condition_mode.value, gr::meta::enumName(_condition).value_or("")));
-                condition_mode = std::pmr::string(gr::meta::enumName(_condition).value_or(""));
-            }
-        }
-        if (const auto named = gr::meta::parseEnum<EdgeSelection>(edge.value)) {
-            _edge = singleSecondThreshold(*named, _condition);
-        } else {
-            refuse(std::format("edge '{}' is not rising, falling or both; keeping '{}'", edge.value, gr::meta::enumName(_edge).value_or("")));
-            edge = std::pmr::string(gr::meta::enumName(_edge).value_or(""));
-        }
+    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        _edge = singleSecondThreshold(edge.value, measuredCondition());
         if (clip_level.value < T{}) {
             refuse(std::format("clip_level {} refused (a magnitude cannot be negative); keeping 0", clip_level.value));
             clip_level = T{};
@@ -177,14 +162,13 @@ A `dead_time` after a reported trigger holds off the decisions dated within it, 
             detail::reportError(*this, "settingsChanged()", message);
             slew_samples = static_cast<gr::Size_t>(kMaxSlewSamples);
         }
-        acceptDurationTest();
-        _deadTimeUnit = dead_time_unit.value == "seconds" ? DurationUnit::seconds : DurationUnit::samples;
+        acceptDurationTest(oldSettings);
         if (hysteresis.value < T{}) {
             const std::string message = std::format("'hysteresis' = {} refused (a band cannot be narrower than nothing); keeping 0", hysteresis.value);
             detail::reportError(*this, "settingsChanged()", message);
             hysteresis = T{};
         }
-        const bool twoLevels = _condition == ValueCondition::window || _condition == ValueCondition::runt || _condition == ValueCondition::transition;
+        const bool twoLevels = measuredCondition() == ValueCondition::window || measuredCondition() == ValueCondition::runt || measuredCondition() == ValueCondition::transition;
         _inverted            = twoLevels && threshold_upper.value < threshold.value;
         if (_inverted) {
             const std::string message = std::format("threshold_upper {} below threshold {} refused (an inverted range); nothing is reported until it is set right", threshold_upper.value, threshold.value);
@@ -223,7 +207,7 @@ A `dead_time` after a reported trigger holds off the decisions dated within it, 
             if (dead_time.value <= 0.) {
                 return std::nullopt;
             }
-            if (_deadTimeUnit == DurationUnit::samples) {
+            if (dead_time_unit.value == DurationUnit::samples) {
                 return moment + dead_time.value;
             }
             if (!_time.measuresDuration()) {
@@ -294,7 +278,7 @@ private:
     /// the condition measured: fixed at compile time for the nine named ids, so their kernel keeps only its own branch
     [[nodiscard]] constexpr ValueCondition measuredCondition() const noexcept {
         if constexpr (condition == ValueCondition::automatic) {
-            return _condition;
+            return static_cast<ValueCondition>(condition_mode.value);
         } else {
             return condition;
         }
@@ -320,33 +304,24 @@ private:
     void refuse(const std::string& message) { detail::reportError(*this, "settingsChanged()", message); }
 
     /** one test per duration; a refused one keeps the test accepted before it */
-    void acceptDurationTest() {
-        const auto       named   = gr::meta::parseEnum<Comparison>(duration_condition.value);
-        const bool       none    = duration_condition.value.empty();
-        const bool       known   = none || (named && *named != Comparison::equal && *named != Comparison::notEqual);
-        const bool       range   = named && (*named == Comparison::inside || *named == Comparison::outside);
-        const bool       timeout = _condition == ValueCondition::levelTimeout || _condition == ValueCondition::edgeTimeout;
-        const bool       onset   = named && (*named == Comparison::greater || *named == Comparison::greaterEqual);
-        std::string_view refused;
-        if (!known) {
-            refused = "a duration is compared by less, lessEqual, greater, greaterEqual, inside or outside";
-        } else if (range && duration_min.value > duration_max.value) {
+    void acceptDurationTest(const gr::property_map& oldSettings) {
+        const DurationCondition test    = duration_condition.value;
+        const bool              range   = test == DurationCondition::inside || test == DurationCondition::outside;
+        const bool              timeout = measuredCondition() == ValueCondition::levelTimeout || measuredCondition() == ValueCondition::edgeTimeout;
+        const bool              onset   = test == DurationCondition::greater || test == DurationCondition::greaterEqual;
+        std::string_view        refused;
+        if (range && duration_min.value > duration_max.value) {
             refused = "an inverted range";
-        } else if (timeout && !none && !onset) {
+        } else if (timeout && test != DurationCondition::none && !onset) {
             refused = "a timeout is decided once its duration is reached: greater or greaterEqual";
         }
-        if (!refused.empty()) {
-            refuse(std::format("duration_condition '{}' over [{}, {}] refused ({}); keeping the previous test", duration_condition.value, duration_min.value, duration_max.value, refused));
-            duration_condition = _timed ? std::pmr::string(gr::meta::enumName(_durationTest).value_or("")) : std::pmr::string();
-            duration_min       = _durationMin;
-            duration_max       = _durationMax;
-        } else {
-            _timed        = !none;
-            _durationTest = named.value_or(Comparison::greaterEqual);
-            _durationMin  = duration_min.value;
-            _durationMax  = duration_max.value;
+        if (refused.empty()) {
+            return;
         }
-        _durationUnit = duration_unit.value == "seconds" ? DurationUnit::seconds : DurationUnit::samples;
+        refuse(std::format("duration_condition '{}' over [{}, {}] refused ({}); keeping the previous test", gr::meta::enumName(test).value_or(""), duration_min.value, duration_max.value, refused));
+        duration_condition = gr::meta::parseEnum<DurationCondition>(oldSettings.value_or<std::string>("duration_condition", std::string("none"))).value_or(DurationCondition::none);
+        duration_min       = oldSettings.value_or<double>("duration_min", 0.);
+        duration_max       = oldSettings.value_or<double>("duration_max", 0.);
     }
 
     void restart() const {
@@ -385,16 +360,18 @@ private:
 
     [[nodiscard]] bool wants(bool rising) const noexcept { return _edge == EdgeSelection::both || rising == (_edge == EdgeSelection::rising); }
 
+    [[nodiscard]] bool timed() const noexcept { return duration_condition.value != DurationCondition::none; }
+
     /** a duration in samples, as `duration_unit` states its limits */
     [[nodiscard]] std::optional<double> limitInSamples(double limit) const noexcept {
-        if (_durationUnit == DurationUnit::samples) {
+        if (duration_unit.value == DurationUnit::samples) {
             return limit;
         }
         return _time.measuresDuration() ? std::optional{limit * static_cast<double>(_time.rate())} : std::nullopt;
     }
 
     /** a duration in seconds against a block that does not know its rate decides nothing */
-    [[nodiscard]] bool durationUnmeasurable() const noexcept { return _timed && _durationUnit == DurationUnit::seconds && !_time.measuresDuration(); }
+    [[nodiscard]] bool durationUnmeasurable() const noexcept { return timed() && duration_unit.value == DurationUnit::seconds && !_time.measuresDuration(); }
 
     void rejectDuration() const noexcept {
         if (durationUnmeasurable()) {
@@ -408,12 +385,12 @@ private:
     [[nodiscard]] bool spanUnknown() const noexcept { return _spanClipped || _sampleClipped || _previousClipped; }
 
     [[nodiscard]] bool passes(double durationSamples) const noexcept {
-        if (!_timed) {
+        if (!timed()) {
             return true;
         }
-        const auto low  = limitInSamples(_durationMin);
-        const auto high = limitInSamples(_durationMax);
-        return low && high && holds(_durationTest, durationSamples, *low, *high);
+        const auto low  = limitInSamples(duration_min.value);
+        const auto high = limitInSamples(duration_max.value);
+        return low && high && holds(static_cast<Comparison>(std::to_underlying(duration_condition.value) - 1), durationSamples, *low, *high);
     }
 
     [[nodiscard]] static double crossingOf(const Comparator& comparator, std::size_t at) noexcept { return static_cast<double>(at) + static_cast<double>(gr::value(comparator.lastEdgePosition)); }
@@ -491,11 +468,11 @@ private:
             if (!wants(insideNow)) {
                 return std::nullopt;
             }
-            if (_timed && !spanUnknown() && !(previous && passes(crossing - *previous))) {
+            if (timed() && !spanUnknown() && !(previous && passes(crossing - *previous))) {
                 rejectDuration();
                 return std::nullopt;
             }
-            return Found{.moment = crossing, .reference = _timed ? previous : std::nullopt, .referenceRising = !insideNow, .error = error};
+            return Found{.moment = crossing, .reference = timed() ? previous : std::nullopt, .referenceRising = !insideNow, .error = error};
         }
 
         case ValueCondition::pulseWidth:
@@ -636,7 +613,7 @@ private:
     /** a timeout is decided once its duration is reached (or exceeded) and dated at that deadline, start + duration, however late the deciding sample;
        `startRising` names the crossing that began it */
     [[nodiscard]] std::optional<Found> timedOut(std::size_t at, bool startRising, std::string_view label) const {
-        if (!_timed || !_start || _reported) { // no duration, no timeout
+        if (!timed() || !_start || _reported) { // no duration, no timeout
             return std::nullopt;
         }
         const double elapsed = static_cast<double>(at) - *_start;
@@ -644,7 +621,7 @@ private:
             return std::nullopt;
         }
         _reported             = true;
-        const double deadline = *_start + limitInSamples(_durationMin).value_or(elapsed);
+        const double deadline = *_start + limitInSamples(duration_min.value).value_or(elapsed);
         return Found{.moment = deadline, .reference = *_start, .referenceRising = startRising, .error = 0.f, .label = label};
     }
 

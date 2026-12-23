@@ -11,6 +11,7 @@
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 #include <gnuradio-4.0/trigger/EventStore.hpp>
+#include <gnuradio-4.0/trigger/Events.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -51,15 +52,15 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
     A<gr::Size_t, "n samples post", Visible, Doc<"number of samples after the stop trigger; with 0 and a stop matcher that excludes the stop sample, the stop tag closes the range but is not published">>                                                                                n_post = 0U;
     A<gr::Size_t, "n samples max", Doc<"maximum number of samples (0: infinite)">>                                                                                                                                                                                                        n_max  = 0U;
     A<std::string, "arm filter", Doc<"trigger filter that must be seen before a range may open, empty = always armed">>                                                                                                                                                                   arm_filter;
-    A<std::string, "rearm", Doc<"auto = every trigger may open a range, manual = one per arming, and an arming re-opens a stopped single mode">>                                                                                                                                          rearm           = std::string("auto");
+    A<gr::blocks::trigger::Rearm, "rearm", Doc<"automatic = every trigger may open a range, manual = one per arming, and an arming re-opens a stopped single mode">>                                                                                                                      rearm           = gr::blocks::trigger::Rearm::automatic;
     A<gr::Size_t, "n segments", Doc<"ranges to open before the block stops opening more, 0 = unbounded">>                                                                                                                                                                                 n_segments      = 0U;
     A<gr::Size_t, "holdoff samples", Doc<"samples after a range opens during which no further one may, 0 = none">>                                                                                                                                                                        holdoff_samples = 0U;
     A<float, "holdoff seconds", Doc<"as above in seconds, where sample_rate is known, <= 0 = none">>                                                                                                                                                                                      holdoff_seconds = 0.f;
     A<gr::Size_t, "holdoff count", Doc<"start triggers refused after each admitted one">>                                                                                                                                                                                                 holdoff_count   = 0U;
-    A<std::string, "mode", Doc<"normal|single|auto: single opens one range; auto forces one after auto_timeout without">>                                                                                                                                                                 mode            = std::string("normal");
-    A<float, "auto timeout", Doc<"'auto': seconds without an admitted start before a range is forced; needs sample_rate">>                                                                                                                                                                auto_timeout    = 0.f;
+    A<gr::blocks::trigger::RecordMode, "mode", Doc<"single opens one range; automatic forces one after auto_timeout without">>                                                                                                                                                            mode            = gr::blocks::trigger::RecordMode::normal;
+    A<float, "auto timeout", Doc<"'automatic': seconds without an admitted start before a range is forced; needs sample_rate">>                                                                                                                                                           auto_timeout    = 0.f;
     A<std::string, "force filter", Doc<"trigger filter opening a single range whatever arming, holdoff and mode say">>                                                                                                                                                                    force_filter    = std::string("forced");
-    A<std::string, "stage", Doc<"priming|unarmed|armed|awaiting_samples|holdoff|stopped, as the block last saw itself; read-only">>                                                                                                                                                       stage           = std::string("priming");
+    A<gr::blocks::trigger::RecorderStage, "stage", Doc<"as the block last saw itself; read-only">>                                                                                                                                                                                        stage           = gr::blocks::trigger::RecorderStage::priming;
 
     // meta information (will be usually set by incoming tags/upstream sources
     gr::SampleRate     sample_rate = 1.f;
@@ -179,7 +180,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         _busyNotices.clear();
         _segmentsCaptured = 0U;
         _singleRearms     = 0U;
-        stage             = std::string("priming");
+        stage             = gr::blocks::trigger::RecorderStage::priming;
         _startsRefused    = 0U;
         _startsWhileBusy  = 0U;
         if constexpr (streamOut) {
@@ -192,10 +193,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         _mergedForwardedTag.clear();
     }
 
-    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("rearm") && rearm.value != "auto" && rearm.value != "manual") {
-            return std::unexpected(gr::Error(std::format("rearm '{}' is neither 'auto' nor 'manual'", rearm.value)));
-        }
+    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
         if (newSettings.contains("sample_rate")) {
             _time.setRate(sample_rate.value);
         }
@@ -219,7 +217,6 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
                 }
             }
         }
-        return {};
     }
 
     gr::work::Status processBulk(InputSpanLike auto& evtSpan, InputSpanLike auto& inSamples, OutputSpanLike auto& evtOutSpan, OutputSpanLike auto& outSamples) {
@@ -295,7 +292,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         if (busy) {
             noteBusy();
         }
-        const bool        imposed      = !_accState.isActive && (forcedBy(matchedTag) || (!detected.startTrigger && autoDue())); // a real start on auto's deadline is a real start
+        const bool        imposed      = !_accState.isActive && (forcedBy(matchedTag) || (!detected.startTrigger && autoDue())); // a real start on automatic mode's deadline is a real start
         const std::size_t lateBy       = placedLateBy(matchedTagIndex.has_value(), detected.startTrigger && !busy, detected.endTrigger);
         const bool        startTrigger = admits(detected.startTrigger && !busy, imposed, lateBy);
         _accState.update(startTrigger, detected.endTrigger, detected.isSingleTrigger || (startTrigger && imposed), n_pre, n_post);
@@ -383,7 +380,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
             if (_accState.isActive) {
                 updateHistory(inSamples, nSamplesToPublish - nFromHistory, !inTagsPublished);
                 std::ignore = inSamples.consume(nSamplesToPublish - nFromHistory);
-            } else { // the range ended here: the call stops at auto's next deadline, or where the range ended if later
+            } else { // the range ended here: the call stops at automatic mode's next deadline, or where the range ended if later
                 const std::size_t taken = std::max(nSamplesToPublish - nFromHistory, untilAutoDeadline(nAvailable));
                 updateHistory(inSamples, taken, !inTagsPublished);
                 std::ignore = inSamples.consume(taken);
@@ -529,7 +526,7 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
             }
         }
 
-        // once every range has ended, a call stops at auto's next deadline (or where the last range ended, if later)
+        // once every range has ended, a call stops at automatic mode's next deadline (or where the last range ended, if later)
         const bool        idle  = std::ranges::none_of(_accState, [](const AccumulationState& range) { return range.isActive; });
         const std::size_t taken = idle ? std::max(used, untilAutoDeadline(nAvailable)) : nAvailable;
         updateHistory(inSamples, taken, true);
@@ -615,7 +612,7 @@ private:
         return std::nullopt;
     }
 
-    /** an imposed start (forced, or auto's deadline) opens a range whatever arming and holdoff say; a stopped block opens none */
+    /** an imposed start (forced, or automatic mode's deadline) opens a range whatever arming and holdoff say; a stopped block opens none */
     /** a start acting in this call from a late `evtIn` event opens on its own sample while the held samples reach it; any other late start or stop acts at once and is counted */
     [[nodiscard]] std::size_t placedLateBy(bool fromStreamTag, bool startTrigger, bool endTrigger) {
         const std::size_t lateBy = fromStreamTag ? 0UZ : _injectedLateBy;
@@ -647,7 +644,7 @@ private:
                 ++_startsRefused;
                 return false;
             }
-            if (rearm.value == "manual") {
+            if (rearm.value == gr::blocks::trigger::Rearm::manual) {
                 _armed = false;
             }
         }
@@ -670,7 +667,7 @@ private:
         return (n_segments > 0U && counted >= n_segments) || singleSpent();
     }
 
-    [[nodiscard]] bool singleSpent() const noexcept { return mode == "single" && _segmentsCaptured - _forcedCaptured >= 1U + _singleRearms; }
+    [[nodiscard]] bool singleSpent() const noexcept { return mode.value == gr::blocks::trigger::RecordMode::single && _segmentsCaptured - _forcedCaptured >= 1U + _singleRearms; }
 
     [[nodiscard]] bool forcedBy(const Tag& tag) {
         if (force_filter.value.empty() || tag.map.empty() || _matcher(force_filter.value, tag, _forceState) != trigger::MatchResult::Matching) {
@@ -681,7 +678,7 @@ private:
     }
 
     [[nodiscard]] std::optional<std::size_t> autoTimeoutSamples() const noexcept {
-        if (mode != "auto" || auto_timeout <= 0.f || sample_rate <= 0.f) {
+        if (mode.value != gr::blocks::trigger::RecordMode::automatic || auto_timeout <= 0.f || sample_rate <= 0.f) {
             return std::nullopt;
         }
         return static_cast<std::size_t>(std::round(static_cast<double>(auto_timeout) * static_cast<double>(sample_rate)));
@@ -696,7 +693,7 @@ private:
         return true;
     }
 
-    /** while waiting for auto's deadline, a call ends there, so the forced range starts at that sample however the stream is cut */
+    /** while waiting for automatic mode's deadline, a call ends there, so the forced range starts at that sample however the stream is cut */
     [[nodiscard]] std::size_t untilAutoDeadline(std::size_t available) const noexcept {
         const auto wait = autoTimeoutSamples();
         if (!wait || *wait == 0UZ || stopped() || _lastAdmittedAt + *wait <= _samplesTakenIn) {
@@ -729,20 +726,20 @@ private:
                 return !_tempDataSets.empty();
             }
         }();
-        std::string_view now = "armed";
+        gr::blocks::trigger::RecorderStage now = gr::blocks::trigger::RecorderStage::armed;
         if (awaitsSamples) {
-            now = "awaiting_samples";
+            now = gr::blocks::trigger::RecorderStage::awaitingSamples;
         } else if (stopped()) {
-            now = "stopped";
+            now = gr::blocks::trigger::RecorderStage::stopped;
         } else if (!_armed) {
-            now = "unarmed";
+            now = gr::blocks::trigger::RecorderStage::unarmed;
         } else if (_holdoffLeft > 0U || _samplesTakenIn < _deafUntil) {
-            now = "holdoff";
+            now = gr::blocks::trigger::RecorderStage::holdoff;
         } else if (_samplesTakenIn < n_pre) {
-            now = "priming";
+            now = gr::blocks::trigger::RecorderStage::priming;
         }
         if (stage.value != now) {
-            stage = std::string(now);
+            stage = now;
         }
     }
 
@@ -763,7 +760,7 @@ private:
         }
         if (_matcher(arm_filter.value, tag, _armState) == trigger::MatchResult::Matching) {
             _armed = true;
-            if (rearm.value == "manual" && singleSpent()) {
+            if (rearm.value == gr::blocks::trigger::Rearm::manual && singleSpent()) {
                 ++_singleRearms;
             }
         }
