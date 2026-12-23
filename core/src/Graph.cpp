@@ -84,7 +84,7 @@ std::expected<std::string, Error> definedPortName(const std::shared_ptr<BlockMod
 }
 } // namespace
 
-std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry, log::CallSite location) {
+std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<const std::shared_ptr<BlockModel>> targetBlocks, std::string_view schedulerTypename, const BlockRegistry& registry, const property_map& parameters, log::CallSite location) {
     if (targetBlocks.empty()) {
         return std::unexpected(Error("cannot group an empty set of blocks", location));
     }
@@ -144,12 +144,12 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
     const std::string_view      containerType      = schedulerTypename.empty() ? kPlainSubGraphType : schedulerTypename;
     std::shared_ptr<BlockModel> subGraphModel;
     if (containerType == kPlainSubGraphType || registry.containsSubGraph(containerType)) {
-        auto subGraph = registry.createSubGraph(containerType, {});
+        auto subGraph = registry.createSubGraph(containerType, parameters);
         if (!subGraph) {
             return std::unexpected(std::move(subGraph).error());
         }
         subGraphModel = std::move(*subGraph);
-    } else if (auto scheduler = registry.createScheduler(containerType, {})) {
+    } else if (auto scheduler = registry.createScheduler(containerType, parameters)) {
         subGraphModel = SchedulerModel::asBlockModelPtr(std::move(*scheduler));
     } else {
         return std::unexpected(std::move(scheduler).error());
@@ -176,10 +176,10 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
     const std::shared_ptr<BlockModel>& added = addBlock(subGraphModel);
     for (const CrossingEdge& crossover : crossingEdges) {
         const Edge&    edge = crossover.edge;
-        EdgeParameters parameters{.minBufferSize = edge.minBufferSize(), .weight = edge.weight(), .name = std::string(edge.name())};
+        EdgeParameters edgeParameters{.minBufferSize = edge.minBufferSize(), .weight = edge.weight(), .name = std::string(edge.name())};
         auto           connectResult = crossover.sourceBlockIsInSubgraph //
-                                           ? connect(subGraphModel, PortDefinition(crossover.newPortName), edge.destinationBlock(), edge.destinationPortDefinition(), std::move(parameters), location)
-                                           : connect(edge.sourceBlock(), edge.sourcePortDefinition(), subGraphModel, PortDefinition(crossover.newPortName), std::move(parameters), location);
+                                           ? connect(subGraphModel, PortDefinition(crossover.newPortName), edge.destinationBlock(), edge.destinationPortDefinition(), std::move(edgeParameters), location)
+                                           : connect(edge.sourceBlock(), edge.sourcePortDefinition(), subGraphModel, PortDefinition(crossover.newPortName), std::move(edgeParameters), location);
         if (!connectResult.has_value()) {
             return std::unexpected(connectResult.error());
         }

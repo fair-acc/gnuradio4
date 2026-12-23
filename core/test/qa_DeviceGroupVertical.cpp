@@ -350,20 +350,10 @@ int main() {
         // bypasses the construction-time check: graph() hands out a mutable reference
         std::ignore = wrapper->blockRef().graph().emplaceBlock<Copy>({{"compute_domain", std::string("gpu:cuda")}});
 
-        gr::log::HistoryLoggerBackend capture;
-        auto* const                   previous = gr::log::setBackend(&capture);
         wrapper->start();
+        const std::string refusal = wrapper->blockRef()._refusal; // sent to the flow graph by the next work()
         wrapper->stop();
-        std::ignore = gr::log::setBackend(previous);
-
-        bool           sawRefusal = false;
-        constexpr auto matcher    = [](const gr::log::LogRecord& record, void* user) noexcept {
-            if (std::string_view(record.text).contains("at most one device compute_domain")) {
-                *static_cast<bool*>(user) = true;
-            }
-        };
-        std::ignore = capture.drain(matcher, &sawRefusal);
-        expect(sawRefusal) << "a group that reached two device domains after construction must say so at start, not run on silently";
+        expect(refusal.contains("at most one device compute_domain")) << "a group that reached two device domains after construction must say so at start, not run on silently";
     };
 
     "an inserted group carries the same samples as the hand-wired one"_test = [] {
