@@ -7,6 +7,8 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -476,6 +478,43 @@ void emitDated(gr::EventPortOut& events, std::string name, std::size_t sample) {
     span.publish(1UZ);
 }
 
+/** the samples a block puts out for a `start` dated on sample 10 of a 40-sample ramp whose sample 10 also carries `tagOnStart`; a DataSet's values in order */
+template<typename TBlock>
+[[nodiscard]] std::vector<float> datedStartOnTagged(const gr::property_map& tagOnStart, gr::property_map settings) {
+    constexpr std::size_t kStartSample = 10UZ;
+    settings[std::string("filter")]    = std::string("start");
+    settings[std::string("n_post")]    = gr::Size_t(2);
+    TBlock                                                 block(std::move(settings));
+    gr::PortOut<float>                                     source;
+    gr::EventPortOut                                       events;
+    gr::PortIn<typename decltype(TBlock::out)::value_type> sink;
+    boost::ut::expect(source.connect(block.in).has_value()) << boost::ut::fatal;
+    boost::ut::expect(events.connect(block.evtIn).has_value()) << boost::ut::fatal;
+    boost::ut::expect(block.out.connect(sink).has_value()) << boost::ut::fatal;
+    block.init(block.progress);
+    boost::ut::expect(block.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << boost::ut::fatal;
+
+    emitDated(events, "start", kStartSample);
+    std::size_t next = 0UZ;
+    publishRamp(source, next, kStartSample);
+    source.publishTag(gr::property_map_view{tagOnStart}, 0UZ);
+    publishRamp(source, next, 30UZ);
+    for (int call = 0; call < 4; ++call) {
+        std::ignore = block.work(40UZ);
+    }
+
+    auto               out = sink.streamReader().template get<gr::SpanReleasePolicy::ProcessAll>(sink.streamReader().available());
+    std::vector<float> samples;
+    for (const auto& item : out) {
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(item)>, float>) {
+            samples.push_back(item);
+        } else {
+            samples.append_range(item.signal_values);
+        }
+    }
+    return samples;
+}
+
 /** the block takes `takenBefore` samples, then a `start` dated at `startAt` arrives, then 600 more samples */
 void feedLateStart(auto& block, gr::PortOut<float>& source, gr::EventPortOut& events, std::size_t takenBefore, std::size_t startAt) {
     std::size_t next = 0UZ;
@@ -640,6 +679,16 @@ const auto lateEvents = [] {
         expect(eq(sets[0].signal_values.size(), 180UZ)) << "the range [20, 200): the stop acted where it was found, not on sample 150";
         expect(eq(rig.extract._lateEvents, 1U)) << "the stop's sample had passed";
     };
+
+    "a dated start opens on a sample that also carries a tag, which still arms and forces"_test = []<typename TKind>() {
+        using TBlock = TKind::type;
+        const std::vector<float> kRange{10.f, 11.f}; // n_post samples from the start's own sample
+        const gr::property_map   context{{std::string(gr::tag::kContext.key()), std::string("B")}};
+        expect(datedStartOnTagged<TBlock>(context, {}) == kRange) << "a tag triggering nothing does not hide the event";
+        expect(datedStartOnTagged<TBlock>(named("arm"), {{"arm_filter", std::string("arm")}}) == kRange) << "the arming tag arms the block for this start";
+        expect(datedStartOnTagged<TBlock>(named("forced"), {{"arm_filter", std::string("arm")}}) == kRange) << "the forcing tag opens the range the unarmed start cannot";
+        expect(datedStartOnTagged<TBlock>(named("other"), {{"arm_filter", std::string("arm")}}).empty()) << "unarmed and unforced, the start opens nothing";
+    } | std::tuple<std::type_identity<StreamToDataSet<float>>, std::type_identity<StreamFilter<float>>>{};
 
     "StreamFilter also opens a late start on its own sample"_test = [] {
         StreamFilter<float> filter({{"filter", std::string("start")}, {"n_pre", gr::Size_t(100)}, {"n_post", gr::Size_t(50)}});

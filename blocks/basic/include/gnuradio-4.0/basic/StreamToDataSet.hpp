@@ -285,14 +285,16 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         const auto                       inTags          = inputTags(inSamples);
         const std::optional<std::size_t> matchedTagIndex = findFirstTriggerTag(inTags);
         const Tag                        matchedTag      = triggerTagOf(inTags, matchedTagIndex);
+        const Tag                        underEvent      = tagUnderEvent(inTags, matchedTagIndex);
 
         const auto detected = detectTrigger(matchedTag, _filterState);
+        arm(underEvent);
         arm(matchedTag);
         const bool busy = detected.startTrigger && _accState.isActive;
         if (busy) {
             noteBusy();
         }
-        const bool        imposed      = !_accState.isActive && (forcedBy(matchedTag) || (!detected.startTrigger && autoDue())); // a real start on automatic mode's deadline is a real start
+        const bool        imposed      = !_accState.isActive && (forcedBy(matchedTag) || forcedBy(underEvent) || (!detected.startTrigger && autoDue())); // a real start on automatic mode's deadline is a real start
         const std::size_t lateBy       = placedLateBy(matchedTagIndex.has_value(), detected.startTrigger && !busy, detected.endTrigger);
         const bool        startTrigger = admits(detected.startTrigger && !busy, imposed, lateBy);
         _accState.update(startTrigger, detected.endTrigger, detected.isSingleTrigger || (startTrigger && imposed), n_pre, n_post);
@@ -400,17 +402,19 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
         const auto                       inTags          = inputTags(inSamples);
         const std::optional<std::size_t> matchedTagIndex = findFirstTriggerTag(inTags);
         const Tag                        matchedTag      = triggerTagOf(inTags, matchedTagIndex);
+        const Tag                        underEvent      = tagUnderEvent(inTags, matchedTagIndex);
 
         //    This is a workaround to support cases of overlapping datasets, for example, Start1-Start2-Stop1-Stop2 case.
         //    always add new DataSet when Start trigger is present
         property_map tmpFilterState;
         const auto   detected = detectTrigger(matchedTag, tmpFilterState);
+        arm(underEvent);
         arm(matchedTag);
         if (detected.startTrigger && !_accState.empty() && _accState.front().isActive) {
             noteBusy();
         }
         const auto [detectedStart, endTrigger, isSingleTrigger] = detected;
-        const bool        imposed                               = _tempDataSets.empty() && (forcedBy(matchedTag) || (!detectedStart && autoDue()));
+        const bool        imposed                               = _tempDataSets.empty() && (forcedBy(matchedTag) || forcedBy(underEvent) || (!detectedStart && autoDue()));
         const std::size_t lateBy                                = placedLateBy(matchedTagIndex.has_value(), detectedStart, false); // a stop is seen per range, below
         const bool        startTrigger                          = admits(detectedStart, imposed, lateBy);
         if (startTrigger) {
@@ -606,7 +610,7 @@ private:
         }
 
         const auto firstCurrentTag = std::ranges::find_if(inTags, [](const Tag& tag) { return tag.index == 0UZ; });
-        if (firstCurrentTag != inTags.end()) {
+        if (firstCurrentTag != inTags.end() && _injected.empty()) { // an event acting in this call outranks a tag that triggers nothing
             return static_cast<std::size_t>(std::distance(inTags.begin(), firstCurrentTag));
         }
         return std::nullopt;
@@ -771,6 +775,12 @@ private:
             return inTags[*matchedTagIndex];
         }
         return _injected.empty() ? Tag{} : Tag{0UZ, ValueMapView(_injected.front())};
+    }
+
+    /** the tag on the sample an injected event acts on: the event triggers, the tag still arms and forces */
+    [[nodiscard]] static Tag tagUnderEvent(const std::vector<Tag>& inTags, std::optional<std::size_t> matchedTagIndex) {
+        const auto atStart = std::ranges::find_if(inTags, [](const Tag& tag) { return tag.index == 0UZ; });
+        return matchedTagIndex.has_value() || atStart == inTags.end() ? Tag{} : *atStart;
     }
 
     void noteBusy() {
