@@ -2,6 +2,7 @@
 
 #include <array>
 #include <iostream>
+#include <tuple>
 
 std::ostream& operator<<(std::ostream& os, const gr::trigger::MatchResult& result) { return os << std::format("{}", result); }
 
@@ -289,6 +290,68 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
             }
         };
 
+        "a FAIR selector context matches component by component, alike in both matchers"_test = [&] {
+            struct Case {
+                std::string_view     filter;
+                std::string_view     context;
+                trigger::MatchResult expected;
+            };
+            constexpr std::array kCases{
+                Case{"start/FAIR.SELECTOR.C=1", "FAIR.SELECTOR.C=1:S=2:P=3", Matching},      // the pattern sets C only
+                Case{"start/FAIR.SELECTOR.C=1:P=3", "FAIR.SELECTOR.C=1:S=2:P=3", Matching},  // S is a wildcard, not a prefix
+                Case{"start/FAIR.SELECTOR.C=1:P=3", "FAIR.SELECTOR.C=1:S=2:P=4", Ignore},    //
+                Case{"start/FAIR.SELECTOR.C=1:S=2:P=3", "FAIR.SELECTOR.C=1", Ignore},        // a wildcard in the tag is no value
+                Case{"start/FAIR.SELECTOR.C=1", "FAIR.SELECTOR.C=12", Ignore},               // containment would match
+                Case{"start/fair.selector.c=1", "FAIR.SELECTOR.C=1:S=2", Matching},          // any case
+                Case{"start/FAIR.SELECTOR.ALL", "FAIR.SELECTOR.C=5", Matching},              //
+                Case{"start/FAIR.SELECTOR.ALL", "room1", Ignore},                            // a context that is not a selector
+                Case{"start/!FAIR.SELECTOR.C=1", "FAIR.SELECTOR.C=2", Matching},             //
+                Case{"start/!FAIR.SELECTOR.C=1", "FAIR.SELECTOR.C=1:S=1", Ignore},           //
+                Case{"start/room", "room1", Ignore}, Case{"start/room1", "room1", Matching}, // other contexts keep their containment
+            };
+            for (const Case& c : kCases) {
+                property_map legacyState;
+                const auto   legacy   = trigger::BasicTriggerNameCtxMatcher::filter(c.filter, createTag("start", std::string(c.context)), legacyState);
+                auto         compiled = trigger::BasicTriggerNameCtxMatcher::compile(c.filter);
+                expect(fatal(compiled.has_value())) << c.filter;
+                const OwningTestTag tag = createTag("start", std::string(c.context));
+                expect(eq(legacy, c.expected)) << "filter" << c.filter << "on" << c.context << ": property-map matcher";
+                const auto compiledResult = trigger::BasicTriggerNameCtxMatcher::match(*compiled, tag.map);
+                expect(eq(compiledResult, c.expected)) << "filter" << c.filter << "on" << c.context << ": compiled matcher";
+            }
+
+            constexpr std::string_view kInterval = "[start/FAIR.SELECTOR.C=1, stop/FAIR.SELECTOR.C=1]";
+            constexpr std::array       kSequence{
+                std::tuple{"start", "FAIR.SELECTOR.C=2:S=1", Ignore},     //
+                std::tuple{"start", "FAIR.SELECTOR.C=1:S=1", Matching},   //
+                std::tuple{"stop", "FAIR.SELECTOR.C=2:S=1", Ignore},      //
+                std::tuple{"stop", "FAIR.SELECTOR.C=1:S=4", NotMatching}, //
+            };
+            auto interval = trigger::BasicTriggerNameCtxMatcher::compile(kInterval);
+            expect(fatal(interval.has_value()));
+            property_map legacyState;
+            for (const auto& [name, context, expected] : kSequence) {
+                const OwningTestTag tag = createTag(name, context);
+                expect(eq(trigger::BasicTriggerNameCtxMatcher::filter(kInterval, tag, legacyState), expected)) << name << context << ": property-map matcher";
+                expect(eq(trigger::BasicTriggerNameCtxMatcher::match(*interval, tag.map), expected)) << name << context << ": compiled matcher";
+            }
+        };
+
+        "a filter whose context starts like a FAIR selector but breaks its grammar is refused"_test = [&] {
+            constexpr std::array<std::string_view, 4UZ> kBroken{
+                "start/FAIR.SELECTOR.X=1",                          // no such component
+                "start/FAIR.SELECTOR.C=1:C=2",                      // a component twice
+                "[start/FAIR.SELECTOR.C=1, stop/FAIR.SELECTOR.C=]", // no value
+                "start/!FAIR.SELECTOR.C",                           // no '='
+            };
+            const OwningTestTag tag = createTag("start", "FAIR.SELECTOR.C=1");
+            for (const std::string_view filter : kBroken) {
+                expect(!trigger::BasicTriggerNameCtxMatcher::compile(filter).has_value()) << filter << ": compiled matcher";
+                property_map state;
+                expect(eq(trigger::BasicTriggerNameCtxMatcher::filter(filter, tag, state), Ignore)) << filter << ": property-map matcher matches nothing";
+            }
+        };
+
         "an interval opens on any name its start pattern matches and closes on its stop"_test = [&] {
             auto compiled = trigger::BasicTriggerNameCtxMatcher::compile("[start_*, stop]");
             expect(fatal(compiled.has_value()));
@@ -298,6 +361,17 @@ const boost::ut::suite<"BasicTriggerNameCtxMatcher"> triggerTest = [] {
                 expect(eq(trigger::BasicTriggerNameCtxMatcher::filter("[start_*, stop]", tag, legacyState), expected)) << name << ": property-map matcher";
                 expect(eq(trigger::BasicTriggerNameCtxMatcher::match(*compiled, tag.map), expected)) << name << ": compiled matcher";
             }
+        };
+
+        "an expiry naming a context is no occurrence of it, not even for a filter on the context alone, alike in both matchers"_test = [&] {
+            const OwningTestTag expiry{0UZ, {tag::kContext(std::string("room1")), tag::kContextExpire(std::uint64_t{1U})}};
+            const OwningTestTag change{0UZ, {tag::kContext(std::string("room1"))}};
+            auto                compiled = trigger::BasicTriggerNameCtxMatcher::compile("/room1");
+            expect(fatal(compiled.has_value()));
+            property_map legacyState;
+            expect(eq(trigger::BasicTriggerNameCtxMatcher::filter("/room1", expiry, legacyState), Ignore)) << "property-map matcher";
+            expect(eq(trigger::BasicTriggerNameCtxMatcher::match(*compiled, expiry.map), Ignore)) << "compiled matcher";
+            expect(eq(trigger::BasicTriggerNameCtxMatcher::match(*compiled, change.map), Matching)) << "a change to the context still is";
         };
 
         "only a bare trigger name is a plain name a kernel can compare by hash"_test = [] {

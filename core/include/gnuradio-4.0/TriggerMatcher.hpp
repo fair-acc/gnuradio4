@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include "gnuradio-4.0/ContextSelector.hpp"
 #include "gnuradio-4.0/Message.hpp"
 #include "gnuradio-4.0/Tag.hpp"
 #include "gnuradio-4.0/meta/Format.hpp"
@@ -116,12 +117,28 @@ namespace detail {
 
 [[nodiscard]] constexpr bool nameMatches(std::string_view term, std::string_view name) noexcept { return matchesGlob(positiveOf(term), name) != isNegated(term); }
 
-/// contexts compare by containment: `termHolds` the filter's context holding the tag's, `termWithin` the tag's holding the filter's
-[[nodiscard]] constexpr bool termHolds(std::string_view term, std::string_view context) noexcept {
+/// a selector term selects the contexts it matches; nullopt: not a selector term
+[[nodiscard]] constexpr std::optional<bool> selects(std::string_view term, std::string_view context) noexcept {
+    const std::optional<bool> selected = context_selector::selects(positiveOf(term), context);
+    if (!selected) {
+        return std::nullopt;
+    }
+    return *selected != isNegated(term);
+}
+[[nodiscard]] constexpr bool isValidContextTerm(std::string_view term) noexcept { return context_selector::isValid(positiveOf(term)); }
+
+/// `selected`: the verdict of `selects`; other contexts compare by containment: `termHolds` the filter's context holding the tag's, `termWithin` the tag's holding the filter's
+[[nodiscard]] constexpr bool termHolds(std::string_view term, std::string_view context, std::optional<bool> selected) noexcept {
+    if (selected) {
+        return *selected;
+    }
     const bool holds = !std::ranges::search(positiveOf(term), context, gr::pmt::detail::charEquals).empty();
     return holds != isNegated(term);
 }
-[[nodiscard]] constexpr bool termWithin(std::string_view term, std::string_view context) noexcept {
+[[nodiscard]] constexpr bool termWithin(std::string_view term, std::string_view context, std::optional<bool> selected) noexcept {
+    if (selected) {
+        return *selected;
+    }
     const bool within = !std::ranges::search(context, positiveOf(term), gr::pmt::detail::charEquals).empty();
     return within != isNegated(term);
 }
@@ -148,6 +165,9 @@ namespace detail {
         }
         triggerCtx = "";
     }
+    if (!isValidContextTerm(triggerCtx)) {
+        return std::unexpected(Error(gr::format("invalid context selector in trigger filter '{}'", trigger)));
+    }
     return {};
 }
 } // namespace detail
@@ -157,16 +177,23 @@ namespace BasicTriggerNameCtxMatcher {
 struct MatchToken {
     static constexpr std::size_t kCapacity = 64UZ;
 
-    std::array<char, kCapacity> characters{};
-    std::uint8_t                length  = 0U;
-    bool                        endsRun = false;
+    std::array<char, kCapacity>           characters{};
+    std::uint8_t                          length  = 0U;
+    bool                                  endsRun = false;
+    std::optional<DefaultContextSelector> selector{}; // a context term in the selector grammar, without its `!`, parsed when the filter compiles
 
     [[nodiscard]] constexpr std::string_view view() const noexcept { return {characters.data(), length}; }
     [[nodiscard]] constexpr bool             empty() const noexcept { return length == 0U; }
 
     [[nodiscard]] constexpr bool matches(std::string_view text) const noexcept { return detail::nameMatches(view(), text); }
-    [[nodiscard]] constexpr bool contains(std::string_view text) const noexcept { return detail::termHolds(view(), text); }
-    [[nodiscard]] constexpr bool isContainedIn(std::string_view text) const noexcept { return detail::termWithin(view(), text); }
+    /// nullopt: not a selector term
+    [[nodiscard]] constexpr std::optional<bool> selects(std::string_view context) const noexcept {
+        if (!selector) {
+            return std::nullopt;
+        }
+        const std::optional<DefaultContextSelector> concrete = DefaultContextSelector::parse(context);
+        return (concrete.has_value() && concrete->matches(*selector)) != detail::isNegated(view());
+    }
 
     [[nodiscard]] constexpr bool assign(std::string_view text) noexcept {
         if (text.size() > kCapacity) {
@@ -249,6 +276,10 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
     if (!name.assign(namePart) || !context.assign(contextPart)) {
         return std::unexpected(Error(gr::format("trigger name or context exceeds {} characters: '{}'", MatchToken::kCapacity, text)));
     }
+    if (!detail::isValidContextTerm(contextPart)) {
+        return std::unexpected(Error(gr::format("invalid context selector in trigger filter '{}'", text)));
+    }
+    context.selector = DefaultContextSelector::parse(detail::positiveOf(contextPart));
     return {};
 }
 
@@ -309,7 +340,7 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
 }
 
 [[nodiscard]] inline MatchResult match(MatchState& state, const property_map_view& tagMap) noexcept {
-    if ((!state.startDefined && !state.stopDefined) || tagMap.empty()) {
+    if ((!state.startDefined && !state.stopDefined) || tagMap.empty() || tag::isTargetedExpiry(tagMap)) {
         return MatchResult::Ignore;
     }
 
@@ -325,19 +356,21 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
     const std::string_view triggerName    = readTagString(tag::kTriggerName);
     const std::string_view triggerContext = readTagString(tag::kContext);
 
-    if (state.isSingleTrigger) {
-        const bool nameMatches    = state.start.empty() || state.start.matches(triggerName);
-        const bool contextMatches = state.startContext.empty() || state.startContext.contains(triggerContext);
-        if (nameMatches && contextMatches) {
-            state.waitingForStartNonMatch = state.start.endsRun || state.startContext.endsRun;
-            return MatchResult::Matching;
-        }
+    // one comparison site per term: a WebGPU kernel inlines every call site, within wasm2wgsl's size budget
+    const bool                awaitsStop     = state.startDefined && state.stopDefined && state.triggerActive && !state.waitingForStartNonMatch;
+    const MatchToken&         nameTerm       = awaitsStop ? state.stop : state.start;
+    const MatchToken&         contextTerm    = awaitsStop ? state.stopContext : state.startContext;
+    const std::optional<bool> selected       = contextTerm.selects(triggerContext);
+    const bool                nameMatches    = nameTerm.empty() || nameTerm.matches(triggerName);
+    const bool                contextMatches = contextTerm.empty() || (state.isSingleTrigger ? detail::termHolds(contextTerm.view(), triggerContext, selected) : detail::termWithin(contextTerm.view(), triggerContext, selected));
+
+    if (state.isSingleTrigger && nameMatches && contextMatches) {
+        state.waitingForStartNonMatch = state.start.endsRun || state.startContext.endsRun;
+        return MatchResult::Matching;
     }
 
     if (state.startDefined && state.stopDefined) {
-        if (!state.triggerActive || state.waitingForStartNonMatch) {
-            const bool nameMatches    = state.start.empty() || state.start.matches(triggerName);
-            const bool contextMatches = state.startContext.empty() || state.startContext.isContainedIn(triggerContext);
+        if (!awaitsStop) {
             if (nameMatches && contextMatches) {
                 state.triggerActive           = true;
                 state.waitingForStartNonMatch = state.start.endsRun || state.startContext.endsRun;
@@ -347,17 +380,13 @@ constexpr const char* kIsSingleTrigger         = "isSingleTrigger";
                 state.waitingForStartNonMatch = false;
                 return MatchResult::Matching;
             }
-        } else {
-            const bool nameMatches    = state.stop.empty() || state.stop.matches(triggerName);
-            const bool contextMatches = state.stopContext.empty() || state.stopContext.isContainedIn(triggerContext);
-            if ((nameMatches && contextMatches) || state.waitingForStopNonMatch) {
-                state.waitingForStopNonMatch = state.stop.endsRun || state.stopContext.endsRun;
-                if (!state.waitingForStopNonMatch || !nameMatches || !contextMatches) {
-                    state.reset();
-                    return MatchResult::NotMatching;
-                }
-                return MatchResult::Ignore;
+        } else if ((nameMatches && contextMatches) || state.waitingForStopNonMatch) {
+            state.waitingForStopNonMatch = state.stop.endsRun || state.stopContext.endsRun;
+            if (!state.waitingForStopNonMatch || !nameMatches || !contextMatches) {
+                state.reset();
+                return MatchResult::NotMatching;
             }
+            return MatchResult::Ignore;
         }
     }
 
@@ -513,7 +542,7 @@ inline void reset(property_map& state) noexcept {
     // ValueMap: state[k] returns Value by value; copy-out the bool flags + strings before use.
     const bool startDefined = filterState[key::kStartDefined].value_or(false);
     const bool stopDefined  = filterState[key::kStopDefined].value_or(false);
-    if ((!startDefined && !stopDefined) || tag.map.empty()) {
+    if ((!startDefined && !stopDefined) || tag.map.empty() || tag::isTargetedExpiry(tag.map)) {
         return trigger::MatchResult::Ignore;
     }
     const bool        triggerActive    = filterState[key::kTriggerActive].value_or(false);
@@ -539,7 +568,7 @@ inline void reset(property_map& state) noexcept {
 
     if (isSingleTrigger(filterState)) {
         bool triggerMatch = startTriggerName.empty() || detail::nameMatches(startTriggerName, triggerName);
-        bool contextMatch = startCtx.empty() || detail::termHolds(startCtx, triggerCtx);
+        bool contextMatch = startCtx.empty() || detail::termHolds(startCtx, triggerCtx, detail::selects(startCtx, triggerCtx));
         if (triggerMatch && contextMatch) {
             const bool startTriggerNameEnds = readFlag(key::kStartTriggerNameEnds);
             const bool startCtxEnds         = readFlag(key::kStartCtxEnds);
@@ -553,7 +582,7 @@ inline void reset(property_map& state) noexcept {
         auto waitingForStopNonMatch  = [&] { return readFlag(key::kWaitingForStopNonMatch); };
         if (!triggerActive || waitingForStartNonMatch()) {
             const bool triggerMatch = startTriggerName.empty() || detail::nameMatches(startTriggerName, triggerName);
-            const bool contextMatch = startCtx.empty() || detail::termWithin(startCtx, triggerCtx);
+            const bool contextMatch = startCtx.empty() || detail::termWithin(startCtx, triggerCtx, detail::selects(startCtx, triggerCtx));
 
             if (triggerMatch && contextMatch) {
                 filterState.insert_or_assign(key::kTriggerActive, true);
@@ -567,7 +596,7 @@ inline void reset(property_map& state) noexcept {
             }
         } else {
             const bool triggerMatch = stopTriggerName.empty() || detail::nameMatches(stopTriggerName, triggerName);
-            const bool contextMatch = stopCtx.empty() || detail::termWithin(stopCtx, triggerCtx);
+            const bool contextMatch = stopCtx.empty() || detail::termWithin(stopCtx, triggerCtx, detail::selects(stopCtx, triggerCtx));
 
             if ((triggerMatch && contextMatch) || waitingForStopNonMatch()) {
                 const bool stopTriggerNameEnds = readFlag(key::kStopTriggerNameEnds);

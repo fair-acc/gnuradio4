@@ -306,8 +306,10 @@ std::optional<Message> BlockBase::propertyCallbackActiveContext(Message message)
     }
 
     if (message::cmd(message) == Get || message::cmd(message) == Set) {
-        const auto& ctx = cbSettings().activeContext();
-        return toReply(message, property_map{{std::string_view{gr::tag::kContext}, ctx.context}, {std::string_view{gr::tag::kContextTime}, ctx.time}});
+        const SettingsCtx& ctx  = cbSettings().activeContext();
+        const SettingsCtx& live = cbSettings().liveContext();
+        return toReply(message, property_map{{std::string_view{gr::tag::kContext}, ctx.context}, {std::string_view{gr::tag::kContextTime}, ctx.time}, //
+                                    {"live_context", live.context}, {"live_ctx_time", live.time}});
     }
 
     return unsupportedCommand(*this, message);
@@ -374,9 +376,9 @@ std::optional<Message> BlockBase::propertyCallbackSettingsContexts(Message messa
         Tensor<Value>         contexts;
         Tensor<std::uint64_t> times;
         for (const auto& [ctxName, ctxParameters] : stored) {
-            for (const auto& [ctx, properties] : ctxParameters) {
-                contexts.push_back(ctx.context);
-                times.push_back(ctx.time);
+            for (const SettingsBase::CtxSettingsPair& version : ctxParameters) {
+                contexts.push_back(version.context.context);
+                times.push_back(version.context.time);
             }
         }
 

@@ -78,8 +78,6 @@ inline constexpr uint64_t convertTimePointToUint64Ns(const std::chrono::time_poi
     return static_cast<uint64_t>(ns);
 }
 
-inline constexpr auto nullMatchPred = [](std::string_view, std::string_view, std::size_t) -> std::optional<bool> { return std::nullopt; };
-
 /// a public setting's entries in a block's `meta_information` are `<setting><suffix>`, written by `CtxSettings` and read by `metaInformation`
 inline constexpr std::string_view kDescriptionSuffix   = "::description";
 inline constexpr std::string_view kDocumentationSuffix = "::documentation";
@@ -483,6 +481,7 @@ struct SettingsBase {
     struct CtxSettingsPair {
         SettingsCtx  context;
         property_map settings;
+        bool         timed = false; // stored with an explicit time; only a timed version expires by `gr:ctx_expire`
     };
     virtual ~SettingsBase() = default;
 
@@ -617,6 +616,8 @@ struct SettingsBase {
      */
     [[nodiscard]] virtual std::expected<void, Error> loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {}) = 0;
 
+    /// the context of the latest context tag, as the stream carries it, before it resolved to `activeContext()`; empty before the first one and after one that ends its context
+    [[nodiscard]] virtual const SettingsCtx& liveContext() const noexcept = 0;
 }; // struct SettingsBase
 
 /**
@@ -625,8 +626,6 @@ struct SettingsBase {
  */
 class CtxSettingsBase : public SettingsBase {
 public:
-    using MatchPredicate = std::optional<bool> (*)(std::string_view table, std::string_view search, std::size_t attempt);
-
     /// one public writable setting: `set` converts a value into a parameter map, `applyStaged` writes it into the block's member
     struct SettingRow {
         std::string_view name;
@@ -650,6 +649,7 @@ public:
     };
 
     [[nodiscard]] static constexpr bool isDefaultsControl(std::string_view name) noexcept { return name == gr::tag::kResetDefaults.shortKey() || name == gr::tag::kStoreDefaults.shortKey(); }
+    [[nodiscard]] static constexpr bool isContextControl(std::string_view name) noexcept { return name == gr::tag::kContext.shortKey() || name == gr::tag::kContextExpire.shortKey() || name == gr::tag::kContextReset.shortKey(); }
 
 protected:
     const SettingsLayout* _layout;
@@ -664,12 +664,16 @@ protected:
     property_map                               _initBlockParameters{ResourceProfile::currentTls().mechanicsResource()};
     std::pmr::map<SettingsCtx, AutoUpdateBits> _autoUpdateParameters{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
     std::pmr::map<SettingsCtx, AutoUpdateBits> _autoUpdateRestoredOnRefusal{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
-    MatchPredicate                             _matchPred = settings::nullMatchPred;
     SettingsCtx                                _activeCtx{};
+    SettingsCtx                                _liveCtx{};
     property_map                               _stagedParameters{ResourceProfile::currentTls().mechanicsResource()};
     property_map                               _activeParameters{ResourceProfile::currentTls().mechanicsResource()};
     mutable bool                               _notificationPending{false};
     property_map                               _deferredNotification{ResourceProfile::currentTls().mechanicsResource()};
+
+    std::uint64_t                                                 _latestTagTime = 0ULL; // UTC ns of the latest context tag applied, 0: none yet; the clock expiry runs on
+    std::pmr::set<std::pmr::string, std::less<>>                  _warnedContexts{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
+    std::pmr::map<std::pmr::string, std::uint64_t, PmrStringLess> _contextLastSeen{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}}; // UTC ns of the latest context tag resolved to a stored context
 
     const std::size_t _timePrecisionTolerance = 100; // ns, now used for emscripten
 
@@ -686,6 +690,7 @@ public:
     void               setInitBlockParameters(const property_map& parameters) override;
 
     [[nodiscard]] const SettingsCtx& activeContext() const noexcept override;
+    [[nodiscard]] const SettingsCtx& liveContext() const noexcept override;
 
     [[nodiscard]] const property_map& defaultParameters() const noexcept override;
     [[nodiscard]] const property_map& activeParameters() const noexcept override;
@@ -734,15 +739,16 @@ protected:
     void                            updateActiveParametersUnlocked() noexcept;
 
     // --- Private helpers (defined in Settings.cpp) ---
-    [[nodiscard]] std::optional<std::string>    findBestMatchCtx(std::string_view contextToSearch) const;
+    [[nodiscard]] std::optional<std::string>    findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const; // time 0: any version
     [[nodiscard]] std::optional<SettingsCtx>    findBestMatchSettingsCtx(const SettingsCtx& ctx) const;
     [[nodiscard]] std::optional<property_map>   getBestMatchStoredParameters(const SettingsCtx& ctx) const;
     [[nodiscard]] std::optional<AutoUpdateBits> getBestMatchAutoUpdateParameters(const SettingsCtx& ctx) const;
     [[nodiscard]] AutoUpdateBits                allWritableBits() const;
     void                                        resolveDuplicateTimestamp(SettingsCtx& ctx);
-    void                                        addStoredParameters(const property_map& newParameters, const SettingsCtx& ctx);
+    void                                        addStoredParameters(const property_map& newParameters, const SettingsCtx& ctx, bool timed);
     void                                        removeExpiredStoredParameters();
-    void                                        amendStoredParameters(const property_map& staged, const property_map& kept); // a stored value equal to a refused staged one becomes the kept one
+    void                                        expireContexts(std::uint64_t before, std::optional<std::string_view> target, std::string_view exempt); // `gr:ctx_expire`
+    void                                        amendStoredParameters(const property_map& staged, const property_map& kept);                           // a stored value equal to a refused staged one becomes the kept one
     [[nodiscard]] std::optional<std::string>    contextInTag(const property_map_view& tagMap) const;
     [[nodiscard]] std::optional<std::uint64_t>  contextTimeInTag(const property_map_view& tagMap) const;
     [[nodiscard]] std::optional<SettingsCtx>    createSettingsCtxFromTag(const property_map_view& tagMap) const;
@@ -861,7 +867,7 @@ public:
     }
 
     [[nodiscard]] static constexpr const CanonicalIdFlags& canonicalRelevantIds() noexcept {
-        static constexpr auto kIds = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name) || isDefaultsControl(name) || name == gr::tag::kContext.shortKey(); });
+        static constexpr auto kIds = gr::pmt::keys::idFlagsWhere([](std::string_view name) { return isSetting(name) || isDefaultsControl(name) || isContextControl(name); });
         return kIds;
     }
 
@@ -933,10 +939,8 @@ public:
         return kLayout;
     }
 
-    explicit CtxSettings(TBlock& block, MatchPredicate matchPred = settings::nullMatchPred) noexcept : CtxSettingsBase(layout(), &block) {
+    explicit CtxSettings(TBlock& block) noexcept : CtxSettingsBase(layout(), &block) {
         static_assert(refl::reflectable<TBlock>, "a block's settings are its reflected members");
-        assert(matchPred != nullptr && "settings::nullMatchPred stands for no predicate");
-        _matchPred = matchPred;
         if constexpr (requires { &TBlock::settingsChanged; }) { // if settingsChanged is defined
             static_assert(HasSettingsChangedCallback<TBlock>, "if provided, settingsChanged must have either a `(const property_map& old, property_map& new, property_map& fwd)`"
                                                               "or `(const property_map& old, property_map& new)` parameter signature, and return `void` or `std::expected<void, gr::Error>`.");

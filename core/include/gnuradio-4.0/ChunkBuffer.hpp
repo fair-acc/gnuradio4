@@ -24,7 +24,7 @@
 namespace gr {
 
 /** a device-only ring's payload slot per descriptor */
-inline constexpr std::size_t kDeviceEventSlotBytes = 1024UZ;
+inline constexpr std::size_t kDeviceEventSlotBytes = 1280UZ; // an event with every trigger key, a context selector and an 8-figure `trigger_meta_info` needs 1184 B
 
 /**
  * Chunked descriptor+blob buffer (BufferLike): a fixed-stride `T` descriptor ring plus variable-size blobs in a `ChunkPool`, owned and drawn from the descriptor allocator's resource (an arena on MCU).

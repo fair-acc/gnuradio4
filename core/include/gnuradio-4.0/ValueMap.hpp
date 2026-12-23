@@ -109,7 +109,7 @@ inline constexpr std::uint16_t kEndMarkerId  = 0xFFFF;
 
 /** Authoritative canonical key list; name, unit and wire type are tied to Tag.hpp's DefaultTags by a static_assert there. */
 // Value::ValueType is the YaS-inspired tag used in PackedEntry.valueType.
-inline constexpr std::array<CanonicalKey, 72> kCanonical = {{
+inline constexpr std::array<CanonicalKey, 74> kCanonical = {{
     {0x0001, "gr:sample_rate", Value::ValueType::Float32, "Hz"},
     {0x0002, "gr:signal_name", Value::ValueType::String, ""},
     {0x0003, "gr:num_channels", Value::ValueType::UInt32, ""},
@@ -182,13 +182,24 @@ inline constexpr std::array<CanonicalKey, 72> kCanonical = {{
     {0x0046, "gr:edge_name", Value::ValueType::String, ""},
     {0x0047, "gr:original_scheduler_state", Value::ValueType::Int32, ""},
     {0x0048, "gr:replaced_block_unique_name", Value::ValueType::String, ""},
+    {0x0049, "gr:ctx_expire", Value::ValueType::UInt64, "ns"},
+    {0x004A, "gr:ctx_reset", Value::ValueType::Bool, ""},
 }};
 
 /// ids from here on name message fields (`gr::message::key`): the header, and the payloads of the core properties; neither settings nor stream tags
 inline constexpr std::uint16_t kFirstMessageKeyId = 0x0026;
 
+/// ids from here on name tag keys again: ids are on the wire, so a tag key added after the message fields is appended
+inline constexpr std::uint16_t kFirstAppendedTagKeyId = 0x0049;
+
+[[nodiscard]] constexpr bool isMessageKeyId(std::uint16_t id) noexcept { return id >= kFirstMessageKeyId && id < kFirstAppendedTagKeyId; }
+
 /// the keys a setting of the same short name maps to: every canonical key but the message fields
-inline constexpr std::span<const CanonicalKey> kTagKeys = std::span(kCanonical).first(kFirstMessageKeyId - 1U);
+inline constexpr auto kTagKeys = [] {
+    std::array<CanonicalKey, kCanonical.size() - (kFirstAppendedTagKeyId - kFirstMessageKeyId)> keys{};
+    std::ranges::copy_if(kCanonical, keys.begin(), [](const CanonicalKey& key) { return !isMessageKeyId(key.id); });
+    return keys;
+}();
 
 /// `gr::DefaultTag`, and any key that names its `value_type`
 template<typename TKey>

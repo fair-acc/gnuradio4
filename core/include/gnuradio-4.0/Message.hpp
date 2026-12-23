@@ -83,7 +83,7 @@ inline constexpr DefaultTag<"replaced_block_unique_name", std::string, "", "uniq
 
 inline constexpr auto kPayloadKeyList = std::make_tuple(kHeartbeat, kState, kParameters, kFailedToSet, kContexts, kTimes, kWarning, kTypes, kUniqueName, kUniqueNames, kSerializationFormat, kPortDirection, kPortName, kExportFlag, kExportedName, kType, kProperties, kYaml, kTargetGraph, kSourceBlock, kSourcePort, kDestinationBlock, kDestinationPort, kMinBufferSize, kWeight, kEdgeName, kOriginalSchedulerState, kReplacedBlockUniqueName);
 static_assert(std::apply([](const auto&... keys) { return (tag::hasCanonicalKey(keys) && ...); }, std::tuple_cat(kHeaderKeyList, kPayloadKeyList)), "every message key has a canonical key of the same unit and wire type");
-static_assert(std::ranges::is_permutation(std::apply([](const auto&... keys) { return std::array{std::string_view(keys)...}; }, std::tuple_cat(kHeaderKeyList, kPayloadKeyList)), std::span(pmt::keys::kCanonical).subspan(pmt::keys::kTagKeys.size()) | std::views::transform(&pmt::keys::CanonicalKey::name)), "the canonical ids from kFirstMessageKeyId on are exactly the message keys");
+static_assert(std::ranges::is_permutation(std::apply([](const auto&... keys) { return std::array{std::string_view(keys)...}; }, std::tuple_cat(kHeaderKeyList, kPayloadKeyList)), std::span(pmt::keys::kCanonical).subspan(pmt::keys::kFirstMessageKeyId - 1U, pmt::keys::kFirstAppendedTagKeyId - pmt::keys::kFirstMessageKeyId) | std::views::transform(&pmt::keys::CanonicalKey::name)), "the canonical ids from kFirstMessageKeyId to kFirstAppendedTagKeyId are exactly the message keys");
 } // namespace key
 
 } // namespace message
