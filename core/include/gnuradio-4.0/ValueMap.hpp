@@ -2282,8 +2282,9 @@ public:
         } else {
             ValueMap tmp(other, _resource); // may allocate via _resource → terminate on OOM
             swap(*this, tmp);
-            // invalidate source per move-semantics
-            other.clear();
+            if (!other.is_view()) { // a view does not own its bytes, so it stays as the move constructor leaves it
+                other.clear();
+            }
         }
         return *this;
     }

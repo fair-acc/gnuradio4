@@ -253,7 +253,7 @@ private:
                 break;
             }
             if (!decision.dated()) {
-                if (arm(gr::property_map_view{decision.event})) {
+                if (arm(decision.event)) {
                     ++handled;
                     continue;
                 }
@@ -262,9 +262,9 @@ private:
                 ++handled;
                 continue;
             }
-            const gr::property_map_view event{decision.event};
-            const std::uint64_t         at    = referenceTimeOf(event, *decision.at, reference.value);
-            const auto                  start = placeAt(at);
+            const gr::property_map_view& event = decision.event;
+            const std::uint64_t          at    = referenceTimeOf(event, *decision.at, reference.value);
+            const auto                   start = placeAt(at);
             if (!start) {
                 if (!dateable()) {
                     break;

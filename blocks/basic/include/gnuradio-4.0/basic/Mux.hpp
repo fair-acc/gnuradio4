@@ -795,11 +795,10 @@ A tag carrying the select key or a trigger travels with its run; any other tag d
                 _actedTagIndex        = tag.index;
                 switch (tag.role) {
                 case TagRole::switching: {
-                    _switching = tag.map;
-                    const gr::property_map_view        view{tag.map};
-                    const std::optional<std::uint64_t> expiry = expiryOf(view);
+                    _switching                                = tag.map;
+                    const std::optional<std::uint64_t> expiry = expiryOf(tag.map);
                     if (expiry) {
-                        expire(*expiry, std::nullopt, view.template value_or<std::string_view>(std::string_view{select_key.value}, {}));
+                        expire(*expiry, std::nullopt, tag.map.template value_or<std::string_view>(std::string_view{select_key.value}, {}));
                     }
                     const Route route = routeOf(tag.map);
                     if (expiry) { // the destination expires with the whole tag, its own context exempt; the others only by time
@@ -813,9 +812,8 @@ A tag carrying the select key or a trigger travels with its run; any other tag d
                     break;
                 }
                 case TagRole::expiring: {
-                    const gr::property_map_view view{tag.map};
-                    const auto                  target = view.template get_if<std::string_view>(std::string_view{select_key.value});
-                    const std::uint64_t         before = expiryOf(view).value_or(0U);
+                    const auto          target = tag.map.template get_if<std::string_view>(std::string_view{select_key.value});
+                    const std::uint64_t before = expiryOf(tag.map).value_or(0U);
                     expire(before, target ? std::optional<std::string_view>(*target) : std::nullopt, {});
                     gr::property_map expiryOnly{gr::tag::kContextExpire(before)};
                     if (target) {
@@ -918,11 +916,10 @@ private:
 
     /// a fixed entry of `contexts`, else the spare output this context holds, else a free one it claims
     [[nodiscard]] Route routeOf(const gr::property_map& switching) {
-        const gr::property_map_view view{switching};
-        const auto                  named   = view.template get_if<std::string_view>(std::string_view{select_key.value});
-        const auto                  found   = named.has_value() ? context_selector::bestMatch(contexts.value, *named) : contexts.value.end();
-        const bool                  invalid = named.has_value() && !context_selector::isValid(*named);
-        const bool                  ended   = named.has_value() && named->empty();
+        const auto named   = switching.template get_if<std::string_view>(std::string_view{select_key.value});
+        const auto found   = named.has_value() ? context_selector::bestMatch(contexts.value, *named) : contexts.value.end();
+        const bool invalid = named.has_value() && !context_selector::isValid(*named);
+        const bool ended   = named.has_value() && named->empty();
         if (found != contexts.value.end()) {
             return {static_cast<std::size_t>(std::ranges::distance(contexts.value.begin(), found)), UnmatchedReason::unknownContext};
         }
@@ -939,7 +936,7 @@ private:
                 }
             }
             if (spare != _spares.end()) {
-                spare->lastSeen = timeOf(view);
+                spare->lastSeen = timeOf(switching);
                 return {contexts.value.size() + static_cast<std::size_t>(std::ranges::distance(_spares.begin(), spare)), UnmatchedReason::unknownContext};
             }
         }
@@ -982,8 +979,8 @@ private:
     /// one held per output and target, the latest time winning: an output idle for long holds a bounded few
     void holdForEvery(const gr::property_map& expiry, std::size_t nOutputs, std::optional<std::size_t> except) {
         const std::string_view selectKey{select_key.value};
-        const auto             targetOf = [selectKey](const gr::property_map& map) { return gr::property_map_view{map}.template value_or<std::string_view>(selectKey, {}); };
-        const std::uint64_t    before   = expiryOf(gr::property_map_view{expiry}).value_or(0U);
+        const auto             targetOf = [selectKey](const gr::property_map& map) { return map.template value_or<std::string_view>(selectKey, {}); };
+        const std::uint64_t    before   = expiryOf(expiry).value_or(0U);
         const auto             hold     = [&](std::size_t destination) {
             if (except == destination) {
                 return;
@@ -992,7 +989,7 @@ private:
             const auto                     sameTarget = std::ranges::find_if(held, [&](const gr::property_map& other) { return targetOf(other) == targetOf(expiry); });
             if (sameTarget == held.end()) {
                 held.push_back(expiry);
-            } else if (expiryOf(gr::property_map_view{*sameTarget}).value_or(0U) <= before) {
+            } else if (expiryOf(*sameTarget).value_or(0U) <= before) {
                 *sameTarget = expiry;
             }
         };
@@ -1104,7 +1101,7 @@ The stream ends when the passed group's ends; every input needs a connection.)">
             }
         }
         if (switching.has_value()) {
-            this->settings().autoUpdate(gr::property_map_view{*switching});
+            this->settings().autoUpdate(*switching);
         }
 
         const bool marksSwitch = _switchUnmarked && n > 0UZ;

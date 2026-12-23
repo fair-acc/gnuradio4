@@ -97,7 +97,7 @@ struct EventStore {
             if (!lhs.dated() || *lhs.at != *rhs.at) {
                 return lhs.dated() && *lhs.at < *rhs.at;
             }
-            return precedesSimultaneous(gr::property_map_view{lhs.event}, gr::property_map_view{rhs.event});
+            return precedesSimultaneous(lhs.event, rhs.event);
         });
     }
 

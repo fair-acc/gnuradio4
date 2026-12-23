@@ -2480,6 +2480,21 @@ const boost::ut::suite<"ValueMap - view-mode (makeView / is_view / owned)"> _vie
         expect(eq(view.value_or<float>("sample_rate", 0.f), 48000.0f));
     };
 
+    "moving a view into an owning map copies its entries and leaves the view intact"_test = [] {
+        ValueMap src;
+        src.emplace("sample_rate", 48000.0f);
+        ValueMap view = ValueMap::makeView(src.blob());
+
+        ValueMap owning;
+        owning.emplace("stale", 1);
+        owning = std::move(view);
+
+        expect(!owning.is_view());
+        expect(eq(owning.size(), 1UZ));
+        expect(eq(owning.value_or<float>("sample_rate", 0.f), 48000.0f));
+        expect(eq(view.value_or<float>("sample_rate", 0.f), 48000.0f)) << "the view still reads the bytes it aliases";
+    };
+
     "view-mode iter yields the same entries as the source map"_test = [] {
         ValueMap src;
         src.insert_or_assign("a", std::uint32_t{1});

@@ -377,9 +377,9 @@ struct PendingEvents {
         const std::size_t capacityLeft = evtSpan.size();
         std::size_t       published    = index;
         while (!queue.empty() && published < capacityLeft) {
-            auto emitted = gr::emit(evtSpan, published, gr::property_map_view{queue.front()});
+            auto emitted = gr::emit(evtSpan, published, queue.front());
             while (!emitted && emitted.error() == gr::EmitError::tooLarge && dropLastMetaKey(queue.front())) {
-                emitted = gr::emit(evtSpan, published, gr::property_map_view{queue.front()});
+                emitted = gr::emit(evtSpan, published, queue.front());
             }
             if (!emitted && emitted.error() == gr::EmitError::tooLarge) { // not even the root tuple fits
                 queue.pop_front();
