@@ -1,4 +1,5 @@
 #include <boost/ut.hpp>
+#include <future>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
@@ -304,6 +305,104 @@ const boost::ut::suite ManagedSubGraph = [] {
         auto schedulerRet = schedulerThreadHandle.get();
         if (!schedulerRet.has_value()) {
             expect(false) << std::format("scheduler.runAndWait() failed:\n{}\n", schedulerRet.error());
+        }
+    };
+};
+
+struct FailsOnFirstCall : gr::Block<FailsOnFirstCall> {
+    gr::PortIn<float>  in;
+    gr::PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(FailsOnFirstCall, in, out);
+
+    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& input, gr::OutputSpanLike auto& output) {
+        std::ignore = input.consume(0UZ);
+        output.publish(0UZ);
+        return gr::work::Status::ERROR;
+    }
+};
+
+const boost::ut::suite<"nested scheduler lifecycle"> NestedLifecycleTests_ = [] {
+    "a parent finishes by itself once the graph of its nested scheduler has ended"_test = [] {
+        gr::Graph parent;
+        auto&     source = parent.emplaceBlock<CountingSource<float>>({{"n_samples_max", gr::Size_t{1000U}}});
+        auto&     sink   = parent.emplaceBlock<CountingSink<float>>();
+
+        gr::Graph nestedMembers;
+        auto&     copy   = nestedMembers.emplaceBlock<gr::testing::Copy<float>>();
+        auto      nested = std::make_shared<SchedulerWrapper<scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded>>>();
+        nested->setGraph(std::move(nestedMembers));
+        const std::shared_ptr<BlockModel> nestedBlock = parent.addBlock(std::static_pointer_cast<BlockModel>(nested));
+        expect(nested->exportPort(true, copy.unique_name, PortDirection::INPUT, "in", "inExp").has_value()) << fatal;
+        expect(nested->exportPort(true, copy.unique_name, PortDirection::OUTPUT, "out", "outExp").has_value()) << fatal;
+        expect(parent.connect(graph::findBlock(parent, source).value(), PortDefinition("out"), nestedBlock, PortDefinition("inExp")).has_value()) << fatal;
+        expect(parent.connect(nestedBlock, PortDefinition("outExp"), graph::findBlock(parent, sink).value(), PortDefinition("in")).has_value()) << fatal;
+
+        scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded> scheduler;
+        expect(scheduler.exchange(std::move(parent)).has_value()) << fatal;
+        auto       runner   = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+        const bool finished = runner.wait_for(10s) == std::future_status::ready;
+        expect(finished) << "a nested scheduler whose graph ended must report DONE, or its parent waits forever";
+        if (!finished) {
+            scheduler.requestStop();
+        }
+        expect(runner.get().has_value());
+        expect(eq(sink.count.value, gr::Size_t{1000U})) << "every sample crossed the nested scheduler";
+    };
+
+    "a member error in a nested scheduler stops its parent with an error"_test = [] {
+        gr::Graph parent;
+        auto&     source = parent.emplaceBlock<CountingSource<float>>({{"n_samples_max", gr::Size_t{1000U}}});
+        auto&     sink   = parent.emplaceBlock<CountingSink<float>>();
+
+        gr::Graph nestedMembers;
+        auto&     failing = nestedMembers.emplaceBlock<FailsOnFirstCall>();
+        auto      nested  = std::make_shared<SchedulerWrapper<scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded>>>();
+        nested->setGraph(std::move(nestedMembers));
+        const std::shared_ptr<BlockModel> nestedBlock = parent.addBlock(std::static_pointer_cast<BlockModel>(nested));
+        expect(nested->exportPort(true, failing.unique_name, PortDirection::INPUT, "in", "inExp").has_value()) << fatal;
+        expect(nested->exportPort(true, failing.unique_name, PortDirection::OUTPUT, "out", "outExp").has_value()) << fatal;
+        expect(parent.connect(graph::findBlock(parent, source).value(), PortDefinition("out"), nestedBlock, PortDefinition("inExp")).has_value()) << fatal;
+        expect(parent.connect(nestedBlock, PortDefinition("outExp"), graph::findBlock(parent, sink).value(), PortDefinition("in")).has_value()) << fatal;
+
+        scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded> scheduler;
+        expect(scheduler.exchange(std::move(parent)).has_value()) << fatal;
+        auto       runner   = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+        const bool finished = runner.wait_for(10s) == std::future_status::ready;
+        expect(finished) << "a nested scheduler that failed must report ERROR, or its parent waits forever";
+        if (!finished) {
+            scheduler.requestStop();
+        }
+        std::ignore = runner.get();
+        expect(scheduler.state() == lifecycle::State::ERROR) << std::format("parent state: {}", gr::meta::enumName(scheduler.state()).value_or("?"));
+    };
+
+    "a parent run again after an error in its nested scheduler ends that run too, with an error, instead of terminating"_test = [] {
+        gr::Graph parent;
+        auto&     source = parent.emplaceBlock<CountingSource<float>>({{"n_samples_max", gr::Size_t{1000U}}});
+        auto&     sink   = parent.emplaceBlock<CountingSink<float>>();
+
+        gr::Graph nestedMembers;
+        auto&     failing = nestedMembers.emplaceBlock<FailsOnFirstCall>();
+        auto      nested  = std::make_shared<SchedulerWrapper<scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded>>>();
+        nested->setGraph(std::move(nestedMembers));
+        const std::shared_ptr<BlockModel> nestedBlock = parent.addBlock(std::static_pointer_cast<BlockModel>(nested));
+        expect(nested->exportPort(true, failing.unique_name, PortDirection::INPUT, "in", "inExp").has_value()) << fatal;
+        expect(nested->exportPort(true, failing.unique_name, PortDirection::OUTPUT, "out", "outExp").has_value()) << fatal;
+        expect(parent.connect(graph::findBlock(parent, source).value(), PortDefinition("out"), nestedBlock, PortDefinition("inExp")).has_value()) << fatal;
+        expect(parent.connect(nestedBlock, PortDefinition("outExp"), graph::findBlock(parent, sink).value(), PortDefinition("in")).has_value()) << fatal;
+
+        scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded> scheduler;
+        expect(scheduler.exchange(std::move(parent)).has_value()) << fatal;
+        for (const std::string_view run : {"first", "second"}) {
+            auto       runner   = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+            const bool finished = runner.wait_for(10s) == std::future_status::ready;
+            expect(finished) << std::format("the {} run ends", run);
+            if (!finished) {
+                scheduler.requestStop();
+            }
+            const std::expected<void, gr::Error> ran = runner.get();
+            expect(!ran.has_value() || scheduler.state() == lifecycle::State::ERROR) << std::format("the {} run reports its failure, the parent is in {}", run, gr::meta::enumName(scheduler.state()).value_or("?"));
         }
     };
 };
