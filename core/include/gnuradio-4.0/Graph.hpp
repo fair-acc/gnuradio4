@@ -256,7 +256,7 @@ public:
             std::get<gr::DynamicPort>(createdDynamicPort).metaInfo.name = exportedName;
         } else {
             const DynamicPort* innerPort     = port.value();
-            const auto         usesInnerPort = [&](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected && (portDirection == PortDirection::INPUT ? edge._destinationPort : edge._sourcePort) == innerPort; };
+            const auto         usesInnerPort = [&](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected && (portDirection == PortDirection::INPUT ? edge.destinationPort() : edge.sourcePort()) == innerPort; };
             const std::size_t  nInnerEdges   = static_cast<std::size_t>(std::ranges::count_if(wrappedGraph().edges(), usesInnerPort));
             const std::size_t  nConnections  = portDirection == PortDirection::INPUT ? innerPort->nWriters() : innerPort->nReaders();
             if (nConnections > nInnerEdges) {
@@ -529,24 +529,8 @@ public:
         if (!srcPortResult) {
             return std::unexpected(srcPortResult.error());
         }
-        auto& sourcePortRef = *srcPortResult.value();
-
-        if (auto result = sourcePortRef.disconnect(); !result) {
-            return std::unexpected(Error(gr::format("Block {} sourcePortRef could not be disconnected {}: {}", sourceBlock, this->unique_name, result.error().message)));
-        }
-
-        std::erase_if(_edges, [&](const Edge& edge) {
-            if (edge.sourceBlock() != *sourceBlockIt) {
-                return false;
-            }
-            if (edge._sourcePort == std::addressof(sourcePortRef)) {
-                return true;
-            }
-            const PortDefinition sourceDefinition      = edge.sourcePortDefinition();
-            const auto*          stringBasedDefinition = std::get_if<PortDefinition::StringBased>(&sourceDefinition.definition);
-            return stringBasedDefinition && stringBasedDefinition->name == sourcePort;
-        });
-
+        const DynamicPort* sourcePortRef = srcPortResult.value();
+        eraseEdgesWhere([&](const Edge& edge) { return edge.sourceBlock() == *sourceBlockIt && edge.sourcePort() == sourcePortRef; });
         return {};
     }
 
@@ -560,24 +544,8 @@ public:
         if (!dstPortResult.has_value()) {
             return std::unexpected(dstPortResult.error());
         }
-        auto& destinationPortRef = *dstPortResult.value();
-
-        if (auto result = destinationPortRef.disconnect(); !result.has_value()) {
-            return std::unexpected(Error(std::format("Block {} destinationPortRef could not be disconnected {}: {}", destinationBlock, this->unique_name, result.error().message)));
-        }
-
-        std::erase_if(_edges, [&destinationBlockIt, &destinationPortRef, destinationPort](const Edge& edge) {
-            if (edge.destinationBlock() != *destinationBlockIt) {
-                return false;
-            }
-            if (edge._destinationPort == std::addressof(destinationPortRef)) {
-                return true;
-            }
-            const PortDefinition destinationDefinition = edge.destinationPortDefinition();
-            const auto*          stringBasedDefinition = std::get_if<PortDefinition::StringBased>(&destinationDefinition.definition);
-            return stringBasedDefinition && stringBasedDefinition->name == destinationPort;
-        });
-
+        const DynamicPort* destinationPortRef = dstPortResult.value();
+        eraseEdgesWhere([&](const Edge& edge) { return edge.destinationBlock() == *destinationBlockIt && edge.destinationPort() == destinationPortRef; });
         return {};
     }
 
@@ -605,7 +573,7 @@ public:
         DynamicPort& destinationPortRef = *dstPortResult.value();
 
         auto edgeIt = std::ranges::find_if(_edges, [&sourcePortRef, &destinationPortRef](const Edge& edge) { //
-            return edge.state() == Edge::EdgeState::Connected && edge._sourcePort == std::addressof(sourcePortRef) && edge._destinationPort == std::addressof(destinationPortRef);
+            return edge.state() == Edge::EdgeState::Connected && edge.sourcePort() == std::addressof(sourcePortRef) && edge.destinationPort() == std::addressof(destinationPortRef);
         });
         if (edgeIt == _edges.end()) {
             return std::unexpected(Error(std::format("No connected edge from {}.{} to {}.{} in {}", sourceBlock, sourcePort, destinationBlock, destinationPort, this->unique_name)));
@@ -758,6 +726,17 @@ public:
             edge._state = Edge::EdgeState::PortNotFound;
             return edge._state;
         }
+        const auto byName = [](BlockModel::DynamicPorts& ports, const PortDefinition& definition) { // an index moves when the block exports or drops another port, a name does not
+            const auto* index = std::get_if<PortDefinition::IndexBased>(&definition.definition);
+            if (index == nullptr) {
+                return definition;
+            }
+            return std::visit(meta::overloaded{[](const DynamicPort& port) { return PortDefinition(std::string(port.metaInfo.name)); }, //
+                                  [index](const BlockModel::NamedPortCollection& collection) { return PortDefinition(std::format("{}#{}", collection.name, index->subIndex)); }},
+                ports[index->topLevel]);
+        };
+        edge._sourcePortDefinition      = byName(edge._sourceBlock->dynamicOutputPorts(), edge._sourcePortDefinition);
+        edge._destinationPortDefinition = byName(edge._destinationBlock->dynamicInputPorts(), edge._destinationPortDefinition);
 
         // auto-populate edge domain from block compute_domain if edge domain is still host (default)
         if (edge._domain.kind == "host" && edge._dataResource == nullptr) {
@@ -873,9 +852,10 @@ public:
                 gr::log::warning("applyEdgeConnection({}): the bus already has a ring, so this edge's buffer size and resources do not apply", edge);
             }
 
-            if (destinationPort.isConnected() && !destinationPort.admitsSeveralSources()) {
+            const bool sharesRing = sourcePort.bufferIdentity() == destinationPort.bufferIdentity();
+            if (destinationPort.isConnected() && !destinationPort.admitsSeveralSources() && !sharesRing) {
                 std::ignore = destinationPort.disconnect();
-            } else if (destinationPort.isConnected() && sourcePort.isConnected() && destinationPort.admitsSeveralSources() && sourcePort.bufferIdentity() != destinationPort.bufferIdentity()) {
+            } else if (destinationPort.isConnected() && sourcePort.isConnected() && destinationPort.admitsSeveralSources() && !sharesRing) {
                 if (auto merged = mergeBuses(sourcePort, destinationPort); !merged) {
                     gr::log::warning("applyEdgeConnection({}): {}", edge, merged.error().message);
                 }
@@ -884,8 +864,6 @@ public:
             edge._state                 = connectionResult && resizeResult ? Edge::EdgeState::Connected : Edge::EdgeState::ErrorConnecting;
             edge._actualBufferSize      = sourcePort.bufferSize();
             edge._edgeType              = port::decodePortType(sourcePort.portMaskInfo());
-            edge._sourcePort            = std::addressof(sourcePort);
-            edge._destinationPort       = std::addressof(destinationPort);
         }
 
         return edge._state;
@@ -960,17 +938,12 @@ public:
     /// edges name their ports by index or by name, so the port itself is the identity, not how it was spelled
 private:
     void supersedeEdgesSharingDestination(const Edge& winner) {
-        const auto resolveDestination = [](const Edge& edge) -> const DynamicPort* {
-            auto port = edge._destinationBlock->dynamicInputPort(edge._destinationPortDefinition);
-            return port.has_value() ? port.value() : nullptr;
-        };
-
-        const DynamicPort* claimedInput = resolveDestination(winner);
+        const DynamicPort* claimedInput = winner.destinationPort();
         if (claimedInput == nullptr || claimedInput->admitsSeveralSources()) { // an event or message input is a bus: its sources accumulate rather than displace one another
             return;
         }
         for (Edge& other : _edges) {
-            if (std::addressof(other) == std::addressof(winner) || other._state != Edge::EdgeState::Connected || resolveDestination(other) != claimedInput) {
+            if (std::addressof(other) == std::addressof(winner) || other._state != Edge::EdgeState::Connected || other.destinationPort() != claimedInput) {
                 continue;
             }
             gr::log::warning("edge {} is superseded by {} and has been removed: a stream input carries one source", other, winner);
@@ -990,8 +963,8 @@ private:
         };
         for (Edge& edge : _edges) {
             if (edge.state() == Edge::EdgeState::Connected) {
-                collect(edge._sourcePort, PortDirection::OUTPUT);
-                collect(edge._destinationPort, PortDirection::INPUT);
+                collect(edge.sourcePort(), PortDirection::OUTPUT);
+                collect(edge.destinationPort(), PortDirection::INPUT);
             }
         }
         return members;
@@ -1028,13 +1001,16 @@ private:
     /// the destination leaves the ring before the edge is forgotten; on a bus every port leaves it and the other edges
     /// into that destination are connected again, which may drop samples
     std::expected<void, Error> eraseConnectedEdge(std::pmr::vector<Edge>::iterator edgeIt) {
-        DynamicPort& destination = *edgeIt->_destinationPort;
-        if (!destination.admitsSeveralSources()) {
-            const Edge erased = *edgeIt;
+        DynamicPort* destinationPort = edgeIt->destinationPort();
+        if (destinationPort == nullptr) {
+            Error destinationGone(std::format("the destination port of {} no longer exists in {}", *edgeIt, this->unique_name));
             _edges.erase(edgeIt);
-            if (auto result = destination.disconnect(); !result.has_value()) {
-                return std::unexpected(Error(std::format("the destination of {} could not be disconnected in {}: {}", erased, this->unique_name, result.error().message)));
-            }
+            return std::unexpected(std::move(destinationGone));
+        }
+        DynamicPort& destination = *destinationPort;
+        if (!destination.admitsSeveralSources()) {
+            _edges.erase(edgeIt);
+            std::ignore = destination.disconnect(); // a block that finished has disconnected its input already
             return {};
         }
 
@@ -1042,8 +1018,11 @@ private:
         const auto  portsToLeave = portsOnRing(ringBuffer); // before the erase: an erased edge no longer names its ports
         const Edge  erased       = *edgeIt;
         _edges.erase(edgeIt);
-        const auto               isIncomingEdge = [ringBuffer](const auto& edge) { return edge.state() == Edge::EdgeState::Connected && edge._destinationPort->bufferIdentity() == ringBuffer; };
-        const std::vector<Edge*> incomingEdges  = _edges | std::views::filter(isIncomingEdge) | //
+        const auto isIncomingEdge = [ringBuffer](const auto& edge) {
+            const DynamicPort* port = edge.state() == Edge::EdgeState::Connected ? edge.destinationPort() : nullptr;
+            return port != nullptr && port->bufferIdentity() == ringBuffer;
+        };
+        const std::vector<Edge*> incomingEdges = _edges | std::views::filter(isIncomingEdge) | //
                                                  std::views::transform([](auto& edge) { return std::addressof(edge); }) | std::ranges::to<std::vector>();
         for (const auto& [port, _] : portsToLeave) {
             std::ignore = port->disconnect();
@@ -1077,8 +1056,11 @@ private:
     }
 
     void eraseEdgesOf(const std::shared_ptr<BlockModel>& block) {
-        const auto touchesBlock = [&block](const Edge& edge) { return edge.sourceBlock() == block || edge.destinationBlock() == block; };
-        for (auto edgeIt = std::ranges::find_if(_edges, touchesBlock); edgeIt != _edges.end(); edgeIt = std::ranges::find_if(_edges, touchesBlock)) {
+        eraseEdgesWhere([&block](const Edge& edge) { return edge.sourceBlock() == block || edge.destinationBlock() == block; });
+    }
+
+    void eraseEdgesWhere(const auto& selects) {
+        for (auto edgeIt = std::ranges::find_if(_edges, selects); edgeIt != _edges.end(); edgeIt = std::ranges::find_if(_edges, selects)) {
             if (edgeIt->state() == Edge::EdgeState::Connected) {
                 std::ignore = eraseConnectedEdge(edgeIt);
             } else {
@@ -1093,8 +1075,8 @@ private:
         }
         disconnectAllEdges();
         for (const Edge& edge : _edges) {
-            if (const auto source = edge._sourceBlock->dynamicOutputPort(edge._sourcePortDefinition)) {
-                std::ignore = (*source)->disconnect();
+            if (DynamicPort* source = edge.sourcePort(); source != nullptr) {
+                std::ignore = source->disconnect();
             }
         }
     }

@@ -253,6 +253,7 @@ protected:
     std::mutex _adoptionBlocksMutex;
     // fixed-sized vector indexed by runnerId. Cheaper than a map.
     std::vector<std::vector<std::shared_ptr<BlockModel>>> _adoptionBlocks;
+    std::vector<bool>                                     _exitedRunners;           // indexed by runnerId, written under _adoptionBlocksMutex: an exited worker adopts nothing
     bool                                                  _mayHaveAdoptions{false}; // written under _adoptionBlocksMutex, read through gr::atomic_ref so a worker locks only when there may be blocks to adopt
 
     MsgPortOutForChildren    _toChildMessagePort;
@@ -911,6 +912,7 @@ public:
             // ways, just clear these immediately.
             std::scoped_lock guard(_adoptionBlocksMutex, _executionOrderMutex);
             _adoptionBlocks.clear();
+            _exitedRunners.clear();
             if (_executionOrder) {
                 _executionOrder->clear();
             }
@@ -932,6 +934,9 @@ protected:
         auto primeFeedbackPorts = [&](const gr::Graph& graph) {
             std::vector<graph::FeedbackLoop> feedbackLoops = gr::graph::detectFeedbackLoops(graph);
             for (auto& loop : feedbackLoops) {
+                if (std::ranges::any_of(loop.edges, [](const Edge& edge) { return edge.sourceBlock()->state() == lifecycle::State::RUNNING; })) {
+                    continue; // primed when it started; a graph edited while running connects again what already runs
+                }
                 if (std::expected<std::size_t, Error> nPrimeSamples = gr::graph::calculateLoopPrimingSize(loop); nPrimeSamples) {
                     if (auto ret = gr::graph::primeLoop(loop, nPrimeSamples.value()); !ret) {
                         this->emitErrorMessage("connectPendingEdges()", std::format("failed to prime feedback loop: {}\nloop: {}", ret.error(), loop.edges));
@@ -1262,9 +1267,18 @@ protected:
                     cleanupRemovedBlocks(runnerID, localBlockList);
                     idleUntilAdoption = localBlockList.empty();
                     if (!idleUntilAdoption) {
-                        gr::work::Result result = traverseBlockListOnce(localBlockList);
-                        if (result.status == work::Status::DONE) {
-                            break; // nothing happened -> shutdown this worker
+                        gr::work::Result result       = traverseBlockListOnce(localBlockList);
+                        const bool       isLastWorker = _nRunningJobs->value() <= 1UZ;
+                        if (result.status == work::Status::DONE && (runnerID != 0UZ || isLastWorker)) {
+                            std::lock_guard guard(_adoptionBlocksMutex); // blocks still waiting for this worker go to the first one, which outlives every other
+                            _exitedRunners[runnerID] = true;
+                            if (runnerID != 0UZ) {
+                                std::ranges::move(_adoptionBlocks[runnerID], std::back_inserter(_adoptionBlocks[0UZ]));
+                                _adoptionBlocks[runnerID].clear();
+                            }
+                            break; // nothing happened -> shutdown this worker; the first one answers the scheduler's messages until the last ends
+                        } else if (result.status == work::Status::DONE) {
+                            idleUntilAdoption = true;
                         } else if (result.status == work::Status::ERROR) {
                             this->emitErrorMessageIfAny("LifecycleState (ERROR)", this->changeStateTo(ERROR));
                             break;
@@ -1481,6 +1495,7 @@ protected:
 
     void adoptBlock(const std::shared_ptr<BlockModel>& newBlock) {
         using enum lifecycle::State;
+        std::ignore = newBlock->msgIn->disconnect(); // a block ungrouped from a managed sub-graph still listens to its former scheduler
         if (const auto connectResult = _toChildMessagePort.connect(*newBlock->msgIn); !connectResult.has_value()) {
             this->emitErrorMessage("connectBlockMessagePorts()", std::format("Failed to connect scheduler input message port to child '{}'", newBlock->uniqueName()));
         }
@@ -1498,8 +1513,8 @@ protected:
         }
         std::lock_guard guard(_adoptionBlocksMutex);
 
-        auto runnerIndex = std::hash<BlockModel*>{}(newBlock.get()) % nBatches;
-        _adoptionBlocks[runnerIndex].push_back(newBlock);
+        const std::size_t hashedRunner = std::hash<BlockModel*>{}(newBlock.get()) % nBatches;
+        _adoptionBlocks[_exitedRunners[hashedRunner] ? 0UZ : hashedRunner].push_back(newBlock);
         gr::atomic_ref(_mayHaveAdoptions).store_release(true);
 
         // start scheduler via the SchedulerWrapper::start() so it spins up a
@@ -1634,8 +1649,17 @@ protected:
                     return toErrorReply(message, "No block was added from yaml");
                 }
 
+                const auto adoptWithInterior = [this](const std::shared_ptr<BlockModel>& block) {
+                    if (block->blockCategory() == TransparentBlockGroup && !block->graph()->connectPendingEdges()) {
+                        this->emitErrorMessage("propertyCallbackEmplaceBlock", std::format("Failed to connect the edges inside '{}'", block->uniqueName()));
+                    }
+                    adoptBlock(block);
+                };
                 for (std::size_t i = blocksBefore; i < blocks.size(); ++i) {
-                    adoptBlock(blocks[i]);
+                    adoptWithInterior(blocks[i]);
+                    if (blocks[i]->blockCategory() == TransparentBlockGroup) {
+                        graph::forEachBlock<TransparentBlockGroup>(*blocks[i], adoptWithInterior); // start() schedules a transparent group's blocks, not only the group
+                    }
                 }
 
                 auto replyData = serializeBlock(blocks[blocksBefore], BlockSerializationFlags::All, blockRegistry());
@@ -1738,6 +1762,7 @@ protected:
 
         messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
         std::expected<std::shared_ptr<BlockModel>, Error> grouped;
+        bool                                              edgesConnected = false;
         {
             WorkQuiescenceGuard quiescence(this);
             const auto          blocksToGroup = graph::findBlocks(*targetGraph, uniqueNames);
@@ -1755,12 +1780,16 @@ protected:
             if (grouped.has_value() && grouped.value()->blockCategory() == block::Category::ScheduledBlockGroup) {
                 removeBlocks(*blocksToGroup);
             }
+            edgesConnected = grouped.has_value() && connectPendingEdges();
         }
 
         if (!grouped.has_value()) {
             return toErrorReply(message, grouped.error());
         }
         adoptBlock(grouped.value());
+        if (!edgesConnected) {
+            return toErrorReply(message, std::format("failed to connect the edges of the group '{}'", grouped.value()->uniqueName()));
+        }
         messageData.insert_or_assign(std::string_view(message::key::kUniqueName), std::string{grouped.value()->uniqueName()});
         return toReply(message, std::move(messageData));
     }
@@ -2259,6 +2288,7 @@ struct Simple : SchedulerBase<Simple<execution, TProfiler>, execution, TProfiler
         std::lock_guard guard(this->_adoptionBlocksMutex);
         this->_adoptionBlocks.clear();
         this->_adoptionBlocks.resize(n_batches);
+        this->_exitedRunners.assign(n_batches, false);
         this->_executionOrder->clear();
         this->_executionOrder->reserve(n_batches);
         for (std::size_t i = 0; i < n_batches; i++) {
@@ -2370,6 +2400,7 @@ detecting cycles and blocks which can be reached from several source blocks.)"">
         std::lock_guard guard(this->_adoptionBlocksMutex);
         this->_adoptionBlocks.clear();
         this->_adoptionBlocks.resize(n_batches);
+        this->_exitedRunners.assign(n_batches, false);
         *this->_executionOrder = detail::batchBlocks(blockList, n_batches);
     }
 
@@ -2438,6 +2469,7 @@ struct DepthFirst : SchedulerBase<DepthFirst<execution, TProfiler>, execution, T
         std::lock_guard guard(this->_adoptionBlocksMutex);
         this->_adoptionBlocks.clear();
         this->_adoptionBlocks.resize(n_batches);
+        this->_exitedRunners.assign(n_batches, false);
         *this->_executionOrder = detail::batchBlocks(blockList, n_batches);
     }
 
