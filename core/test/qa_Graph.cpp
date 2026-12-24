@@ -8,6 +8,8 @@
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
+
+#include "CollectionTestBlocks.hpp"
 #include <iostream>
 #include <memory_resource>
 #include <print>
@@ -262,6 +264,46 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
         expect(inner->graph()->removeBlockByName(name).has_value());
     };
 
+    "an edge into a group keeps its port when the group exports another port or drops a neighbouring one"_test = [] {
+        for (const bool dropsNeighbour : {false, true}) {
+            Graph graph;
+            std::ignore                              = graph.emplaceBlock<NullSource<float>>();
+            const std::shared_ptr<BlockModel> source = graph.blocks().back();
+            auto                              group  = std::make_shared<GraphWrapper<Graph>>();
+            const std::string                 other  = std::string(group->graph()->emplaceBlock<testing::Copy<float>>().unique_name.value());
+            const std::string                 linked = std::string(group->graph()->emplaceBlock<testing::Copy<float>>().unique_name.value());
+            if (dropsNeighbour) {
+                expect(fatal(group->exportPort(true, other, PortDirection::INPUT, "in", "other_in").has_value()));
+            }
+            expect(fatal(group->exportPort(true, linked, PortDirection::INPUT, "in", "linked_in").has_value()));
+            const std::shared_ptr<BlockModel> groupModel = graph.addBlock(group);
+            expect(fatal(graph.connect(source, "out", groupModel, "linked_in").has_value()));
+            expect(fatal(graph.connectPendingEdges()));
+
+            expect(fatal(group->exportPort(!dropsNeighbour, other, PortDirection::INPUT, "in", "other_in").has_value()));
+            const auto removed = graph.removeEdgeBySourceAndDestinationPorts(source->uniqueName(), "out", groupModel->uniqueName(), "linked_in");
+            expect(removed.has_value()) << std::format("{} the other port: {}", dropsNeighbour ? "after dropping" : "after exporting", removed ? std::string{} : removed.error().message);
+        }
+    };
+
+    "removing a block ends and forgets its edge into a group whose port index went out of range"_test = [] {
+        Graph graph;
+        std::ignore                              = graph.emplaceBlock<NullSource<float>>();
+        const std::shared_ptr<BlockModel> source = graph.blocks().back();
+        auto                              group  = std::make_shared<GraphWrapper<Graph>>();
+        const std::string                 other  = std::string(group->graph()->emplaceBlock<testing::Copy<float>>().unique_name.value());
+        const std::string                 linked = std::string(group->graph()->emplaceBlock<testing::Copy<float>>().unique_name.value());
+        expect(fatal(group->exportPort(true, other, PortDirection::INPUT, "in", "other_in").has_value()));
+        expect(fatal(group->exportPort(true, linked, PortDirection::INPUT, "in", "linked_in").has_value()));
+        const std::shared_ptr<BlockModel> groupModel = graph.addBlock(group);
+        expect(fatal(graph.connect(source, PortDefinition{0UZ}, groupModel, PortDefinition{1UZ}).has_value()));
+        expect(fatal(graph.connectPendingEdges()));
+        expect(fatal(group->exportPort(false, other, PortDirection::INPUT, "in", "other_in").has_value()));
+
+        expect(graph.removeBlockByName(source->uniqueName()).has_value());
+        expect(graph.edges().empty());
+    };
+
     "a block type only a local registry holds is created with that registry and unknown without it"_test = [] {
         gr::BlockRegistry local;
         expect(fatal(local.insert<OnlyLocal, "=qa_graph::OnlyLocal">().has_value()));
@@ -504,6 +546,27 @@ const boost::ut::suite<"GraphExtensionsTests"> _2 = [] {
         expect(graph.edges().empty()) << "all edges that go into the specified port are deleted";
         expect(!sink.in.isConnected());
         expect(!src1.out.isConnected() && !src2.out.isConnected()) << "both upstream ports are aware that they have been disconnected";
+    };
+
+    "an edge into a block that finished and disconnected its input is removed by each removal form"_test = [] {
+        using RemoveEdge = std::expected<void, Error> (*)(Graph&, const NullSource<float>&, const NullSink<float>&);
+        constexpr std::array<std::pair<std::string_view, RemoveEdge>, 3UZ> kRemovalForms{{
+            {"by destination", [](Graph& graph, const NullSource<float>&, const NullSink<float>& sink) { return graph.removeEdgesByDestinationPort(sink.unique_name.value(), "in"); }},
+            {"by source", [](Graph& graph, const NullSource<float>& source, const NullSink<float>&) { return graph.removeEdgesBySourcePort(source.unique_name.value(), "out"); }},
+            {"by source and destination", [](Graph& graph, const NullSource<float>& source, const NullSink<float>& sink) { return graph.removeEdgeBySourceAndDestinationPorts(source.unique_name.value(), "out", sink.unique_name.value(), "in"); }},
+        }};
+        for (const auto& [form, removeEdge] : kRemovalForms) {
+            Graph              graph;
+            NullSource<float>& source = graph.emplaceBlock<NullSource<float>>();
+            NullSink<float>&   sink   = graph.emplaceBlock<NullSink<float>>();
+            expect(graph.connect<"out", "in">(source, sink).has_value());
+            expect(graph.connectPendingEdges()) << fatal;
+            expect(sink.in.disconnectAsFinished().has_value()) << fatal;
+
+            const auto removed = removeEdge(graph, source, sink);
+            expect(removed.has_value()) << form << [&removed] { return removed ? std::string{} : removed.error().message; };
+            expect(graph.edges().empty()) << form;
+        }
     };
 
     "removeEdgesByDestinationPort() with invalid names"_test = [] {
@@ -1380,6 +1443,46 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
     using namespace gr::testing;
 
     std::ignore = gr::globalBlockRegistry().insert<gr::Graph>();
+
+    "grouping a block keeps the samples still unread on the edge that now crosses into the group"_test = [] {
+        Graph graph;
+        auto& source = graph.emplaceBlock<NullSource<float>>();
+        auto& copy   = graph.emplaceBlock<testing::Copy<float>>();
+        auto& sink   = graph.emplaceBlock<NullSink<float>>();
+        expect(fatal(graph.connect<"out", "in">(source, copy).has_value()));
+        expect(fatal(graph.connect<"out", "in">(copy, sink).has_value()));
+        expect(fatal(graph.connectPendingEdges()));
+        constexpr std::size_t kUnread = 7UZ;
+        {
+            auto output = source.out.streamWriter().reserve(kUnread);
+            std::ranges::fill(output, 1.f);
+            output.publish(kUnread);
+        }
+
+        const std::vector<std::string_view> groupedNames{copy.unique_name.value()};
+        const auto                          groupedBlocks = graph::findBlocks(graph, groupedNames).value();
+        const auto                          grouped       = graph.groupBlocks(groupedBlocks, "gr::Graph");
+        expect(grouped.has_value()) << (grouped ? std::string{} : grouped.error().message) << fatal;
+        expect(graph.connectPendingEdges()) << "the edges of the group connect" << fatal;
+        expect(eq(copy.in.streamReader().available(), kUnread));
+    };
+
+    "an edge from a member of a port collection stays connected once its block is grouped and the member exported as `block.port#k`"_test = [] {
+        Graph      graph;
+        auto&      source = graph.emplaceBlock<VectorSource<float>>();
+        auto&      sink   = graph.emplaceBlock<NullSink<float>>();
+        const auto model  = [&graph](std::string_view uniqueName) { return graph::findBlock(graph, uniqueName).value(); };
+        expect(fatal(graph.connect(model(source.unique_name.value()), PortDefinition(0UZ, 1UZ), model(sink.unique_name.value()), PortDefinition("in")).has_value()));
+        expect(fatal(graph.connectPendingEdges()));
+
+        const std::vector<std::string_view> groupedNames{source.unique_name.value()};
+        const auto                          grouped = graph.groupBlocks(graph::findBlocks(graph, groupedNames).value(), "gr::Graph");
+        expect(grouped.has_value()) << (grouped ? std::string{} : grouped.error().message) << fatal;
+        expect(graph.connectPendingEdges()) << "the edge out of the group connects";
+        expect(fatal(eq(graph.edges().size(), 1UZ)));
+        expect(graph.edges().front().state() == Edge::EdgeState::Connected);
+        expect(graph.edges().front().sourcePort() != nullptr) << "the exported member is found by its name";
+    };
 
     "group single middle block into unmanaged gr::Graph"_test = [] { testGroupSingleMiddleBlock("gr::Graph"); };
     "group single middle block into managed scheduler"_test   = [] {

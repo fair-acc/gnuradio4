@@ -74,7 +74,7 @@ struct EdgeResidency {
             .usesMMAP              = gr::usesMMAP(edge._dataResource),
             .mirrorsItself         = gr::memoryResourceCapabilities(edge._dataResource).copyWithin != nullptr, //
             .connected             = edge._state == gr::Edge::EdgeState::Connected,
-            .sourcePort            = edge._sourcePort,
+            .sourcePort            = edge.sourcePort(),
             .resource              = edge._dataResource});
     }
 
@@ -112,7 +112,7 @@ struct EdgeResidency {
             .usesMMAP              = gr::usesMMAP(edge._dataResource),
             .mirrorsItself         = gr::memoryResourceCapabilities(edge._dataResource).copyWithin != nullptr, //
             .connected             = edge._state == gr::Edge::EdgeState::Connected,
-            .sourcePort            = edge._sourcePort,
+            .sourcePort            = edge.sourcePort(),
             .resource              = edge._dataResource});
     }
 

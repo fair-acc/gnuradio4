@@ -2092,7 +2092,7 @@ public:
             [&nMandatoryChildren, &nMandatoryConnectedChildren]<PortLike Port>(const Port& outputPort) {
                 if constexpr (!Port::isOptional()) {
                     nMandatoryChildren++;
-                    if (outputPort.isConnected()) {
+                    if (outputPort.isConnected() || !outputPort.mayStopWithoutReaders()) {
                         nMandatoryConnectedChildren++;
                     }
                 }
@@ -2140,7 +2140,7 @@ public:
             for_each_port(
                 []<PortLike Port>(Port& inputPort) {
                     if (inputPort.isConnected()) {
-                        std::ignore = inputPort.disconnect();
+                        std::ignore = inputPort.disconnectAsFinished();
                     }
                 },
                 inputPorts<PortType::STREAM>(&self()));

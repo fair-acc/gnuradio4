@@ -85,8 +85,6 @@ struct Edge {
     EdgeState                   _state            = EdgeState::WaitingToBeConnected;
     std::size_t                 _actualBufferSize = -1UZ;
     PortType                    _edgeType         = PortType::ANY;
-    DynamicPort*                _sourcePort       = nullptr; /// non-owning reference
-    DynamicPort*                _destinationPort  = nullptr; /// non-owning reference
 
     // User-controlled member variables
     std::size_t                _minBufferSize;
@@ -167,20 +165,16 @@ struct Edge {
     constexpr void setName(std::string name) { _name = std::move(name); }
 
     constexpr std::size_t             bufferSize() const { return _actualBufferSize; }
-    constexpr std::size_t             nReaders() const { return _sourcePort ? _sourcePort->nReaders() : -1UZ; }
-    constexpr std::size_t             nWriters() const { return _destinationPort ? _destinationPort->nWriters() : -1UZ; }
+    [[nodiscard]] DynamicPort*        sourcePort() const; // nullptr: the block no longer has that port
+    [[nodiscard]] DynamicPort*        destinationPort() const;
+    std::size_t                       nReaders() const;
+    std::size_t                       nWriters() const;
     constexpr PortType                edgeType() const { return _edgeType; }
     [[nodiscard]] property_map&       uiConstraints() noexcept { return *_uiConstraints; }
     [[nodiscard]] const property_map& uiConstraints() const { return *_uiConstraints; }
 
-    constexpr bool hasSameSourcePort(const Edge& other) const noexcept { return sourceBlock() == other.sourceBlock() && sourcePortDefinition().definition == other.sourcePortDefinition().definition; }
-
-    constexpr bool operator==(const Edge& other) const noexcept {
-        return sourceBlock() == other.sourceBlock()                                                       //
-               && destinationBlock() == other.destinationBlock()                                          //
-               && sourcePortDefinition().definition == other.sourcePortDefinition().definition            //
-               && destinationPortDefinition().definition == other.destinationPortDefinition().definition; //
-    }
+    [[nodiscard]] bool hasSameSourcePort(const Edge& other) const; // the same port, whether named by index or by name
+    [[nodiscard]] bool operator==(const Edge& other) const;
 };
 static_assert(std::is_copy_constructible_v<Edge>);
 static_assert(std::is_move_constructible_v<Edge>);
@@ -266,17 +260,15 @@ protected:
     [[nodiscard]] std::expected<gr::DynamicPort*, Error> dynamicPortFromName(DynamicPorts& what, std::string_view name, log::CallSite location = {}) {
         initDynamicPorts();
 
-        if (auto separatorIt = std::ranges::find(name, '#'); separatorIt == name.end()) {
-            auto it = std::ranges::find_if(what, [name](const DynamicPortOrCollection& portOrCollection) {
-                const auto* port = std::get_if<gr::DynamicPort>(&portOrCollection);
-                return port && port->metaInfo.name == name;
-            });
-
-            if (it == what.end()) {
-                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Port {} not found in {}", what.size(), name, uniqueName()), location));
-            }
-
+        auto it = std::ranges::find_if(what, [name](const DynamicPortOrCollection& portOrCollection) { // first: a group exports a collection member as a plain port named `block.port#k`
+            const auto* port = std::get_if<gr::DynamicPort>(&portOrCollection);
+            return port && port->metaInfo.name == name;
+        });
+        if (it != what.end()) {
             return &std::get<gr::DynamicPort>(*it);
+        }
+        if (auto separatorIt = std::ranges::find(name, '#'); separatorIt == name.end()) {
+            return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Port {} not found in {}", what.size(), name, uniqueName()), location));
         } else {
             const std::string_view base(name.begin(), separatorIt);
             const std::string_view indexString(separatorIt + 1, name.end());
@@ -656,6 +648,34 @@ constexpr auto kEdgeMinBufferSize = "min_buffer_size"sv;
 constexpr auto kEdgeName          = "edge_name"sv;
 
 } // namespace serialization_fields
+
+inline DynamicPort* Edge::sourcePort() const { return _sourceBlock->dynamicOutputPort(_sourcePortDefinition).value_or(nullptr); }
+inline DynamicPort* Edge::destinationPort() const { return _destinationBlock->dynamicInputPort(_destinationPortDefinition).value_or(nullptr); }
+
+inline bool Edge::hasSameSourcePort(const Edge& other) const {
+    if (sourceBlock() != other.sourceBlock()) {
+        return false;
+    }
+    const DynamicPort* port = sourcePort();
+    return port != nullptr ? port == other.sourcePort() : _sourcePortDefinition.definition == other._sourcePortDefinition.definition; // a port not found compares as spelled
+}
+
+inline bool Edge::operator==(const Edge& other) const {
+    if (!hasSameSourcePort(other) || destinationBlock() != other.destinationBlock()) {
+        return false;
+    }
+    const DynamicPort* port = destinationPort();
+    return port != nullptr ? port == other.destinationPort() : _destinationPortDefinition.definition == other._destinationPortDefinition.definition;
+}
+
+inline std::size_t Edge::nReaders() const {
+    const DynamicPort* port = _state == EdgeState::Connected ? sourcePort() : nullptr;
+    return port ? port->nReaders() : -1UZ;
+}
+inline std::size_t Edge::nWriters() const {
+    const DynamicPort* port = _state == EdgeState::Connected ? destinationPort() : nullptr;
+    return port ? port->nWriters() : -1UZ;
+}
 
 property_map serializeEdge(const auto& edge) {
     using namespace std::string_literals;

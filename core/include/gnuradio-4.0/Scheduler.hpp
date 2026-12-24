@@ -932,6 +932,9 @@ protected:
         auto primeFeedbackPorts = [&](const gr::Graph& graph) {
             std::vector<graph::FeedbackLoop> feedbackLoops = gr::graph::detectFeedbackLoops(graph);
             for (auto& loop : feedbackLoops) {
+                if (std::ranges::any_of(loop.edges, [](const Edge& edge) { return edge.sourceBlock()->state() == lifecycle::State::RUNNING; })) {
+                    continue; // primed when it started; a graph edited while running connects again what already runs
+                }
                 if (std::expected<std::size_t, Error> nPrimeSamples = gr::graph::calculateLoopPrimingSize(loop); nPrimeSamples) {
                     if (auto ret = gr::graph::primeLoop(loop, nPrimeSamples.value()); !ret) {
                         this->emitErrorMessage("connectPendingEdges()", std::format("failed to prime feedback loop: {}\nloop: {}", ret.error(), loop.edges));
@@ -1481,6 +1484,7 @@ protected:
 
     void adoptBlock(const std::shared_ptr<BlockModel>& newBlock) {
         using enum lifecycle::State;
+        std::ignore = newBlock->msgIn->disconnect(); // a block ungrouped from a managed sub-graph still listens to its former scheduler
         if (const auto connectResult = _toChildMessagePort.connect(*newBlock->msgIn); !connectResult.has_value()) {
             this->emitErrorMessage("connectBlockMessagePorts()", std::format("Failed to connect scheduler input message port to child '{}'", newBlock->uniqueName()));
         }
@@ -1634,8 +1638,17 @@ protected:
                     return toErrorReply(message, "No block was added from yaml");
                 }
 
+                const auto adoptWithInterior = [this](const std::shared_ptr<BlockModel>& block) {
+                    if (block->blockCategory() == TransparentBlockGroup && !block->graph()->connectPendingEdges()) {
+                        this->emitErrorMessage("propertyCallbackEmplaceBlock", std::format("Failed to connect the edges inside '{}'", block->uniqueName()));
+                    }
+                    adoptBlock(block);
+                };
                 for (std::size_t i = blocksBefore; i < blocks.size(); ++i) {
-                    adoptBlock(blocks[i]);
+                    adoptWithInterior(blocks[i]);
+                    if (blocks[i]->blockCategory() == TransparentBlockGroup) {
+                        graph::forEachBlock<TransparentBlockGroup>(*blocks[i], adoptWithInterior); // start() schedules a transparent group's blocks, not only the group
+                    }
                 }
 
                 auto replyData = serializeBlock(blocks[blocksBefore], BlockSerializationFlags::All, blockRegistry());
@@ -1738,6 +1751,7 @@ protected:
 
         messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
         std::expected<std::shared_ptr<BlockModel>, Error> grouped;
+        bool                                              edgesConnected = false;
         {
             WorkQuiescenceGuard quiescence(this);
             const auto          blocksToGroup = graph::findBlocks(*targetGraph, uniqueNames);
@@ -1755,12 +1769,16 @@ protected:
             if (grouped.has_value() && grouped.value()->blockCategory() == block::Category::ScheduledBlockGroup) {
                 removeBlocks(*blocksToGroup);
             }
+            edgesConnected = grouped.has_value() && connectPendingEdges();
         }
 
         if (!grouped.has_value()) {
             return toErrorReply(message, grouped.error());
         }
         adoptBlock(grouped.value());
+        if (!edgesConnected) {
+            return toErrorReply(message, std::format("failed to connect the edges of the group '{}'", grouped.value()->uniqueName()));
+        }
         messageData.insert_or_assign(std::string_view(message::key::kUniqueName), std::string{grouped.value()->uniqueName()});
         return toReply(message, std::move(messageData));
     }

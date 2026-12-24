@@ -73,11 +73,15 @@ A flowgraph terminates through two propagation paths:
    so it stops too.
 5. The process repeats until it reaches the source.
 
+An output stops only when nobody reads it and either nobody ever did or a reader left because it finished.
+Removing an edge or a block from a running graph does not by itself stop the upstream, so a remove-then-relink edit keeps it running unless another reader of that output has already finished;
+until it is connected again, what it produces is dropped.
+
 ### Interaction between both paths
 
 In a typical flowgraph, forward propagation (EOS tag) drives the shutdown.
-Backward propagation handles the case where a downstream block is removed or disconnected
-at runtime. Both paths converge at the same lifecycle transitions.
+Backward propagation handles the case where a downstream block finishes by itself and detaches.
+Both paths converge at the same lifecycle transitions.
 
 ```
 Source ──EOS tag──▶ Block ──EOS tag──▶ Sink
