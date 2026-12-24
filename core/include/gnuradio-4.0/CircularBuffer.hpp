@@ -249,6 +249,7 @@ private:
         ClaimType                  _claimStrategy;
         std::size_t                _reader_count{0UZ};
         std::size_t                _writer_count{0UZ};
+        bool                       _mayStopWithoutReaders{true}; // a joining reader clears it, a reader that finished sets it again
         // Cached last-known slowest reader cursor. Doubles as the housekeeping watermark:
         // slots in [start, _cachedMinReader) have already been cleared. Single-writer
         // (only the producer block's thread updates it).
@@ -584,6 +585,7 @@ private:
         // scalar queries without the shared_ptr-copying buffer() temp (avoids per-round refcount churn)
         [[nodiscard]] std::size_t nReaders() const noexcept { return _buffer ? gr::atomic_ref(_buffer->_reader_count).load_acquire() : 0UZ; }
         [[nodiscard]] std::size_t nWriters() const noexcept { return _buffer ? gr::atomic_ref(_buffer->_writer_count).load_acquire() : 0UZ; }
+        [[nodiscard]] bool        mayStopWithoutReaders() const noexcept { return !_buffer || gr::atomic_ref(_buffer->_mayStopWithoutReaders).load_acquire(); }
         [[nodiscard]] std::size_t bufferCapacity() const noexcept { return _buffer ? _buffer->_size : 0UZ; }
         [[nodiscard]] const void* bufferIdentity() const noexcept { return static_cast<const void*>(_buffer.get()); }
 
@@ -853,6 +855,7 @@ private:
         explicit Reader(std::shared_ptr<CircularBufferView> buffer) noexcept : _buffer(std::move(buffer)) {
             if (_buffer) {
                 _readIndex = _buffer->_claimStrategy._readers.add(_buffer->_claimStrategy._publishCursor);
+                gr::atomic_ref(_buffer->_mayStopWithoutReaders).store_release(false);
                 gr::atomic_ref(_buffer->_reader_count).fetch_add(1UZ);
                 _readIndexCached = _readIndex->position.load(std::memory_order_acquire);
             }
@@ -889,8 +892,13 @@ private:
 
         [[nodiscard]] constexpr BufferType buffer() const noexcept { return CircularBuffer(_buffer); };
         // scalar queries without the shared_ptr-copying buffer() temp (avoids per-round refcount churn)
-        [[nodiscard]] std::size_t           nReaders() const noexcept { return _buffer ? gr::atomic_ref(_buffer->_reader_count).load_acquire() : 0UZ; }
-        [[nodiscard]] std::size_t           nWriters() const noexcept { return _buffer ? gr::atomic_ref(_buffer->_writer_count).load_acquire() : 0UZ; }
+        [[nodiscard]] std::size_t nReaders() const noexcept { return _buffer ? gr::atomic_ref(_buffer->_reader_count).load_acquire() : 0UZ; }
+        [[nodiscard]] std::size_t nWriters() const noexcept { return _buffer ? gr::atomic_ref(_buffer->_writer_count).load_acquire() : 0UZ; }
+        void                      markFinished() noexcept {
+            if (_buffer) {
+                gr::atomic_ref(_buffer->_mayStopWithoutReaders).store_release(true);
+            }
+        }
         [[nodiscard]] std::size_t           bufferCapacity() const noexcept { return _buffer ? _buffer->_size : 0UZ; }
         [[nodiscard]] const void*           bufferIdentity() const noexcept { return static_cast<const void*>(_buffer.get()); }
         [[nodiscard]] constexpr std::size_t nSamplesConsumed() const noexcept { return _nSamplesConsumed; };

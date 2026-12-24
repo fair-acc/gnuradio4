@@ -1194,6 +1194,20 @@ public:
         return property_map(tagResource());
     }
 
+    /** an output may stop without readers until one joins, and again once one left as finished (`disconnectAsFinished`) */
+    [[nodiscard]] bool mayStopWithoutReaders() const noexcept
+    requires(kIsOutput)
+    {
+        return _ioHandler.mayStopWithoutReaders();
+    }
+
+    [[nodiscard]] std::expected<void, Error> disconnectAsFinished()
+    requires(kIsInput)
+    {
+        _ioHandler.markFinished();
+        return disconnect();
+    }
+
     [[nodiscard]] std::expected<void, Error> disconnect() {
         const bool wasConnected = isConnected();
         _ioHandler              = newIoHandler();

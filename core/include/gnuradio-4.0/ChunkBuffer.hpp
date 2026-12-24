@@ -258,6 +258,7 @@ public:
         [[nodiscard]] bool                       isPublishRequested() const noexcept { return _w.isPublishRequested(); }
         [[nodiscard]] std::size_t                nWriters() const noexcept { return _w.nWriters(); }
         [[nodiscard]] std::size_t                nReaders() const noexcept { return _w.nReaders(); }
+        [[nodiscard]] bool                       mayStopWithoutReaders() const noexcept { return _w.mayStopWithoutReaders(); }
         [[nodiscard]] std::size_t                bufferCapacity() const noexcept { return _w.bufferCapacity(); }
         [[nodiscard]] const void*                bufferIdentity() const noexcept { return static_cast<const void*>(_state.get()); }
         [[nodiscard]] std::pmr::memory_resource* resource() const noexcept { return _w.resource(); }
@@ -282,6 +283,7 @@ public:
         [[nodiscard]] bool        isConsumeRequested() const noexcept { return _r.isConsumeRequested(); }
         [[nodiscard]] std::size_t nWriters() const noexcept { return _r.nWriters(); }
         [[nodiscard]] std::size_t nReaders() const noexcept { return _r.nReaders(); }
+        void                      markFinished() noexcept { _r.markFinished(); }
         [[nodiscard]] std::size_t bufferCapacity() const noexcept { return _r.bufferCapacity(); }
         [[nodiscard]] const void* bufferIdentity() const noexcept { return static_cast<const void*>(_state.get()); }
         [[nodiscard]] ChunkBuffer buffer() const noexcept { return ChunkBuffer(_state); }

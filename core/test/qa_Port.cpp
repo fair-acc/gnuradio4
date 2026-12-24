@@ -868,6 +868,21 @@ const boost::ut::suite<"Buffer sizing & counts"> _buf = [] { // NOSONAR (N.B. la
         expect(in.resizeBuffer(before + 1234UZ).has_value());
         expect(eq(in.buffer().streamBuffer.size(), before));
     };
+
+    "an output may stop without readers until one joins, and again once one left as finished"_test = [] {
+        PortOut<int> out;
+        PortIn<int>  finishing;
+        PortIn<int>  leaving;
+        expect(out.mayStopWithoutReaders()) << "nobody ever read it";
+        expect(out.connect(finishing).has_value());
+        expect(out.connect(leaving).has_value());
+        expect(!out.mayStopWithoutReaders()) << "a reader joined";
+        expect(leaving.disconnect().has_value());
+        expect(!out.mayStopWithoutReaders()) << "a reader that left without finishing may come back";
+        expect(finishing.disconnectAsFinished().has_value());
+        expect(out.mayStopWithoutReaders()) << "a reader left as finished";
+        expect(eq(out.nReaders(), 0UZ));
+    };
 };
 
 const boost::ut::suite<"Message ports"> _msg = [] { // NOSONAR (N.B. lambda size)
