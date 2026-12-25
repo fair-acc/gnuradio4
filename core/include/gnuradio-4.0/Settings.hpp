@@ -618,6 +618,9 @@ struct SettingsBase {
 
     /// the context of the latest context tag, as the stream carries it, before it resolved to `activeContext()`; empty before the first one and after one that ends its context
     [[nodiscard]] virtual const SettingsCtx& liveContext() const noexcept = 0;
+
+    /** the values a saved graph carries: a setting that follows tags is left out, so that it follows tags again after a reload, unless a settings message wrote the active value last; `name` is always kept */
+    [[nodiscard]] virtual property_map parametersToSave() const = 0;
 }; // struct SettingsBase
 
 /**
@@ -664,6 +667,8 @@ protected:
     property_map                               _initBlockParameters{ResourceProfile::currentTls().mechanicsResource()};
     std::pmr::map<SettingsCtx, AutoUpdateBits> _autoUpdateParameters{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
     std::pmr::map<SettingsCtx, AutoUpdateBits> _autoUpdateRestoredOnRefusal{std::pmr::polymorphic_allocator<>{ResourceProfile::currentTls().mechanicsResource()}};
+    AutoUpdateBits                             _stagedByMessage  = AutoUpdateBits(ResourceProfile::currentTls().mechanicsResource());
+    AutoUpdateBits                             _writtenByMessage = AutoUpdateBits(ResourceProfile::currentTls().mechanicsResource());
     SettingsCtx                                _activeCtx{};
     SettingsCtx                                _liveCtx{};
     property_map                               _stagedParameters{ResourceProfile::currentTls().mechanicsResource()};
@@ -677,7 +682,10 @@ protected:
 
     const std::size_t _timePrecisionTolerance = 100; // ns, now used for emscripten
 
-    CtxSettingsBase(const SettingsLayout& layout, void* block) noexcept : _layout(&layout), _block(block) {}
+    CtxSettingsBase(const SettingsLayout& layout, void* block) noexcept : _layout(&layout), _block(block) {
+        _stagedByMessage.assign(layout.rows.size(), false);
+        _writtenByMessage.assign(layout.rows.size(), false);
+    }
 
 public:
     // Settings configuration
@@ -709,6 +717,7 @@ public:
     [[nodiscard]] const property_map& stagedParameters() const override;
 
     [[nodiscard]] std::pmr::vector<std::string_view> autoUpdateParameters(SettingsCtx ctx = {}) noexcept override;
+    [[nodiscard]] property_map                       parametersToSave() const override;
 
     [[nodiscard]] property_map setStaged(const property_map& parameters) override;
 

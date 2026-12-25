@@ -712,13 +712,14 @@ property_map serializeEdge(const auto& edge) {
 
 namespace BlockSerializationFlags {
 enum Flags : int {
-    Data       = 1,  //
-    StaticData = 2,  //
-    Ports      = 4,  //
-    Settings   = 8,  //
-    Children   = 16, //
-    Icon       = 32, // left out of saved graphs
-    All        = 0xFF
+    Data              = 1,  //
+    StaticData        = 2,  //
+    Ports             = 4,  //
+    Settings          = 8,  //
+    Children          = 16, //
+    Icon              = 32, // left out of saved graphs
+    TagDrivenSettings = 64,
+    All               = 0xFF
 };
 }
 

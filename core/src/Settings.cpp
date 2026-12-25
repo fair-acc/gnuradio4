@@ -97,9 +97,33 @@ std::pmr::vector<std::string_view> CtxSettingsBase::autoUpdateParameters(Setting
     return std::views::zip(_layout->rows | std::views::transform(&SettingRow::name), it->second) | std::views::filter([](const auto& nameAndBit) { return static_cast<bool>(std::get<1>(nameAndBit)); }) | std::views::keys | std::ranges::to<std::pmr::vector<std::string_view>>();
 }
 
+property_map CtxSettingsBase::parametersToSave() const {
+    std::lock_guard                  lg(_mutex);
+    property_map                     toSave{_activeParameters, _activeParameters.resource()};
+    const std::optional<SettingsCtx> activeCtx  = findBestMatchSettingsCtx(_activeCtx);
+    const auto                       followsTag = activeCtx ? _autoUpdateParameters.find(*activeCtx) : _autoUpdateParameters.end();
+    if (followsTag == _autoUpdateParameters.end()) {
+        return toSave;
+    }
+    for (const SettingRow& row : _layout->rows) {
+        const std::size_t index = rowIndex(row);
+        if (followsTag->second[index] && !_writtenByMessage[index] && row.name != "name") {
+            toSave.erase(row.name);
+        }
+    }
+    return toSave;
+}
+
 property_map CtxSettingsBase::setStaged(const property_map& parameters) {
-    std::lock_guard lg(_mutex);
-    return stage(parameters);
+    std::lock_guard    lg(_mutex);
+    const property_map refused = stage(parameters);
+    for (const auto& [key, value] : parameters) {
+        const std::string_view fieldKey = gr::tag::settingsKey(key);
+        if (const SettingRow* row = findRow(fieldKey); row != nullptr && !refused.contains(fieldKey)) {
+            _stagedByMessage[rowIndex(*row)] = true;
+        }
+    }
+    return refused;
 }
 
 std::optional<SettingsCtx> CtxSettingsBase::activateContext(SettingsCtx ctx) {
@@ -230,6 +254,8 @@ void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
     _initBlockParameters         = other._initBlockParameters;
     _autoUpdateParameters        = other._autoUpdateParameters;
     _autoUpdateRestoredOnRefusal = other._autoUpdateRestoredOnRefusal;
+    _stagedByMessage             = other._stagedByMessage;
+    _writtenByMessage            = other._writtenByMessage;
     _latestTagTime               = other._latestTagTime;
     _warnedContexts              = other._warnedContexts;
     _contextLastSeen             = other._contextLastSeen;
@@ -249,6 +275,8 @@ void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
     _initBlockParameters         = std::move(other._initBlockParameters);
     _autoUpdateParameters        = std::move(other._autoUpdateParameters);
     _autoUpdateRestoredOnRefusal = std::move(other._autoUpdateRestoredOnRefusal);
+    _stagedByMessage             = std::move(other._stagedByMessage);
+    _writtenByMessage            = std::move(other._writtenByMessage);
     _latestTagTime               = std::exchange(other._latestTagTime, 0ULL);
     _warnedContexts              = std::move(other._warnedContexts);
     _contextLastSeen             = std::move(other._contextLastSeen);
@@ -727,6 +755,7 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
         if (const SettingRow* row = findRow(stripped); row != nullptr && followsTag[rowIndex(*row)]) {
             if (!activeCtxChanged) {
                 if (auto active = _activeParameters.find(stripped); active != _activeParameters.end() && (*active).second == value) {
+                    _writtenByMessage[rowIndex(*row)] = false; // the value now agrees with the tag, so it follows it
                     continue;
                 }
             }
@@ -734,7 +763,8 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
                 gr::log::warning("block '{}': tag value dropped: {}", _layout->blockName(_block), *error);
                 continue;
             }
-            wasChanged = true;
+            _stagedByMessage[rowIndex(*row)] = false;
+            wasChanged                       = true;
         }
     }
 
@@ -809,6 +839,11 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
         result.forwardParameters.clear();
     }
     _autoUpdateRestoredOnRefusal.erase(_activeCtx);
+    for (const auto& applied : result.appliedParameters) {
+        const std::size_t row  = rowIndex(*findRow(applied.first));
+        _writtenByMessage[row] = _stagedByMessage[row];
+    }
+    std::ranges::fill(_stagedByMessage, false);
 
     updateActiveParametersUnlocked();
 

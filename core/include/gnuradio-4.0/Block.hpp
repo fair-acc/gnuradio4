@@ -2563,9 +2563,13 @@ public:
     void finaliseIO(TInputSpans& inputSpans, TOutputSpans& outputSpans, work::Status& userReturnStatus, std::size_t& processedIn, std::size_t processedOut, std::size_t resampledIn) {
         using enum gr::work::Status;
 
-        if (processedOut == 0) {
-            // if no data is published or consumed => do not publish any tags
+        if (processedOut == 0) { // the tags carried from earlier calls wait for one that publishes a sample
             for_each_writer_span([](auto& outSpan) { outSpan.tagsPublished = 0; }, outputSpans);
+        } else {
+            _pendingForwardTags.clear();
+            if constexpr (StrideControl::kEnabled) {
+                _strideSkippedTags.clear();
+            }
         }
 
         if (lifecycle::isShuttingDown(this->state())) {
@@ -2650,6 +2654,9 @@ public:
                 return *earlyOut;
             }
         }
+        if (settings().changed()) {
+            applyChangedSettings(true, &_pendingForwardTags);
+        }
         if constexpr (traits::block::stream_output_port_types<Derived>::size.value > 0UZ) {
             if (disconnect_on_done && hasNoDownStreamConnectedChildren()) [[unlikely]] {
                 this->requestStop(); // the next call settles it; this one still processes what it has
@@ -2661,9 +2668,6 @@ public:
             outputStreamCache.invalidateStatistic();
         };
 
-        if (settings().changed()) {
-            applyChangedSettings(true, &_pendingForwardTags);
-        }
         SampleLimits limits = computeSampleLimits(requestedWork);
 
         if (limits.inputSkipBefore > 0) {
@@ -2731,21 +2735,16 @@ public:
             }
             applyInputTagsAndSettings(inputSpans, processedIn, limits.hasAnyTag);
 
+            if (!_pendingForwardTags.empty()) { // older than this call's own tags: offset 0 must not follow a later one
+                publishTagToSingleProducerOutputs(outputSpans, toOutputTags(_pendingForwardTags), 0UZ);
+            }
             if constexpr (!noTagPropagation) {
-                if constexpr (StrideControl::kEnabled) { // ahead of this call's own tags: offset 0 must not follow a later one
+                if constexpr (StrideControl::kEnabled) {
                     for (const property_map& skipped : _strideSkippedTags) {
                         publishTagToSingleProducerOutputs(outputSpans, skipped, 0UZ);
                     }
                 }
                 forwardInputTags(inputSpans, outputSpans, processedIn);
-            }
-            if constexpr (StrideControl::kEnabled) {
-                _strideSkippedTags.clear();
-            }
-
-            if (!_pendingForwardTags.empty()) {
-                publishTagToSingleProducerOutputs(outputSpans, toOutputTags(_pendingForwardTags), 0UZ);
-                _pendingForwardTags.clear();
             }
 
             userReturnStatus = dispatchProcessing(inputSpans, outputSpans, processedIn, processedOut);

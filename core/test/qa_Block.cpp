@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <numeric>
+#include <optional>
 #include <print>
 #include <semaphore>
 #include <string_view>
@@ -1477,6 +1480,149 @@ const boost::ut::suite<"ioTaskDone"> _ioTaskDone = [] {
 
         finishLoop.release();
         expect(source._ioTask.stopAndJoin());
+    };
+
+    "a disconnect_on_done staged before a work() call governs that call"_test = [] {
+        gr::testing::TagSource<float, gr::testing::ProcessFunction::USE_PROCESS_BULK> source;
+        source.init(source.progress);
+        expect(fatal(source.changeStateTo(lifecycle::State::RUNNING).has_value()));
+        expect(fatal(source.settings().setStaged({{"disconnect_on_done", false}}).empty()));
+        std::ignore = source.work(1UZ);
+        expect(source.state() == lifecycle::State::RUNNING) << "nothing is connected downstream, but the staged setting keeps the block running";
+    };
+};
+
+struct StallingSource : gr::Block<StallingSource> {
+    gr::PortOut<float> out;
+    float              sample_rate = 1.f;
+
+    GR_MAKE_REFLECTABLE(StallingSource, out, sample_rate);
+
+    bool _stalls = true;
+
+    gr::work::Status processBulk(gr::OutputSpanLike auto& output) noexcept {
+        if (_stalls) {
+            output.publish(0UZ);
+            return gr::work::Status::INSUFFICIENT_OUTPUT_ITEMS;
+        }
+        output[0] = 0.f;
+        output.publish(1UZ);
+        return gr::work::Status::OK;
+    }
+};
+
+struct StallingStride : gr::Block<StallingStride, gr::Resampling<>, gr::Stride<>> {
+    gr::PortIn<float>  in{};
+    gr::PortOut<float> out{};
+    float              sample_rate = 1.f;
+
+    GR_MAKE_REFLECTABLE(StallingStride, in, out, sample_rate);
+
+    bool _stalls = false;
+
+    gr::work::Status processBulk(gr::InputSpanLike auto& input, gr::OutputSpanLike auto& output) {
+        const std::size_t window = static_cast<std::size_t>(this->output_chunk_size);
+        if (_stalls || input.size() < static_cast<std::size_t>(this->input_chunk_size) || output.size() < window) {
+            output.publish(0UZ);
+            return gr::work::Status::INSUFFICIENT_INPUT_ITEMS;
+        }
+        std::copy_n(input.begin(), window, output.begin());
+        output.publish(window);
+        return gr::work::Status::OK;
+    }
+};
+
+const boost::ut::suite<"tags of a work() call that publishes no sample"> _tagsOfAnEmptyCall = [] {
+    using namespace boost::ut;
+    using namespace gr;
+
+    "a forwarded setting applied in a call that publishes no sample arrives once, with the next sample"_test = [] {
+        struct Row {
+            std::string_view     description;
+            property_map         construction;
+            std::optional<float> staged;
+            float                forwardedRate;
+        };
+        const std::array rows{
+            Row{"set at construction", {{"sample_rate", 2000.f}}, std::nullopt, 2000.f},
+            Row{"staged before the call", {}, 3000.f, 3000.f},
+        };
+        for (const Row& row : rows) {
+            StallingSource source(row.construction);
+            PortIn<float>  sink;
+            expect(fatal(source.out.connect(sink).has_value()));
+            source.init(source.progress);
+            expect(fatal(source.changeStateTo(lifecycle::State::RUNNING).has_value()));
+            if (row.staged.has_value()) {
+                expect(fatal(source.settings().setStaged({{"sample_rate", *row.staged}}).empty()));
+            }
+            std::ignore    = source.work(1UZ);
+            source._stalls = false;
+            std::ignore    = source.work(1UZ);
+
+            const auto tags = sink.tagReader().get();
+            expect(eq(tags.size(), 1UZ)) << row.description;
+            if (!tags.empty()) {
+                expect(eq(tags[0].index, 0UZ)) << row.description;
+                expect(eq(tags[0].map.value_or<float>(gr::tag::kSampleRate.key(), 0.f), row.forwardedRate)) << row.description;
+            }
+        }
+    };
+
+    "a tag on samples a stride skipped arrives once, after a call that publishes no sample"_test = [] {
+        PortOut<float> upstream;
+        StallingStride stride({{"input_chunk_size", gr::Size_t{2U}}, {"output_chunk_size", gr::Size_t{2U}}, {"stride", gr::Size_t{4U}}});
+        PortIn<float>  sink;
+        expect(fatal(upstream.connect(stride.in).has_value()));
+        expect(fatal(stride.out.connect(sink).has_value()));
+        stride.init(stride.progress);
+        expect(fatal(stride.changeStateTo(lifecycle::State::RUNNING).has_value()));
+        upstream.publishTag(property_map{{"id", "skipped"}}, 3UZ);
+        {
+            auto samples = upstream.streamWriter().reserve(6UZ);
+            std::iota(samples.begin(), samples.end(), 0.f);
+            samples.publish(6UZ);
+        }
+
+        std::ignore    = stride.work(2UZ);
+        stride._stalls = true;
+        std::ignore    = stride.work(2UZ);
+        stride._stalls = false;
+        std::ignore    = stride.work(2UZ);
+
+        const auto skippedTags = std::ranges::count_if(sink.tagReader().get(), [](const Tag& tag) { return tag.map.value_or<std::string_view>("id", std::string_view{}) == "skipped"; });
+        expect(eq(skippedTags, 1L)) << "the tag on sample 3, which the stride skipped";
+    };
+
+    "a setting carried over a call that publishes no sample does not overtake a newer one on the input"_test = [] {
+        PortOut<float> upstream;
+        StallingStride block;
+        PortIn<float>  sink;
+        expect(fatal(upstream.connect(block.in).has_value()));
+        expect(fatal(block.out.connect(sink).has_value()));
+        block.init(block.progress);
+        expect(fatal(block.changeStateTo(lifecycle::State::RUNNING).has_value()));
+        expect(fatal(block.settings().setStaged({{"sample_rate", 3000.f}}).empty()));
+        block._stalls = true;
+        std::ignore   = block.work(1UZ);
+
+        upstream.publishTag(property_map{{gr::tag::kSampleRate.key(), 5000.f}}, 0UZ);
+        {
+            auto samples = upstream.streamWriter().reserve(1UZ);
+            samples[0]   = 1.f;
+            samples.publish(1UZ);
+        }
+        block._stalls = false;
+        std::ignore   = block.work(1UZ);
+
+        std::optional<float> lastRate;
+        for (const Tag& tag : sink.tagReader().get()) {
+            if (const auto rate = tag.map.get_if<float>(gr::tag::kSampleRate.key()); tag.index == 0UZ && rate) {
+                lastRate = *rate;
+            }
+        }
+        expect(fatal(lastRate.has_value())) << "a sample rate reaches downstream";
+        expect(eq(*lastRate, 5000.f)) << "the input's newer rate is the last one on the first sample";
     };
 };
 

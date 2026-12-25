@@ -5,19 +5,12 @@
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
 
 namespace {
-void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block) {
+void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block, int flags) {
     using namespace gr;
-    auto writeParameters = [&](const property_map& settingsMap) {
-        property_map parameters;
-        for (const auto& [settingsKey, settingsValue] : settingsMap) {
-            parameters.insert_or_assign(std::string_view{settingsKey}, settingsValue);
-        }
-        return parameters;
-    };
+    const bool  withTagDrivenSettings = (flags & BlockSerializationFlags::TagDrivenSettings) != 0;
+    const auto& stored                = block.settings().getStoredAll();
 
-    const auto& stored = block.settings().getStoredAll();
-
-    output.emplace(serialization_fields::kBlockParameters, writeParameters(block.settings().get()));
+    output.emplace(serialization_fields::kBlockParameters, withTagDrivenSettings ? block.settings().get() : block.settings().parametersToSave());
 
     Tensor<Value> ctxParamsSeq;
     ctxParamsSeq.reserve(stored.size());
@@ -29,7 +22,15 @@ void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block) {
             property_map ctxParam;
             ctxParam.emplace(std::string_view{gr::tag::kContext}, version.context.context);
             ctxParam.emplace(std::string_view{gr::tag::kContextTime}, version.timed ? version.context.time : std::uint64_t{0}); // 0: untimed, stamped again on load
-            ctxParam.emplace(serialization_fields::kBlockParameters, writeParameters(version.settings));
+            property_map parameters = version.settings;
+            if (!withTagDrivenSettings) {
+                for (const std::string_view followsTag : block.settings().autoUpdateParameters(version.context)) {
+                    if (followsTag != "name") {
+                        parameters.erase(followsTag);
+                    }
+                }
+            }
+            ctxParam.emplace(serialization_fields::kBlockParameters, std::move(parameters));
             ctxParamsSeq.emplace_back(std::move(ctxParam));
         }
     }
@@ -92,7 +93,7 @@ property_map serializeBlockImpl(const std::shared_ptr<BlockModel>& block, int fl
     }
 
     if (flags & BlockSerializationFlags::Settings) {
-        serializeBlockSettings(result, *block);
+        serializeBlockSettings(result, *block, flags);
     }
 
     if (flags & BlockSerializationFlags::Icon) {
@@ -164,7 +165,7 @@ property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags,
             property_map subgraphMap;
 
             if (flags & BlockSerializationFlags::Children) {
-                subgraphMap = detail::saveGraphToMap(*subgraph, registry);
+                subgraphMap = detail::saveGraphToMap(*subgraph, registry, flags);
             }
 
             Tensor<Value> exportedPortsData;
@@ -180,7 +181,7 @@ property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags,
             const std::string_view typeName = block->typeName();
             schedulerMap.insert_or_assign(std::string_view{serialization_fields::kBlockId}, std::string{registry.snapshot().registeredName(typeName)});
             if (flags & BlockSerializationFlags::Settings) {
-                serializeBlockSettings(schedulerMap, *block);
+                serializeBlockSettings(schedulerMap, *block, flags);
             }
             map.insert_or_assign(std::string_view{"scheduler"}, std::move(schedulerMap));
         }

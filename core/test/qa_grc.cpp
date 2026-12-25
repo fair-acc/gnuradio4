@@ -1,5 +1,6 @@
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -778,6 +779,98 @@ blocks:
             const auto stored = node->settings().getStoredAll();
             expect(stored.contains("ctx_untimed")) << "an untimed context must survive an expiry after a reload";
             expect(!stored.contains("ctx_timed")) << "a timed context not seen since the expiry time must expire";
+        });
+    };
+
+    "a saved graph leaves out the values tags wrote and keeps the ones that were set"_test = [&] {
+        using namespace std::string_literals;
+        struct SaveScenario {
+            std::string_view           description;
+            gr::property_map           construction;
+            gr::property_map           staged;
+            bool                       storesDefaults;
+            std::optional<std::string> tagValue;
+            std::string                reloadedValue;
+            bool                       followsTagsAfterReload;
+        };
+        const std::array saveScenarios{
+            SaveScenario{"no tag yet: it holds its default", {}, {}, false, std::nullopt, ""s, true},
+            SaveScenario{"a tag wrote it", {}, {}, false, "from a tag"s, ""s, true},
+            SaveScenario{"set at construction, a tag ignored", {{"string_setting", "constructed"}}, {}, false, "from a tag"s, "constructed"s, false},
+            SaveScenario{"set by a Set message", {}, {{"string_setting", "staged"}}, false, std::nullopt, "staged"s, false},
+            SaveScenario{"set by a Set message, then stored as the default", {}, {{"string_setting", "staged"}}, true, std::nullopt, "staged"s, false},
+            SaveScenario{"set by a Set message, then a tag agrees with it", {}, {{"string_setting", "staged"}}, false, "staged"s, ""s, true},
+        };
+        for (const SaveScenario& scenario : saveScenarios) {
+            gr::Graph graph;
+            auto&     block = graph.emplaceBlock<gr::testing::ArraySink<double>>(scenario.construction);
+            if (!scenario.staged.empty()) {
+                expect(block.settings().setStaged(scenario.staged).empty());
+                std::ignore = block.settings().applyStagedParameters();
+            }
+            if (scenario.storesDefaults) {
+                expect(block.settings().setStaged(gr::property_map{{gr::tag::kStoreDefaults.shortKey(), true}}).empty());
+                std::ignore = block.settings().applyStagedParameters();
+            }
+            if (scenario.tagValue.has_value()) {
+                block.settings().autoUpdate(gr::property_map{{"string_setting", *scenario.tagValue}});
+                std::ignore = block.settings().applyStagedParameters();
+            }
+
+            const auto reloaded = loadGrcOrFail(context->registry, gr::saveGrc(graph, context->registry));
+            gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*reloaded, [&scenario](const auto node) {
+                expect(eq(test::getValueOrFail<std::string>(*node->settings().get("string_setting")), scenario.reloadedValue)) << scenario.description;
+                expect(eq(std::ranges::contains(node->settings().autoUpdateParameters(), std::string_view{"string_setting"}), scenario.followsTagsAfterReload)) << scenario.description;
+            });
+        }
+    };
+
+    "a block's YAML inspection leaves out the values tags wrote, as a saved graph does"_test = [&] {
+        gr::Graph graph;
+        auto&     block = graph.emplaceBlock<gr::testing::ArraySink<double>>({{"bool_setting", true}});
+        block.settings().autoUpdate(gr::property_map{{"string_setting", "from a tag"}});
+        std::ignore = block.settings().applyStagedParameters();
+
+        const gr::Message                request = gr::message::make(gr::message::Command::Get, {.endpoint = gr::graph::property::kInspectBlock}, gr::property_map{{gr::message::key::kUniqueName, block.unique_name.value()}, {gr::message::key::kSerializationFormat, "yaml"}});
+        const std::optional<gr::Message> reply   = gr::graph::inspectBlock(context->registry, graph, request);
+        expect(fatal(reply.has_value()));
+        const std::string                                                yaml      = gr::message::data(*reply)->value_or<std::string>(gr::message::key::kYaml, std::string{});
+        const std::expected<gr::property_map, gr::pmt::yaml::ParseError> inspected = gr::pmt::yaml::deserialize(yaml);
+        expect(fatal(inspected.has_value()));
+        const auto& parameters = gr::test::getValueOrFail<gr::property_map>(inspected->find_value("parameters"));
+        expect(parameters.contains("bool_setting")) << "a value set at construction is kept";
+        expect(!parameters.contains("string_setting")) << "a value a tag wrote is left out";
+    };
+
+    "a saved context keeps only the settings set in it, so the others still follow tags after a reload"_test = [&] {
+        gr::Graph graph;
+        auto&     block = graph.emplaceBlock<gr::testing::ArraySink<double>>();
+        expect(block.settings().set({{"bool_setting", true}}, gr::SettingsCtx{std::uint64_t{0}, "ctx_a"}).empty());
+
+        const auto reloaded = loadGrcOrFail(context->registry, gr::saveGrc(graph, context->registry));
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*reloaded, [](const auto node) {
+            const auto stored = node->settings().getStoredAll();
+            expect(fatal(stored.contains("ctx_a")));
+            const gr::SettingsCtx ctxA = stored.at("ctx_a").front().context;
+            expect(!std::ranges::contains(node->settings().autoUpdateParameters(ctxA), std::string_view{"bool_setting"})) << "set in the context: pinned";
+            expect(std::ranges::contains(node->settings().autoUpdateParameters(ctxA), std::string_view{"string_setting"})) << "not set in the context: follows tags";
+        });
+    };
+
+    "a context switch does not pin the settings it restages, so they follow tags again after a reload"_test = [&] {
+        gr::Graph graph;
+        auto&     block = graph.emplaceBlock<gr::testing::ArraySink<double>>();
+        expect(block.settings().set({{"bool_setting", true}}, gr::SettingsCtx{std::uint64_t{0}, "ctx_a"}).empty());
+        expect(fatal(block.settings().activateContext(gr::SettingsCtx{std::uint64_t{0}, "ctx_a"}).has_value()));
+        std::ignore = block.settings().applyStagedParameters();
+        expect(fatal(block.settings().activateContext().has_value()));
+        std::ignore = block.settings().applyStagedParameters();
+        block.settings().autoUpdate(gr::property_map{{"bool_setting", false}});
+        std::ignore = block.settings().applyStagedParameters();
+
+        const auto reloaded = loadGrcOrFail(context->registry, gr::saveGrc(graph, context->registry));
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(*reloaded, [](const auto node) { //
+            expect(std::ranges::contains(node->settings().autoUpdateParameters(), std::string_view{"bool_setting"})) << "restaged by the context switch, written last by a tag: follows tags";
         });
     };
 };

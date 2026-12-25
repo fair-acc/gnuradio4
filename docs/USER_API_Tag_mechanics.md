@@ -604,6 +604,10 @@ Downstream blocks (e.g. `StreamToDataSet`) use the trigger matcher API to start 
   A value given at construction (`graph.emplaceBlock<gr::blocks::math::Rotator<std::complex<float>>>({{"sample_rate", 48000.f}})`) or through `settings().set(...)` clears that setting's auto-update in its context (a settings message, staged through `setStaged`, does not):
   later upstream tags of that key no longer change it, and the block forwards its own value in their place.
   `settings().autoUpdateParameters()` lists the settings that still follow tags.
+- **A saved graph keeps what was set, not what tags wrote.**
+  `saveGrc` (and a block's YAML inspection) leaves out a setting that follows tags unless a settings message wrote it last, so it follows tags again after a reload.
+  Every value it writes is set by hand when the graph loads.
+  A value a settings message gave is one of them, so after a reload it no longer follows tags, even if it did before the save.
 - **A setting command travels on.**
   A root key named like a setting (`size`, `delay`, `n_taps`, ...) reconfigures every downstream block that has that setting, not only the next one, and arrives there with the value the last block applied.
   `TagToEvent` (`blocks/trigger`) routes the tags its `filter` names to an event port unchanged, or every tag without one, which shows what travels past a point.
