@@ -259,8 +259,8 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
     std::vector<PortOut<T, Async>>          out;
     PortOut<T, Async>                       result;
 
-    Annotated<gr::Size_t, "branches", Doc<"number of branches, one `out#k` and one `next#k` each">, Visible>                                             n_branches    = 2U;
-    Annotated<gr::Size_t, "active branch", Doc<"the branch whose answer the head waits for, `n_branches` while none; written by the head, for display">> active_branch = 2U;
+    Annotated<gr::Size_t, "branches", Doc<"number of branches, one `out#k` and one `next#k` each">, Visible>                                                       n_branches    = 2U;
+    Annotated<gr::Size_t, "active branch", Doc<"branch of the running, else the last invocation; `n_branches` before any and after a change of the branch count">> active_branch = 2U;
 
     GR_MAKE_REFLECTABLE(Case, in, select, next, out, result, n_branches, active_branch);
 
@@ -281,14 +281,15 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
     }
 
     std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
-        if (_waitingOn && n_branches.value != next.size()) {
+        if (n_branches.value == next.size()) {
+            return {};
+        }
+        if (_waitingOn) {
             return std::unexpected(gr::Error(std::format("n_branches cannot change while the head waits for branch {} to answer", *_waitingOn)));
         }
         next.resize(n_branches.value);
         out.resize(n_branches.value);
-        if (!_waitingOn) {
-            active_branch = n_branches.value;
-        }
+        active_branch = n_branches.value;
         return {};
     }
 
@@ -319,7 +320,6 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
                 std::ignore = answer.consume(1UZ);
                 nAnswered   = 1UZ;
                 _waitingOn.reset();
-                active_branch = n_branches.value;
             }
         } else if (inSpan.size() > 0UZ && selectSpan.size() > 0UZ) {
             gr::Size_t selected = 0U;
