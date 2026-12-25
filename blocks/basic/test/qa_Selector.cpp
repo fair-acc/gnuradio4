@@ -1,3 +1,5 @@
+#include <numeric>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -28,6 +30,108 @@ struct TestParams {
     std::vector<gr::Size_t>                          nSamplesSelectorInput; // check back pressure
     bool                                             syncCombinedPorts{true};
     bool                                             ignoreOrder{false};
+};
+
+struct AlignedRow {
+    std::string_view name;
+    bool             secondInputLate     = false;
+    bool             backPressure        = false;
+    bool             viaEmptyMapping     = false;
+    bool             relinkSecondInput   = false;
+    bool             idleMonitorOnInput0 = false;
+};
+
+struct AlignedSelectorRig {
+    using T                                      = double;
+    static constexpr std::size_t kOutputCapacity = 256UZ; // below the inputs' buffers, so an input can hold a backlog
+
+    gr::basic::Selector<T>      selector;
+    std::vector<gr::PortOut<T>> sources;
+    std::vector<gr::PortIn<T>>  sinks;
+    gr::PortOut<gr::Size_t>     select;
+    gr::PortIn<T>               monitor;
+    std::vector<std::size_t>    published;
+    std::vector<std::vector<T>> received;
+    std::size_t                 outputCapacity = 0UZ;
+    std::optional<gr::Size_t>   selectedInput;
+
+    AlignedSelectorRig(gr::Size_t nInputs, gr::Size_t nOutputs, std::vector<gr::Size_t> mapIn, std::vector<gr::Size_t> mapOut, bool backPressure) //
+        : selector({{"n_inputs", nInputs}, {"n_outputs", nOutputs}, {"map_in", std::move(mapIn)}, {"map_out", std::move(mapOut)}, {"back_pressure", backPressure}, {"sync_all_inputs", true}}), sources(nInputs), sinks(nOutputs), published(nInputs, 0UZ), received(nOutputs) {
+        using namespace boost::ut;
+        selector.init(selector.progress);
+        for (std::size_t i = 0UZ; i < nInputs; ++i) {
+            expect(sources[i].connect(selector.inputs[i]).has_value()) << fatal;
+        }
+        for (std::size_t o = 0UZ; o < nOutputs; ++o) {
+            expect(selector.outputs[o].resizeBuffer(kOutputCapacity).has_value()) << fatal;
+            expect(selector.outputs[o].connect(sinks[o]).has_value()) << fatal;
+        }
+        expect(selector.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << fatal;
+        outputCapacity = selector.outputs[0].streamWriter().available();
+    }
+
+    void connectIdleMonitor(gr::Size_t input) {
+        using namespace boost::ut;
+        expect(selector.monitor.resizeBuffer(kOutputCapacity).has_value()) << fatal;
+        expect(selector.monitor.connect(monitor).has_value()) << fatal;
+        expect(select.connect(selector.select).has_value()) << fatal;
+        selectedInput = input;
+    }
+
+    void publish(std::size_t source, std::size_t nSamples) {
+        using namespace boost::ut;
+        auto span = sources[source].streamWriter().reserve(nSamples);
+        expect(eq(span.size(), nSamples)) << fatal;
+        std::iota(span.begin(), span.end(), static_cast<T>(published[source]));
+        span.publish(nSamples);
+        published[source] += nSamples;
+    }
+
+    void publishAll(std::size_t nSamples) {
+        for (std::size_t source = 0UZ; source < sources.size(); ++source) {
+            publish(source, nSamples);
+        }
+    }
+
+    void drain(std::initializer_list<std::size_t> outputs) {
+        for (const std::size_t o : outputs) {
+            auto span = sinks[o].streamReader().get(sinks[o].streamReader().available());
+            received[o].insert(received[o].end(), span.begin(), span.end());
+            boost::ut::expect(span.consume(span.size()));
+        }
+    }
+
+    void work() {
+        if (selectedInput) { // the selection holds for the call that reads it
+            auto span = select.streamWriter().reserve(1UZ);
+            span[0]   = *selectedInput;
+            span.publish(1UZ);
+        }
+        std::ignore = selector.work();
+    }
+
+    void workUntilDrained() {
+        for (std::size_t call = 0UZ; call < 8UZ; ++call) {
+            for (std::size_t o = 0UZ; o < sinks.size(); ++o) {
+                drain({o});
+            }
+            work();
+        }
+        for (std::size_t o = 0UZ; o < sinks.size(); ++o) {
+            drain({o});
+        }
+    }
+
+    void remap(std::vector<gr::Size_t> mapIn, std::vector<gr::Size_t> mapOut) { boost::ut::expect(gr::testing::applySettings(selector, {{"map_in", std::move(mapIn)}, {"map_out", std::move(mapOut)}}).empty()); }
+
+    void expectOutputsInStep(std::string_view scenario) const {
+        using namespace boost::ut;
+        for (std::size_t o = 1UZ; o < received.size(); ++o) {
+            const std::size_t firstDifference = static_cast<std::size_t>(std::ranges::distance(received[0].begin(), std::ranges::mismatch(received[0], received[o]).in1));
+            expect(std::ranges::equal(received[0], received[o])) << std::format("{}: outputs 0 and {} hold {} and {} samples and differ from index {}", scenario, o, received[0].size(), received[o].size(), firstDifference);
+        }
+        expect(!received[0].empty() && received[0].back() == static_cast<T>(published[0] - 1UZ)) << std::format("{}: output 0 ends at {} instead of the last sample published, {}", scenario, received[0].empty() ? -1.0 : received[0].back(), published[0] - 1UZ);
+    }
 };
 
 std::vector<gr::Tensor<double>> values(std::initializer_list<std::initializer_list<double>> data) {
@@ -101,6 +205,63 @@ void execute_selector_test(TestParams params, std::source_location location = st
 const boost::ut::suite SelectorTest = [] {
     using namespace boost::ut;
     using namespace gr::basic;
+
+    "an input routed again while an output lags resumes in step with the inputs that stayed routed"_test =
+        [](const AlignedRow& row) {
+            AlignedSelectorRig rig(2U, 2U, {0U, 0U}, {0U, 1U}, row.backPressure);
+            const std::size_t  C = rig.outputCapacity;
+            if (row.idleMonitorOnInput0) {
+                rig.connectIdleMonitor(0U);
+            }
+            rig.publish(0UZ, C);
+            rig.publish(1UZ, row.secondInputLate ? 0UZ : C);
+            rig.work();
+            rig.publish(0UZ, C);
+            rig.publish(1UZ, C);
+            rig.work();
+            if (row.relinkSecondInput) {
+                expect(rig.selector.inputs[1].disconnect().has_value()) << fatal;
+                rig.publish(0UZ, C / 2UZ);
+                rig.publish(1UZ, C / 2UZ);
+                expect(rig.sources[1].connect(rig.selector.inputs[1]).has_value()) << fatal;
+            }
+            if (row.viaEmptyMapping) {
+                rig.remap({}, {});
+                rig.work();
+            }
+            rig.remap({0U, 1U}, {0U, 1U});
+            rig.drain({1UZ});
+            rig.publish(0UZ, C / 2UZ);
+            rig.publish(1UZ, rig.published[0] - rig.published[1]);
+            rig.work();
+            rig.workUntilDrained();
+            rig.publish(0UZ, C / 2UZ);
+            rig.publish(1UZ, C / 2UZ);
+            rig.workUntilDrained();
+
+            rig.expectOutputsInStep(row.name);
+        } |
+        std::vector<AlignedRow>{{.name = "on time"}, {.name = "second input late", .secondInputLate = true}, {.name = "back pressure", .backPressure = true}, //
+            {.name = "empty mapping in between", .secondInputLate = true, .viaEmptyMapping = true}, {.name = "second input re-linked while not routed", .relinkSecondInput = true}, {.name = "idle monitor on input 0", .idleMonitorOnInput0 = true}};
+
+    "a 16-channel Selector switched from stereo to line while two sinks lag keeps its four outputs in step"_test = [] {
+        AlignedSelectorRig rig(16U, 4U, {0U, 1U, 0U, 1U}, {0U, 1U, 2U, 3U}, false);
+        const std::size_t  C = rig.outputCapacity;
+        rig.publishAll(C);
+        rig.work();
+        rig.drain({1UZ, 3UZ});
+        rig.publishAll(C);
+        rig.work();
+        rig.remap({0U, 1U, 2U, 3U}, {0U, 1U, 2U, 3U});
+        rig.drain({1UZ, 3UZ});
+        rig.publishAll(C / 2UZ);
+        rig.work();
+        rig.workUntilDrained();
+        rig.publishAll(C / 2UZ);
+        rig.workUntilDrained();
+
+        rig.expectOutputsInStep("stereo to line");
+    };
 
     "Selector<T> constructor"_test = [] {
         Selector<double> block_nop({{"name", "block_nop"}});
@@ -180,6 +341,21 @@ const boost::ut::suite SelectorTest = [] {
             .backPressure                = false,
             .nSamplesSelectorInput       = {0, 0, 0},
             .syncCombinedPorts           = false,
+            .ignoreOrder                 = false});
+    };
+
+    "inputs combined into one output while input 0 is not routed are interleaved"_test = [] {
+        execute_selector_test({.nSamples = 5,                                        //
+            .mapping                     = {{1, 0}, {2, 0}},                         //
+            .inValues                    = values({{1}, {2}, {3}}),                  //
+            .outValues                   = values({{2, 3, 2, 3, 2, 3, 2, 3, 2, 3}}), //
+            .inTags                      = {{}, {}, {}},                             //
+            .outTags                     = {{}},
+            .monitorSource               = -1U, //
+            .monitorValues               = {},  //
+            .backPressure                = false,
+            .nSamplesSelectorInput       = {0, 0, 0},
+            .syncCombinedPorts           = true,
             .ignoreOrder                 = false});
     };
 

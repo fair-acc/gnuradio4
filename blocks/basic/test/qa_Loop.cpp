@@ -918,6 +918,45 @@ const boost::ut::suite<"Case"> caseTests = [] {
         std::ignore = head.work(1UZ);
         expect(eq(take(result), 1UZ)) << "branch 1's answer is published";
     };
+
+    "active_branch names the branch of the running invocation, else of the last one, and n_branches before the first, after a change of the branch count and after a reset"_test = [] {
+        Case<float> head({{"n_branches", gr::Size_t{3U}}});
+        head.init(head.progress);
+        gr::PortOut<float>      value;
+        gr::PortOut<gr::Size_t> selector;
+        gr::PortIn<float>       branch;
+        gr::PortOut<float>      answer;
+        gr::PortIn<float>       result;
+        expect(value.connect(head.in).has_value()) << fatal;
+        expect(selector.connect(head.select).has_value()) << fatal;
+        expect(head.out[2UZ].connect(branch).has_value()) << fatal;
+        expect(answer.connect(head.next[2UZ]).has_value()) << fatal;
+        expect(head.result.connect(result).has_value()) << fatal;
+        expect(head.changeStateTo(lifecycle::State::RUNNING).has_value()) << fatal;
+        const auto send = [](auto& to, auto sample) {
+            auto span = to.template reserve<gr::SpanReleasePolicy::ProcessAll>(1UZ);
+            span[0UZ] = sample;
+            span.publish(1UZ);
+        };
+        expect(eq(head.active_branch.value, gr::Size_t{3U})) << "before the first invocation";
+
+        send(value, 1.f);
+        send(selector, gr::Size_t{2U});
+        std::ignore = head.work(1UZ);
+        expect(eq(head.active_branch.value, gr::Size_t{2U})) << "while branch 2 runs";
+        send(answer, 101.f);
+        std::ignore = head.work(1UZ);
+        expect(eq(head.active_branch.value, gr::Size_t{2U})) << "after branch 2 answered";
+        const auto setBranchCount = [&head](gr::Size_t nBranches) {
+            expect(head.settings().setStaged({{"n_branches", nBranches}}).empty());
+            std::ignore = head.settings().applyStagedParameters();
+        };
+        setBranchCount(4U);
+        expect(eq(head.active_branch.value, gr::Size_t{4U})) << "after a change of the branch count";
+        head.active_branch = 0U;
+        head.reset();
+        expect(eq(head.active_branch.value, gr::Size_t{4U})) << "after a reset";
+    };
 };
 
 struct AddConst : gr::Block<AddConst> {
