@@ -98,8 +98,21 @@ std::pmr::vector<std::string_view> CtxSettingsBase::autoUpdateParameters(Setting
 }
 
 property_map CtxSettingsBase::setStaged(const property_map& parameters) {
-    std::lock_guard lg(_mutex);
-    return stage(parameters);
+    std::lock_guard    lg(_mutex);
+    const property_map refused  = stage(parameters);
+    auto [followsTag, inserted] = _autoUpdateParameters.try_emplace(_activeCtx);
+    if (inserted) {
+        auto inherited     = getBestMatchAutoUpdateParameters(_activeCtx);
+        followsTag->second = inherited ? std::move(*inherited) : allWritableBits();
+    }
+    _autoUpdateRestoredOnRefusal.try_emplace(_activeCtx, followsTag->second);
+    for (const auto& [key, value] : parameters) {
+        const std::string_view fieldKey = gr::tag::settingsKey(key);
+        if (const SettingRow* row = findRow(fieldKey); row != nullptr && !refused.contains(fieldKey)) {
+            followsTag->second[rowIndex(*row)] = false;
+        }
+    }
+    return refused;
 }
 
 std::optional<SettingsCtx> CtxSettingsBase::activateContext(SettingsCtx ctx) {

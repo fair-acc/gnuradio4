@@ -340,7 +340,7 @@ std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& 
     }
 
     if (data->get_if(message::key::kSerializationFormat).value_or(std::string_view{}) == "yaml") {
-        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All, registry))}});
+        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All & ~BlockSerializationFlags::TagDrivenSettings, registry))}});
     }
     return toReply(reply, serializeBlock(*it, BlockSerializationFlags::All, registry));
 }
