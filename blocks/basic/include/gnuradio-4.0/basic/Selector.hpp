@@ -66,14 +66,18 @@ Example: Assuming there are 3 input ports with sample counts of 1, 2, and 3, and
 If you want to change this behavior, set `sync_combined_ports = false;`.
 In this case, samples are taken in order from each input, resulting in a sequence that copies samples sequentially from the first input, then the second, and so on.
 
+Set `sync_all_inputs = true` when the inputs are sampled together, such as the channels of one source, and the outputs are compared sample by sample.
+Every input then stays at the stream position of the routed inputs, also one that is not routed, so an input routed again resumes in step with the others, and an input behind them drops samples to catch up.
+The slowest routed input or output paces all of them; inputs of different sample rates need it off, or a second Selector.
 
-It also contains two additional ports -- `selectOut` and `monitorOut`. Port
-`selectOut` which can be used to define which input port is passed on to the
-`monitorOut` port.
+
+It also contains two additional ports -- `select` and `monitor`. Port
+`select` which can be used to define which input port is passed on to the
+`monitor` port.
 
 For uses where all input ports should be read even if they are not connected
 to any output port (thus reading and ignoring all the values from the input),
-you can set the `backPressure` property to false.
+you can set the `back_pressure` property to false.
 
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kCrossbar>;
@@ -87,14 +91,15 @@ you can set the `backPressure` property to false.
     std::vector<PortOut<T, Async>>      outputs{};
 
     // settings
-    A<gr::Size_t, "n_inputs", Visible, Doc<"variable number of inputs">, Limits<1U, 32U>>                      n_inputs  = 0U;
-    A<gr::Size_t, "n_outputs", Visible, Doc<"variable number of inputs">, Limits<1U, 32U>>                     n_outputs = 0U;
-    A<Tensor<gr::Size_t>, "map_in", Visible, Doc<"input port index to route from">>                            map_in{}; // N.B. need two vectors since pmt_t doesn't support pairs (yet!?!)
-    A<Tensor<gr::Size_t>, "map_out", Visible, Doc<"output port index to route to">>                            map_out{};
-    A<bool, "back_pressure", Doc<"true: do not consume samples from un-routed ports">>                         back_pressure       = false;
-    A<bool, "sync combined port", Doc<"true: input ports connected to the same output port are synchronised">> sync_combined_ports = true;
+    A<gr::Size_t, "n_inputs", Visible, Doc<"variable number of inputs">, Limits<1U, 32U>>                                                        n_inputs  = 0U;
+    A<gr::Size_t, "n_outputs", Visible, Doc<"variable number of inputs">, Limits<1U, 32U>>                                                       n_outputs = 0U;
+    A<Tensor<gr::Size_t>, "map_in", Visible, Doc<"input port index to route from">>                                                              map_in{}; // N.B. need two vectors since pmt_t doesn't support pairs (yet!?!)
+    A<Tensor<gr::Size_t>, "map_out", Visible, Doc<"output port index to route to">>                                                              map_out{};
+    A<bool, "back_pressure", Doc<"true: do not consume samples from un-routed ports">>                                                           back_pressure       = false;
+    A<bool, "sync combined port", Doc<"true: input ports connected to the same output port are synchronised">>                                   sync_combined_ports = true;
+    A<bool, "sync all inputs", Doc<"true: every input advances by the same count, so outputs stay sample-aligned when inputs are routed again">> sync_all_inputs     = false;
 
-    GR_MAKE_REFLECTABLE(Selector, select, inputs, monitor, outputs, n_inputs, n_outputs, map_in, map_out, back_pressure, sync_combined_ports);
+    GR_MAKE_REFLECTABLE(Selector, select, inputs, monitor, outputs, n_inputs, n_outputs, map_in, map_out, back_pressure, sync_combined_ports, sync_all_inputs);
 
     std::map<std::size_t, std::vector<std::size_t>> _internalMappingInOut{};
     std::map<std::size_t, std::vector<std::size_t>> _internalMappingOutIn{};
@@ -154,6 +159,36 @@ you can set the `backPressure` property to false.
             _selectedSrc = std::numeric_limits<std::size_t>::max();
         }
 
+        const std::size_t routedPosition = sync_all_inputs ? std::ranges::max(_internalMappingInOut | std::views::keys | std::views::transform([&ins](std::size_t inIndex) { return ins[inIndex].streamIndex; })) : 0UZ;
+        if (sync_all_inputs && std::ranges::any_of(_internalMappingInOut | std::views::keys, [&ins, routedPosition](std::size_t inIndex) { return ins[inIndex].streamIndex < routedPosition; })) {
+            for (std::size_t inIndex = 0UZ; inIndex < ins.size(); inIndex++) {
+                const std::size_t nBehind = _internalMappingInOut.contains(inIndex) ? std::min(routedPosition - ins[inIndex].streamIndex, ins[inIndex].size()) : 0UZ;
+                std::ignore               = ins[inIndex].consume(nBehind);
+                ins[inIndex].consumeTags(nBehind);
+            }
+            return work::Status::OK;
+        }
+        const std::size_t nCommon = [&] {
+            std::size_t n = std::numeric_limits<std::size_t>::max();
+            if (!sync_all_inputs) {
+                return n;
+            }
+            for (const auto& [inIndex, outIndices] : _internalMappingInOut) {
+                n = std::min(n, ins[inIndex].size());
+            }
+            for (const auto& [outIndex, inIndices] : _internalMappingOutIn) {
+                n = std::min(n, outs[outIndex].size() / inIndices.size());
+            }
+            return n;
+        }();
+        const auto nUnrouted = [&](std::size_t inIndex) {
+            if (back_pressure || !sync_all_inputs) {
+                return back_pressure ? 0UZ : ins[inIndex].size();
+            }
+            const std::size_t nextPosition = routedPosition + nCommon;
+            return ins[inIndex].streamIndex >= nextPosition ? 0UZ : std::min(nextPosition - ins[inIndex].streamIndex, ins[inIndex].size());
+        };
+
         std::vector<std::size_t> outOffsets(outs.size(), 0UZ);
         auto                     copyToOutput = [&outOffsets](std::size_t nSamplesToCopy, auto& inputSpan, auto& outputSpan, std::size_t outIndex) {
             const auto diffCount  = static_cast<std::ptrdiff_t>(nSamplesToCopy);
@@ -176,10 +211,13 @@ you can set the `backPressure` property to false.
 
         std::vector<std::size_t> nSamplesToConsume(ins.size(), std::numeric_limits<std::size_t>::max());
         if (sync_combined_ports && std::ranges::any_of(_internalMappingOutIn, [](const auto& pair) { return pair.second.size() > 1; })) {
+            for (const auto& [inIndex, outIndices] : _internalMappingInOut) {
+                nSamplesToConsume[inIndex] = nCommon;
+            }
             for (const auto& [outIndex, inIndices] : _internalMappingOutIn) {
                 std::size_t nInSamplesAvailable = std::ranges::min(inIndices | std::views::transform([&ins](std::size_t i) { return ins[i].size(); }));
                 nInSamplesAvailable             = std::min(nInSamplesAvailable, outs[outIndex].size() / inIndices.size());
-                if (std::ranges::find(inIndices, _selectedSrc) != inIndices.end()) {
+                if (!sync_all_inputs && std::ranges::find(inIndices, _selectedSrc) != inIndices.end()) {
                     nInSamplesAvailable = std::min(nInSamplesAvailable, monOut.size());
                 }
                 for (const std::size_t inIndex : inIndices) {
@@ -209,7 +247,7 @@ you can set the `backPressure` property to false.
                 } else if (inIndices.size() > 1) {
                     auto&       outSpan           = outs[outIndex];
                     std::size_t nSamplesToPublish = 0UZ;
-                    for (std::size_t iS = 0UZ; iS < nSamplesToConsume[0]; iS++) {
+                    for (std::size_t iS = 0UZ; iS < nSamplesToConsume[inIndices[0]]; iS++) {
                         for (const std::size_t inIndex : inIndices) {
                             outSpan[nSamplesToPublish] = ins[inIndex][iS];
                             for (const auto& tag : ins[inIndex].rawTags()) {
@@ -227,8 +265,8 @@ you can set the `backPressure` property to false.
         } else {
             for (const auto& [inIndex, outIndices] : _internalMappingInOut) {
                 InputSpanLike auto& inSpan         = ins[inIndex];
-                std::size_t         monOutSize     = _selectedSrc == inIndex ? monOut.size() : std::numeric_limits<std::size_t>::max();
-                std::size_t         nSamplesToCopy = std::min({inSpan.size(), monOutSize, //
+                std::size_t         monOutSize     = _selectedSrc == inIndex && !sync_all_inputs ? monOut.size() : std::numeric_limits<std::size_t>::max();
+                std::size_t         nSamplesToCopy = std::min({inSpan.size(), monOutSize, nCommon, //
                             std::ranges::min(outIndices | std::views::transform([&](std::size_t outIndex) { return outs[outIndex].size() - outOffsets[outIndex]; }))});
 
                 for (const std::size_t outIndex : outIndices) {
@@ -239,16 +277,20 @@ you can set the `backPressure` property to false.
         }
 
         if (_selectedSrc < ins.size()) {
-            auto&       inSpan         = ins[_selectedSrc];
-            std::size_t nSamplesToCopy = std::min({inSpan.size(), monOut.size(), nSamplesToConsume[_selectedSrc]});
+            auto& inSpan = ins[_selectedSrc];
+            if (sync_all_inputs && nSamplesToConsume[_selectedSrc] == std::numeric_limits<std::size_t>::max()) {
+                nSamplesToConsume[_selectedSrc] = nUnrouted(_selectedSrc);
+            }
+            const std::size_t nSamplesToCopy = std::min({inSpan.size(), monOut.size(), nSamplesToConsume[_selectedSrc]});
             copyToOutput(nSamplesToCopy, inSpan, monOut, std::numeric_limits<std::size_t>::max());
-            nSamplesToConsume[_selectedSrc] = nSamplesToCopy;
+            if (!sync_all_inputs) {
+                nSamplesToConsume[_selectedSrc] = nSamplesToCopy;
+            }
         }
 
         for (std::size_t inIndex = 0UZ; inIndex < ins.size(); inIndex++) {
-            const std::size_t nBackPressure = back_pressure ? 0UZ : ins[inIndex].size();
-            const std::size_t nFinal        = nSamplesToConsume[inIndex] == std::numeric_limits<std::size_t>::max() ? nBackPressure : nSamplesToConsume[inIndex];
-            std::ignore                     = ins[inIndex].consume(nFinal);
+            const std::size_t nFinal = nSamplesToConsume[inIndex] == std::numeric_limits<std::size_t>::max() ? nUnrouted(inIndex) : nSamplesToConsume[inIndex];
+            std::ignore              = ins[inIndex].consume(nFinal);
             ins[inIndex].consumeTags(nFinal);
         }
         return work::Status::OK;
