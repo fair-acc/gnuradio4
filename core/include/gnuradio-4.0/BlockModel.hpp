@@ -587,6 +587,7 @@ public:
      * @param portIdx port index [0, blockInputTypes().size()[
      * @param nSamples number of samples to be primed/injected
      * @return number of samples actually primed (may be < count) or an Error.
+     * @pre no work() of this block runs concurrently: before the start, or under the scheduler's work quiescence
      */
     [[nodiscard]] virtual std::expected<std::size_t, gr::Error> primeInputPort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept = 0;
 
@@ -621,6 +622,8 @@ public:
     [[nodiscard]] virtual bool offersDevicePath() const noexcept { return true; }
     /// Appended last, per the vtable-ABI note above.
     virtual void isolateAfterError() noexcept { std::ignore = changeStateTo(lifecycle::State::REQUESTED_STOP); }
+    /// Appended last, per the vtable-ABI note above.
+    [[nodiscard]] virtual bool stoppedForLackOfReaders() const noexcept { return false; }
 };
 
 namespace serialization_fields {
@@ -963,6 +966,8 @@ public:
         std::ignore = blockRef().changeStateTo(lifecycle::State::REQUESTED_STOP);
         blockRef().publishEoS();
     }
+
+    [[nodiscard]] bool stoppedForLackOfReaders() const noexcept override { return blockRef()._stoppedForLackOfReaders; }
 };
 
 namespace detail {
