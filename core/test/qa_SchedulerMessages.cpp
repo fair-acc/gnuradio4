@@ -61,7 +61,11 @@ public:
         }
     }
 
-    ~TestScheduler() { stop(); }
+    ~TestScheduler() {
+        if (std::expected<void, gr::Error> result = stop(); !result) {
+            boost::ut::expect(false) << std::format("scheduler.runAndWait() failed:\n{}\n", result.error());
+        }
+    }
 
     TestScheduler(const TestScheduler&)            = delete;
     TestScheduler& operator=(const TestScheduler&) = delete;
@@ -84,16 +88,9 @@ public:
         expect(scheduler_.state() == gr::lifecycle::State::RUNNING) << "scheduler thread up and running";
     }
 
-    void stop() {
-        using namespace boost::ut;
+    std::expected<void, gr::Error> stop() {
         scheduler_.requestStop();
-
-        if (schedulerRet_.valid()) {
-            auto result = schedulerRet_.get(); // this joins the thread
-            if (!result.has_value()) {
-                expect(false) << std::format("scheduler.runAndWait() failed:\n{}\n", result.error());
-            }
-        }
+        return schedulerRet_.valid() ? schedulerRet_.get() : std::expected<void, gr::Error>{}; // get() joins the thread
     }
 
     auto&                          scheduler() { return scheduler_; }
@@ -573,6 +570,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         const std::optional<Message> refusal = testing::waitForReply(scheduler.fromScheduler, carriesRefusal, 10s);
         expect(refusal.has_value()) << "the client is told why the group did not start";
         expect(awaitCondition(10s, [&scheduler] { return scheduler.state() == lifecycle::State::ERROR; })) << std::format("the graph stops with an error, in {}", gr::meta::enumName(scheduler.state()).value_or("?"));
+        expect(!scheduler.stop().has_value()) << "runAndWait() reports that the run ended in an error";
     };
 
     "Group block into *managed* subgraph, singlethreaded"_test         = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(); };
@@ -743,7 +741,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(awaitCondition(4s, [&sink, progressBeforeRestart] { return sink.progress->value() > progressBeforeRestart; })) << "doubly nested subgraph should still have connected edges";
 
         // job lists must be rebuilt from all the nested graphs
-        scheduler.stop();
+        expect(scheduler.stop().has_value());
         const auto progressAfterStop = sink.progress->value();
         scheduler.run();
         expect(awaitCondition(4s, [&sink, progressAfterStop] { return sink.progress->value() > progressAfterStop; })) << "doubly nested subgraph should still have connected edges after restart";
@@ -1062,7 +1060,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(awaitCondition(4s, [&source] { return source.state() == lifecycle::State::RUNNING; })) << "the re-parented source is adopted by this scheduler and runs again";
 
         // restart because the job lists need to be rebuilt from the graph
-        scheduler.stop();
+        expect(scheduler.stop().has_value());
         scheduler.run();
         const auto progressAfterRestart = sink.progress->value();
         expect(awaitCondition(4s, [&sink, progressAfterRestart] { return sink.progress->value() > progressAfterRestart; })) << "data flows through the re-parented blocks after the restart";
@@ -1765,7 +1763,7 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
             return true;
         });
 
-    scheduler.stop();
+    expect(scheduler.stop().has_value());
 
     // return to initial state
     expect(scheduler.changeStateTo(lifecycle::State::INITIALISED).has_value()) << "could switch to INITIALISED?";
@@ -1777,7 +1775,7 @@ const boost::ut::suite MoreTopologyGraphTests = [] {
     expect(scheduler.state() == lifecycle::State::RUNNING) << "scheduler thread up and running";
 
     // we must stop the scheduler before looking at edges() because it is doing connectPendingEdges()
-    scheduler.stop();
+    expect(scheduler.stop().has_value());
 
     for (const auto& edge : scheduler.graph().edges()) {
         std::println("edge in list({}): {}", scheduler.graph().edges().size(), edge);

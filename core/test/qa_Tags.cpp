@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <future>
 #include <iterator>
 #include <memory_resource>
 #include <ranges>
@@ -709,6 +710,107 @@ const boost::ut::suite<"EndOfStreamLookup"> _endOfStreamLookup = [] {
         expect(sched.runAndWait().has_value());
         expect(eq(sink._nSamplesProduced, kSamples)) << "the stream ended -- its end-of-stream tag was not dropped from a full tag ring -- and with its last sample";
         expect(ge(reader._endOfStreamSeen, 1UZ));
+    };
+};
+
+struct TagBurstSource : gr::Block<TagBurstSource> {
+    gr::PortOut<float> out;
+    gr::Size_t         n_tags = 1U;
+
+    GR_MAKE_REFLECTABLE(TagBurstSource, out, n_tags);
+
+    std::size_t _nSamplesPublished = 0UZ;
+
+    gr::work::Status processBulk(gr::OutputSpanLike auto& outSpan) {
+        const std::size_t nSamples = std::min<std::size_t>(n_tags, outSpan.size());
+        for (std::size_t i = 0UZ; i < nSamples; ++i) {
+            outSpan[i] = static_cast<float>(i);
+        }
+        for (std::size_t k = 0UZ; k < n_tags; ++k) {
+            outSpan.publishTag(gr::property_map{{"burst", static_cast<gr::Size_t>(k)}}, k * nSamples / n_tags);
+        }
+        outSpan.publish(nSamples);
+        _nSamplesPublished = nSamples;
+        return gr::work::Status::DONE;
+    }
+};
+
+struct TagBurstForwarder : gr::Block<TagBurstForwarder> {
+    gr::PortIn<float>  in;
+    gr::PortOut<float> out;
+    gr::Size_t         n_tags = 1U;
+
+    GR_MAKE_REFLECTABLE(TagBurstForwarder, in, out, n_tags);
+
+    bool _burstPublished = false;
+
+    gr::work::Status processBulk(gr::InputSpanLike auto& inSpan, gr::OutputSpanLike auto& outSpan) {
+        const std::size_t nSamples = std::min(inSpan.size(), outSpan.size());
+        std::ranges::copy_n(inSpan.begin(), static_cast<std::ptrdiff_t>(nSamples), outSpan.begin());
+        if (!_burstPublished && nSamples > 0UZ) {
+            for (std::size_t k = 0UZ; k < n_tags; ++k) {
+                outSpan.publishTag(gr::property_map{{"burst", static_cast<gr::Size_t>(k)}}, nSamples - 1UZ);
+            }
+            _burstPublished = true;
+        }
+        std::ignore = inSpan.consume(nSamples);
+        outSpan.publish(nSamples);
+        return gr::work::Status::OK;
+    }
+};
+
+struct OneSampleSink : gr::Block<OneSampleSink> {
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(OneSampleSink, in);
+
+    std::size_t _nSamplesConsumed = 0UZ;
+
+    gr::work::Status processBulk(gr::InputSpanLike auto& inSpan) {
+        const std::size_t nConsumed = std::min(inSpan.size(), 1UZ);
+        std::ignore                 = inSpan.consume(nConsumed);
+        _nSamplesConsumed += nConsumed;
+        return gr::work::Status::OK;
+    }
+};
+
+const boost::ut::suite<"EndOfStreamAfterTagBurst"> _endOfStreamAfterTagBurst = [] {
+    using namespace boost::ut;
+    using namespace std::chrono_literals;
+    using namespace gr::testing;
+
+    const auto finishesWithin10s = [](GraphFixture<>& fixture, std::string_view scenario) {
+        auto run = std::async(std::launch::async, [&fixture] { return fixture.run(); });
+        if (run.wait_for(10s) == std::future_status::timeout) {
+            fixture.scheduler().requestStop();
+            expect(false) << std::format("{}: the graph did not finish within 10 s, so the end-of-stream tag was lost", scenario);
+        }
+        return run.get().has_value();
+    };
+
+    "a block that publishes more tags in its last call than the tag ring holds still ends the stream"_test = [&finishesWithin10s] {
+        for (const gr::Size_t nTags : {1U, 64U, 65U, 4095U, 4096U, 4097U, 20000U}) {
+            GraphFixture<> fixture;
+            auto&          source = fixture.emplace<TagBurstSource>({{"n_tags", nTags}});
+            auto&          sink   = fixture.emplace<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", false}, {"verbose_console", false}});
+            expect(fixture.connect<"out", "in">(source, sink).has_value());
+
+            expect(finishesWithin10s(fixture, std::format("{} tags", nTags))) << nTags;
+            expect(eq(sink._nSamplesProduced, source._nSamplesPublished)) << std::format("{} tags: every published sample arrives before the stream ends", nTags);
+        }
+    };
+
+    "a block whose tag ring is still full when the end of the stream arrives from upstream passes it on"_test = [&finishesWithin10s] {
+        constexpr gr::Size_t kSamples = 200U;
+        GraphFixture<>       fixture;
+        auto&                source    = fixture.emplace<CountingSource<float>>({{"n_samples_max", kSamples}});
+        auto&                forwarder = fixture.emplace<TagBurstForwarder>({{"n_tags", gr::Size_t(5000)}});
+        auto&                sink      = fixture.emplace<OneSampleSink>();
+        expect(fixture.connect<"out", "in">(source, forwarder).has_value());
+        expect(fixture.connect<"out", "in">(forwarder, sink).has_value());
+
+        expect(finishesWithin10s(fixture, "upstream end of stream"));
+        expect(eq(sink._nSamplesConsumed, std::size_t{kSamples})) << "every sample arrives before the stream ends";
     };
 };
 

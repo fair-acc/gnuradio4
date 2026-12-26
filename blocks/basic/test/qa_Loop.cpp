@@ -392,6 +392,35 @@ const boost::ut::suite<"Loop"> loopTests = [] {
         expect(eq(innerBody.passes.load(), 6UZ)) << "each outer pass runs the inner region to its limit";
     };
 
+    "a Loop in a device group runs its passes at the body's pace, not at the scheduler's idle wake-ups"_test = []<typename TSchedulerType>() {
+        using TScheduler = typename TSchedulerType::type;
+        gr::Graph inner;
+        auto&     loop = inner.emplaceBlock<Loop<float>>({{"name", std::string("loop")}, {"max_iterations", gr::Size_t{1000U}}});
+        auto&     body = inner.emplaceBlock<Add>({{"name", std::string("body")}});
+        expect(inner.connect<"out", "in">(loop, body).has_value());
+        expect(inner.connect<"out", "next">(body, loop).has_value());
+        gr::Graph  graph;
+        auto&      source = graph.emplaceBlock<Source>({{"n_samples_max", gr::Size_t{1U}}, {"values", gr::Tensor<float>(gr::data_from, {0.f})}, {"mark_tag", false}});
+        auto&      sink   = graph.emplaceBlock<Sink>({{"log_samples", true}});
+        const auto region = addRegion(graph, std::move(inner));
+        link(graph, source.unique_name, "out", region, "loop:in");
+        link(graph, region, "loop:result", sink.unique_name, "in");
+
+        TScheduler scheduler;
+        expect(scheduler.exchange(std::move(graph)).has_value()) << fatal;
+        auto       runner   = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        while (body.passes.load() < 1000UZ && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+        }
+        expect(eq(body.passes.load(), 1000UZ)) << std::format("{}: an adding body ran {} of 1000 passes in 10 s, as if each pass waited for a wake-up", gr::meta::type_name<TScheduler>(), body.passes.load());
+        if (runner.wait_for(10s) != std::future_status::ready) {
+            scheduler.requestStop();
+        }
+        expect(runner.get().has_value());
+        expect(sink._samples == std::vector{1000.f}) << std::format("{}", sink._samples);
+    } | std::tuple<std::type_identity<gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded>>, std::type_identity<gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreaded>>, std::type_identity<gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreadedBlocking>>, std::type_identity<gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multiThreadedBlocking>>>{};
+
     "a Repeat pass takes one group work() call, a tested pass two"_test = [] {
         const auto passesPerStep = [](std::optional<float> whileBelow) {
             gr::Graph inner;
@@ -707,10 +736,10 @@ const boost::ut::suite<"Loop"> loopTests = [] {
             runner.join();
         };
         const auto deadline = std::chrono::steady_clock::now() + 10s;
-        while (body.passes.load() < 100UZ && std::chrono::steady_clock::now() < deadline) {
+        while (body.passes.load() <= 100UZ && std::chrono::steady_clock::now() < deadline) { // the head counts a pass once the body's answer is back, one behind the body
             std::this_thread::sleep_for(1ms);
         }
-        expect(ge(body.passes.load(), 100UZ)) << "the loop runs before it is asked";
+        expect(gt(body.passes.load(), 100UZ)) << "the loop runs before it is asked";
 
         gr::emit<gr::message::Command::Get>(toScheduler, gr::property_map{}, {.endpoint = gr::block::property::kSetting, .serviceName = "loop"});
         const std::optional<gr::Message> settings = replyOn(gr::block::property::kSetting);

@@ -848,6 +848,7 @@ public:
     bool                                                                                                         _dispatchInterrupt = false;
     property_map                                                                                                 _pendingOutputTag{};
     property_map                                                                                                 _pendingForwardTags{};
+    bool                                                                                                         _endOfStreamPending = false;     // no tag slot was free: the next call publishes it before stopping
     [[no_unique_address]] std::conditional_t<StrideControl::kEnabled, std::vector<property_map>, std::monostate> _strideSkippedTags{};            // tags of samples a stride skipped, for the next output
     bool                                                                                                         _computeDomainIsDevice  = false; // cached on settings apply: compute_domain selects a device backend
     bool                                                                                                         _deviceBulkSerialWarned = false; // warn-once that a framework processBulk runs as one work item
@@ -2085,6 +2086,18 @@ public:
         return ProcessOneResult{lifecycle::isShuttingDown(this->state()) ? DONE : OK, nProcessed, nProcessed};
     }
 
+    [[nodiscard]] bool hasTagSlotForEndOfStream() noexcept {
+        bool fits = true;
+        for_each_port(
+            [&fits](PortLike auto& outPort) {
+                if constexpr (!std::remove_cvref_t<decltype(outPort)>::kIsMultiProducer) {
+                    fits = fits && (!outPort.isConnected() || outPort.tagWriter().available() > 0UZ);
+                }
+            },
+            outputPorts<PortType::STREAM>(&self()));
+        return fits;
+    }
+
     [[nodiscard]] bool hasNoDownStreamConnectedChildren() const noexcept {
         std::size_t nMandatoryChildren          = 0UZ;
         std::size_t nMandatoryConnectedChildren = 0UZ;
@@ -2338,6 +2351,7 @@ public:
         if (transition && newState == INITIALISED) {
             _deviceShadow.epoch = device::DeviceBlockShadow::kNeverRefreshed;
             _deviceContext      = nullptr; // the decision is scoped to a run too, or a restart inherits the last one
+            _endOfStreamPending = false;
         }
         return transition;
     }
@@ -2608,8 +2622,24 @@ public:
         // if the block state changed to DONE, publish EOS tag on the next sample
         if (userReturnStatus == DONE) {
             drainDeviceWork();
-            this->setAndNotifyState(lifecycle::State::STOPPED);
-            publishEoS(outputSpans);
+            bool endOfStreamFits = true;
+            for_each_writer_span(
+                [&endOfStreamFits](auto& outSpan) {
+                    if constexpr (!std::remove_cvref_t<decltype(outSpan)>::isMultiProducerStrategy()) {
+                        endOfStreamFits = endOfStreamFits && (!outSpan.isConnected || outSpan.tagsPublished < outSpan.tags.size());
+                    }
+                },
+                outputSpans);
+            if (endOfStreamFits) {
+                this->setAndNotifyState(lifecycle::State::STOPPED);
+                publishEoS(outputSpans);
+            } else {
+                _endOfStreamPending = true;
+                if (!lifecycle::isShuttingDown(this->state())) {
+                    emitErrorMessageIfAny("work(): DONE without a free tag slot -> REQUESTED_STOP", this->changeStateTo(lifecycle::State::REQUESTED_STOP));
+                }
+                userReturnStatus = OK;
+            }
         }
     }
 
@@ -2639,6 +2669,13 @@ public:
                 return work::Result{requestedWork, 0UZ, work::Status::ERROR};
             }
             if (currentState == lifecycle::State::REQUESTED_STOP) {
+                if (_endOfStreamPending) {
+                    if (!hasTagSlotForEndOfStream()) {
+                        return work::Result{requestedWork, 0UZ, work::Status::INSUFFICIENT_OUTPUT_ITEMS};
+                    }
+                    publishEoS();
+                    _endOfStreamPending = false;
+                }
                 emitErrorMessageIfAny("work(): REQUESTED_STOP -> STOPPED", this->changeStateTo(lifecycle::State::STOPPED));
             }
             if (this->state() == lifecycle::State::STOPPED) {
@@ -2709,8 +2746,12 @@ public:
                 _strideSkippedTags.clear(); // a gap running into the end of the stream has no output left to carry its tags
             }
             emitErrorMessageIfAny("work(): EOS tag arrived -> REQUESTED_STOP", this->changeStateTo(lifecycle::State::REQUESTED_STOP));
-            publishEoS();
             drainDeviceWork();
+            if (!hasTagSlotForEndOfStream()) {
+                _endOfStreamPending = true;
+                return {requestedWork, 0UZ, INSUFFICIENT_OUTPUT_ITEMS};
+            }
+            publishEoS();
             this->setAndNotifyState(lifecycle::State::STOPPED);
             if (!limits.isEosPresent && !limits.asyncEoS) {
                 disconnectFromUpStreamParents();
@@ -2723,10 +2764,11 @@ public:
             return {requestedWork, 0UZ, limits.resampledStatus};
         }
 
-        std::size_t  processedIn  = limits.resampledIn;
-        std::size_t  processedOut = limits.resampledOut;
-        work::Status userReturnStatus;
-        { // reservations must be destroyed before releasing a finished producer's writer
+        std::size_t                processedIn  = limits.resampledIn;
+        std::size_t                processedOut = limits.resampledOut;
+        work::Status               userReturnStatus;
+        std::optional<std::size_t> movedByBody; // set when no synchronous port bounds the call, so the counts above are unbounded
+        {                                       // reservations must be destroyed before releasing a finished producer's writer
             auto inputSpans  = prepareStreams(inputPorts<PortType::STREAM>(&self()), processedIn);
             auto outputSpans = prepareStreams(outputPorts<PortType::STREAM>(&self()), processedOut);
 
@@ -2750,15 +2792,22 @@ public:
             userReturnStatus = dispatchProcessing(inputSpans, outputSpans, processedIn, processedOut);
 
             work::sanitiseProcessStatus(userReturnStatus, processedIn, processedOut);
+            if (processedIn == std::numeric_limits<std::size_t>::max() || processedOut == std::numeric_limits<std::size_t>::max()) {
+                std::size_t nMoved = 0UZ;
+                for_each_reader_span([&nMoved](auto& in) { nMoved = in.isConsumeRequested() ? std::max(nMoved, in.nRequestedSamplesToConsume()) : nMoved; }, inputSpans);
+                for_each_writer_span([&nMoved](auto& out) { nMoved = out.isPublishRequested() ? std::max(nMoved, out.nRequestedSamplesToPublish()) : nMoved; }, outputSpans);
+                movedByBody = nMoved;
+            }
             finaliseIO(inputSpans, outputSpans, userReturnStatus, processedIn, processedOut, limits.resampledIn);
         }
         if (userReturnStatus == DONE) [[unlikely]] {
             disconnectFromUpStreamParents(); // now, not at the next call: a worker whose blocks are all done never calls again
             releaseSharedDownstreamRings();
+            notifyProgress(); // a parked upstream that lost its last reader runs once more to stop
         }
 
         constexpr bool kIsSourceBlock = TInputTypes::size.value == 0;
-        std::size_t    performedWork  = work::computePerformedWork(userReturnStatus, processedIn, processedOut, kIsSourceBlock);
+        std::size_t    performedWork  = movedByBody ? (userReturnStatus == OK ? *movedByBody : 0UZ) : work::computePerformedWork(userReturnStatus, processedIn, processedOut, kIsSourceBlock);
         if (performedWork > 0UZ) {
             notifyProgress();
         }

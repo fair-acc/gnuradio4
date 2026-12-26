@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <mutex>
 
 using TraceVectorType = std::vector<std::string>;
@@ -112,6 +113,18 @@ struct Scale : public gr::Block<Scale<T>> {
         tracer->trace(this->name);
         return a * scale_factor;
     }
+};
+
+template<typename T>
+struct RefusesToStart : gr::Block<RefusesToStart<T>> {
+    gr::PortIn<T>  in;
+    gr::PortOut<T> out;
+
+    GR_MAKE_REFLECTABLE(RefusesToStart, in, out);
+
+    std::expected<void, gr::Error> start() { return std::unexpected(gr::Error("no calibration file")); }
+
+    [[nodiscard]] constexpr T processOne(T a) const noexcept { return a; }
 };
 
 template<typename T>
@@ -666,6 +679,24 @@ struct DrainRecorder : gr::Block<DrainRecorder> { // the first quiescence drain 
     constexpr void processOne(float) const noexcept {}
 };
 
+struct HeldSink : gr::Block<HeldSink> {
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(HeldSink, in);
+
+    std::shared_ptr<std::atomic<bool>> released = std::make_shared<std::atomic<bool>>(false);
+    gr::Sequence                       pollCount{0};
+    std::size_t                        nSamples = 0UZ;
+
+    gr::work::Status processBulk(gr::InputSpanLike auto& input) noexcept {
+        pollCount.incrementAndGet();
+        const std::size_t nTaken = released->load() ? input.size() : 0UZ;
+        std::ignore              = input.consume(nTaken);
+        nSamples += nTaken;
+        return gr::work::Status::OK;
+    }
+};
+
 struct SampleCounter : gr::Block<SampleCounter> {
     gr::PortIn<float> in;
     std::size_t       nSamples = 0UZ;
@@ -712,6 +743,94 @@ struct HoldSecondTask : gr::thread_pool::TaskExecutor { // runs every task on it
     [[nodiscard]] uint32_t                      maxThreads() const override { return 2U; }
     void                                        requestShutdown() override {}
     [[nodiscard]] bool                          isShutdown() const override { return false; }
+};
+
+const boost::ut::suite<"SchedulerEdgesByName"> SchedulerEdgesByNameTests = [] {
+    using namespace boost::ut;
+    using namespace std::chrono_literals;
+
+    const auto runWithin10s = [](gr::scheduler::Simple<>& scheduler, std::string_view scenario) {
+        auto run = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+        if (run.wait_for(10s) == std::future_status::timeout) {
+            scheduler.requestStop();
+            expect(false) << std::format("{}: runAndWait() did not return within 10 s", scenario);
+        }
+        return run.get();
+    };
+
+    "a graph with an edge to a port that does not exist fails to run instead of running forever"_test = [&runWithin10s] {
+        struct Case {
+            std::string_view scenario;
+            std::string_view sourcePort;
+            std::string_view destinationPort;
+        };
+        constexpr std::array kCases{Case{"wrong destination name", "out", "inn"}, Case{"wrong source name", "outt", "in"}};
+        for (const Case& row : kCases) {
+            gr::Graph graph;
+            auto&     source = graph.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+            auto&     copy   = graph.emplaceBlock<gr::testing::Copy<float>>();
+            auto&     sink   = graph.emplaceBlock<gr::testing::CountingSink<float>>();
+            expect(graph.connect<"out", "in">(source, copy).has_value());
+            std::ignore = graph.connect(copy, gr::PortDefinition(std::string(row.sourcePort)), sink, gr::PortDefinition(std::string(row.destinationPort)));
+
+            gr::scheduler::Simple<> scheduler;
+            expect(scheduler.exchange(std::move(graph)).has_value());
+            expect(!runWithin10s(scheduler, row.scenario).has_value()) << std::format("{}: runAndWait() reports the edge it could not connect", row.scenario);
+        }
+    };
+
+    "a graph whose scheduled sub-graph has an edge to a port that does not exist fails to run instead of running forever"_test = [&runWithin10s] {
+        for (const std::string_view destinationPort : {std::string_view("in"), std::string_view("inn")}) {
+            gr::Graph inner;
+            auto&     source = inner.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+            auto&     sink   = inner.emplaceBlock<gr::testing::CountingSink<float>>();
+            std::ignore      = inner.connect(source, gr::PortDefinition("out"), sink, gr::PortDefinition(std::string(destinationPort)));
+
+            gr::Graph outer;
+            auto      wrapper = std::make_shared<gr::SchedulerWrapper<gr::scheduler::Simple<>>>();
+            wrapper->setGraph(std::move(inner));
+            std::ignore = outer.addBlock(wrapper);
+
+            gr::scheduler::Simple<> scheduler;
+            expect(scheduler.exchange(std::move(outer)).has_value());
+            const auto       ran           = runWithin10s(scheduler, destinationPort);
+            const gr::Size_t expectedCount = destinationPort == "in" ? gr::Size_t(1000) : gr::Size_t(0);
+            expect(eq(sink.count.value, expectedCount)) << std::format("'{}': a correct sub-graph runs to its end, one with a refused edge carries nothing", destinationPort);
+            expect(eq(ran.has_value(), destinationPort == "in")) << std::format("'{}': runAndWait() reports the sub-graph's edge it could not connect, and only that", destinationPort);
+        }
+    };
+
+    "a block that refuses to start fails the run with its name and its reason"_test = [&runWithin10s] {
+        gr::Graph graph;
+        auto&     source  = graph.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+        auto&     refuses = graph.emplaceBlock<RefusesToStart<float>>();
+        auto&     sink    = graph.emplaceBlock<gr::testing::CountingSink<float>>();
+        expect(graph.connect<"out", "in">(source, refuses).has_value());
+        expect(graph.connect<"out", "in">(refuses, sink).has_value());
+
+        gr::scheduler::Simple<> scheduler;
+        expect(scheduler.exchange(std::move(graph)).has_value());
+        const std::expected<void, gr::Error> ran = runWithin10s(scheduler, "block refuses to start");
+        expect(!ran.has_value() && ran.error().message.contains(refuses.unique_name.value()) && ran.error().message.contains("no calibration file")) << std::format("runAndWait() names the block and its reason, got: {}", ran.has_value() ? std::string("no error") : ran.error().message);
+    };
+
+    "a graph whose scheduled sub-graph is in ERROR before the start finishes instead of running forever"_test = [&runWithin10s] {
+        gr::Graph inner;
+        auto&     source = inner.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+        auto&     sink   = inner.emplaceBlock<gr::testing::CountingSink<float>>();
+        expect(inner.connect<"out", "in">(source, sink).has_value());
+
+        gr::Graph outer;
+        auto      wrapper = std::make_shared<gr::SchedulerWrapper<gr::scheduler::Simple<>>>();
+        wrapper->setGraph(std::move(inner));
+        expect(wrapper->blockRef().changeStateTo(gr::lifecycle::State::ERROR).has_value());
+        std::ignore = outer.addBlock(wrapper);
+
+        gr::scheduler::Simple<> scheduler;
+        expect(scheduler.exchange(std::move(outer)).has_value());
+        expect(!runWithin10s(scheduler, "sub-graph in ERROR").has_value()) << "the run reports the sub-graph's error";
+        expect(eq(sink.count.value, gr::Size_t(0))) << "a sub-graph in ERROR carries nothing";
+    };
 };
 
 const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
@@ -1229,6 +1348,39 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
         } else {
             expect(gt(polls, blockingPollBound)) << std::format("{} polls for {} progress changes", polls, wakeUps);
         }
+    } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
+
+    "a run ends once its last worker finishes, not one idle time-out after the first worker finished"_test = []<typename TPolicy> {
+        using namespace gr;
+        using namespace std::chrono_literals;
+        Graph flow;
+        auto& source  = flow.emplaceBlock<CountSource<float>>({{"n_samples_max", gr::Size_t{1U}}});
+        auto& held    = flow.emplaceBlock<HeldSink>();
+        source.tracer = std::make_shared<Tracer>();
+        expect(flow.connect<"out", "in">(source, held).has_value());
+
+        scheduler::Simple<TPolicy::value> sched({{"timeout_ms", gr::Size_t{60'000U}}, {"watchdog_timeout", gr::Size_t{20U}}});
+        expect(sched.exchange(std::move(flow)).has_value()) << fatal;
+        auto runner = std::async(std::launch::async, [&sched] { return sched.runAndWait(); });
+
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (lifecycle::isActive(source.state()) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+        }
+        expect(!lifecycle::isActive(source.state())) << "the one-sample source did not finish within 5 s";
+        const std::size_t pollsAtSourceStop = held.pollCount.value();
+        while (held.pollCount.value() < pollsAtSourceStop + 3UZ && std::chrono::steady_clock::now() < deadline) { // the source's worker goes idle meanwhile
+            std::this_thread::sleep_for(1ms);
+        }
+        held.released->store(true);
+
+        const bool ended = runner.wait_for(5s) == std::future_status::ready;
+        expect(ended) << std::format("{}: the run did not end within 5 s of releasing its last sample", gr::meta::type_name<decltype(sched)>());
+        if (!ended) {
+            sched.requestStop();
+        }
+        expect(runner.get().has_value());
+        expect(eq(held.nSamples, 1UZ));
     } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
 
     "a message and a stop wake the parked workers of a blocking scheduler"_test = []<typename TPolicy> {
