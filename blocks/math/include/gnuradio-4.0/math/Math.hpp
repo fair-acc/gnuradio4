@@ -91,16 +91,16 @@ struct ElementwiseIcon<std::bit_and<T>> {
     using type = gr::BlockIcon<gr::glyph::kAnd>;
 };
 
-GR_REGISTER_BLOCK("gr::blocks::math::AddConst", gr::blocks::math::ConstOp, ([T], std::plus<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
-GR_REGISTER_BLOCK("gr::blocks::math::SubtractConst", gr::blocks::math::ConstOp, ([T], std::minus<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
+GR_REGISTER_BLOCK("gr::blocks::math::AddConst", gr::blocks::math::ConstOp, ([T], std::plus<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
+GR_REGISTER_BLOCK("gr::blocks::math::SubtractConst", gr::blocks::math::ConstOp, ([T], std::minus<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::AddPair", gr::blocks::math::PairOp, ([T], std::plus<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::SubtractPair", gr::blocks::math::PairOp, ([T], std::minus<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::MultiplyPair", gr::blocks::math::PairOp, ([T], std::multiplies<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::DividePair", gr::blocks::math::PairOp, ([T], std::divides<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::Mixer", gr::blocks::math::PairOp, ([T], gr::blocks::math::Mixes<[T]>), [ float, double, std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::MultiplyConjugate", gr::blocks::math::PairOp, ([T], gr::blocks::math::MultipliesConjugate<[T]>), [ std::complex<float>, std::complex<double>, gr::complex<float>, gr::complex<double> ])
-GR_REGISTER_BLOCK("gr::blocks::math::MultiplyConst", gr::blocks::math::ConstOp, ([T], std::multiplies<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
-GR_REGISTER_BLOCK("gr::blocks::math::DivideConst", gr::blocks::math::ConstOp, ([T], std::divides<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, gr::UncertainValue<float>, gr::UncertainValue<double>, std::complex<float>, std::complex<double> ])
+GR_REGISTER_BLOCK("gr::blocks::math::MultiplyConst", gr::blocks::math::ConstOp, ([T], std::multiplies<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
+GR_REGISTER_BLOCK("gr::blocks::math::DivideConst", gr::blocks::math::ConstOp, ([T], std::divides<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::AndConst", gr::blocks::math::ConstOp, ([T], std::bit_and<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t ])
 
 template<typename T, typename op>
