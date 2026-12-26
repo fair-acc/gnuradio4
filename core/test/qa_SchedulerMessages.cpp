@@ -6,6 +6,7 @@
 
 #include <gnuradio-4.0/DeviceGroup.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/basic/SignalGenerator.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
@@ -30,6 +31,16 @@ TestContext* context = new TestContext(paths{}, // plugin files
 
 const auto plainSubGraphInserted   = context->registry.insert<gr::Graph>();
 const auto simpleSchedulerInserted = context->registry.insert<gr::scheduler::Simple<>>();
+
+struct LoopSum : gr::Block<LoopSum> {
+    gr::PortIn<float>  in0;
+    gr::PortIn<float>  in1;
+    gr::PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(LoopSum, in0, in1, out);
+
+    [[nodiscard]] constexpr float processOne(float a, float b) const noexcept { return a + b; }
+};
 
 template<gr::scheduler::ExecutionPolicy policy = gr::scheduler::ExecutionPolicy::singleThreaded>
 class TestScheduler {
@@ -1182,6 +1193,99 @@ const boost::ut::suite TopologyGraphTests = [] {
                     {gr::message::key::kType, "doesnt_exist::multiply<float32>"}, {gr::message::key::kProperties, property_map{}}},
                 ReplyChecker{.expectedEndpoint = scheduler::property::kReplaceBlock, .expectedHasData = false});
         };
+    };
+
+    "a feedback loop a client closes between two running blocks is primed and carries samples"_test = [&] {
+        gr::Graph flow;
+        auto&     source = flow.emplaceBlock<gr::testing::SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+        auto&     sum    = flow.emplaceBlock<LoopSum>();
+        auto&     back   = flow.emplaceBlock<gr::testing::Copy<float>>();
+        auto&     sink   = flow.emplaceBlock<gr::testing::AtomicCountingSink<float>>();
+        expect(flow.connect<"out", "in0">(source, sum).has_value());
+        expect(flow.connect<"out", "in">(sum, back).has_value());
+        expect(flow.connect<"out", "in">(sum, sink).has_value());
+        TestScheduler scheduler(std::move(flow), false);
+
+        const property_map closingEdge{{gr::message::key::kSourceBlock, std::string(back.unique_name)}, {gr::message::key::kSourcePort, "out"}, //
+            {gr::message::key::kDestinationBlock, std::string(sum.unique_name)}, {gr::message::key::kDestinationPort, "in1"},                   //
+            {gr::message::key::kMinBufferSize, gr::Size_t()}, {gr::message::key::kWeight, 0}, {gr::message::key::kEdgeName, "loop"}};
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceEdge, closingEdge, //
+            ReplyChecker{.expectedEndpoint = scheduler::property::kEdgeEmplaced});
+        expect(awaitCondition(4s, [&sink] { return sink.loadCount() > 10U; })) << "samples circulate once the loop is closed";
+    };
+
+    "a source that stopped because no one reads it runs again when a client links it"_test = [&] {
+        const auto relink = [&]<ExecutionPolicy policy, typename TSource>(bool hadReader, property_map sourceSettings) {
+            const std::string_view policyName = gr::meta::enumName(policy).value_or("?");
+            gr::Graph              flow;
+            auto&                  source = flow.emplaceBlock<TSource>(std::move(sourceSettings));
+            auto&                  finite = flow.emplaceBlock<gr::testing::CountingSink<float>>({{"n_samples_max", gr::Size_t{100U}}});
+            auto&                  later  = flow.emplaceBlock<gr::testing::AtomicCountingSink<float>>();
+            if (hadReader) {
+                expect(flow.connect<"out", "in">(source, finite).has_value());
+            }
+            TestScheduler<policy> scheduler(std::move(flow), false);
+            expect(awaitCondition(4s, [&source] { return source.state() == lifecycle::State::STOPPED; })) << std::format("{} {} hadReader={}: the source stops once no one reads it", policyName, gr::meta::type_name<TSource>(), hadReader);
+
+            const property_map newEdge{{gr::message::key::kSourceBlock, std::string(source.unique_name)}, {gr::message::key::kSourcePort, "out"}, //
+                {gr::message::key::kDestinationBlock, std::string(later.unique_name)}, {gr::message::key::kDestinationPort, "in"},                //
+                {gr::message::key::kMinBufferSize, gr::Size_t()}, {gr::message::key::kWeight, 0}, {gr::message::key::kEdgeName, "relink"}};
+            testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceEdge, newEdge, //
+                ReplyChecker{.expectedEndpoint = scheduler::property::kEdgeEmplaced});
+            expect(awaitCondition(4s, [&later] { return later.loadCount() > 10U; })) << std::format("{} {} hadReader={}: samples reach the newly linked sink", policyName, gr::meta::type_name<TSource>(), hadReader);
+            const std::optional<Message> sourceState = testing::sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, source.unique_name, block::property::kLifeCycleState, {}, //
+                ReplyChecker{.expectedEndpoint = block::property::kLifeCycleState});
+            expect(sourceState.has_value() && gr::test::getValueOrFail<std::string>(gr::message::data(*sourceState).value().find_value(gr::message::key::kState).value()) == "RUNNING") << "a lifecycle request addressed to the restarted block reaches it";
+        };
+        using OptionalClockSource = gr::basic::SignalGenerator<float>;
+        for (const bool hadReader : {true, false}) {
+            relink.template operator()<ExecutionPolicy::singleThreaded, gr::testing::SlowSource<float>>(hadReader, {{"delay", gr::Size_t{1U}}});
+            relink.template operator()<ExecutionPolicy::multiThreaded, gr::testing::SlowSource<float>>(hadReader, {{"delay", gr::Size_t{1U}}});
+            relink.template operator()<ExecutionPolicy::singleThreaded, OptionalClockSource>(hadReader, {});
+            relink.template operator()<ExecutionPolicy::multiThreaded, OptionalClockSource>(hadReader, {});
+        }
+    };
+
+    "splicing a stopped block into a running link runs it and the blocks upstream that stopped for lack of readers"_test = [&] {
+        const auto splice = [&]<ExecutionPolicy policy>(bool midChain) {
+            const std::string_view policyName = gr::meta::enumName(policy).value_or("?");
+            gr::Graph              flow;
+            auto&                  source = flow.emplaceBlock<gr::basic::SignalGenerator<float>>();
+            auto&                  scale  = flow.emplaceBlock<Copy<float>>();
+            auto&                  after  = flow.emplaceBlock<AtomicCountingSink<float>>();
+            auto&                  spare  = flow.emplaceBlock<Copy<float>>();
+            expect(flow.connect<"out", "in">(source, scale).has_value()) << fatal;
+            expect(flow.connect<"out", "in">(scale, after).has_value()) << fatal;
+            TestScheduler<policy> scheduler(std::move(flow), false);
+            expect(awaitCondition(4s, [&] { return after.loadCount() > 0U && spare.state() == lifecycle::State::STOPPED; })) << fatal << "samples flow and the unconnected block stops";
+
+            const std::string_view upstream   = midChain ? scale.unique_name.value() : source.unique_name.value();
+            const std::string_view downstream = midChain ? after.unique_name.value() : scale.unique_name.value();
+            relinkEdge(scheduler, upstream, spare.unique_name.value());
+            sendEdit(scheduler, scheduler::property::kRemoveEdge, edgeBetween(upstream, downstream), scheduler::property::kEdgeRemoved);
+            relinkEdge(scheduler, spare.unique_name.value(), downstream);
+            expect(awaitCondition(4s, [&spare] { return spare.out.streamWriter().position() > 10U; })) << std::format("{} midChain={}: samples pass the spliced block", policyName, midChain);
+            expect(awaitCondition(4s, [&] { return source.state() == lifecycle::State::RUNNING && scale.state() == lifecycle::State::RUNNING; })) << std::format("{} midChain={}: the blocks upstream run", policyName, midChain);
+        };
+        for (const bool midChain : {false, true}) {
+            splice.template operator()<ExecutionPolicy::singleThreaded>(midChain);
+            splice.template operator()<ExecutionPolicy::multiThreaded>(midChain);
+        }
+    };
+
+    "a lifecycle request addressed to a block stops and resets it while the graph runs"_test = [&] {
+        gr::Graph flow;
+        auto&     source = flow.emplaceBlock<gr::testing::SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+        auto&     sink   = flow.emplaceBlock<gr::testing::AtomicCountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, sink).has_value());
+        TestScheduler scheduler(std::move(flow));
+        const auto    requestState = [&](std::string_view state) { gr::emit<Set>(scheduler.toScheduler, {{gr::message::key::kState, std::string(state)}}, {.endpoint = block::property::kLifeCycleState, .serviceName = source.unique_name.value()}); };
+
+        requestState("REQUESTED_STOP");
+        expect(awaitCondition(4s, [&source] { return source.state() == lifecycle::State::STOPPED; })) << "the addressed block stops";
+        expect(scheduler.scheduler_.state() == lifecycle::State::RUNNING) << "the graph runs on";
+        requestState("INITIALISED");
+        expect(awaitCondition(4s, [&source] { return source.state() == lifecycle::State::INITIALISED; })) << "the addressed block is reset";
     };
 
     "Edge addition tests"_test = [&] {

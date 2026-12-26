@@ -371,11 +371,6 @@ public:
     }
 
     neverinline std::expected<std::size_t, gr::Error> primePort(std::size_t portIdx, std::size_t nSamples, log::CallSite loc = {}) noexcept {
-        if constexpr (requires { _self.state(); }) {
-            if (_self.state() == lifecycle::State::RUNNING) {
-                return std::unexpected(Error(gr::format("primePort({}, {}) - block must not be in RUNNING state", portIdx, nSamples), loc));
-            }
-        }
         if (nSamples == 0UZ) {
             return nSamples;
         }
@@ -848,7 +843,8 @@ public:
     bool                                                                                                         _dispatchInterrupt = false;
     property_map                                                                                                 _pendingOutputTag{};
     property_map                                                                                                 _pendingForwardTags{};
-    bool                                                                                                         _endOfStreamPending = false;     // no tag slot was free: the next call publishes it before stopping
+    bool                                                                                                         _endOfStreamPending      = false; // no tag slot was free: the next call publishes it before stopping
+    bool                                                                                                         _stoppedForLackOfReaders = false;
     [[no_unique_address]] std::conditional_t<StrideControl::kEnabled, std::vector<property_map>, std::monostate> _strideSkippedTags{};            // tags of samples a stride skipped, for the next output
     bool                                                                                                         _computeDomainIsDevice  = false; // cached on settings apply: compute_domain selects a device backend
     bool                                                                                                         _deviceBulkSerialWarned = false; // warn-once that a framework processBulk runs as one work item
@@ -2120,6 +2116,7 @@ public:
             return work::Result{requestedWork, 0UZ, work::Status::DONE};
         }
         if ((disconnect_on_done && hasNoDownStreamConnectedChildren()) || ioTask.hasFinished()) {
+            _stoppedForLackOfReaders = !ioTask.hasFinished();
             requestStop();
             return work::Result{requestedWork, 0UZ, work::Status::DONE};
         }
@@ -2349,9 +2346,10 @@ public:
             sendRefusalsKeptBeforeStart();
         }
         if (transition && newState == INITIALISED) {
-            _deviceShadow.epoch = device::DeviceBlockShadow::kNeverRefreshed;
-            _deviceContext      = nullptr; // the decision is scoped to a run too, or a restart inherits the last one
-            _endOfStreamPending = false;
+            _deviceShadow.epoch      = device::DeviceBlockShadow::kNeverRefreshed;
+            _deviceContext           = nullptr; // the decision is scoped to a run too, or a restart inherits the last one
+            _endOfStreamPending      = false;
+            _stoppedForLackOfReaders = false;
         }
         return transition;
     }
@@ -2696,6 +2694,7 @@ public:
         }
         if constexpr (traits::block::stream_output_port_types<Derived>::size.value > 0UZ) {
             if (disconnect_on_done && hasNoDownStreamConnectedChildren()) [[unlikely]] {
+                _stoppedForLackOfReaders = true;
                 this->requestStop(); // the next call settles it; this one still processes what it has
             }
         }
