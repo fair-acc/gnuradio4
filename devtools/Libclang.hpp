@@ -53,6 +53,19 @@ inline std::string_view valueAfter(const std::vector<std::string_view>& argument
     return flagPosition != arguments.end() && flagPosition + 1 != arguments.end() ? *(flagPosition + 1) : fallback;
 }
 
+/// a GCC or AdaptiveCpp unit's arguments as libclang accepts them; its own compiler finds its built-in headers
+inline std::vector<std::string> libclangArguments(CXCompileCommand command) {
+    std::vector<std::string> arguments;
+    for (unsigned argumentIndex = 0; argumentIndex < clang_CompileCommand_getNumArgs(command); ++argumentIndex) {
+        std::string argument = argumentIndex == 0U ? std::string{GR_DEVTOOLS_LIBCLANG_COMPILER} : taken(clang_CompileCommand_getArg(command, argumentIndex));
+        if (!argument.starts_with("--acpp-targets") && !argument.starts_with("-fconcepts-diagnostics-depth") && !argument.starts_with("--param")) {
+            arguments.push_back(std::move(argument));
+        }
+    }
+    arguments.emplace_back("-Wno-unknown-warning-option");
+    return arguments;
+}
+
 /// the compiler arguments of the first unit `wanted` accepts in `buildDirectory`'s compile_commands.json, with its own
 /// source file named `source` instead, so a scratch file is parsed exactly as the build parses its code
 inline std::vector<std::string> argumentsFor(std::string_view buildDirectory, const std::function<bool(const std::string&)>& wanted, const std::string& source) {
@@ -69,10 +82,8 @@ inline std::vector<std::string> argumentsFor(std::string_view buildDirectory, co
         if (!wanted(std::filesystem::weakly_canonical(sourceFile).string())) {
             continue;
         }
-        for (unsigned argumentIndex = 0; argumentIndex < clang_CompileCommand_getNumArgs(command); ++argumentIndex) {
-            std::string argument = taken(clang_CompileCommand_getArg(command, argumentIndex));
-            arguments.push_back(argument == sourceFile ? source : argument);
-        }
+        arguments = libclangArguments(command);
+        std::ranges::replace(arguments, sourceFile, source);
     }
     clang_CompileCommands_dispose(commands);
     clang_CompilationDatabase_dispose(database);
@@ -114,11 +125,8 @@ std::optional<UnitCounts> forEachUnit(std::string_view buildDirectory, const std
             workers.emplace_back([&] {
                 CXIndex clangIndex = clang_createIndex(0, 0);
                 for (std::size_t commandIndex = nextUnit++; commandIndex < wantedCommands.size(); commandIndex = nextUnit++) {
-                    std::vector<std::string> arguments;
-                    for (unsigned argumentIndex = 0; argumentIndex < clang_CompileCommand_getNumArgs(wantedCommands[commandIndex]); ++argumentIndex) {
-                        arguments.push_back(taken(clang_CompileCommand_getArg(wantedCommands[commandIndex], argumentIndex)));
-                    }
-                    std::vector<const char*> argumentPointers;
+                    const std::vector<std::string> arguments = libclangArguments(wantedCommands[commandIndex]);
+                    std::vector<const char*>       argumentPointers;
                     std::ranges::transform(arguments, std::back_inserter(argumentPointers), &std::string::c_str);
                     CXTranslationUnit translationUnit = nullptr;
                     if (clang_parseTranslationUnit2FullArgv(clangIndex, nullptr, argumentPointers.data(), static_cast<int>(argumentPointers.size()), nullptr, 0, options, &translationUnit) != CXError_Success) {

@@ -19,8 +19,11 @@ find_library(
   HINTS /usr/lib/llvm-22/lib /usr/lib/llvm-21/lib /usr/lib/llvm-20/lib REQUIRED)
 find_path(GR_DEVTOOLS_LIBCLANG_INCLUDE clang-c/Index.h HINTS /usr/lib/llvm-22/include /usr/lib/llvm-21/include
                                                              /usr/lib/llvm-20/include REQUIRED)
+# libclang finds its built-in headers relative to the compiler a command names; this one belongs to the libclang loaded
+cmake_path(GET GR_DEVTOOLS_LIBCLANG PARENT_PATH _libclangDirectory)
 foreach(_tool IN ITEMS code-metrics naming-check)
   add_executable(${_tool} ${_tool}.cpp)
+  target_compile_definitions(${_tool} PRIVATE GR_DEVTOOLS_LIBCLANG_COMPILER="${_libclangDirectory}/../bin/clang++")
   target_include_directories(${_tool} SYSTEM PRIVATE ${GR_DEVTOOLS_LIBCLANG_INCLUDE})
   target_link_libraries(${_tool} PRIVATE gnuradio-options ${GR_DEVTOOLS_LIBCLANG})
 endforeach()
