@@ -304,23 +304,29 @@ struct std::formatter<std::pair<T1, T2>, char> {
 #define STD_FORMATTER_RANGE
 template<gr::FormattableRange R>
 struct std::formatter<R, char> {
-    char separator = ',';
+    std::formatter<std::ranges::range_value_t<R>, char> elementFormatter;
+    char                                                separator = ',';
 
-    constexpr auto parse(std::format_parse_context& ctx) { return ctx.begin(); }
+    constexpr auto parse(std::format_parse_context& ctx) { // `{::.2f}`: as for std::range_formatter, the spec after ':' formats each element
+        if (ctx.begin() != ctx.end() && *ctx.begin() == ':') {
+            ctx.advance_to(std::next(ctx.begin()));
+        }
+        return elementFormatter.parse(ctx);
+    }
 
     template<typename FormatContext>
     auto format(const R& range, FormatContext& ctx) const {
-        auto out = ctx.out();
-        std::format_to(out, "[");
+        auto out   = std::format_to(ctx.out(), "[");
         bool first = true;
 
         for (const auto& val : range) {
             if (!first) {
-                std::format_to(out, "{} ", separator);
+                out = std::format_to(out, "{} ", separator);
             } else {
                 first = false;
             }
-            std::format_to(out, "{}", val);
+            ctx.advance_to(out);
+            out = elementFormatter.format(val, ctx);
         }
 
         return std::format_to(out, "]");
