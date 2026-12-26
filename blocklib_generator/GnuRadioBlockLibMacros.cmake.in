@@ -23,6 +23,8 @@ function(gr_emscripten_configure_side_module_plugin PLUGIN_TARGET)
   target_link_options(
     ${PLUGIN_TARGET}
     PRIVATE
+    -fexceptions
+    -pthread
     "SHELL:-sSIDE_MODULE=2"
     "SHELL:-sERROR_ON_UNDEFINED_SYMBOLS=0"
     "SHELL:-sEXPORTED_FUNCTIONS=_gr_module_descriptor_v1")
@@ -156,6 +158,7 @@ constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compre
     get_filename_component(ABS_HDR "${HDR}" ABSOLUTE)
     get_filename_component(BASENAME "${HDR}" NAME_WE)
     list(APPEND GEN_BASENAMES "${BASENAME}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HDR})
     # the batch size, module and generator are compared, not keyed on: keying would leave the previous run's files on disk
     set(_gen_options
         "${EFFECTIVE_SPLIT_BATCH}_${PARSER_SPLIT_FLAG}_${PARSER_COMPRESS_FLAG}_${MODULE_CID}_${PARSER_MODIFIED}")
@@ -180,8 +183,6 @@ constexpr auto kMetadataPacked = gr::compression::gzip<kMetadataText, gr::compre
         message(STATUS "[BlockLibMacros] deleting old generated files ${OLD_FILES}")
         file(REMOVE ${OLD_FILES})
       endif()
-
-      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HDR})
 
       message(
         STATUS

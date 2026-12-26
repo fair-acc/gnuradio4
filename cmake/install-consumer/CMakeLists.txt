@@ -4,9 +4,6 @@
 cmake_minimum_required(VERSION 3.27)
 project(gr4_install_consumer LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
 find_package(gnuradio4 CONFIG REQUIRED)
 find_package(GnuRadioBlockLib CONFIG REQUIRED)
 
@@ -19,5 +16,4 @@ if(NOT EXISTS "${_parser_loc}")
 endif()
 
 add_executable(consumer main.cpp)
-target_link_libraries(consumer PRIVATE gnuradio4::gnuradio-core gnuradio4::gnuradio-blocklib-core
-                                       gnuradio4::gnuradio-algorithm)
+target_link_libraries(consumer PRIVATE gnuradio4::gnuradio-core)

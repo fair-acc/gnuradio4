@@ -20,6 +20,7 @@ function(gr_translate_webgpu_kernels target)
   # the runtime is linked in by `--js-library`, which CMake does not track as an input of the link, and a new translator
   # must translate again
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${GR_WEBGPU_LINK_DEPENDS})
+  find_program(GR_TINT_EXECUTABLE tint DOC "Tint, Dawn's WGSL compiler: validates the translated kernels" REQUIRED)
   add_custom_command(
     TARGET ${target} POST_BUILD
     COMMAND ${GR_WASM2WGSL_EXECUTABLE} $<TARGET_FILE_DIR:${target}>/$<TARGET_FILE_BASE_NAME:${target}>.wasm
