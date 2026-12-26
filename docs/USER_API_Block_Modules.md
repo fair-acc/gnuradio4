@@ -464,6 +464,13 @@ struct Gain : gr::Block<Gain<T>> {
 
 Under `EMBEDDED`, a library whose directory is not in `GR4_BUILTIN_MODULES` is not built.
 
+### A module built with Emscripten
+
+An installed Emscripten GR4 passes the `-fexceptions` and `-pthread` it was built with on to the targets that link it, and `gr_add_block_library` adds them to a plugin's link, so a host loads the plugin into its shared memory.
+The Emscripten toolchain file finds packages only below the roots in `CMAKE_FIND_ROOT_PATH`, which holds only its sysroot, so the GR4 install prefix goes there (`-DCMAKE_FIND_ROOT_PATH=/opt/gnuradio4`).
+Boost.UT's `ut` target adds `-fwasm-exceptions`, which does not link with `-fexceptions` (`undefined symbol: __resumeException`); a project that fetches Boost.UT replaces it on that target, as GR4's top-level `CMakeLists.txt` does.
+GR4 builds without `-msimd128`, so `vir::simd` operations compile to scalar instructions; WebAssembly SIMD instructions need the flag for GR4 (`-DCMAKE_CXX_FLAGS=-msimd128`) and the project alike, so both compile the shared header code the same way.
+
 ### Linking, loading and refusing
 
 A host that links `<Library>Shared` needs no call: the library attaches its module to `gr::globalBlockRegistry()` when it loads (`GR_AUTO_REGISTER_MODULE`, generated; absent under `EMBEDDED` and Emscripten, where `attachBuiltinModules` is the path).
