@@ -711,8 +711,9 @@ public:
         base_t::processMessages(port, messages); // filters messages and calls own property handler
 
         for (const gr::Message& msg : messages) {
-            if (const std::string_view serviceName = message::serviceName(msg); serviceName != this->unique_name && serviceName != this->name && message::endpoint(msg) != block::property::kLifeCycleState) {
-                // only forward wildcard, non-scheduler messages, and non-lifecycle messages (N.B. the latter is exclusively handled by the scheduler)
+            const std::string_view serviceName         = message::serviceName(msg);
+            const bool             isWildcardLifecycle = serviceName.empty() && message::endpoint(msg) == block::property::kLifeCycleState;
+            if (serviceName != this->unique_name && serviceName != this->name && !isWildcardLifecycle) {
                 _pendingMessagesToChildren.push_back(msg);
             }
         }
@@ -931,20 +932,20 @@ protected:
         });
     }
 
+    void primeFeedbackLoop(const graph::FeedbackLoop& loop) {
+        std::expected<std::size_t, Error> primed = gr::graph::calculateLoopPrimingSize(loop).and_then([&loop](std::size_t nPrimeSamples) { return gr::graph::primeLoop(loop, nPrimeSamples); });
+        if (!primed) {
+            this->emitErrorMessage("primeFeedbackLoop()", std::format("failed to prime feedback loop: {}\nloop: {}", primed.error(), loop.edges));
+        }
+    }
+
     bool connectPendingEdges() {
         auto primeFeedbackPorts = [&](const gr::Graph& graph) {
-            std::vector<graph::FeedbackLoop> feedbackLoops = gr::graph::detectFeedbackLoops(graph);
-            for (auto& loop : feedbackLoops) {
+            for (const graph::FeedbackLoop& loop : gr::graph::detectFeedbackLoops(graph)) {
                 if (std::ranges::any_of(loop.edges, [](const Edge& edge) { return edge.sourceBlock()->state() == lifecycle::State::RUNNING; })) {
                     continue; // primed when it started; a graph edited while running connects again what already runs
                 }
-                if (std::expected<std::size_t, Error> nPrimeSamples = gr::graph::calculateLoopPrimingSize(loop); nPrimeSamples) {
-                    if (auto ret = gr::graph::primeLoop(loop, nPrimeSamples.value()); !ret) {
-                        this->emitErrorMessage("connectPendingEdges()", std::format("failed to prime feedback loop: {}\nloop: {}", ret.error(), loop.edges));
-                    }
-                } else {
-                    this->emitErrorMessage("connectPendingEdges()", std::format("failed to prime feedback loop: {}\nloop: {}", nPrimeSamples.error(), loop.edges));
-                }
+                primeFeedbackLoop(loop);
             }
         };
 
@@ -1954,6 +1955,20 @@ protected:
             const std::size_t   effectiveMinBufferSize = (*minBufferSize == gr::undefined_Size) ? gr::undefined_size : static_cast<std::size_t>(*minBufferSize);
             if (auto result = targetGraph->emplaceEdge(sourceBlock, std::string(sourcePort), destinationBlock, std::string(destinationPort), effectiveMinBufferSize, *weight, edgeName); !result.has_value()) {
                 return toErrorReply(message, result.error());
+            }
+            if (lifecycle::isActive(this->state())) {
+                const Edge                         newEdge        = targetGraph->edges().back();
+                const std::shared_ptr<BlockModel>& upstream       = newEdge.sourceBlock();
+                const bool                         isUnreadSource = upstream->state() == lifecycle::State::STOPPED && upstream->stoppedForLackOfReaders() && upstream->blockInputTypes().empty();
+                if (isUnreadSource) {
+                    const std::expected<void, Error> restarted = upstream->changeStateTo(lifecycle::State::INITIALISED).and_then([&upstream] { return upstream->changeStateTo(lifecycle::State::RUNNING); });
+                    this->emitErrorMessageIfAny("EmplaceEdge -> restart source", restarted);
+                }
+                for (const graph::FeedbackLoop& loop : gr::graph::detectFeedbackLoops(gr::graph::flatten(*_graph))) {
+                    if (std::ranges::contains(loop.edges, newEdge)) {
+                        primeFeedbackLoop(loop);
+                    }
+                }
             }
         }
 
