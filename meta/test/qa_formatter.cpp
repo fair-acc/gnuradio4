@@ -165,6 +165,18 @@ const boost::ut::suite propertyMapFormatter = [] {
     };
 };
 
+const boost::ut::suite<"range formatter"> _rangeElementSpec = [] {
+    using namespace boost::ut;
+    using namespace std::literals::string_literals;
+
+    "a range formats each element with the spec after ':', as std::range_formatter does"_test = [] {
+        const std::vector<double> values{1.0, 2.345};
+        expect(eq("[1, 2.345]"s, std::format("{}", values)));
+        expect(eq("[1.00, 2.35]"s, std::format("{::.2f}", values)));
+        expect(eq("[[ 1,  2], [ 3]]"s, std::format("{:::2}", std::vector<std::vector<int>>{{1, 2}, {3}})));
+    };
+};
+
 const boost::ut::suite vectorBoolFormatter = [] {
     using namespace boost::ut;
     using namespace std::literals::string_literals;
