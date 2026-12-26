@@ -38,10 +38,10 @@ For full syntax, conditionals, loops, and advanced features:
     PortIn<T>  in;
     PortOut<T> out;
 
-    A<std::string, "expr string", Doc<"for syntax see: https://github.com/ArashPartow/exprtk">> expr_string = "clamp(-1.0, sin(2 * pi * x) + cos(x / 2 * pi), +1.0)";
-    A<T, "a", Doc<"free parameter 'a' for use in expressions">, Visible>                        param_a     = T(1.0);
-    A<T, "b", Doc<"free parameter 'b' for use in expressions">, Visible>                        param_b     = T(0.0);
-    A<T, "c", Doc<"free parameter 'c' for use in expressions">, Visible>                        param_c     = T(0.0);
+    A<std::string, "expr string", Doc<"for syntax see: https://github.com/ArashPartow/exprtk">, Visible> expr_string = "clamp(-1.0, sin(2 * pi * x) + cos(x / 2 * pi), +1.0)";
+    A<T, "a", Doc<"free parameter 'a' for use in expressions">>                                          param_a     = T(1.0);
+    A<T, "b", Doc<"free parameter 'b' for use in expressions">>                                          param_b     = T(0.0);
+    A<T, "c", Doc<"free parameter 'c' for use in expressions">>                                          param_c     = T(0.0);
 
     GR_MAKE_REFLECTABLE(ExpressionSISO, in, out, expr_string, param_a, param_b, param_c);
 
@@ -49,26 +49,25 @@ For full syntax, conditionals, loops, and advanced features:
     T                            _in;
     T                            _out;
 
-    void initExpression(log::CallSite location = {}) {
-        reset();
-        _expression = gr::algorithm::Expression<T>{};
-        _expression.bindVariable("x", _in);
-        _expression.bindVariable("y", _out);
-
-        gr::algorithm::bindSettings(_expression, *this);
-
-        if (const auto compiled = _expression.compile(expr_string.value); !compiled) {
-            throw gr::exception(compiled.error().message, location);
-        }
+    std::expected<void, Error> initExpression() {
+        gr::algorithm::Expression<T> expression;
+        expression.bindVariable("x", _in);
+        expression.bindVariable("y", _out);
+        gr::algorithm::bindSettings(expression, *this);
+        return expression.compile(expr_string.value).transform([&] {
+            reset();
+            _expression = std::move(expression);
+        });
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
-            initExpression();
+    std::expected<void, Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (lifecycle::isActive(this->state()) && gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
+            return initExpression();
         }
+        return {};
     }
 
-    void start() { initExpression(); }
+    std::expected<void, Error> start() { return initExpression(); }
 
     void reset() {
         _in  = T(0);
@@ -111,10 +110,10 @@ For full syntax, conditionals, loops, and advanced features:
     PortIn<T>  in1;
     PortOut<T> out;
 
-    A<std::string, "expr string", Doc<"for syntax see: https://github.com/ArashPartow/exprtk">> expr_string = "a*(x+y)";
-    A<T, "a", Doc<"free parameter 'a' for use in expressions">, Visible>                        param_a     = T(1.0);
-    A<T, "b", Doc<"free parameter 'b' for use in expressions">, Visible>                        param_b     = T(0.0);
-    A<T, "c", Doc<"free parameter 'c' for use in expressions">, Visible>                        param_c     = T(0.0);
+    A<std::string, "expr string", Doc<"for syntax see: https://github.com/ArashPartow/exprtk">, Visible> expr_string = "a*(x+y)";
+    A<T, "a", Doc<"free parameter 'a' for use in expressions">>                                          param_a     = T(1.0);
+    A<T, "b", Doc<"free parameter 'b' for use in expressions">>                                          param_b     = T(0.0);
+    A<T, "c", Doc<"free parameter 'c' for use in expressions">>                                          param_c     = T(0.0);
 
     GR_MAKE_REFLECTABLE(ExpressionDISO, in0, in1, out, expr_string, param_a, param_b, param_c);
 
@@ -123,27 +122,26 @@ For full syntax, conditionals, loops, and advanced features:
     T                            _in1;
     T                            _out;
 
-    void initExpression(log::CallSite location = {}) {
-        reset();
-        _expression = gr::algorithm::Expression<T>{};
-        _expression.bindVariable("x", _in0);
-        _expression.bindVariable("y", _in1);
-        _expression.bindVariable("z", _out);
-
-        gr::algorithm::bindSettings(_expression, *this);
-
-        if (const auto compiled = _expression.compile(expr_string.value); !compiled) {
-            throw gr::exception(compiled.error().message, location);
-        }
+    std::expected<void, Error> initExpression() {
+        gr::algorithm::Expression<T> expression;
+        expression.bindVariable("x", _in0);
+        expression.bindVariable("y", _in1);
+        expression.bindVariable("z", _out);
+        gr::algorithm::bindSettings(expression, *this);
+        return expression.compile(expr_string.value).transform([&] {
+            reset();
+            _expression = std::move(expression);
+        });
     }
 
-    void settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
-            initExpression();
+    std::expected<void, Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
+        if (lifecycle::isActive(this->state()) && gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
+            return initExpression();
         }
+        return {};
     }
 
-    void start() { initExpression(); };
+    std::expected<void, Error> start() { return initExpression(); }
 
     void reset() {
         _in0 = T(0);
@@ -186,11 +184,11 @@ For full syntax, conditionals, loops, and advanced features:
     PortIn<T>  in;
     PortOut<T> out;
 
-    A<std::string, "expr string", Doc<"for syntax see: https://github.com/ArashPartow/exprtk">> expr_string    = "vecOut := a * vecIn;";
-    A<T, "a", Doc<"free parameter 'a' for use in expressions">, Visible>                        param_a        = T(1.0);
-    A<T, "b", Doc<"free parameter 'b' for use in expressions">, Visible>                        param_b        = T(0.0);
-    A<T, "c", Doc<"free parameter 'c' for use in expressions">, Visible>                        param_c        = T(0.0);
-    A<bool, "runtime_checks", Doc<"e.g. vector index range checks etc.">>                       runtime_checks = true;
+    A<std::string, "expr string", Doc<"for syntax see: https://github.com/ArashPartow/exprtk">, Visible> expr_string    = "vecOut := a * vecIn;";
+    A<T, "a", Doc<"free parameter 'a' for use in expressions">>                                          param_a        = T(1.0);
+    A<T, "b", Doc<"free parameter 'b' for use in expressions">>                                          param_b        = T(0.0);
+    A<T, "c", Doc<"free parameter 'c' for use in expressions">>                                          param_c        = T(0.0);
+    A<bool, "runtime_checks", Doc<"e.g. vector index range checks etc.">>                                runtime_checks = true;
 
     GR_MAKE_REFLECTABLE(ExpressionBulk, in, out, expr_string, param_a, param_b, param_c, runtime_checks);
 
@@ -200,33 +198,29 @@ For full syntax, conditionals, loops, and advanced features:
     std::vector<T>               _vecOutData{};
     gr::algorithm::Expression<T> _expression;
 
-    void initExpression(log::CallSite location = {}) {
-        _expression = gr::algorithm::Expression<T>{};
+    std::expected<void, Error> initExpression() {
+        gr::algorithm::Expression<T> expression;
         if (_vecInData.empty()) {
             _vecInData.resize(1UZ);
         }
         if (_vecOutData.empty()) {
             _vecOutData.resize(1UZ);
         }
-        _expression.bindVector("vecIn", _vecInData, kMaxBaseSize);
-        _expression.bindVector("vecOut", _vecOutData, kMaxBaseSize);
-
-        gr::algorithm::bindSettings(_expression, *this);
-
-        const auto access   = runtime_checks ? gr::algorithm::VectorAccess::checked : gr::algorithm::VectorAccess::unchecked;
-        const auto compiled = _expression.compile(expr_string.value, gr::algorithm::UnknownIdentifiers::refuse, access);
-        if (!compiled) {
-            throw gr::exception(compiled.error().message, location);
-        }
+        expression.bindVector("vecIn", _vecInData, kMaxBaseSize);
+        expression.bindVector("vecOut", _vecOutData, kMaxBaseSize);
+        gr::algorithm::bindSettings(expression, *this);
+        const auto access = runtime_checks ? gr::algorithm::VectorAccess::checked : gr::algorithm::VectorAccess::unchecked;
+        return expression.compile(expr_string.value, gr::algorithm::UnknownIdentifiers::refuse, access).transform([&] { _expression = std::move(expression); });
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
-            initExpression();
+    std::expected<void, Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+        if (lifecycle::isActive(this->state()) && gr::settings::changesValue(oldSettings, newSettings, "expr_string")) {
+            return initExpression();
         }
+        return {};
     }
 
-    void start() { initExpression(); }
+    std::expected<void, Error> start() { return initExpression(); }
 
     work::Status processBulk(InputSpanLike auto& inputSpan, OutputSpanLike auto& outputSpan) {
         if (inputSpan.empty() || outputSpan.empty()) { // an ExprTk vector view cannot be empty

@@ -53,13 +53,13 @@ Signal types (A = amplitude, f = frequency, P = phase, O = offset):
     Annotated<gr::Size_t, "chunk_size", Doc<"samples per update in free-running mode">>                        chunk_size  = 100;
     Annotated<signal_generator::Type, "signal_type", Visible, Doc<"see signal_generator::Type">>               signal_type = signal_generator::Type::Sin;
     gr::Frequency                                                                                              frequency   = 1.f;
-    Annotated<double, "f_start", Unit<"Hz">, Doc<"chirp start frequency">, Visible>                            f_start     = gr::signal::ChirpParameters{}.startHz;
-    Annotated<double, "f_stop", Unit<"Hz">, Doc<"chirp stop frequency">, Visible>                              f_stop      = gr::signal::ChirpParameters{}.stopHz;
+    Annotated<double, "f_start", Unit<"Hz">, Doc<"chirp start frequency">>                                     f_start     = gr::signal::ChirpParameters{}.startHz;
+    Annotated<double, "f_stop", Unit<"Hz">, Doc<"chirp stop frequency">>                                       f_stop      = gr::signal::ChirpParameters{}.stopHz;
     Annotated<double, "duration", Unit<"s">, Doc<"chirp duration">>                                            duration    = gr::signal::ChirpParameters{}.durationSeconds;
     Annotated<bool, "repeat", Doc<"repeat chirps; otherwise emit offset after duration">>                      repeat      = gr::signal::ChirpParameters{}.repeat;
-    Annotated<float, "amplitude", Visible>                                                                     amplitude   = 1.f;
-    Annotated<float, "offset", Visible>                                                                        offset      = 0.f;
-    Annotated<float, "phase", Visible, Doc<"in rad">>                                                          phase       = 0.f;
+    Annotated<float, "amplitude">                                                                              amplitude   = 1.f;
+    Annotated<float, "offset">                                                                                 offset      = 0.f;
+    Annotated<float, "phase", Doc<"in rad">>                                                                   phase       = 0.f;
     Annotated<std::uint64_t, "seed", Doc<"PRNG seed for noise types (0 = fixed default for reproducibility)">> seed        = 0ULL;
 
     Annotated<double, "period", Unit<"s">, Doc<"chirp start to start; 0: back to back">>   period = gr::signal::ChirpParameters{}.periodSeconds;

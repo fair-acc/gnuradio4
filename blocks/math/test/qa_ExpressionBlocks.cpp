@@ -54,6 +54,20 @@ const boost::ut::suite<"basic expression block tests"> basicMath = [] {
         expect(eq(byDescription.processOne(21.0), 43.0)) << "existing expressions keep working";
     };
 
+    "an expression that does not compile stops the start and a refused change keeps the running expression"_test = [] {
+        ExpressionSISO<double> broken({{"expr_string", "a*x +"}});
+        broken.init(broken.progress);
+        expect(!broken.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << "a block whose expression does not compile does not start";
+
+        ExpressionSISO<double> running({{"expr_string", "a*x"}, {"param_a", 2.0}});
+        running.init(running.progress);
+        expect(running.changeStateTo(gr::lifecycle::State::RUNNING).has_value()) << fatal;
+        expect(running.settings().set({{"expr_string", "a*x +"}}).empty());
+        std::ignore = running.settings().applyStagedParameters();
+        expect(eq(running.expr_string.value, std::string("a*x"))) << "the refused expression is not kept";
+        expect(eq(running.processOne(21.0), 42.0)) << "the previous expression keeps running";
+    };
+
     "ExpressionDISO"_test = []<typename T>(const T&) {
         Graph graph;
 

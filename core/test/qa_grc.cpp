@@ -156,6 +156,12 @@ connections:
   - [ArraySource<float64>, [1, 1], 'ArraySinkImpl<float64, true, 42>', [0, 1]]
 )";
 
+    "blocks registered through an alias are created by the names a flow-graph file uses"_test = [&] {
+        for (const std::string_view name : {"gr::testing::CountingSink<float32>", "gr::testing::AtomicCountingSink<float32>", "gr::filter::BasicFilter<float32>"}) {
+            expect(context->registry.create(name, {}).has_value()) << name;
+        }
+    };
+
     "Basic graph loading and storing"_test = [&] {
         using namespace gr;
         for (const module::InstanceEntry& entry : context->registry.snapshot().blocks()) {
@@ -741,6 +747,33 @@ blocks:
 )";
         const auto                 graph = gr::loadGrc(yaml, context->registry);
         expect(graph.has_value()) << (graph.has_value() ? std::string{} : std::string(graph.error().message));
+    };
+
+    "a misspelt setting is loaded with a warning that names the block and the key"_test = [&] {
+        constexpr std::string_view    kYaml = R"(
+blocks:
+  - id: gr::testing::Copy<float32>
+    parameters:
+      name: A
+      disconect_on_done: false
+)";
+        gr::log::HistoryLoggerBackend history;
+        gr::log::Backend* const       previous = gr::log::setBackend(&history);
+        const auto                    graph    = gr::loadGrc(kYaml, context->registry);
+        std::ignore                            = gr::log::setBackend(previous);
+        expect(graph.has_value()) << "the graph still loads";
+
+        std::vector<std::string> unknownKeyWarnings;
+        std::ignore = history.snapshot(
+            [](const gr::log::LogRecord& record, void* user) noexcept {
+                const std::string_view text{record.text, record.textLength};
+                if (record.level == gr::log::Level::warning && text.contains("is not a setting")) {
+                    static_cast<std::vector<std::string>*>(user)->emplace_back(text);
+                }
+            },
+            &unknownKeyWarnings);
+        expect(eq(unknownKeyWarnings.size(), 1UZ)) << "only the misspelt key is reported";
+        expect(!unknownKeyWarnings.empty() && unknownKeyWarnings.front().contains("'disconect_on_done'") && unknownKeyWarnings.front().starts_with("block '")) << "the warning names the block and the key";
     };
 
     "stored settings contexts under prefixed keys are loaded"_test = [&] {
