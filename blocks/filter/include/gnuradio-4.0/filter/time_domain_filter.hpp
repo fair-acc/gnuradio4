@@ -402,7 +402,7 @@ residency rather than for speed.
     }
 };
 
-GR_REGISTER_BLOCK(gr::filter::BasicFilter, ([T]), [ double, float, std::complex<float>, std::complex<double>, gr::UncertainValue<float>, gr::UncertainValue<double> ])
+GR_REGISTER_BLOCK("gr::filter::BasicFilter", gr::filter::BasicFilter, [T], [ double, float, std::complex<float>, std::complex<double>, gr::UncertainValue<float>, gr::UncertainValue<double> ])
 GR_REGISTER_BLOCK(gr::filter::BasicFilterProto, ([T], gr::Resampling<1UZ, 1UZ, false>), [ double, float, std::complex<float>, std::complex<double>, gr::UncertainValue<float>, gr::UncertainValue<double> ])
 
 enum class CoefficientSource { Designed, Manual };

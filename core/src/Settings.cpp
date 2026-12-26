@@ -834,11 +834,18 @@ void CtxSettingsBase::updateActiveParameters() noexcept {
 }
 
 std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx) {
+    property_map reported;
+    storeCurrentParameters(reported);
     property_map newProperties;
     for (const auto& [key, value] : parameters) {
         if (findRow(key) != nullptr) {
             newProperties.insert_or_assign(key, value);
-        } else if (property_map* metaInformation = blockMetaInformation(); metaInformation != nullptr && ctx.context.empty()) { // store meta_information only for default
+            continue;
+        }
+        if (reported.find(key) == reported.end()) {
+            gr::log::warning("block '{}': '{}' is not a setting", _layout->blockName(_block), key);
+        }
+        if (property_map* metaInformation = blockMetaInformation(); metaInformation != nullptr && ctx.context.empty()) { // store meta_information only for default
             metaInformation->insert_or_assign(key, value);
         }
     }

@@ -1480,6 +1480,43 @@ const boost::ut::suite<"ioTaskDone"> _ioTaskDone = [] {
     };
 };
 
+struct BracedTagPublisher : gr::Block<BracedTagPublisher> {
+    gr::PortIn<float>  in;
+    gr::PortOut<float> out;
+
+    GR_MAKE_REFLECTABLE(BracedTagPublisher, in, out);
+
+    [[nodiscard]] float processOne(float sample) {
+        this->publishTag({{"trigger_name", "my_event"}}, 0UZ);
+        return sample;
+    }
+};
+
+const boost::ut::suite<"publishTag"> _publishTag = [] {
+    using namespace boost::ut;
+    using namespace gr;
+
+    "a tag written as a braced list in processOne reaches downstream"_test = [] {
+        PortOut<float>     upstream;
+        BracedTagPublisher block;
+        PortIn<float>      sink;
+        expect(fatal(upstream.connect(block.in).has_value()));
+        expect(fatal(block.out.connect(sink).has_value()));
+        block.init(block.progress);
+        expect(fatal(block.changeStateTo(lifecycle::State::RUNNING).has_value()));
+        {
+            auto samples = upstream.streamWriter().reserve(1UZ);
+            samples[0]   = 1.f;
+            samples.publish(1UZ);
+        }
+        std::ignore = block.work(1UZ);
+
+        const auto tags = sink.tagReader().get();
+        expect(fatal(eq(tags.size(), 1UZ)));
+        expect(eq(tags[0].map.value_or<std::string_view>("trigger_name", std::string_view{}), std::string_view{"my_event"}));
+    };
+};
+
 const boost::ut::suite<"ProcessEpilogue"> _processEpilogue = [] {
     using namespace boost::ut;
     using namespace gr;
