@@ -6,6 +6,7 @@
 [![CI](https://github.com/fair-acc/gnuradio4/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/fair-acc/gnuradio4/actions/workflows/main.yml)
 
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
+
 [![All Contributors](https://img.shields.io/badge/all_contributors-23-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
@@ -116,6 +117,32 @@ cmake --build build -- -j$(nproc)
 Feel free to tweak these flags based on your needs (embedded targets, debugging, sanitising, etc.).
 For more details, see [DEVELOPMENT.md](DEVELOPMENT.md) or comments in the `CMakeLists.txt` file that
 describe how to set up a local development environment.
+
+### Installing
+
+A project finds an installed GR4 with `find_package(gnuradio4 CONFIG REQUIRED)` and links its targets, e.g. `gnuradio4::gnuradio-core`; the [module guide](docs/USER_API_Block_Modules.md) shows a complete project.
+The prefix is chosen when GR4 is configured, as the installed `config.hpp` and `gnuradio4.pc` name it.
+
+Into a prefix of your own, without root:
+
+```bash
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/.local -DENABLE_TESTING=OFF -DENABLE_EXAMPLES=OFF
+cmake --build build -- -j<N>
+cmake --install build
+cmake -B my-build -S my-project -DCMAKE_PREFIX_PATH=$HOME/.local   # in your project
+```
+
+System-wide, into the default prefix `/usr/local`, which CMake searches without `CMAKE_PREFIX_PATH`:
+
+```bash
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTING=OFF -DENABLE_EXAMPLES=OFF -DGR_DATA_CACHE_DIR=<directory its users can write>
+cmake --build build -- -j<N>
+sudo cmake --install build
+sudo ldconfig   # if /usr/local/lib64 (or lib) is not yet in the loader's search path
+```
+
+YAML bundles cache their assets in `GR_DATA_CACHE_DIR`, by default inside the build directory; the environment variable of the same name overrides it.
+`pkg-config --cflags --libs gnuradio4` serves build systems other than CMake.
 
 ## Helpful Links
 

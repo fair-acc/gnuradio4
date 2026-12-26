@@ -330,7 +330,6 @@ if(NOT DEFINED GR_DATA_CACHE_DIR)
 endif()
 
 set(GR_MAX_WASM_THREAD_COUNT 60 CACHE STRING "Max number of threads for WASM pthread pool")
-add_compile_definitions(GR_MAX_WASM_THREAD_COUNT=${GR_MAX_WASM_THREAD_COUNT}) # propagate to C++
 set(GR_ENABLE_HTTP
     "ON"
     CACHE
@@ -430,6 +429,8 @@ add_subdirectory(blocklib_generator)
 add_library(gnuradio-options INTERFACE)
 add_library(gnuradio4::gnuradio-options ALIAS gnuradio-options)
 install(TARGETS gnuradio-options EXPORT gnuradio4Targets)
+target_compile_features(gnuradio-options INTERFACE cxx_std_23)
+string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -std=gnu++23")
 # one setting for the tree and its consumers: a unit compiled with RTTI that instantiates GR4 types needs typeinfo that a
 # core compiled without it does not provide
 if(NOT GR_ENABLE_RTTI)
@@ -446,6 +447,11 @@ endif()
 if(NOT GR_ENABLE_EXCEPTIONS)
   target_compile_options(gnuradio-options INTERFACE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
   string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -fno-exceptions")
+endif()
+# the inline thread limit reads it: a consumer compiled without it would query the browser instead, a different body
+if(EMSCRIPTEN)
+  target_compile_definitions(gnuradio-options INTERFACE GR_MAX_WASM_THREAD_COUNT=${GR_MAX_WASM_THREAD_COUNT})
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -DGR_MAX_WASM_THREAD_COUNT=${GR_MAX_WASM_THREAD_COUNT}")
 endif()
 
 message(STATUS "Is plugin system enabled? ${GR4_DYNAMIC_MODULES}")
@@ -547,6 +553,7 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(GR4_PKGCONFIG_EXTRA_LIBS "-ltbb")
   else()
     target_compile_definitions(gnuradio-options INTERFACE _GLIBCXX_USE_TBB_PAR_BACKEND=0)
+    string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -D_GLIBCXX_USE_TBB_PAR_BACKEND=0")
   endif()
 endif()
 
@@ -1062,6 +1069,9 @@ if(ENABLE_TESTING AND (UNIX OR APPLE OR WIN32) AND ENABLE_COVERAGE)
 endif()
 
 # Configure and install the pkg-config file TODO: This should become more granular - .pc for each in-tree module
+if(GR_HTTP_ENABLED)
+  string(APPEND GR4_PKGCONFIG_EXTRA_CFLAGS " -DGR_HTTP_ENABLED=1")
+endif()
 configure_file(cmake/gnuradio4.pc.in ${CMAKE_CURRENT_BINARY_DIR}/gnuradio4.pc @ONLY)
 
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/gnuradio4.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig # Standard location

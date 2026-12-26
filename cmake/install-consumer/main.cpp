@@ -1,5 +1,6 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
 
 #include <cstdio>
 #include <string>
@@ -18,5 +19,6 @@ int main() {
     auto&             block = graph.emplaceBlock<PassThrough>();
     const std::string name  = block.unique_name;
     std::printf("instantiated %s\n", name.c_str());
-    return 0;
+    gr::scheduler::Simple<> scheduler;
+    return scheduler.exchange(std::move(graph)).has_value() ? 0 : 1;
 }
