@@ -156,6 +156,12 @@ connections:
   - [ArraySource<float64>, [1, 1], 'ArraySinkImpl<float64, true, 42>', [0, 1]]
 )";
 
+    "blocks registered through an alias are created by the names a flow-graph file uses"_test = [&] {
+        for (const std::string_view name : {"gr::testing::CountingSink<float32>", "gr::testing::AtomicCountingSink<float32>", "gr::filter::BasicFilter<float32>"}) {
+            expect(context->registry.create(name, {}).has_value()) << name;
+        }
+    };
+
     "Basic graph loading and storing"_test = [&] {
         using namespace gr;
         for (const module::InstanceEntry& entry : context->registry.snapshot().blocks()) {

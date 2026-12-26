@@ -95,10 +95,11 @@ gr::PortOut<float> out;      // single output
 
 ### Dynamic ports
 
-Resize in `settingsChanged` when the count setting changes:
+Resize in `settingsChanged` when the count setting changes.
+`settingsChanged` sees only the settings that were set, so the vectors start at the default count:
 
 ```cpp
-std::vector<gr::PortIn<T, gr::Async>>  inputs{};
+std::vector<gr::PortIn<T, gr::Async>>  inputs = std::vector<gr::PortIn<T, gr::Async>>(2UZ);
 std::vector<gr::PortOut<T, gr::Async>> outputs{};
 
 gr::Annotated<gr::Size_t, "n_inputs", gr::Visible, gr::Limits<1U, 32U>> n_inputs = 2U;
@@ -596,6 +597,9 @@ struct MyBlock : gr::Block<MyBlock<T>, gr::NoTagPropagation> { ... };
 ```cpp
 this->publishEoS();  // convenience: publishes {gr::tag::kEndOfStream, true}
 ```
+
+`publishEoS()` ends the stream for the blocks downstream only; the calling block keeps running.
+To end the graph from `processOne` or `processBulk`, call `requestStop()`: the block publishes end-of-stream itself and, through `disconnect_on_done`, stops its upstream as well ([flowgraph termination](USER_API_advanced_work.md#flowgraph-termination)).
 
 ### End-of-stream epilogue — `processEpilogue()`
 

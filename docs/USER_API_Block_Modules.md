@@ -409,6 +409,17 @@ gr_add_block_library(
   LINK_LIBRARIES gnuradio4::gnuradio-core)
 ```
 
+A project that pulls GR4 in with `FetchContent` already has `gr_add_block_library` and the GR4 targets in its build, and skips the second package:
+
+```cmake
+if(NOT COMMAND gr_add_block_library)
+  find_package(GnuRadioBlockLib CONFIG REQUIRED)
+endif()
+```
+
+The installed test and benchmark headers (`gnuradio-4.0/meta/UnitTestHelper.hpp`, `gnuradio-4.0/testing/StreamProbes.hpp`, `gnuradio-4.0/test/*.hpp`, `benchmark.hpp`) include `<boost/ut.hpp>`, which an installed GR4 does not ship.
+A module that uses them fetches Boost.UT itself, at the commit GR4's top-level `CMakeLists.txt` pins.
+
 ```cpp
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
