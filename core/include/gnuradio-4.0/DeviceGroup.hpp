@@ -332,6 +332,9 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
                 return {requestedWork, performed, work::Status::ERROR};
             }
         }
+        if (performed > 0UZ) { // the members' hops bump the group's own counter; the parent's workers wait on this one
+            this->notifyProgress();
+        }
         return {requestedWork, performed, unfinished ? work::Status::OK : work::Status::DONE};
     }
 

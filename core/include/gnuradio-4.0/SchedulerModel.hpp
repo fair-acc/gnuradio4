@@ -82,9 +82,14 @@ public:
         auto& sched = this->blockRef();
 
         if (sched.state() == gr::lifecycle::State::IDLE) {
-            std::ignore = sched.changeStateTo(gr::lifecycle::State::INITIALISED);
+            if (std::expected<void, gr::Error> initialised = sched.changeStateTo(gr::lifecycle::State::INITIALISED); !initialised) {
+                sched.emitErrorMessage("start()", initialised.error());
+            }
         }
 
+        if (sched.state() == gr::lifecycle::State::ERROR) {
+            _ranToEnd.store(true, std::memory_order_release);
+        }
         if (sched.state() != gr::lifecycle::State::INITIALISED) {
             return;
         }
@@ -100,7 +105,8 @@ public:
         _ranToEnd.store(false, std::memory_order_release);
         _schedulerThread = std::thread([&sched, this] {
             // this will invoke scheduler's start(), which blocks
-            if (!sched.changeStateTo(gr::lifecycle::State::RUNNING)) {
+            if (std::expected<void, gr::Error> started = sched.changeStateTo(gr::lifecycle::State::RUNNING); !started) {
+                sched.emitErrorMessage("start()", started.error());
                 std::ignore = sched.changeStateTo(gr::lifecycle::State::ERROR);
             }
             std::ignore = sched.waitDone(); // a run's state stays RUNNING once its jobs end: only this thread sees the end
@@ -110,10 +116,10 @@ public:
 
     /// the nested graph runs on its own thread; its parent sees how that run ended: DONE, ERROR, or OK while it runs
     [[nodiscard]] work::Result work(std::size_t requestedWork, device::DeviceContext& /*computeBackend*/) noexcept override {
-        if (this->blockRef().state() == gr::lifecycle::State::ERROR) {
-            return {requestedWork, 0UZ, work::Status::ERROR};
+        if (!_ranToEnd.load(std::memory_order_acquire)) { // the run's error message reaches the parent before its ERROR
+            return {requestedWork, 0UZ, work::Status::OK};
         }
-        return {requestedWork, 0UZ, _ranToEnd.load(std::memory_order_acquire) ? work::Status::DONE : work::Status::OK};
+        return {requestedWork, 0UZ, this->blockRef().state() == gr::lifecycle::State::ERROR ? work::Status::ERROR : work::Status::DONE};
     }
 
     void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestWorkQuiescenceAll(); }

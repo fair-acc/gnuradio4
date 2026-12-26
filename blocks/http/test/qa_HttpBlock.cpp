@@ -134,7 +134,7 @@ const boost::ut::suite HttpBlocktests = [] {
             expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
         }
         expect(sched.msgOut.connect(fromScheduler).has_value());
-        expect(sched.runAndWait().has_value());
+        expect(!sched.runAndWait().has_value()) << "a run that ends in ERROR reports it";
         expect(eq(sched.state(), lifecycle::State::ERROR));
 
 #ifndef __EMSCRIPTEN__
