@@ -1099,7 +1099,9 @@ int main(int argc, char** argv) {
     const std::string changes = reference.empty() ? std::string{} : std::format(" on lines changed since {}", reference);
 
     if (table) {
-        if (reported.empty()) {
+        if (reported.empty() && failed > 0U) {
+            std::println("No naming violations{} in the {} of {} units checked; {} could not be checked.", changes, unitCounts->wanted - failed, unitCounts->wanted, failed);
+        } else if (reported.empty()) {
             std::println("No naming violations{}.", changes);
         } else {
             std::println("| where | rule | kind | name | proposed |");
