@@ -842,6 +842,9 @@ public:
         if (_unhandledChildError) {
             return std::unexpected(*std::exchange(_unhandledChildError, std::nullopt));
         }
+        if (this->state() == ERROR) {
+            return std::unexpected(Error(std::format("{} ended in ERROR", this->unique_name)));
+        }
         return {};
     }
 
@@ -1081,15 +1084,18 @@ protected:
             NormalBlock);
     }
 
-    void start() {
+    std::expected<void, Error> start() {
         using enum gr::lifecycle::State;
 
         gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(false);
 
         disconnectAllEdges();
         resolveComputeBackends();
-        if (auto result = connectPendingEdges(); !result) {
-            this->emitErrorMessage("start()", "Failed to connect blocks in graph");
+        if (!connectPendingEdges()) { // a block waiting on an edge that never connects would keep the graph running forever
+            gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(true);
+            const gr::Graph flatGraph   = gr::graph::flatten(*_graph);
+            const auto      isConnected = [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; };
+            return std::unexpected(Error(std::format("failed to connect blocks in graph, these edges cannot connect: {}", flatGraph.edges() | std::views::filter(std::not_fn(isConnected)) | std::ranges::to<std::vector>())));
         }
         reportUnconnectedMandatoryPorts();
         if (this->state() == IDLE) {
@@ -1126,7 +1132,7 @@ protected:
             if constexpr (requires(Derived& d) { d.customStart(); }) {
                 static_cast<Derived*>(this)->customStart();
             }
-            return;
+            return {};
         }
 
         startWatchdog();
@@ -1159,6 +1165,7 @@ protected:
         if constexpr (requires(Derived& d) { d.customStart(); }) {
             static_cast<Derived*>(this)->customStart();
         }
+        return {};
     }
 
     void poolWorker(const std::size_t runnerID, std::shared_ptr<std::vector<std::vector<std::shared_ptr<BlockModel>>>> jobList, const std::size_t runGeneration, std::vector<std::shared_ptr<BlockModel>> resumedBlocks = {}) {

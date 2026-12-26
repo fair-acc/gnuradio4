@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <mutex>
 
 using TraceVectorType = std::vector<std::string>;
@@ -712,6 +713,80 @@ struct HoldSecondTask : gr::thread_pool::TaskExecutor { // runs every task on it
     [[nodiscard]] uint32_t                      maxThreads() const override { return 2U; }
     void                                        requestShutdown() override {}
     [[nodiscard]] bool                          isShutdown() const override { return false; }
+};
+
+const boost::ut::suite<"SchedulerEdgesByName"> SchedulerEdgesByNameTests = [] {
+    using namespace boost::ut;
+    using namespace std::chrono_literals;
+
+    const auto runWithin10s = [](gr::scheduler::Simple<>& scheduler, std::string_view scenario) {
+        auto run = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+        if (run.wait_for(10s) == std::future_status::timeout) {
+            scheduler.requestStop();
+            expect(false) << std::format("{}: runAndWait() did not return within 10 s", scenario);
+        }
+        return run.get();
+    };
+
+    "a graph with an edge to a port that does not exist fails to run instead of running forever"_test = [&runWithin10s] {
+        struct Case {
+            std::string_view scenario;
+            std::string_view sourcePort;
+            std::string_view destinationPort;
+        };
+        constexpr std::array kCases{Case{"wrong destination name", "out", "inn"}, Case{"wrong source name", "outt", "in"}};
+        for (const Case& row : kCases) {
+            gr::Graph graph;
+            auto&     source = graph.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+            auto&     copy   = graph.emplaceBlock<gr::testing::Copy<float>>();
+            auto&     sink   = graph.emplaceBlock<gr::testing::CountingSink<float>>();
+            expect(graph.connect<"out", "in">(source, copy).has_value());
+            std::ignore = graph.connect(copy, gr::PortDefinition(std::string(row.sourcePort)), sink, gr::PortDefinition(std::string(row.destinationPort)));
+
+            gr::scheduler::Simple<> scheduler;
+            expect(scheduler.exchange(std::move(graph)).has_value());
+            expect(!runWithin10s(scheduler, row.scenario).has_value()) << std::format("{}: runAndWait() reports the edge it could not connect", row.scenario);
+        }
+    };
+
+    "a graph whose scheduled sub-graph has an edge to a port that does not exist fails to run instead of running forever"_test = [&runWithin10s] {
+        for (const std::string_view destinationPort : {std::string_view("in"), std::string_view("inn")}) {
+            gr::Graph inner;
+            auto&     source = inner.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+            auto&     sink   = inner.emplaceBlock<gr::testing::CountingSink<float>>();
+            std::ignore      = inner.connect(source, gr::PortDefinition("out"), sink, gr::PortDefinition(std::string(destinationPort)));
+
+            gr::Graph outer;
+            auto      wrapper = std::make_shared<gr::SchedulerWrapper<gr::scheduler::Simple<>>>();
+            wrapper->setGraph(std::move(inner));
+            std::ignore = outer.addBlock(wrapper);
+
+            gr::scheduler::Simple<> scheduler;
+            expect(scheduler.exchange(std::move(outer)).has_value());
+            const auto       ran           = runWithin10s(scheduler, destinationPort);
+            const gr::Size_t expectedCount = destinationPort == "in" ? gr::Size_t(1000) : gr::Size_t(0);
+            expect(eq(sink.count.value, expectedCount)) << std::format("'{}': a correct sub-graph runs to its end, one with a refused edge carries nothing", destinationPort);
+            expect(eq(ran.has_value(), destinationPort == "in")) << std::format("'{}': runAndWait() reports the sub-graph's edge it could not connect, and only that", destinationPort);
+        }
+    };
+
+    "a graph whose scheduled sub-graph is in ERROR before the start finishes instead of running forever"_test = [&runWithin10s] {
+        gr::Graph inner;
+        auto&     source = inner.emplaceBlock<gr::testing::CountingSource<float>>({{"n_samples_max", gr::Size_t(1000)}});
+        auto&     sink   = inner.emplaceBlock<gr::testing::CountingSink<float>>();
+        expect(inner.connect<"out", "in">(source, sink).has_value());
+
+        gr::Graph outer;
+        auto      wrapper = std::make_shared<gr::SchedulerWrapper<gr::scheduler::Simple<>>>();
+        wrapper->setGraph(std::move(inner));
+        expect(wrapper->blockRef().changeStateTo(gr::lifecycle::State::ERROR).has_value());
+        std::ignore = outer.addBlock(wrapper);
+
+        gr::scheduler::Simple<> scheduler;
+        expect(scheduler.exchange(std::move(outer)).has_value());
+        expect(!runWithin10s(scheduler, "sub-graph in ERROR").has_value()) << "the run reports the sub-graph's error";
+        expect(eq(sink.count.value, gr::Size_t(0))) << "a sub-graph in ERROR carries nothing";
+    };
 };
 
 const boost::ut::suite<"SchedulerTests"> SchedulerSettingsTests = [] {
