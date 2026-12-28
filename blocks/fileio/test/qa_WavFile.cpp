@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -182,6 +184,48 @@ void runLocalSourceCases(const std::vector<WavSourceTestCase<T>>& cases, TSample
     }
 }
 
+struct TempFolder {
+    std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("gr4-wav-folder-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    TempFolder() { std::filesystem::create_directories(path); }
+    ~TempFolder() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+    void publish(std::string_view name, std::span<const std::uint8_t> bytes) const { // written aside, then renamed, so a listing never sees half a file
+        const auto    staging = path.parent_path() / std::format("{}-{}", path.filename().string(), name);
+        std::ofstream file(staging, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        file.close();
+        std::filesystem::rename(staging, path / name);
+    }
+};
+
+struct WatchedSink : gr::Block<WatchedSink> {
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(WatchedSink, in);
+
+    std::vector<float> samples;
+    gr::Sequence       largestSample{0};
+    gr::Sequence       sampleCount{0};
+
+    void processOne(float x) {
+        samples.push_back(x);
+        sampleCount.incrementAndGet();
+        if (x > static_cast<float>(largestSample.value())) {
+            largestSample.setValue(static_cast<std::size_t>(x));
+        }
+    }
+};
+
+bool waitUntil(auto&& condition, std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!condition() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    return condition();
+}
+
 std::expected<void, gr::Error> runSchedulerFor(gr::scheduler::Simple<>& sched, std::chrono::milliseconds duration) {
     std::optional<std::expected<void, gr::Error>> result;
     auto                                          schedThread = std::thread([&sched, &result] { result = sched.runAndWait(); });
@@ -226,12 +270,13 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
         runLocalSourceCases<gr::blocks::fileio::WavSource<std::int16_t>>(cases, [](const auto& actual, const auto& expected, std::string_view name) { expect(eq(actual, expected)) << name; });
     };
 
-    "WavSource normalizes non-16-bit WAV variants to float"_test = [] {
+    "WavSource reads non-16-bit WAV variants as float, PCM normalised to full scale"_test = [] {
         const std::vector<WavSourceTestCase<float>> cases{
             {"pcm8 mono with data padding", makeWav(1U, 1U, 8U, 8000U, encodePcm8(std::vector<std::uint8_t>{0U, 128U, 255U})), {-1.0f, 0.0f, 127.0f / 128.0f}, 8000.f, 1U},
             {"pcm24 mono", makeWav(1U, 1U, 24U, 16000U, encodePcm24(std::vector<std::int32_t>{0, 4'194'304, -4'194'304})), {0.0f, 0.5f, -0.5f}, 16000.f, 1U},
             {"pcm32 mono", makeWav(1U, 1U, 32U, 48000U, encodePcm32(std::vector<std::int32_t>{0, 1'073'741'824, -1'073'741'824})), {0.0f, 0.5f, -0.5f}, 48000.f, 1U},
             {"float32 mono", makeWav(3U, 1U, 32U, 9600U, encodeFloat32(std::vector<float>{-1.0f, 0.0f, 0.5f, 1.0f})), {-1.0f, 0.0f, 0.5f, 1.0f}, 9600.f, 1U},
+            {"float32 beyond full scale keeps its values", makeWav(3U, 1U, 32U, 9600U, encodeFloat32(std::vector<float>{0.0f, 7.0f, 400.0f, -400.0f})), {0.0f, 7.0f, 400.0f, -400.0f}, 9600.f, 1U},
         };
 
         runLocalSourceCases<gr::blocks::fileio::WavSource<float>>(cases, [](const auto& actual, const auto& expected, std::string_view name) {
@@ -488,6 +533,78 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
         expect(eq(samples, reference)) << caseName;
     };
 
+    "a repeating multi-file WavSource waits on an empty folder and plays the files written while it runs"_test = [] {
+        const TempFolder folder;
+        gr::Graph        graph;
+        auto&            source = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", (folder.path / "take").string()}, {"mode", "multi"}, {"repeat", true}});
+        auto&            sink   = graph.emplaceBlock<WatchedSink>();
+        expect(graph.connect<"out", "in">(source, sink).has_value());
+        gr::scheduler::Simple<> sched;
+        expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+        auto runner = std::thread([&sched] { std::ignore = sched.runAndWait(); });
+
+        expect(waitUntil([&source] { return source.state() == gr::lifecycle::State::RUNNING; }, 5s)) << "the source did not start";
+        expect(!waitUntil([&source] { return source.state() != gr::lifecycle::State::RUNNING; }, 3 * gr::blocks::fileio::kFolderRelistPeriod)) << "an empty folder ended the source";
+        folder.publish("take-1.wav", makeWav(3U, 1U, 32U, 8000U, encodeFloat32(std::vector<float>{1.f, 2.f, 3.f})));
+        expect(waitUntil([&sink] { return sink.largestSample.value() >= 3UZ; }, 5s)) << "the first file written into the empty folder was not played";
+        folder.publish("take-2.wav", makeWav(3U, 1U, 32U, 8000U, encodeFloat32(std::vector<float>{7.f, 8.f, 9.f})));
+        expect(waitUntil([&sink] { return sink.largestSample.value() >= 9UZ; }, 5s)) << "a file written during the replay did not join at the next wrap";
+        sched.requestStop();
+        runner.join();
+
+        expect(std::ranges::equal(sink.samples | std::views::take(3), std::vector{1.f, 2.f, 3.f}));
+        expect(!std::ranges::search(sink.samples, std::vector{1.f, 2.f, 3.f, 7.f, 8.f, 9.f}).empty()) << "the files play in sorted order";
+    };
+
+    "a multi-file WavSource without repeat ends on an empty folder"_test = [] {
+        const TempFolder folder;
+        gr::Graph        graph;
+        auto&            source = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", (folder.path / "take").string()}, {"mode", "multi"}});
+        auto&            sink   = graph.emplaceBlock<WatchedSink>();
+        expect(graph.connect<"out", "in">(source, sink).has_value());
+        gr::scheduler::Simple<> sched;
+        expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+        auto       runner = std::async(std::launch::async, [&sched] { return sched.runAndWait(); });
+        const bool ended  = runner.wait_for(5s) == std::future_status::ready;
+        expect(ended) << "the source kept running on an empty folder";
+        if (!ended) {
+            sched.requestStop();
+        }
+        expect(runner.get().has_value());
+        expect(sink.samples.empty());
+    };
+
+    "a repeating multi-file WavSource skips a file still being written and plays it once finished, also from its cache"_test = [] {
+        for (const bool cache : {false, true}) {
+            const TempFolder folder;
+            const auto       finished   = makeWav(3U, 1U, 32U, 8000U, encodeFloat32(std::vector<float>{7.f, 8.f, 9.f}));
+            auto             unfinished = finished;
+            std::fill_n(unfinished.begin() + 4, 4, std::uint8_t{0}); // WavSink leaves the RIFF and data sizes at zero until it closes the file
+            std::fill_n(unfinished.begin() + 40, 4, std::uint8_t{0});
+            folder.publish("take-0.wav", std::vector<std::uint8_t>{}); // created, header not yet written
+            folder.publish("take-1.wav", makeWav(3U, 1U, 32U, 8000U, encodeFloat32(std::vector<float>{1.f, 2.f, 3.f})));
+            folder.publish("take-2.wav", unfinished);
+
+            gr::Graph graph;
+            auto&     source = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", (folder.path / "take").string()}, {"mode", "multi"}, {"repeat", true}, {"cache", cache}});
+            auto&     sink   = graph.emplaceBlock<WatchedSink>();
+            expect(graph.connect<"out", "in">(source, sink).has_value());
+            gr::scheduler::Simple<> sched;
+            expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+            auto runner = std::thread([&sched] { std::ignore = sched.runAndWait(); });
+
+            expect(waitUntil([&sink] { return sink.largestSample.value() >= 3UZ; }, 5s)) << "the finished file was not played" << " cache: " << cache;
+            expect(!waitUntil([&sink] { return sink.largestSample.value() >= 7UZ; }, 3 * gr::blocks::fileio::kFolderRelistPeriod)) << "a file still being written was played" << " cache: " << cache;
+            expect(source.state() == gr::lifecycle::State::RUNNING) << "a file still being written stopped the source" << " cache: " << cache;
+            folder.publish("take-2.wav", finished);
+            expect(waitUntil([&sink] { return sink.largestSample.value() >= 9UZ; }, 5s)) << "the file was not played once finished" << " cache: " << cache;
+            sched.requestStop();
+            runner.join();
+
+            expect(!std::ranges::search(sink.samples, std::vector{1.f, 2.f, 3.f, 7.f, 8.f, 9.f}).empty()) << "cache: " << cache;
+        }
+    };
+
     "a realtime WavSource takes the file's duration and delivers every sample of both channels in order"_test = [] {
         constexpr std::uint32_t   kSampleRate = 8000U;
         constexpr std::size_t     kFrames     = 2000U;
@@ -646,6 +763,47 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
         expect(approx(samples[1], 0.25f, 1e-3f)) << caseName;
         expect(approx(samples[2], -0.25f, 1e-3f)) << caseName;
         expectSingleFormatTag(sink._tags, 11025.f, 1U, caseName);
+    };
+
+    "a repeating WavSource reads a web file once with cache and on every pass without"_test = [] {
+        const auto        wavBytes = makeWav(3U, 1U, 32U, 8000U, encodeFloat32(std::vector<float>{1.f, 2.f, 3.f}));
+        const std::string body(reinterpret_cast<const char*>(wavBytes.data()), wavBytes.size());
+        for (const bool cache : {false, true}) {
+            std::atomic<std::size_t> requests{0UZ};
+            httplib::Server          server;
+            server.Get("/take.wav", [&body, &requests](const httplib::Request&, httplib::Response& response) {
+                requests.fetch_add(1UZ);
+                response.set_content(body, "audio/wav");
+            });
+            const int port = server.bind_to_any_port("localhost");
+            expect(port > 0);
+            if (port <= 0) {
+                return;
+            }
+            auto serverThread = std::thread{[&server] { server.listen_after_bind(); }};
+            server.wait_until_ready();
+
+            gr::Graph graph;
+            auto&     source = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", std::format("http://localhost:{}/take.wav", port)}, {"repeat", true}, {"cache", cache}});
+            auto&     sink   = graph.emplaceBlock<WatchedSink>();
+            expect(graph.connect<"out", "in">(source, sink).has_value());
+            gr::scheduler::Simple<> sched;
+            expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+            auto       runner      = std::thread([&sched] { std::ignore = sched.runAndWait(); });
+            const bool threePasses = waitUntil([&sink] { return sink.sampleCount.value() >= 9UZ; }, 5s);
+            sched.requestStop();
+            runner.join();
+            server.stop();
+            serverThread.join();
+
+            expect(threePasses) << "cache:" << cache;
+            expect(std::ranges::equal(sink.samples | std::views::take(9), std::vector{1.f, 2.f, 3.f, 1.f, 2.f, 3.f, 1.f, 2.f, 3.f})) << "cache:" << cache;
+            if (cache) {
+                expect(eq(requests.load(), 1UZ)) << "a cached file was fetched again";
+            } else {
+                expect(ge(requests.load(), 3UZ)) << "each pass fetches the file";
+            }
+        }
     };
 
 #endif

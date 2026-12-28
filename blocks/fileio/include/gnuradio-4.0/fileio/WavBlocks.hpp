@@ -22,7 +22,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <optional>
 #include <span>
@@ -134,7 +133,11 @@ template<WavSample T>
 
     if (format.formatTag == 3U) {
         const float value = std::bit_cast<float>(readLe32(bytes.first(4U)));
-        return convertNormalisedSample<T>(static_cast<double>(value));
+        if constexpr (std::same_as<T, float>) { // IEEE float may exceed full scale, as WavSink<float> writes it
+            return value;
+        } else {
+            return convertNormalisedSample<T>(static_cast<double>(value));
+        }
     }
 
     double normalised = 0.0;
@@ -176,7 +179,8 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
 
     gr::Annotated<std::string, "uri", gr::Visible, gr::Doc<"Local file path or HTTP/HTTPS URL to a WAV file">>                  uri;
     gr::Annotated<Mode, "mode", gr::Visible, gr::Doc<"overwrite/append: single file, multi: read all matching files in order">> mode         = Mode::overwrite;
-    gr::Annotated<bool, "repeat", gr::Doc<"true: restart from beginning when all files are exhausted">>                         repeat       = false;
+    gr::Annotated<bool, "repeat", gr::Doc<"true: restart after the last file; multi lists the folder again, waits if empty">>   repeat       = false;
+    gr::Annotated<bool, "cache", gr::Doc<"true: keep each file read in memory, up to a limit, and replay it on repeat">>        cache        = false;
     gr::Annotated<gr::Size_t, "offset", gr::Visible, gr::Doc<"Skip this many samples at the start of each file's data chunk">>  offset       = 0U;
     gr::Annotated<gr::Size_t, "length", gr::Visible, gr::Doc<"Max samples to read per file (0 = read entire file)">>            length       = 0U;
     gr::TriggerName                                                                                                             trigger_name = std::string("WavSource::start");
@@ -185,7 +189,7 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
 
     gr::Annotated<bool, "realtime", gr::Doc<"pace the output at the file's sample rate on the wall clock">> realtime = false;
 
-    GR_MAKE_REFLECTABLE(WavSource, out, uri, mode, repeat, offset, length, trigger_name, sample_rate, num_channels, realtime);
+    GR_MAKE_REFLECTABLE(WavSource, out, uri, mode, repeat, cache, offset, length, trigger_name, sample_rate, num_channels, realtime);
 
     static constexpr std::size_t kMaxHeaderBytes = 1024U * 1024U;
 
@@ -196,13 +200,14 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
         std::size_t bytesConsumed{0U};
     };
 
-    gr::algorithm::fileio::Reader      _reader;
+    CachingReader                      _reader;
     std::vector<std::filesystem::path> _filesToRead;
     std::size_t                        _currentFileIndex{0U};
     bool                               _headerParsed{false};
     bool                               _readerFinalSeen{false};
     bool                               _readerActive{false};
     bool                               _failed{false};
+    bool                               _playedSinceListing{false};
     detail::WavFormat                  _format{};
     std::size_t                        _dataBytesRemaining{0U};
     std::size_t                        _totalSamplesRead{0U};
@@ -217,10 +222,12 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
     float                              _originRateHz{0.f};
     std::size_t                        _originChannels{1U};
 
+    std::chrono::steady_clock::time_point _lastListing{};
+
     using gr::Block<WavSource<T>>::Block;
 
     void resetFileState() {
-        _reader          = {};
+        _reader.close();
         _headerParsed    = false;
         _readerFinalSeen = false;
         _readerActive    = false;
@@ -236,7 +243,7 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
 
     void fail(std::string_view endpoint, gr::Error error) {
         this->emitErrorMessage(endpoint, error);
-        _reader.cancel();
+        _reader.close();
         _readerActive    = false;
         _readerFinalSeen = true;
         _failed          = true;
@@ -250,29 +257,24 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
         num_channels        = 0U;
         _pacingStarted      = false;
         _filesToRead.clear();
+        resetFileState();
 
         std::filesystem::path filePath(uri.value);
-        if (mode.value == Mode::multi) {
-            if (std::filesystem::exists(filePath.parent_path())) {
-                auto stem = filePath.filename().string();
-                for (const auto& entry : std::filesystem::directory_iterator(filePath.parent_path())) {
-                    if (entry.is_regular_file() && entry.path().string().find(stem) != std::string::npos) {
-                        _filesToRead.push_back(entry.path());
-                    }
-                }
-                std::sort(_filesToRead.begin(), _filesToRead.end());
-            }
-        } else {
+        if (mode.value != Mode::multi) {
             _filesToRead.push_back(filePath);
+        } else if (std::filesystem::exists(filePath.parent_path())) {
+            if (std::expected<void, gr::Error> listed = listFolder(); !listed) {
+                fail("WavSource::start()", std::move(listed.error()));
+                return;
+            }
         }
 
         openNextFile();
     }
 
-    void stop() {
+    void stop() { // may run while a worker is in processBulk(): start() resets the rest
         this->blockingSyncStop();
         _reader.cancel();
-        resetFileState();
     }
 
     [[nodiscard]] gr::work::Status processBulk(gr::OutputSpanLike auto& outSpan) {
@@ -283,6 +285,13 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
         if (_failed) {
             outSpan.publish(0U);
             return gr::work::Status::ERROR;
+        }
+        if (!_readerActive) { // nothing to play at the last listing
+            outSpan.publish(0U);
+            if (!repeat || mode.value != Mode::multi) {
+                return gr::work::Status::DONE;
+            }
+            return finishCurrentFile();
         }
 
         std::size_t                published = 0U;
@@ -333,6 +342,10 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
             _headerParsed    = *headerParsedExp;
             justParsedHeader = _headerParsed;
 
+            if (!_headerParsed && _readerFinalSeen && mode.value == Mode::multi && repeat) { // a file still being written joins at a later listing
+                outSpan.publish(0U);
+                return finishCurrentFile();
+            }
             if (!_headerParsed && _readerFinalSeen) {
                 fail("WavSource::processBulk()", gr::Error("WAV stream ended before data chunk"));
                 outSpan.publish(0U);
@@ -443,6 +456,7 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
 
         outSpan.publish(published);
         _samplesSinceOrigin += published;
+        _playedSinceListing = _playedSinceListing || published > 0U;
 
         if (requiredOutputSize && published == 0U) {
             return gr::work::Status::INSUFFICIENT_OUTPUT_ITEMS;
@@ -450,10 +464,18 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
 
         const bool lengthExhausted = length.value != 0U && _totalSamplesRead >= static_cast<std::size_t>(length.value);
         if (_headerParsed && (_dataBytesRemaining == 0U || lengthExhausted)) {
+            _reader.keepFile();
             return finishCurrentFile();
         }
 
         return gr::work::Status::OK;
+    }
+
+    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        constexpr std::array kInputSettings{"uri", "mode", "cache", "offset", "length"};
+        if (std::ranges::any_of(kInputSettings, [&newSettings](std::string_view key) { return newSettings.contains(key); })) {
+            _reader.forgetFiles();
+        }
     }
 
 private:
@@ -467,29 +489,43 @@ private:
         config.chunkBytes          = std::max<std::size_t>(1U, out.bufferSize() * sizeof(T) / 4U);
         config.chunkAlignmentBytes = 1U;
 
-        auto readerExp = gr::algorithm::fileio::readAsync(_filesToRead[_currentFileIndex].string(), std::move(config));
-        if (!readerExp) {
-            fail("WavSource::openNextFile()", readerExp.error());
+        if (std::expected<void, gr::Error> opened = _reader.open(_filesToRead[_currentFileIndex].string(), std::move(config), cache); !opened) {
+            fail("WavSource::openNextFile()", std::move(opened.error()));
             return;
         }
-        _reader       = std::move(readerExp.value());
         _readerActive = true;
         _currentFileIndex++;
     }
 
+    [[nodiscard]] std::expected<void, gr::Error> listFolder() {
+        _lastListing        = std::chrono::steady_clock::now();
+        _playedSinceListing = false;
+        return detail::getSortedFilesContaining(uri.value).transform([this](std::vector<std::filesystem::path> files) {
+            _filesToRead = std::move(files);
+            _reader.retainFiles(_filesToRead);
+        });
+    }
+
     [[nodiscard]] gr::work::Status finishCurrentFile() {
-        _reader.cancel();
+        _reader.close();
         _readerActive = false;
-        if (_currentFileIndex < _filesToRead.size()) {
-            openNextFile();
-            return gr::work::Status::OK;
-        }
-        if (repeat && !_filesToRead.empty()) {
+        if (_currentFileIndex >= _filesToRead.size()) {
+            if (!repeat) {
+                return gr::work::Status::DONE;
+            }
+            if (mode.value == Mode::multi) {
+                if (!_playedSinceListing && std::chrono::steady_clock::now() - _lastListing < kFolderRelistPeriod) {
+                    return gr::work::Status::OK;
+                }
+                if (std::expected<void, gr::Error> listed = listFolder(); !listed) {
+                    fail("WavSource::processBulk()", std::move(listed.error()));
+                    return gr::work::Status::ERROR;
+                }
+            }
             _currentFileIndex = 0U;
-            openNextFile();
-            return gr::work::Status::OK;
         }
-        return gr::work::Status::DONE;
+        openNextFile();
+        return gr::work::Status::OK;
     }
 
     [[nodiscard]] std::expected<bool, gr::Error> tryParseHeader() {
@@ -689,10 +725,10 @@ In multi mode, rotates to a new timestamped file when max_bytes_per_file is reac
     static constexpr std::uint16_t kFormatTag   = std::same_as<T, float> ? std::uint16_t(3U) : std::uint16_t(1U);
     static constexpr std::uint16_t kBitsPerSamp = std::same_as<T, float> ? std::uint16_t(32U) : std::uint16_t(16U);
 
-    std::ofstream _file;
-    bool          _headerWritten{false};
-    std::size_t   _fileSamplesWritten{0U};
-    std::size_t   _fileCounter{0U};
+    std::string _filePath; // empty: no file open
+    bool        _headerWritten{false};
+    std::size_t _fileSamplesWritten{0U};
+    std::size_t _fileCounter{0U};
 
     using gr::Block<WavSink<T>>::Block;
 
@@ -705,25 +741,29 @@ In multi mode, rotates to a new timestamped file when max_bytes_per_file is reac
     void stop() { closeFile(); }
 
     [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan) {
-        if (!_file.is_open()) {
+        const auto failWith = [this, &inSpan](gr::Error error) {
+            this->emitErrorMessage("WavSink::processBulk()", std::move(error));
             std::ignore = inSpan.consume(0U);
             return gr::work::Status::ERROR;
-        }
-
-        if (!_headerWritten) {
-            writeHeader();
-            _headerWritten = true;
+        };
+        if (_filePath.empty()) {
+            std::ignore = inSpan.consume(0U);
+            return gr::work::Status::ERROR;
         }
 
         // rotate in multi mode
         if (mode.value == Mode::multi && max_bytes_per_file.value != 0U && _fileSamplesWritten * sizeof(T) >= max_bytes_per_file.value) {
             closeFile();
             openNextFile();
-            if (!_file.is_open()) {
+            if (_filePath.empty()) {
                 std::ignore = inSpan.consume(0U);
                 return gr::work::Status::ERROR;
             }
-            writeHeader();
+        }
+        if (!_headerWritten) {
+            if (std::expected<void, gr::Error> written = writeHeader(); !written) {
+                return failWith(std::move(written.error()));
+            }
             _headerWritten = true;
         }
 
@@ -739,7 +779,10 @@ In multi mode, rotates to a new timestamped file when max_bytes_per_file is reac
             n                           = std::min(n, remaining);
         }
 
-        _file.write(reinterpret_cast<const char*>(inSpan.data()), static_cast<std::streamsize>(n * sizeof(T)));
+        const auto samples = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(inSpan.data()), n * sizeof(T));
+        if (std::expected<void, gr::Error> written = writeBytes(samples, gr::algorithm::fileio::WriteMode::append); !written) {
+            return failWith(std::move(written.error()));
+        }
         _fileSamplesWritten += n;
         total_samples_written = total_samples_written.value + static_cast<gr::Size_t>(n);
 
@@ -748,6 +791,13 @@ In multi mode, rotates to a new timestamped file when max_bytes_per_file is reac
     }
 
 private:
+    [[nodiscard]] std::expected<void, gr::Error> writeBytes(std::span<const std::uint8_t> bytes, gr::algorithm::fileio::WriteMode writeMode, std::size_t offset = 0UZ) const {
+        gr::algorithm::fileio::WriterConfig config;
+        config.mode   = writeMode;
+        config.offset = offset;
+        return gr::algorithm::fileio::write(_filePath, bytes, config).transform([](const gr::algorithm::fileio::WriteResult&) {});
+    }
+
     void openNextFile() {
         _headerWritten      = false;
         _fileSamplesWritten = 0U;
@@ -757,7 +807,7 @@ private:
             return;
         }
 
-        std::string actualPath;
+        std::string actualPath = uri.value;
         if (mode.value == Mode::multi) {
             std::filesystem::path filePath(uri.value);
             const auto            now   = std::chrono::system_clock::now();
@@ -765,26 +815,25 @@ private:
             std::array<char, 32>  timeBuf{};
             std::strftime(timeBuf.data(), timeBuf.size(), "%Y%m%dT%H%M%S", std::gmtime(&timeT));
             actualPath = (filePath.parent_path() / std::format("{}_{}_{}", std::string_view(timeBuf.data()), _fileCounter++, filePath.filename().string())).string();
-            std::filesystem::create_directories(std::filesystem::path(actualPath).parent_path());
-        } else {
-            actualPath = uri.value;
-            std::filesystem::create_directories(std::filesystem::path(actualPath).parent_path());
         }
 
-        _file.open(actualPath, std::ios::binary | std::ios::trunc);
-        if (!_file.is_open()) {
-            this->emitErrorMessage("WavSink::openNextFile()", gr::Error(std::format("cannot open '{}' for writing", actualPath)));
+        _filePath = std::move(actualPath);
+        if (std::expected<void, gr::Error> created = writeBytes({}, gr::algorithm::fileio::WriteMode::overwrite); !created) {
+            this->emitErrorMessage("WavSink::openNextFile()", gr::Error(std::format("cannot open '{}' for writing: {}", _filePath, created.error().message)));
+            _filePath.clear();
         }
     }
 
     void closeFile() {
-        if (_file.is_open() && _headerWritten) {
-            patchHeaderSizes();
+        if (!_filePath.empty() && _headerWritten) {
+            if (std::expected<void, gr::Error> patched = patchHeaderSizes(); !patched) {
+                this->emitErrorMessage("WavSink::closeFile()", std::move(patched.error()));
+            }
         }
-        _file.close();
+        _filePath.clear();
     }
 
-    void writeHeader() {
+    [[nodiscard]] std::expected<void, gr::Error> writeHeader() {
         const auto ch         = static_cast<std::uint16_t>(std::max(1U, num_channels.value));
         const auto rate       = static_cast<std::uint32_t>(std::max(1.f, sample_rate.value));
         const auto blockAlign = static_cast<std::uint16_t>(ch * (kBitsPerSamp / 8U));
@@ -805,21 +854,20 @@ private:
         std::copy_n("data", 4, hdr.begin() + 36);
         detail::writeLe32(hdr.data() + 40U, 0U); // patched on close
 
-        _file.write(reinterpret_cast<const char*>(hdr.data()), static_cast<std::streamsize>(kHeaderSize));
+        return writeBytes(hdr, gr::algorithm::fileio::WriteMode::append);
     }
 
-    void patchHeaderSizes() {
+    [[nodiscard]] std::expected<void, gr::Error> patchHeaderSizes() {
         const auto dataBytes = static_cast<std::uint32_t>(_fileSamplesWritten * sizeof(T));
         const auto riffSize  = static_cast<std::uint32_t>(kHeaderSize - 8U + dataBytes);
 
         std::array<std::uint8_t, 4> buf{};
         detail::writeLe32(buf.data(), riffSize);
-        _file.seekp(4);
-        _file.write(reinterpret_cast<const char*>(buf.data()), 4);
-
+        if (std::expected<void, gr::Error> patched = writeBytes(buf, gr::algorithm::fileio::WriteMode::patch, 4U); !patched) {
+            return patched;
+        }
         detail::writeLe32(buf.data(), dataBytes);
-        _file.seekp(40);
-        _file.write(reinterpret_cast<const char*>(buf.data()), 4);
+        return writeBytes(buf, gr::algorithm::fileio::WriteMode::patch, 40U);
     }
 };
 

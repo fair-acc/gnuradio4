@@ -5,10 +5,16 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
 
+#include <httplib.h>
+
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <fstream>
+#include <future>
 #include <optional>
+#include <ranges>
 #include <system_error>
 
 namespace {
@@ -158,6 +164,48 @@ void runTest(const gr::blocks::fileio::Mode mode) {
     expect(!gr::blocks::fileio::detail::deleteFilesContaining(fileName).empty());
 }
 
+struct TempFolder {
+    std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("gr4-file-folder-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    TempFolder() { std::filesystem::create_directories(path); }
+    ~TempFolder() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+    void publish(std::string_view name, const std::vector<float>& values) const { // written aside, then renamed, so a listing never sees half a file
+        const auto    staging = path.parent_path() / std::format("{}-{}", path.filename().string(), name);
+        std::ofstream file(staging, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(values.data()), static_cast<std::streamsize>(values.size() * sizeof(float)));
+        file.close();
+        std::filesystem::rename(staging, path / name);
+    }
+};
+
+struct WatchedSink : gr::Block<WatchedSink> {
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(WatchedSink, in);
+
+    std::vector<float> samples;
+    gr::Sequence       largestSample{0};
+    gr::Sequence       sampleCount{0};
+
+    void processOne(float x) {
+        samples.push_back(x);
+        sampleCount.incrementAndGet();
+        if (x > static_cast<float>(largestSample.value())) {
+            largestSample.setValue(static_cast<std::size_t>(x));
+        }
+    }
+};
+
+bool waitUntil(auto&& condition, std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!condition() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    return condition();
+}
+
 } // anonymous namespace
 
 const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
@@ -173,6 +221,90 @@ const boost::ut::suite<"basic file IO tests"> basicFileIOTests = [] {
     "append mode"_test = []<typename T>(const T&) { runTest<T>(append); } | kArithmeticTypes;
 
     "create new mode"_test = []<typename T>(const T&) { runTest<T>(multi); } | kArithmeticTypes;
+
+    "a repeating multi-file BasicFileSource waits on an empty folder and plays the files written while it runs"_test = [] {
+        const TempFolder folder;
+        gr::Graph        graph;
+        auto&            source = graph.emplaceBlock<gr::blocks::fileio::BasicFileSource<float>>({{"file_name", (folder.path / "take").string()}, {"mode", "multi"}, {"repeat", true}});
+        auto&            sink   = graph.emplaceBlock<WatchedSink>();
+        expect(graph.connect<"out", "in">(source, sink).has_value());
+        gr::scheduler::Simple<> sched;
+        expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+        auto runner = std::thread([&sched] { std::ignore = sched.runAndWait(); });
+
+        expect(waitUntil([&source] { return source.state() == gr::lifecycle::State::RUNNING; }, 5s)) << "the source did not start";
+        expect(!waitUntil([&source] { return source.state() != gr::lifecycle::State::RUNNING; }, 3 * gr::blocks::fileio::kFolderRelistPeriod)) << "an empty folder ended the source";
+        folder.publish("take-1.bin", {1.f, 2.f, 3.f});
+        expect(waitUntil([&sink] { return sink.largestSample.value() >= 3UZ; }, 5s)) << "the first file written into the empty folder was not played";
+        folder.publish("take-2.bin", {7.f, 8.f, 9.f});
+        expect(waitUntil([&sink] { return sink.largestSample.value() >= 9UZ; }, 5s)) << "a file written during the replay did not join at the next wrap";
+        sched.requestStop();
+        runner.join();
+
+        expect(std::ranges::equal(sink.samples | std::views::take(3), std::vector{1.f, 2.f, 3.f}));
+        expect(!std::ranges::search(sink.samples, std::vector{1.f, 2.f, 3.f, 7.f, 8.f, 9.f}).empty()) << "the files play in sorted order";
+    };
+
+    "a multi-file BasicFileSource without repeat ends on an empty folder"_test = [] {
+        const TempFolder folder;
+        gr::Graph        graph;
+        auto&            source = graph.emplaceBlock<gr::blocks::fileio::BasicFileSource<float>>({{"file_name", (folder.path / "take").string()}, {"mode", "multi"}});
+        auto&            sink   = graph.emplaceBlock<WatchedSink>();
+        expect(graph.connect<"out", "in">(source, sink).has_value());
+        gr::scheduler::Simple<> sched;
+        expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+        auto       runner = std::async(std::launch::async, [&sched] { return sched.runAndWait(); });
+        const bool ended  = runner.wait_for(5s) == std::future_status::ready;
+        expect(ended) << "the source kept running on an empty folder";
+        if (!ended) {
+            sched.requestStop();
+        }
+        expect(runner.get().has_value());
+        expect(sink.samples.empty());
+    };
+
+#ifndef __EMSCRIPTEN__
+    "a repeating BasicFileSource reads a web file once with cache and on every pass without"_test = [] {
+        const std::vector<float> values{1.f, 2.f, 3.f};
+        const std::string        body(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(float));
+        for (const bool cache : {false, true}) {
+            std::atomic<std::size_t> requests{0UZ};
+            httplib::Server          server;
+            server.Get("/take.bin", [&body, &requests](const httplib::Request&, httplib::Response& response) {
+                requests.fetch_add(1UZ);
+                response.set_content(body, "application/octet-stream");
+            });
+            const int port = server.bind_to_any_port("localhost");
+            expect(port > 0);
+            if (port <= 0) {
+                return;
+            }
+            auto serverThread = std::thread{[&server] { server.listen_after_bind(); }};
+            server.wait_until_ready();
+
+            gr::Graph graph;
+            auto&     source = graph.emplaceBlock<gr::blocks::fileio::BasicFileSource<float>>({{"file_name", std::format("http://localhost:{}/take.bin", port)}, {"repeat", true}, {"cache", cache}});
+            auto&     sink   = graph.emplaceBlock<WatchedSink>();
+            expect(graph.connect<"out", "in">(source, sink).has_value());
+            gr::scheduler::Simple<> sched;
+            expect(sched.exchange(std::move(graph)).has_value()) << fatal;
+            auto       runner      = std::thread([&sched] { std::ignore = sched.runAndWait(); });
+            const bool threePasses = waitUntil([&sink] { return sink.sampleCount.value() >= 9UZ; }, 5s);
+            sched.requestStop();
+            runner.join();
+            server.stop();
+            serverThread.join();
+
+            expect(threePasses) << "cache:" << cache;
+            expect(std::ranges::equal(sink.samples | std::views::take(9), std::vector{1.f, 2.f, 3.f, 1.f, 2.f, 3.f, 1.f, 2.f, 3.f})) << "cache:" << cache;
+            if (cache) {
+                expect(eq(requests.load(), 1UZ)) << "a cached file was fetched again";
+            } else {
+                expect(ge(requests.load(), 3UZ)) << "each pass fetches the file";
+            }
+        }
+    };
+#endif
 
     "a file that cannot be opened refuses the start and puts the block into ERROR"_test = [] {
         using gr::lifecycle::State;
