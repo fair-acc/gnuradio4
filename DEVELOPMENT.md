@@ -48,7 +48,7 @@ To be able to natively compile some prerequisites have to be installed:
 - optional for soapy (limesdr,rtlsdr) blocks: soapysdr
 - optional for compiling to webassembly: emscripten >= 5.0.0
 
-To apply the project's formatting rules, you'll also need the correct formatters, `clang-format-18` and `cmake-format`. With these installed you can use the scripts in the repository to reformat your changes. For smaller changes, the CI will provide you with a patch which will fix the formatting (click on the "Details" link on the failed Restyled.io check), but for bigger changes it's useful to have local formatting.
+To apply the project's formatting rules, you'll also need the correct formatters, `clang-format-18` and `cmake-format`. With these installed you can use the scripts in the repository to reformat your changes. `./formatFiles.sh --since origin/main` runs the formatters at the versions CI pins; for smaller changes, the failed `formatting/files` check also provides the fix as the `formatting-patch` artefact.
 
 Once these are installed, you should be able to just compile and run GR4:
 

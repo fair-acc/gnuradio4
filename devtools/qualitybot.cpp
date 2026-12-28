@@ -455,7 +455,7 @@ void formatting(const Arguments& arguments) {
         const std::string more = diffLines.size() > kSettings.diffLines ? std::format("\n\n… {} more lines in the artefact", diffLines.size() - kSettings.diffLines) : std::string{};
         body += details("The changes the formatters make", fenced(shown, "diff") + more);
     }
-    body += details("What is checked", "`./formatFiles.sh` runs Restyled's formatters (clang-format, cmake-format, prettier for Markdown and YAML, shellcheck's fixes, whitespace, black) at the versions it pins, with the repository's configuration.\n\n" + fenced(trimmed(run({"./formatFiles.sh", "--versions"}).out)));
+    body += details("What is checked", "`./formatFiles.sh` runs the formatters (clang-format, cmake-format, prettier for Markdown and YAML, shellcheck's fixes, whitespace, black) at the versions it pins, with the repository's configuration.\n\n" + fenced(trimmed(run({"./formatFiles.sh", "--versions"}).out)));
     const std::string_view dot      = mine.empty() ? kGreen : kRed;
     const std::string      headline = std::format("{} of {} changed files need formatting ({} in all)", mine.size(), touched.size(), files.size());
     const std::string      reason   = mine.empty() ? "" : "run `./formatFiles.sh --since origin/main`";

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restyled's formatters at the versions pinned below, over the files changed since HEAD, since <ref>, or all (--all, as CI)
+# the formatters CI's formatting check runs, at the versions pinned below, over the files changed since HEAD, since <ref>, or all (--all, as CI)
 # usage: ./formatFiles.sh [--since <ref> | --all] | --install [<dir>] | --versions
 set -euo pipefail
 

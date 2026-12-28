@@ -1,11 +1,11 @@
 ---
 name: restyle
-description: Check or apply the exact formatter set the Restyled CI bot runs (clang-format v18, cmake-format, prettier for markdown and yaml, shellcheck, whitespace, black). Use before committing, or when a Restyled check fails.
+description: Check or apply the exact formatter set CI's formatting check runs through ./formatFiles.sh (clang-format v18, cmake-format, prettier for markdown and yaml, shellcheck, whitespace, black). Use before committing, or when the formatting/files check fails.
 ---
 
 # Restyle
 
-`.restyled.yaml` pins seven restylers. Restyled checks the **PR head only**, so a per-commit
+`./formatFiles.sh` pins the formatters' versions. CI's `formatting/files` check runs it over the PR's changed files at the **PR head only**, so a per-commit
 difference is not a gate failure.
 
 | file                       | tool              |
