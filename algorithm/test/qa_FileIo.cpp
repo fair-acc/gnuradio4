@@ -431,6 +431,25 @@ const boost::ut::suite<"FileIO local - Native + Emscripten"> fileIoLocalTests = 
         std::println("FileIO - Writer local append end");
     };
 
+    "a patch write replaces bytes at an offset of an existing local file and keeps the others"_test = [&] {
+        const std::string           uri = "file:/tmp/gr4_fileio_test/TestFileIoWriterPatch.bin";
+        const std::filesystem::path path{fileio::detail::toLocalPath(uri).value()};
+        const std::string           missingUri = "file:/tmp/gr4_fileio_test/TestFileIoWriterPatchMissing.bin";
+        std::error_code             ec;
+        std::filesystem::remove(fileio::detail::toLocalPath(missingUri).value(), ec);
+
+        expect(writeFileForTest(uri, asUint8Span("abcdefgh"), fileio::WriterConfig{.mode = fileio::WriteMode::overwrite}).has_value()) << fatal;
+        expect(writeFileForTest(uri, asUint8Span("XY"), fileio::WriterConfig{.mode = fileio::WriteMode::patch, .offset = 3UZ}).has_value());
+        expect(std::ranges::equal(readFileBytes(path), asUint8Span("abcXYfgh")));
+
+        expect(!writeFileForTest(missingUri, asUint8Span("XY"), fileio::WriterConfig{.mode = fileio::WriteMode::patch}).has_value()) << "a patch never creates a file";
+        expect(!writeFileForTest(uri, asUint8Span("XY"), fileio::WriterConfig{.mode = fileio::WriteMode::patch, .compression = fileio::CompressionMode::gzip}).has_value()) << "a patch is never compressed";
+        expect(!fileio::writeAsync("http://localhost/patch.bin", asUint8Span("XY"), fileio::WriterConfig{.mode = fileio::WriteMode::patch}).has_value()) << "a patch needs a local file";
+        expect(std::ranges::equal(readFileBytes(path), asUint8Span("abcXYfgh")));
+
+        std::filesystem::remove(path, ec);
+    };
+
     "FileIO - Local gzip explicit compression, automatic decompression"_test = [&] {
         const std::string uri     = "file:/tmp/gr4_fileio_test/TestFileIoAuto.gz";
         auto              pathExp = fileio::detail::toLocalPath(uri);

@@ -8,6 +8,8 @@
 #include <gnuradio-4.0/meta/formatter.hpp>
 #include <magic_enum.hpp>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <complex>
 #include <expected>
@@ -21,24 +23,6 @@
 namespace gr::blocks::fileio {
 
 namespace detail {
-
-[[nodiscard]] inline std::expected<std::vector<std::filesystem::path>, gr::Error> getSortedFilesContaining(const std::string& fileName) {
-    const std::filesystem::path        filePath(fileName);
-    const std::string                  namePart = filePath.filename().string();
-    std::vector<std::filesystem::path> matchingFiles;
-    std::error_code                    failure;
-    for (auto entry = std::filesystem::directory_iterator(filePath.parent_path(), failure); !failure && entry != std::filesystem::directory_iterator{}; entry.increment(failure)) {
-        std::error_code typeFailure;
-        if (entry->is_regular_file(typeFailure) && entry->path().string().contains(namePart)) {
-            matchingFiles.push_back(entry->path());
-        }
-    }
-    if (failure) {
-        return std::unexpected(gr::Error(std::format("path/file '{}' cannot be listed: {}", fileName, failure.message())));
-    }
-    std::ranges::sort(matchingFiles);
-    return matchingFiles;
-}
 
 [[maybe_unused]] inline std::vector<std::string> deleteFilesContaining(const std::string& fileName) {
     const std::filesystem::path filePath(fileName);
@@ -179,26 +163,30 @@ Important: this implementation assumes a host-order, CPU architecture specific b
 
     A<std::string, "file name", Doc<"Base filename, prefixed if necessary">, Visible>                                                      file_name;
     A<Mode, "mode", Doc<"mode: \"overwrite\", \"append\", \"multi\"">, Visible>                                                            mode                   = Mode::overwrite;
-    A<bool, "repeat", Doc<"true: repeat back-to-back">>                                                                                    repeat                 = false;
+    A<bool, "repeat", Doc<"true: repeat back-to-back; multi: list the folder again, wait while it is empty">>                              repeat                 = false;
+    A<bool, "cache", Doc<"true: keep each file read in memory, up to a limit, and replay it on repeat">>                                   cache                  = false;
     A<gr::Size_t, "offset", Doc<"file start offset in samples">, Visible>                                                                  offset                 = 0U;
     A<gr::Size_t, "length", Doc<"max number of samples items to read (0: infinite)">, Visible>                                             length                 = 0U;
     A<gr::algorithm::fileio::CompressionMode, "compression", Doc<"automatic: decompress .gz, none: raw, gzip: force decompress">, Visible> compression            = gr::algorithm::fileio::CompressionMode::automatic;
     A<gr::Size_t, "max decompressed bytes", Doc<"gzip decoded size limit">>                                                                max_decompressed_bytes = gr::compression::kDefaultMaxDecompressedSize;
     gr::TriggerName                                                                                                                        trigger_name           = "BasicFileSource::start";
 
-    GR_MAKE_REFLECTABLE(BasicFileSource, out, file_name, mode, repeat, offset, length, compression, max_decompressed_bytes, trigger_name);
+    GR_MAKE_REFLECTABLE(BasicFileSource, out, file_name, mode, repeat, cache, offset, length, compression, max_decompressed_bytes, trigger_name);
 
-    gr::algorithm::fileio::Reader      _reader;
+    CachingReader                      _reader;
     std::vector<std::filesystem::path> _filesToRead;
     bool                               _emittedStartTrigger = false;
     bool                               _readerActive        = false;
+    bool                               _playedSinceListing  = false;
     std::size_t                        _totalBytesRead      = 0UZ;
     std::size_t                        _totalBytesReadFile  = 0UZ;
     std::size_t                        _currentFileIndex    = 0UZ;
 
+    std::chrono::steady_clock::time_point _lastListing{};
+
     ~BasicFileSource() {
         // cancel before ~Block() runs — derived members are destroyed before the CRTP base destructor
-        _reader.cancel();
+        _reader.close();
         if (lifecycle::isActive(this->state())) {
             std::ignore = this->changeStateTo(lifecycle::State::REQUESTED_STOP);
             std::ignore = this->changeStateTo(lifecycle::State::STOPPED);
@@ -209,27 +197,26 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         _currentFileIndex = 0UZ;
         _totalBytesRead   = 0UZ;
         _filesToRead.clear();
-        _reader       = {};
+        _reader.close();
         _readerActive = false;
 
         const std::filesystem::path filePath(file_name.value);
+        const bool                  webAddress = mode != Mode::multi && gr::algorithm::fileio::detail::isHttpUri(file_name.value);
         std::error_code             failure;
-        if (!std::filesystem::exists(filePath.parent_path(), failure)) {
+        if (!webAddress && !std::filesystem::exists(filePath.parent_path(), failure)) {
             return std::unexpected(gr::Error(std::format("path/file '{}' does not exist.", file_name.value)));
         }
         if (mode == Mode::multi) {
-            std::expected<std::vector<std::filesystem::path>, gr::Error> files = detail::getSortedFilesContaining(file_name.value);
-            if (!files) {
-                return std::unexpected(std::move(files.error()));
+            if (std::expected<void, gr::Error> listed = listFolder(); !listed) {
+                return listed;
             }
-            _filesToRead = std::move(*files);
         } else {
             _filesToRead.push_back(filePath);
         }
         return openNextFile();
     }
 
-    void stop() { closeFile(); }
+    void stop() { _reader.cancel(); } // may run while a worker is in processBulk(): start() resets the rest
 
     [[nodiscard]] work::Status processBulk(OutputSpanLike auto& dataOut) {
         if (dataOut.empty()) {
@@ -237,15 +224,19 @@ Important: this implementation assumes a host-order, CPU architecture specific b
         }
 
         std::size_t nSamplesToPublish = 0UZ;
-        if (!_readerActive) {
+        if (!_readerActive) { // nothing to play at the last listing
             dataOut.publish(nSamplesToPublish);
-            return work::Status::DONE;
+            if (!repeat || mode != Mode::multi) {
+                return work::Status::DONE;
+            }
+            return finishCurrentFile();
         }
         const std::size_t nOutAvailable = dataOut.size() * sizeof(T);
         if (length.value != 0U) {
             const std::size_t totalBytesToRead = static_cast<std::size_t>(length.value) * sizeof(T);
             if (_totalBytesReadFile >= totalBytesToRead) {
                 dataOut.publish(nSamplesToPublish);
+                _reader.keepFile();
                 return finishCurrentFile();
             }
         }
@@ -285,7 +276,7 @@ Important: this implementation assumes a host-order, CPU architecture specific b
 
                 error = res.data.error();
             },
-            nOutAvailable, true);
+            nOutAvailable, false);
 
         if (requiredOutputSize.has_value()) {
             dataOut.publish(nSamplesToPublish);
@@ -308,20 +299,26 @@ Important: this implementation assumes a host-order, CPU architecture specific b
             _emittedStartTrigger = true;
         }
         dataOut.publish(nSamplesToPublish);
+        _playedSinceListing = _playedSinceListing || nSamplesToPublish > 0U;
 
         if (finished || (length.value != 0U && _totalBytesReadFile >= static_cast<std::size_t>(length.value) * sizeof(T))) {
+            _reader.keepFile();
             return finishCurrentFile();
         }
 
         return work::Status::OK;
     }
 
+    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        constexpr std::array kInputSettings{"file_name", "mode", "cache", "offset", "length", "compression", "max_decompressed_bytes"};
+        if (std::ranges::any_of(kInputSettings, [&newSettings](std::string_view key) { return newSettings.contains(key); })) {
+            _reader.forgetFiles();
+        }
+    }
+
 private:
     void closeFile() {
-        if (_readerActive) {
-            _reader.cancel();
-        }
-        _reader       = {};
+        _reader.close();
         _readerActive = false;
     }
 
@@ -344,21 +341,37 @@ private:
         config.compression          = compression.value;
         config.maxDecompressedBytes = static_cast<std::size_t>(max_decompressed_bytes.value);
 
-        auto readerExp = gr::algorithm::fileio::readAsync(_filesToRead[_currentFileIndex].string(), std::move(config));
-        if (!readerExp.has_value()) {
-            return std::unexpected(std::move(readerExp.error()));
+        if (std::expected<void, gr::Error> opened = _reader.open(_filesToRead[_currentFileIndex].string(), std::move(config), cache); !opened) {
+            return opened;
         }
-        _reader       = std::move(*readerExp);
         _readerActive = true;
         _currentFileIndex++;
         return {};
     }
 
+    [[nodiscard]] std::expected<void, gr::Error> listFolder() {
+        _lastListing        = std::chrono::steady_clock::now();
+        _playedSinceListing = false;
+        return detail::getSortedFilesContaining(file_name.value).transform([this](std::vector<std::filesystem::path> files) {
+            _filesToRead = std::move(files);
+            _reader.retainFiles(_filesToRead);
+        });
+    }
+
     [[nodiscard]] work::Status finishCurrentFile() {
         closeFile();
         if (_currentFileIndex >= _filesToRead.size()) {
-            if (!repeat || _filesToRead.empty()) {
+            if (!repeat) {
                 return work::Status::DONE;
+            }
+            if (mode == Mode::multi) {
+                if (!_playedSinceListing && std::chrono::steady_clock::now() - _lastListing < kFolderRelistPeriod) {
+                    return work::Status::OK;
+                }
+                if (std::expected<void, gr::Error> listed = listFolder(); !listed) {
+                    this->emitErrorMessage("processBulk()", std::move(listed.error()));
+                    return work::Status::ERROR;
+                }
             }
             _currentFileIndex = 0UZ;
         }

@@ -80,7 +80,8 @@
  *      }, maxSize, doWait);
  *
  *  Writer side:
- *    - WriterConfig supports WriteMode::overwrite and WriteMode::append (append is only valid for local files, not HTTP).
+ *    - WriterConfig supports WriteMode::overwrite, WriteMode::append and WriteMode::patch (append and patch are only valid for local files, not HTTP;
+ *      patch writes uncompressed bytes at WriterConfig::offset into an existing file and keeps the others).
  *    - writeAsync(uri, bytes, config) runs on a worker pool and returns a Writer with wait() + result().
  *    - write(uri, bytes, config) is a synchronous convenience wrapper.
  *    - For local files, WriteResult always has httpStatus=0 and an empty body.
@@ -1138,10 +1139,11 @@ namespace detail {
 
 // Write to file and http POST
 
-enum class WriteMode { overwrite, append };
+enum class WriteMode { overwrite, append, patch };
 
 struct WriterConfig {
     WriteMode                          mode                      = WriteMode::overwrite;
+    std::size_t                        offset                    = 0UZ; // patch: position of the first byte written
     CompressionMode                    compression               = CompressionMode::automatic;
     gr::compression::CompressionLevel  compressionLevel          = gr::compression::CompressionLevel::balanced;
     std::uint64_t                      httpTimeoutNanos          = 30'000'000'000; // 30 s time-out for http(s)
@@ -1386,8 +1388,29 @@ struct Writer {
 }
 #endif
 
+namespace detail {
+[[nodiscard]] inline std::expected<std::shared_ptr<WriterState>, gr::Error> makeWriterState(std::string target, std::string_view uri, std::span<const std::uint8_t> data, const WriterConfig& config) {
+#if __cpp_exceptions
+    try {
+#endif
+        auto state = std::make_shared<WriterState>(std::move(target), config, std::string(uri));
+        state->data.assign(data.begin(), data.end());
+        return state;
+#if __cpp_exceptions
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(gr::Error{"writeAsync: failed to allocate write buffer"});
+    } catch (const std::length_error&) {
+        return std::unexpected(gr::Error{"writeAsync: failed to allocate write buffer"});
+    }
+#endif // -fno-exceptions: an allocation failure faults hard instead of reporting a buffer-allocation error
+}
+} // namespace detail
+
 [[nodiscard]] inline std::expected<WriteResult, gr::Error> runWriteLocalFile(std::shared_ptr<WriterState> state) {
     namespace fs = std::filesystem;
+    if (state->config.mode == WriteMode::patch && detail::encodeGzipOnWrite(state->config.compression)) {
+        return std::unexpected(gr::Error{std::format("runWriteLocalFile: a patch is never compressed: {}", state->uri)});
+    }
 
     const fs::path  path{state->uri};
     const fs::path  parent = path.parent_path();
@@ -1411,11 +1434,15 @@ struct Writer {
     switch (state->config.mode) {
     case WriteMode::overwrite: flags |= std::ios::trunc; break;
     case WriteMode::append: flags |= std::ios::app; break;
+    case WriteMode::patch: flags |= std::ios::in | std::ios::out; break;
     }
 
     std::ofstream out(path, flags);
     if (!out) {
         return std::unexpected(gr::Error{std::format("runWriteLocalFile: failed to open file for writing: {}", path.string())});
+    }
+    if (state->config.mode == WriteMode::patch && !out.seekp(static_cast<std::streamoff>(state->config.offset))) {
+        return std::unexpected(gr::Error{std::format("runWriteLocalFile: failed to seek to byte {} in {}", state->config.offset, path.string())});
     }
 
     if (!state->data.empty()) {
@@ -1678,22 +1705,11 @@ inline void runDownloadEmscripten(std::shared_ptr<WriterState> state) {
 #endif // __EMSCRIPTEN__
 
 [[nodiscard]] inline std::expected<Writer, gr::Error> writeAsync(std::string_view uri, std::span<const std::uint8_t> data, const WriterConfig& config = {}) {
-    const auto uriKind   = detail::classifyUri(uri);
-    const auto makeState = [&](std::string target) -> std::expected<std::shared_ptr<WriterState>, gr::Error> {
-#if __cpp_exceptions
-        try {
-#endif
-            auto state = std::make_shared<WriterState>(std::move(target), config, std::string(uri));
-            state->data.assign(data.begin(), data.end());
-            return state;
-#if __cpp_exceptions
-        } catch (const std::bad_alloc&) {
-            return std::unexpected(gr::Error{"writeAsync: failed to allocate write buffer"});
-        } catch (const std::length_error&) {
-            return std::unexpected(gr::Error{"writeAsync: failed to allocate write buffer"});
-        }
-#endif // -fno-exceptions: an allocation failure faults hard instead of reporting a buffer-allocation error
-    };
+    const auto uriKind = detail::classifyUri(uri);
+    if (config.mode == WriteMode::patch && uriKind != detail::UriKind::LocalPath && uriKind != detail::UriKind::FileUri) {
+        return std::unexpected(gr::Error{std::format("patch mode needs a local file: {}", uri)});
+    }
+    const auto makeState = [&](std::string target) { return detail::makeWriterState(std::move(target), uri, data, config); };
 
 #if __EMSCRIPTEN__
     if (uriKind == detail::UriKind::HttpUri) {
@@ -1795,6 +1811,14 @@ inline void runDownloadEmscripten(std::shared_ptr<WriterState> state) {
 }
 
 [[nodiscard]] inline std::expected<WriteResult, gr::Error> write(std::string_view uri, std::span<const std::uint8_t> data, const WriterConfig& config = {}) {
+    if (const auto uriKind = detail::classifyUri(uri); uriKind == detail::UriKind::LocalPath || uriKind == detail::UriKind::FileUri) { // written in place, so also on the main WASM thread
+        const auto prepareState = [&](std::string path) { return detail::makeWriterState(std::move(path), uri, data, config); };
+        const auto writeInPlace = [](std::shared_ptr<WriterState> state) {
+            detail::runPreparedWrite(state, [state] { return runWriteLocalFile(state); });
+            return state->result;
+        };
+        return detail::toLocalPath(uri).and_then(prepareState).and_then(writeInPlace);
+    }
 
 #if __EMSCRIPTEN__
     // Do NOT block main WASM thread.
