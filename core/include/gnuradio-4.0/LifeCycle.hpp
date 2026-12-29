@@ -172,6 +172,11 @@ protected:
         if constexpr (requires(TDerived d) { d.stateChanged(newState); }) {
             static_cast<TDerived*>(this)->stateChanged(newState);
         }
+        if constexpr (requires(TDerived& d) { d.notifyProgress(); }) {
+            if (newState != State::INITIALISED) { // a parked worker re-reads the states it waits on; none waits for INITIALISED
+                static_cast<TDerived*>(this)->notifyProgress();
+            }
+        }
     }
 
     std::string getBlockName() {

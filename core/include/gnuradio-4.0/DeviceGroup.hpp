@@ -143,6 +143,13 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
 
     void setGraph(gr::Graph&& newGraph) { _graph = meta::indirect<gr::Graph>(std::move(newGraph)); } // gr::Graph move-assignment is deleted
 
+    void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) noexcept {
+        _graph->shareProgress(schedulerProgress); // a member emplaced into the body later gets this one too
+        if (this->progress != schedulerProgress) {
+            this->progress = schedulerProgress;
+        }
+    }
+
     // not only in makeDeviceGroup(): setGraph() replaces the graph wholesale, so the invariant belongs to a RUNNING group
     void startDispatch() {
         _order        = sweepOrder();
@@ -331,9 +338,6 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
                 this->emitErrorMessage("work()", std::format("device group '{}': device fault in a member's kernel: {}", this->name.value, *deviceErr));
                 return {requestedWork, performed, work::Status::ERROR};
             }
-        }
-        if (performed > 0UZ) { // the members' hops bump the group's own counter; the parent's workers wait on this one
-            this->notifyProgress();
         }
         return {requestedWork, performed, unfinished ? work::Status::OK : work::Status::DONE};
     }

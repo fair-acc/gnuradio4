@@ -39,22 +39,15 @@
 #endif // #ifdef ERROR
 #endif // #ifdef _WIN32
 
-template<typename T>
-inline void waitUntilChanged(gr::Sequence& sequence, T oldValue, [[maybe_unused]] unsigned int delay_ms = 1U) {
-    if (sequence.value() != oldValue) {
-        return;
+/// returns once `sequence` moved off oldValue or after its next notify_all(), such as a scheduler's idle tick every timeout_ms
+inline void waitForChangeOrNotify(gr::Sequence& sequence, std::size_t oldValue, [[maybe_unused]] unsigned int delay_ms) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    if (sequence.value() == oldValue) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); // an atomic wait needs a worker thread
     }
-    do {
-#ifdef __EMSCRIPTEN__
-#ifdef __EMSCRIPTEN_PTHREADS__
-        sequence.wait(oldValue); // only works in worker threads with PThreads
 #else
-        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); // fallback spin sleep
+    sequence.waitChangedOrNotified(oldValue);
 #endif
-#else
-        sequence.wait(oldValue); // C++ native
-#endif
-    } while (sequence.value() == oldValue);
 }
 
 namespace gr::scheduler {
@@ -231,6 +224,7 @@ protected:
     std::shared_ptr<JobLists>     _executionOrder = std::allocate_shared<JobLists>(std::pmr::polymorphic_allocator<JobLists>(this->_resources.mechanicsResource()));
 
     std::uint64_t _watchdogId{0U};
+    std::uint64_t _idleTickId{0U};
 
     struct HandedBackWorker {
         std::size_t                              runnerID;
@@ -407,7 +401,10 @@ public:
         }
     }
 
-    void releaseWorkQuiescence() { gr::atomic_ref(_workQuiescenceRequested).store_release(false); }
+    void releaseWorkQuiescence() {
+        gr::atomic_ref(_workQuiescenceRequested).store_release(false);
+        wakeParkedWorkers(); // an edit made under quiescence may unblock any block
+    }
 
     /// Invokes blockUntilWorking(), do not call when scheduler is not running or being started
     /// as it may block until a child scheduler's start() has finished modifying the graph
@@ -490,9 +487,13 @@ public:
         constexpr explicit operator bool() const { return _isWorking; }
     };
 
-    SchedulerBase() : base_t(gr::property_map()) { registerPropertyCallbacks(); }
+    SchedulerBase() : base_t(gr::property_map()) {
+        this->progress = _currentProgress; // the scheduler's own transitions bump what its workers wait on; start() then rewrites nothing
+        registerPropertyCallbacks();
+    }
 
     SchedulerBase(std::initializer_list<std::pair<std::string_view, Value>> initParameter) noexcept(false) : base_t(initParameter) {
+        this->progress = _currentProgress;
         registerPropertyCallbacks();
         std::ignore = this->settings().set(property_map{initParameter});
         std::ignore = this->settings().activateContext();
@@ -500,6 +501,7 @@ public:
     }
 
     explicit SchedulerBase(property_map initParameters) noexcept(false) : base_t(initParameters) {
+        this->progress = _currentProgress;
         registerPropertyCallbacks();
         std::ignore = this->settings().set(initParameters);
         std::ignore = this->settings().activateContext();
@@ -561,6 +563,7 @@ public:
         {
             std::lock_guard progressLock(_currentProgressMutex);
             _currentProgress = _graph->progressHandle();
+            this->progress   = _currentProgress;
         }
 
         if ((option != profiling::Options{})) { // need to update profiler
@@ -616,6 +619,15 @@ public:
         return _currentProgress;
     }
 
+    void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) {
+        std::lock_guard progressLock(_currentProgressMutex);
+        _graph->shareProgress(schedulerProgress);
+        if (this->progress != schedulerProgress) {
+            this->progress = schedulerProgress;
+        }
+        _currentProgress = schedulerProgress;
+    }
+
     std::expected<void, Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) noexcept {
         if (!newSettings.contains("poolName")) {
             return {};
@@ -635,8 +647,9 @@ public:
     void stateChanged(lifecycle::State newState) { this->notifyListeners(block::property::kLifeCycleState, {{message::key::kState, std::string(gr::meta::enumName(newState).value_or(""))}}); }
 
     void wakeParkedWorkers() {
-        _graph->_progress->incrementAndGet();
-        _graph->_progress->notify_all();
+        const std::shared_ptr<gr::Sequence> progress = _graph->progressHandle();
+        progress->incrementAndGet();
+        progress->notify_all();
     }
 
     // never blocks: the child that would drain a full port may be waiting for this very runner to resume it
@@ -1094,7 +1107,8 @@ protected:
 
         disconnectAllEdges();
         resolveComputeBackends();
-        if (!connectPendingEdges()) { // a block waiting on an edge that never connects would keep the graph running forever
+        shareProgress(_graph->progressHandle()); // a block inside a sub-graph, region or nested scheduler must wake the workers that wait on this one
+        if (!connectPendingEdges()) {            // a block waiting on an edge that never connects would keep the graph running forever
             gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(true);
             const gr::Graph flatGraph   = gr::graph::flatten(*_graph);
             const auto      isConnected = [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; };
@@ -1141,8 +1155,6 @@ protected:
             return {};
         }
 
-        startWatchdog();
-
         assert(!_executionOrder->empty());
         if constexpr (executionPolicy() == ExecutionPolicy::singleThreaded || executionPolicy() == ExecutionPolicy::singleThreadedBlocking) {
             // in multithreaded mode, poolWorkers operate while _executionOrderMutex is not held. let's do that same behavior here
@@ -1151,6 +1163,7 @@ protected:
             on_scope_exit exit = [&lock] { lock.lock(); };
 
             _nRunningJobs->incrementAndGet();
+            startWatchdog(); // after the count: a watch that sees no running job ends itself
             static_cast<Derived*>(this)->poolWorker(0UZ, _executionOrder, gr::atomic_ref(_runGeneration).load_acquire());
         } else { // run on processing thread pool
             [[maybe_unused]] const auto pe            = _profilerHandler->startCompleteEvent("scheduler_base.runOnPool");
@@ -1164,6 +1177,7 @@ protected:
             gr::atomic_ref(_runnerZeroResumes).store_release(true);
             std::ignore = _nRunningJobs->addAndGet(_executionOrder->size()); // counted at submission, while still queued
             _nRunningJobs->notify_all();
+            startWatchdog();
             for (std::size_t runnerID = 0UZ; runnerID < _executionOrder->size(); runnerID++) {
                 _pool->execute([this, runnerID, jobListsCopy, runGeneration]() { static_cast<Derived*>(this)->poolWorker(runnerID, jobListsCopy, runGeneration); });
             }
@@ -1176,23 +1190,24 @@ protected:
 
     void poolWorker(const std::size_t runnerID, std::shared_ptr<std::vector<std::vector<std::shared_ptr<BlockModel>>>> jobList, const std::size_t runGeneration, std::vector<std::shared_ptr<BlockModel>> resumedBlocks = {}) {
         using enum lifecycle::State;
-        std::shared_ptr<gr::Sequence> progress       = _graph->_progress; // life-time guaranteed
+        std::shared_ptr<gr::Sequence> progress       = _graph->progressHandle(); // life-time guaranteed
         std::shared_ptr<gr::Sequence> nRunningJobs   = _nRunningJobs;
         bool                          handedBack     = false;
-        const auto                    sleepWhileIdle = [this] {
+        const auto                    sleepWhileIdle = [this] {            // a blocking policy parks on the progress counter below instead
             constexpr gr::Size_t kMaxIdleSleepMs = 10U; // a sleeping worker sees no stop, resume, adoption, hand-back or last worker's exit
-            std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeout_ms.value, kMaxIdleSleepMs)));
+            const gr::Size_t     idleSleepMs     = blocksWhenIdle(executionPolicy()) ? 0U : std::min(timeout_ms.value, kMaxIdleSleepMs);
+            std::this_thread::sleep_for(std::chrono::milliseconds(idleSleepMs));
         };
 
         const void* const outerScheduler     = std::exchange(detail::tSchedulerOfThisWorker, this);
         on_scope_exit     restoreScheduler   = [outerScheduler] { detail::tSchedulerOfThisWorker = outerScheduler; };
         on_scope_exit     announceWorkerExit = [nRunningJobs, progress, &handedBack] {
+            std::ignore = nRunningJobs->subAndGet(1UZ); // before the bump: a peer woken by it must already see this worker gone
+            nRunningJobs->notify_all();
             if (blocksWhenIdle(executionPolicy()) && !handedBack) { // wake peers parked on progress so they re-check for DONE
                 progress->incrementAndGet();
                 progress->notify_all();
             }
-            std::ignore = nRunningJobs->subAndGet(1UZ);
-            nRunningJobs->notify_all();
         };
 
         gr::thread_pool::thread::setThreadName(std::format("pW{}-{}", runnerID, gr::meta::shorten_type_name(this->unique_name)));
@@ -1212,7 +1227,7 @@ protected:
             return;
         }
 
-        [[maybe_unused]] auto currentProgress    = this->_graph->progress().value();
+        [[maybe_unused]] auto currentProgress    = progress->value();
         std::size_t           inactiveCycleCount = 0UZ;
         std::size_t           msgToCount         = 0UZ;
         [[maybe_unused]] bool progressSincePass  = false;
@@ -1343,7 +1358,7 @@ protected:
                         return;
                     }
                     if (!messagesPending && lifecycle::isActive(activeState)) {
-                        waitUntilChanged(*progress, currentProgress, timeout_ms);
+                        waitForChangeOrNotify(*progress, currentProgress, timeout_ms);
                         resumeHandedBackWorkers(jobList, runGeneration);
                     }
                     msgToCount = 0UZ;
@@ -1414,25 +1429,35 @@ protected:
         stopWatchdog();
         auto state          = std::make_shared<WatchdogProgress>();
         auto messageBuffers = this->msgOut.buffer();
-        state->lastProgress = _graph->_progress->value();
+        state->lastProgress = _graph->progress().value();
         state->msgOut.setBuffer(messageBuffers.streamBuffer, messageBuffers.tagBuffer);
         const std::size_t periodMs = watchdog_timeout.value;
         const std::size_t nPeriods = timeout_inactivity_count.value;
         _watchdogId                = detail::WatchdogService::instance().watch(std::chrono::milliseconds(periodMs), [this, state, periodMs, nPeriods] { return checkProgress(*state, periodMs, nPeriods); });
+        if constexpr (blocksWhenIdle(executionPolicy())) { // parked workers still pass every timeout_ms, without progress too
+            const auto tickPeriod = std::chrono::milliseconds(std::max(timeout_ms.value, gr::Size_t{1U}));
+            _idleTickId           = detail::WatchdogService::instance().watch(tickPeriod, [this, progress = _graph->progressHandle()] {
+                progress->notify_all(); // wakes without counting as progress
+                return _nRunningJobs->value() > 0UZ;
+            });
+        }
     }
 
     void stopWatchdog() {
-        if (const std::uint64_t id = std::exchange(_watchdogId, 0U); id != 0U) {
-            detail::WatchdogService::instance().unwatch(id);
+        for (std::uint64_t* watchId : {&_watchdogId, &_idleTickId}) {
+            if (const std::uint64_t id = std::exchange(*watchId, 0U); id != 0U) {
+                detail::WatchdogService::instance().unwatch(id);
+            }
         }
     }
 
     [[nodiscard]] bool checkProgress(WatchdogProgress& state, std::size_t periodMs, std::size_t nPeriods) {
-        const std::size_t currentProgress = _graph->_progress->value();
+        const std::shared_ptr<gr::Sequence> progress        = _graph->progressHandle();
+        const std::size_t                   currentProgress = progress->value();
         if (_nRunningJobs->value() > 0UZ && currentProgress == state.lastProgress) {
             ++state.nWarnings;
-            state.lastProgress = _graph->_progress->incrementAndGet();
-            _graph->_progress->notify_all();
+            state.lastProgress = progress->incrementAndGet();
+            progress->notify_all();
             if (state.nWarnings >= nPeriods && !state.escalated) {
                 state.escalated = true;
                 emit(state.msgOut, Error(std::format("no progress for {} watchdog periods of {} ms in {}", state.nWarnings, periodMs, gr::meta::shorten_type_name(this->unique_name))), {.endpoint = "runWatchDog()", .serviceName = this->unique_name});
@@ -1510,6 +1535,7 @@ protected:
 
     void adoptBlock(const std::shared_ptr<BlockModel>& newBlock) {
         using enum lifecycle::State;
+        newBlock->shareProgress(_graph->progressHandle());
         std::ignore = newBlock->msgIn->disconnect(); // a block ungrouped from a managed sub-graph still listens to its former scheduler
         if (const auto connectResult = _toChildMessagePort.connect(*newBlock->msgIn); !connectResult.has_value()) {
             this->emitErrorMessage("connectBlockMessagePorts()", std::format("Failed to connect scheduler input message port to child '{}'", newBlock->uniqueName()));
@@ -1531,6 +1557,7 @@ protected:
         const std::size_t hashedRunner = std::hash<BlockModel*>{}(newBlock.get()) % nBatches;
         _adoptionBlocks[_exitedRunners[hashedRunner] ? 0UZ : hashedRunner].push_back(newBlock);
         gr::atomic_ref(_mayHaveAdoptions).store_release(true);
+        wakeParkedWorkers();
 
         // start scheduler via the SchedulerWrapper::start() so it spins up a
         // thread, instead of potentially blocking this scheduler

@@ -336,8 +336,6 @@ struct Graph : Block<Graph> {
     std::pmr::vector<Edge>                        _edges{std::pmr::polymorphic_allocator<Edge>{this->_resources.mechanicsResource()}};
     std::pmr::vector<std::shared_ptr<BlockModel>> _blocks{std::pmr::polymorphic_allocator<std::shared_ptr<BlockModel>>{this->_resources.mechanicsResource()}};
 
-    std::shared_ptr<gr::Sequence> _progress = std::allocate_shared<gr::Sequence>(std::pmr::polymorphic_allocator<gr::Sequence>(this->_resources.mechanicsResource()));
-
     bool _ownSettingsApplied = false;
     bool _ownsEdges          = true; // false: a view of another graph's blocks and edges, which leaves their wiring alone
 
@@ -359,18 +357,20 @@ public:
     Graph(ResourceProfile resources, property_map settings = property_map{}) : Graph(ResourceProfileScope{resources}, std::move(settings)) {}
 
 private:
-    // scope temporary stays alive across the delegated construction, so _edges/_blocks/_progress read `resources` from currentTls() at member-init
+    // scope temporary stays alive across the delegated construction, so _edges/_blocks read `resources` from currentTls() at member-init
     Graph(ResourceProfileScope&&, property_map settings) : Graph(std::move(settings)) {}
 
 public:
     Graph(property_map settings = property_map{});
 
     Graph(Graph&& other) noexcept
-        : gr::Block<gr::Graph>(std::move(other)),                              //
-          _edges(std::move(other._edges)), _blocks(std::move(other._blocks)),  //
-          _progress(std::move(other._progress)), _ownsEdges(other._ownsEdges), //
-          _exportedPorts(std::move(other._exportedPorts)),                     //
-          auto_size_edges_to_chunks(std::move(other.auto_size_edges_to_chunks)) {}
+        : gr::Block<gr::Graph>(std::move(other)),                             //
+          _edges(std::move(other._edges)), _blocks(std::move(other._blocks)), //
+          _ownsEdges(other._ownsEdges),                                       //
+          _exportedPorts(std::move(other._exportedPorts)),                    //
+          auto_size_edges_to_chunks(std::move(other.auto_size_edges_to_chunks)) {
+        Block<Graph>::progress = other.Block<Graph>::progress; // the counter its blocks were given; copied, as a moved-from graph may still change state
+    }
 
     Graph(Graph&)                   = delete; // there can be only one owner of Graph
     Graph& operator=(Graph&)        = delete; // there can be only one owner of Graph
@@ -391,13 +391,22 @@ public:
     /**
      * @return atomic sequence counter that indicates if any block could process some data or messages
      */
-    [[nodiscard]] const Sequence&           progress() const noexcept { return *_progress.get(); }
-    [[nodiscard]] std::shared_ptr<Sequence> progressHandle() const noexcept { return _progress; }
+    [[nodiscard]] const Sequence&           progress() const noexcept { return *Block<Graph>::progress; }
+    [[nodiscard]] std::shared_ptr<Sequence> progressHandle() const noexcept { return Block<Graph>::progress; }
+
+    void shareProgress(const std::shared_ptr<Sequence>& schedulerProgress) noexcept {
+        for (const std::shared_ptr<BlockModel>& block : _blocks) {
+            block->shareProgress(schedulerProgress);
+        }
+        if (Block<Graph>::progress != schedulerProgress) {
+            Block<Graph>::progress = schedulerProgress;
+        }
+    }
 
     std::shared_ptr<BlockModel> const& addBlock(std::shared_ptr<BlockModel> block, bool initBlock = true) {
         const std::shared_ptr<BlockModel>& newBlock = _blocks.emplace_back(block);
         if (initBlock) {
-            newBlock->init(_progress, this->compute_domain);
+            newBlock->init(Block<Graph>::progress, this->compute_domain);
         }
         return newBlock;
     }
@@ -425,7 +434,7 @@ private:
         auto                                                  wrapper     = std::allocate_shared<BlockWrapper<TBlock>>(alloc, std::move(initialSettings));
         const std::shared_ptr<BlockModel>&                    newBlock    = _blocks.emplace_back(std::move(wrapper));
         TBlock*                                               rawBlockRef = static_cast<TBlock*>(newBlock->raw());
-        rawBlockRef->init(_progress, this->compute_domain); // read once, here: a domain set on the graph afterwards does not reach a block already emplaced
+        rawBlockRef->init(Block<Graph>::progress, this->compute_domain); // read once, here: a domain set on the graph afterwards does not reach a block already emplaced
         if (markExplicit) {
             rawBlockRef->_explicitResources = resources;
         }

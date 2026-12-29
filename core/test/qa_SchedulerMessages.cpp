@@ -1766,13 +1766,14 @@ const boost::ut::suite<"scheduler watchdog"> _watchdog = [] {
     using namespace boost::ut;
     using namespace gr;
 
-    "a stalled graph is reported, not only logged"_test = [] {
+    "a stalled graph is reported, not only logged"_test = []<typename TPolicy> {
         Graph flow;
         auto& stalled = flow.emplaceBlock<StalledSource<float>>();
         auto& sink    = flow.emplaceBlock<gr::testing::CountingSink<float>>();
         expect(flow.connect<"out", "in">(stalled, sink).has_value()) << fatal;
 
-        TestScheduler<gr::scheduler::ExecutionPolicy::multiThreaded> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/false);
+        TestScheduler<TPolicy::value> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/false);
+        scheduler.scheduler().timeout_ms               = 5U; // the idle tick's wake-ups are no progress
         scheduler.scheduler().watchdog_timeout         = 20U;
         scheduler.scheduler().timeout_inactivity_count = 2U;
         scheduler.run();
@@ -1788,7 +1789,7 @@ const boost::ut::suite<"scheduler watchdog"> _watchdog = [] {
             return found;
         };
         expect(gr::testing::awaitCondition(4s, stallReported)) << "the watchdog must escalate a stall to whoever is listening";
-    };
+    } | std::tuple<std::integral_constant<gr::scheduler::ExecutionPolicy, gr::scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<gr::scheduler::ExecutionPolicy, gr::scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
 };
 
 const boost::ut::suite MoreTopologyGraphTests = [] {

@@ -1350,6 +1350,44 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
         }
     } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
 
+    "parked workers still call their blocks every timeout_ms while a quiet graph's progress stays still"_test = []<typename TPolicy> {
+        using namespace gr;
+        using namespace gr::testing;
+        using namespace std::chrono_literals;
+        constexpr gr::Size_t  kTickMs          = 20U;
+        constexpr std::size_t kInactivityCount = 5UZ;
+        constexpr std::size_t kPolls           = 40UZ;
+        Graph                 flow;
+        auto&                 source = flow.emplaceBlock<IdleSource<float>>();
+        auto&                 sink   = flow.emplaceBlock<NullSink<float>>();
+        expect(flow.connect<"out", "in">(source, sink).has_value());
+
+        scheduler::Simple<TPolicy::value> sched({{"timeout_ms", kTickMs}, {"watchdog_timeout", gr::Size_t{3'600'000U}}});
+        expect(sched.exchange(std::move(flow)).has_value()) << fatal;
+        sched.timeout_inactivity_count = static_cast<gr::Size_t>(kInactivityCount);
+        const Sequence& progress       = sched.graph().progress();
+        auto            run            = gr::test::thread_pool::executeScheduler("qa_Sched::tick", sched);
+        const auto      stopAndJoinRun = gr::test::thread_pool::stopAndJoinAtExit(sched, run);
+        expect(awaitCondition(4s, [&source] { return source.pollCount.value() > 0UZ; })) << fatal;
+        expect(awaitCondition(4s, [&sched] { return sched.state() == lifecycle::State::RUNNING; })) << fatal;
+        std::size_t lastProgress = progress.value();
+        std::size_t nStillPolls  = 0UZ;
+        expect(awaitCondition(4s, [&] { // start-up bumps over, several ticks long
+            nStillPolls  = progress.value() == lastProgress ? nStillPolls + 1UZ : 0UZ;
+            lastProgress = progress.value();
+            return nStillPolls >= 5UZ * kTickMs;
+        })) << fatal;
+
+        const auto        start           = std::chrono::steady_clock::now();
+        const std::size_t pollsAtStart    = source.pollCount.value();
+        const std::size_t progressAtStart = progress.value();
+        expect(awaitCondition(5s, [&] { return source.pollCount.value() >= pollsAtStart + kPolls; })) << fatal << "parked workers are not called";
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        expect(eq(progress.value(), progressAtStart)) << "the periodic calls must not count as progress";
+        const std::size_t ticksAtLeast = kPolls / (kInactivityCount + 3UZ) - 1UZ; // a resumed worker polls a few times before it parks again
+        expect(ge(elapsedMs, static_cast<std::int64_t>(ticksAtLeast * kTickMs))) << std::format("{} polls in {} ms: faster than the tick", kPolls, elapsedMs);
+    } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::singleThreadedBlocking>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
+
     "a run ends once its last worker finishes, not one idle time-out after the first worker finished"_test = []<typename TPolicy> {
         using namespace gr;
         using namespace std::chrono_literals;

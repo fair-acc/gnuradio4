@@ -24,7 +24,8 @@ static constexpr const std::size_t kInitialCursorValue = 0L;
  * Also avoids false sharing by adding padding cacheline-padding around the volatile field.
  */
 class alignas(kCacheLine) Sequence {
-    mutable std::size_t _fieldsValue{kInitialCursorValue};
+    mutable std::size_t   _fieldsValue{kInitialCursorValue};
+    mutable std::uint32_t _notifications{0U}; // what waiters block on, so a notify_all() wakes them with or without a changed value
 
 public:
     Sequence(const Sequence&)       = delete;
@@ -45,8 +46,21 @@ public:
     [[maybe_unused]] forceinline std::size_t incrementAndGet() noexcept { return gr::atomic_ref(_fieldsValue).fetch_add(1UZ) + 1UZ; }
     [[nodiscard]] forceinline std::size_t addAndGet(std::size_t increment) noexcept { return gr::atomic_ref(_fieldsValue).fetch_add(increment) + increment; }
     [[nodiscard]] forceinline std::size_t subAndGet(std::size_t decrement) noexcept { return gr::atomic_ref(_fieldsValue).fetch_sub(decrement) - decrement; }
-    void                                  wait(std::size_t oldValue) const noexcept { gr::atomic_ref(_fieldsValue).wait(oldValue); }
-    void                                  notify_all() noexcept { gr::atomic_ref(_fieldsValue).notify_all(); }
+    void                                  wait(std::size_t oldValue) const noexcept {
+        for (std::uint32_t seen = gr::atomic_ref(_notifications).load_acquire(); value() == oldValue; seen = gr::atomic_ref(_notifications).load_acquire()) {
+            gr::atomic_ref(_notifications).wait(seen);
+        }
+    }
+    /// returns once the value differs from oldValue or after the next notify_all(), whichever comes first
+    void waitChangedOrNotified(std::size_t oldValue) const noexcept {
+        if (const std::uint32_t seen = gr::atomic_ref(_notifications).load_acquire(); value() == oldValue) {
+            gr::atomic_ref(_notifications).wait(seen);
+        }
+    }
+    void notify_all() noexcept {
+        gr::atomic_ref(_notifications).fetch_add(1U);
+        gr::atomic_ref(_notifications).notify_all();
+    }
 };
 
 namespace detail {

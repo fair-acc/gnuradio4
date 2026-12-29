@@ -111,6 +111,7 @@ public:
             }
             std::ignore = sched.waitDone(); // a run's state stays RUNNING once its jobs end: only this thread sees the end
             _ranToEnd.store(true, std::memory_order_release);
+            sched.notifyProgress(); // the parent's worker that saw this run still going may have parked since
         });
     }
 
