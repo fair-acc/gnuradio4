@@ -16,7 +16,7 @@ using namespace gr::testing;
 const boost::ut::suite<"PpsSource"> ppsSourceTests = [] {
     "PpsSource NTP mode emits PPS tags"_test = [] {
         Graph testGraph;
-        auto& pps  = testGraph.emplaceBlock<PpsSource>({{"clock_mode", std::string("NTP")}});
+        auto& pps  = testGraph.emplaceBlock<PpsSource>({{"clock_mode", std::string("NTP")}, {"context", std::string("FAIR.SELECTOR.C=1")}});
         auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_BULK>>({{"verbose_console", true}});
         expect(testGraph.connect<"out", "in">(pps, sink).has_value());
 
@@ -42,6 +42,7 @@ const boost::ut::suite<"PpsSource"> ppsSourceTests = [] {
             if (auto it = tag.map.find(gr::tag::kTriggerTime); it != tag.map.end()) {
                 auto time = (*it).second.value_or(std::uint64_t{0});
                 expect(gt(time, 0ULL)) << "trigger_time > 0";
+                expect(eq(tag.map.template value_or<std::uint64_t>(gr::tag::kContextTime, 0U), time)) << "the context is dated by the trigger time";
             }
             if (auto it = tag.map.find(gr::tag::kTriggerMetaInfo); it != tag.map.end()) {
                 const gr::Value metaEntry = (*it).second;

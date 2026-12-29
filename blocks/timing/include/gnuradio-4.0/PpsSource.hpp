@@ -213,6 +213,7 @@ Linux only — uses clock_nanosleep, adjtimex, /dev/ptpN, and /dev/ppsN kernel i
         }
         if (!context.value.empty()) {
             tag::put(tagMap, tag::kContext, context.value);
+            tag::put(tagMap, tag::kContextTime, triggerNs);
         }
         out.publishTag(std::move(tagMap), 0UZ);
         span.publish(span.size());

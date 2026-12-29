@@ -100,6 +100,7 @@ for synchronising otherwise undisciplined SDRs using their PPS)">;
         }
         if (!context.value.empty()) {
             tag::put(tagMap, tag::kContext, context.value);
+            tag::put(tagMap, tag::kContextTime, triggerUtc);
         }
         out.publishTag(std::move(tagMap), 0UZ);
         span.publish(span.size());

@@ -191,6 +191,7 @@ struct ClockSource : Block<ClockSource<T, ClockSourceType>>, BlockingSync<ClockS
                 triggerTag[tag::kTriggerTime]     = triggerTime;
                 triggerTag[tag::kTriggerOffset]   = 0.f;
                 triggerTag[tag::kContext]         = triggerContext;
+                triggerTag[tag::kContextTime]     = triggerTime;
                 triggerTag[tag::kTriggerMetaInfo] = property_map{};
 
                 if (verbose_console) {
