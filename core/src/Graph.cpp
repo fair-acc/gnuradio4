@@ -300,27 +300,26 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
 }
 
 namespace graph {
-std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message request) {
+namespace {
+property_map serializeTypes(auto&& entries) {
     std::vector<std::string> names;
-    for (const module::InstanceEntry& entry : registry.snapshot().blocks()) {
+    for (const module::InstanceEntry& entry : entries) {
         names.emplace_back(entry.name.empty() ? entry.typeName : entry.name);
     }
     std::ranges::sort(names);
     names.erase(std::ranges::unique(names).begin(), names.end());
     Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
-    return toReply(request, property_map{{message::key::kTypes, types}});
+    return property_map{{message::key::kTypes, types}};
 }
+} // namespace
 
-std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request) {
-    std::vector<std::string> names;
-    for (const module::InstanceEntry& entry : registry.snapshot().schedulers()) {
-        names.emplace_back(entry.name.empty() ? entry.typeName : entry.name);
-    }
-    std::ranges::sort(names);
-    names.erase(std::ranges::unique(names).begin(), names.end());
-    Tensor<Value> types(names | std::views::transform([](const std::string& type) { return Value(type); }));
-    return toReply(request, property_map{{message::key::kTypes, types}});
-}
+property_map blockTypes(const BlockRegistry& registry) { return serializeTypes(registry.snapshot().blocks()); }
+
+property_map schedulerTypes(const BlockRegistry& registry) { return serializeTypes(registry.snapshot().schedulers()); }
+
+std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message request) { return toReply(request, blockTypes(registry)); }
+
+std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request) { return toReply(request, schedulerTypes(registry)); }
 
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
     Message                                  reply = message::make(message::Command::Notify, {.endpoint = graph::property::kBlockInspected});

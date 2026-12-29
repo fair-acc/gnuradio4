@@ -7,11 +7,17 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
+
+#include <unistd.h>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/proxying.h>
@@ -25,6 +31,29 @@ inline std::string pluginPath(std::string_view name) { return std::format("plugi
 #else
 inline std::string pluginPath(std::string_view name) { return std::format("{}/plugins/lib{}.so", TESTS_BINARY_PATH, name); }
 #endif
+
+struct TempDirectory {
+    std::filesystem::path path;
+
+    explicit TempDirectory(std::string_view name) : path(std::filesystem::temp_directory_path() / std::format("qa_plugins_{}_{}", ::getpid(), name)) {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+    ~TempDirectory() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+    TempDirectory(const TempDirectory&)            = delete;
+    TempDirectory& operator=(const TempDirectory&) = delete;
+
+    [[nodiscard]] std::string string() const { return path.string(); }
+
+    [[nodiscard]] std::filesystem::path write(std::string_view name, std::string_view bytes) const {
+        const std::filesystem::path file = path / name;
+        std::ofstream(file, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return file;
+    }
+};
 
 // the dlopen callbacks need an event loop, which a test thread polling for their results does not offer
 inline void runOnEventLoop(std::function<void()> task) {

@@ -134,19 +134,7 @@ connections:
 #ifndef __EMSCRIPTEN__
 namespace {
 
-struct TempDirectory {
-    std::filesystem::path path;
-
-    explicit TempDirectory(std::string_view name) : path(std::filesystem::temp_directory_path() / std::format("qa_ModuleLoading_{}_{}", ::getpid(), name)) {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
-    }
-    ~TempDirectory() { std::filesystem::remove_all(path); }
-    TempDirectory(const TempDirectory&)            = delete;
-    TempDirectory& operator=(const TempDirectory&) = delete;
-
-    [[nodiscard]] std::string string() const { return path.string(); }
-};
+using gr::testing::TempDirectory;
 
 // the file of module `gr-test-versioned` built as `version` (core/test/plugins/CMakeLists.txt), which carries a metadata frame
 std::string versionedPlugin(std::string_view version) { return std::format("{}/plugins/versioned_{}/libversioned_frame_plugin.so", TESTS_BINARY_PATH, version); }

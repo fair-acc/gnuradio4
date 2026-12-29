@@ -30,28 +30,11 @@ using gr::module::kMaxMetadataSize;
 using gr::module::kMetadataCompressedMagic;
 using gr::module::kMetadataMagic;
 using gr::pmt::Value;
+using gr::testing::TempDirectory;
 
 namespace {
 
 constexpr std::array<std::string_view, 4> kGoodBaseInstances{"good::cout_sink<float32>", "good::cout_sink<float64>", "good::fixed_source<float32>", "good::fixed_source<float64>"};
-
-struct TempDir {
-    std::filesystem::path path;
-
-    TempDir() : path(std::filesystem::temp_directory_path() / std::format("qa_ModuleMetadata_{}", std::chrono::steady_clock::now().time_since_epoch().count())) { std::filesystem::create_directories(path); }
-    ~TempDir() {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-    TempDir(const TempDir&)            = delete;
-    TempDir& operator=(const TempDir&) = delete;
-
-    [[nodiscard]] std::filesystem::path write(std::string_view name, std::string_view bytes) const {
-        const std::filesystem::path file = path / name;
-        std::ofstream(file, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        return file;
-    }
-};
 
 #ifndef __EMSCRIPTEN__
 [[nodiscard]] std::string readFile(const std::filesystem::path& file) {
@@ -78,7 +61,7 @@ struct TempDir {
     return bytes;
 }
 
-[[nodiscard]] std::expected<std::string, gr::Error> readWasm(const TempDir& directory, std::string_view name, std::string_view content) {
+[[nodiscard]] std::expected<std::string, gr::Error> readWasm(const TempDirectory& directory, std::string_view name, std::string_view content) {
     const std::string wasmHeader = "\0asm\x01\x00\x00\x00"s;
     return gr::module::readModuleMetadata(directory.write(name, wasmHeader + "\x0b"s + leb128(content.size()) + std::string(content)));
 }
@@ -544,8 +527,8 @@ constexpr auto moduleMetadataTests = [] {
             return mutated;
         };
 
-        TempDir    directory;
-        const auto expectRefused = [&](std::string_view name, std::string_view bytes, std::string_view reason) {
+        TempDirectory directory("metadata");
+        const auto    expectRefused = [&](std::string_view name, std::string_view bytes, std::string_view reason) {
             const auto file   = directory.write(name, bytes);
             const auto result = gr::module::readModuleMetadata(file);
             expect(!result.has_value()) << name;
@@ -586,9 +569,9 @@ constexpr auto moduleMetadataTests = [] {
         }
         expect(fatal(replaced >= 1UZ)) << "the header frame of the plugin was found";
 
-        TempDir    directory;
-        const auto file   = directory.write("libGoodBaseShared.so", fragmentsOnly);
-        const auto result = gr::module::readModuleMetadata(file);
+        TempDirectory directory("metadata");
+        const auto    file   = directory.write("libGoodBaseShared.so", fragmentsOnly);
+        const auto    result = gr::module::readModuleMetadata(file);
         expect(!result.has_value() && result.error().message.contains("no metadata frame") && result.error().message.contains(file.string()));
 
         gr::BlockRegistry              registry;
@@ -614,8 +597,8 @@ constexpr auto moduleMetadataTests = [] {
         const std::string custom = "\x00"s + leb128(3UZ) + "abc";
         const std::string data   = "\x0b"s + leb128(dataContent.size()) + dataContent;
 
-        TempDir    directory;
-        const auto result = gr::module::readModuleMetadata(directory.write("probe.wasm", header + custom + data));
+        TempDirectory directory("metadata");
+        const auto    result = gr::module::readModuleMetadata(directory.write("probe.wasm", header + custom + data));
         expect(fatal(result.has_value())) << [&] { return result ? std::string() : result.error().message; };
         expect(eq(*result, moduleText + blocksText));
 
@@ -636,7 +619,7 @@ constexpr auto moduleMetadataTests = [] {
         const std::string first      = "  - family: \"a\"\n";
         const std::string second     = "  - family: \"b\"\n";
         const std::string third      = "  - instances_of: \"a\"\n";
-        TempDir           directory;
+        TempDirectory     directory("metadata");
         const auto        joinedFrom = [&](std::string_view name, std::string_view content) { return gr::module::readModuleMetadata(directory.write(name, wasmImage(content))); };
 
         const auto result = joinedFrom("joined.wasm", frameOf(third, kFactsMagic) + std::string(9UZ, '\x55') + frameOf(headerText) + frameOf(second, kFactsMagic) + frameOf(first, kFactsMagic));
@@ -663,7 +646,7 @@ constexpr auto moduleMetadataTests = [] {
 
         const std::string wasmHeader = "\0asm\x01\x00\x00\x00"s;
         const std::string content    = frameOf(secondUnit, kFactsMagic) + frameOf("module: split\nblocks:\n") + frameOf(firstUnit, kFactsMagic);
-        TempDir           directory;
+        TempDirectory     directory("metadata");
         const auto        result = gr::module::readModuleMetadata(directory.write("split.wasm", wasmHeader + "\x0b"s + leb128(content.size()) + content));
         expect(fatal(result.has_value())) << [&] { return result ? std::string() : result.error().message; };
 
@@ -686,7 +669,7 @@ constexpr auto moduleMetadataTests = [] {
                               "  - instances_of: \"qa::Mixed\"\n    first: \"alpha\"\n    instances:\n      - name: \"alpha\"\n        signature: \"float32 -> float32\"\n"s));
 
         const std::string content = frameOf(macroB, kFactsMagic) + frameOf("module: mixed\nblocks:\n") + frameOf(macroA, kFactsMagic);
-        TempDir           directory;
+        TempDirectory     directory("metadata");
         const auto        result = readWasm(directory, "mixed.wasm", content);
         expect(fatal(result.has_value())) << [&] { return result ? std::string() : result.error().message; };
         const auto items = mapsOf(fieldOf(parseDocument(*result), "blocks"));
@@ -750,7 +733,7 @@ constexpr auto moduleMetadataTests = [] {
         const auto                              bytesOf       = [](const auto& array) { return std::string(reinterpret_cast<const char*>(array.data()), array.size()); };
 
         const std::string image = frameOf(bytesOf(kFragmentGzip), kFactsCompressedMagic) + frameOf(bytesOf(kHeaderGzip), kMetadataCompressedMagic);
-        TempDir           directory;
+        TempDirectory     directory("metadata");
         const auto        result = readWasm(directory, "compressed.wasm", image);
         expect(fatal(result.has_value())) << [&] { return result ? std::string() : result.error().message; };
         expect(eq(*result, std::string(kHeaderText) + std::string(kFragmentText)));
@@ -772,9 +755,9 @@ constexpr auto moduleMetadataTests = [] {
         const std::string packedZeros = compressed(zeros);
         expect(fatal(packedZeros.size() < 4096UZ)) << "a small frame that expands a hundredfold";
 
-        TempDir    directory;
-        const auto cap           = std::to_string(kMaxMetadataSize);
-        const auto expectRefused = [&](std::string_view name, std::string_view image, std::string_view reason) {
+        TempDirectory directory("metadata");
+        const auto    cap           = std::to_string(kMaxMetadataSize);
+        const auto    expectRefused = [&](std::string_view name, std::string_view image, std::string_view reason) {
             const auto result = readWasm(directory, name, image);
             expect(!result.has_value()) << name;
             if (!result) {

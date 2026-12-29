@@ -13,6 +13,7 @@
 #include <gnuradio-4.0/GrBasicBlocks.hpp>
 #include <gnuradio-4.0/GrTestingBlocks.hpp>
 
+#include "PluginLoadingFixture.hpp"
 #include "TestBlockRegistryContext.hpp"
 
 #include "magic_enum.hpp"
@@ -58,8 +59,11 @@ public:
     gr::MsgPortOut toScheduler;
     gr::MsgPortIn  fromScheduler;
 
-    TestScheduler(gr::Graph&& graph, bool addTestSourceAndSink = true, bool shouldRun = true, const gr::BlockRegistry& registry = context->registry) {
-        scheduler_.attachBlockRegistry(registry);
+    // `registry` is null for a scheduler that uses the global block registry
+    TestScheduler(gr::Graph&& graph, bool addTestSourceAndSink = true, bool shouldRun = true, const gr::BlockRegistry* registry = &context->registry) {
+        if (registry != nullptr) {
+            scheduler_.attachBlockRegistry(*registry);
+        }
         if (auto ret = scheduler_.exchange(addTestSourceAndSink ? std::move(withTestingSourceAndSink(std::move(graph))) : std::move(graph)); !ret) {
             boost::ut::expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << boost::ut::fatal;
         }
@@ -489,7 +493,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(source, copy).has_value()) << fatal;
         expect(flow.connect<"out", "in">(copy, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         expect(eq(scheduler.graph().blocks().size(), 3UZ));
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "entire graph is connected and running";
 
@@ -536,7 +540,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(source, copy).has_value()) << fatal;
         expect(flow.connect<"out", "in">(copy, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "the graph runs before grouping";
 
         Tensor<Value> uniqueNames;
@@ -567,7 +571,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(source, copy).has_value()) << fatal;
         expect(flow.connect<"out", "in">(copy, sink).has_value()) << fatal;
 
-        TestScheduler<ExecutionPolicy::multiThreaded> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<ExecutionPolicy::multiThreaded> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "the graph runs before grouping";
 
         Tensor<Value> uniqueNames;
@@ -607,7 +611,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(copy, insideSink).has_value()) << fatal;
         expect(flow.connect<"out", "in">(source, outsideSink).has_value()) << fatal; // edge between a block in the group and outside
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
 
         const auto graphAppearsFullyConnected = [&insideSink, &outsideSink] {
             const gr::Size_t inside  = insideSink.loadCount();
@@ -652,7 +656,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         auto& groupedSink   = flow.emplaceBlock<CountingSink<float>>();
         expect(flow.connect<"out", "in">(groupedSource, groupedSink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/true, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/true, /*shouldRun=*/true, &registry);
 
         Tensor<Value> uniqueNames;
 
@@ -687,7 +691,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         auto& sink   = flow.emplaceBlock<CountingSink<float>>();
         expect(flow.connect<"out", "in">(source, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
 
         // create an empty scheduler
         auto reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), //
@@ -900,7 +904,7 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         const std::array<std::string_view, 5> originalBlockNames = {source.unique_name.value(), copy2.unique_name.value(), copy3.unique_name.value(), copy4.unique_name.value(), sink.unique_name.value()};
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "data flows before grouping";
 
         Tensor<Value> uniqueNames;
@@ -960,7 +964,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(middleA, middleB).has_value()) << fatal;
         expect(flow.connect<"out", "in">(middleB, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << "data flows before grouping";
 
         Tensor<Value> uniqueNames;
@@ -1000,7 +1004,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(copy2, copy3).has_value()) << fatal;
         expect(flow.connect<"out", "in">(copy3, sink).has_value()) << fatal;
 
-        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<policy> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         expect(awaitCondition(4s, [&sink] { return sink.progress->value() > 0U; })) << fatal << "graph should be fully connected and running";
 
         // this is a reproduction of an issue where a scheduler and its child scheduler might put the same block into their
@@ -1097,7 +1101,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(middleA, middleB).has_value()) << fatal;
         expect(flow.connect<"out", "in">(middleB, sink).has_value()) << fatal;
 
-        TestScheduler<ExecutionPolicy::multiThreadedBlocking> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<ExecutionPolicy::multiThreadedBlocking> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
 
         const auto requestWithoutAdoptionError = [&scheduler](std::string_view endpoint, property_map data, std::string_view replyEndpoint) -> std::string {
             emit<Set>(scheduler.toScheduler, std::move(data), {.endpoint = endpoint, .serviceName = scheduler.unique_name()});
@@ -1138,7 +1142,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(flow.connect<"out", "in">(middleA, middleB).has_value()) << fatal;
         expect(flow.connect<"out", "in">(middleB, sink).has_value()) << fatal;
 
-        TestScheduler<ExecutionPolicy::multiThreadedBlocking> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        TestScheduler<ExecutionPolicy::multiThreadedBlocking> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry);
         const auto                                            request = [&scheduler](std::string_view serviceName, std::string_view endpoint, property_map data, std::string_view replyEndpoint) {
             const std::optional<Message> reply = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, serviceName, endpoint, std::move(data), ReplyChecker{.expectedEndpoint = replyEndpoint});
             return reply.has_value() ? std::string(gr::message::data(*reply).value().value_or<std::string_view>(gr::message::key::kUniqueName, std::string_view{})) : std::string{};
@@ -1420,7 +1424,7 @@ const boost::ut::suite TopologyGraphTests = [] {
             testing::sendAndWaitMessageEmplaceEdge(scheduler.toScheduler, scheduler.fromScheduler, source, "out", destination, "in", std::string(scheduler.unique_name()));
         };
 
-        testing::sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), block::property::kSetting, {}, ReplyChecker{.expectedEndpoint = block::property::kSetting});
+        testing::sendAndWaitForReply<gr::message::Command::Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), block::property::kSetting, {}, ReplyChecker{.expectedEndpoint = block::property::kSetting});
         emplaceEdge(names.out, names.inA);
         emplaceEdge(names.out, names.inB);
         emplaceEdge(names.other, names.otherIn);
@@ -1529,7 +1533,7 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         "get scheduler settings"_test = [&] {
             const auto isSchedulerSettings = [&scheduler](const Message& reply) { return gr::message::serviceName(reply) == scheduler.unique_name() && gr::message::endpoint(reply) == block::property::kSetting; };
-            const auto reply               = sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, "" /* broadcast */, block::property::kSetting, property_map{}, isSchedulerSettings);
+            const auto reply               = sendAndWaitForReply<gr::message::Command::Get>(scheduler.toScheduler, scheduler.fromScheduler, "" /* broadcast */, block::property::kSetting, property_map{}, isSchedulerSettings);
             expect(fatal(reply.has_value())) << "the scheduler answers a broadcast settings query";
             expect(gr::message::cmd(*reply) == Final) << std::format("mismatch between gr::message::cmd(reply) = {} and expected {} command", gr::message::cmd(*reply), Final);
             expect(fatal(gr::message::data(*reply).has_value()));
@@ -1581,7 +1585,7 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         TestScheduler scheduler(std::move(testGraph));
 
-        testing::sendAndWaitForReply<Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), //
+        testing::sendAndWaitForReply<gr::message::Command::Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), //
             scheduler::property::kGraphGRC, {}, [](const Message& reply) {
                 if (gr::message::endpoint(reply) == scheduler::property::kGraphGRC && gr::message::data(reply).has_value()) {
                     const gr::ValueMapView data = gr::message::data(reply).value();
@@ -2075,5 +2079,224 @@ parameters:
         expect(true) << "must not crash on invalid yaml block type";
     };
 };
+
+#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
+const boost::ut::suite PluginMessageTests = [] {
+    using namespace std::string_literals;
+    using namespace boost::ut;
+    using namespace gr;
+    using namespace gr::testing;
+    using gr::testing::pluginPath;
+    using gr::testing::TempDirectory;
+
+    constexpr std::string_view kMath       = "gr-test-goodbase";  // MODULE in core/test/plugins/CMakeLists.txt
+    constexpr std::string_view kConversion = "gr-test-versioned"; // moduleId in versioned_frame_plugin.cpp
+
+    const auto listPlugins = [](auto& scheduler) {
+        const auto reply = sendAndWaitForReply<gr::message::Command::Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kListPlugins, property_map{}, //
+            [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kPluginsListed; });
+        expect(fatal(reply.has_value())) << "the scheduler must answer ListPlugins";
+        const auto data = gr::message::data(*reply);
+        expect(fatal(data.has_value()));
+        std::vector<property_map> plugins;
+        const pmt::Value          list = data->find_value(module::plugins::key::kPlugins).value_or(pmt::Value{});
+        for (const pmt::Value& plugin : list.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{})) {
+            plugins.push_back(plugin.get_if<property_map>().value_or(property_map{}).owned());
+        }
+        return plugins;
+    };
+
+    const auto setPluginEnabled = [](auto& scheduler, property_map request) {
+        const auto reply = sendAndWaitForReply<gr::message::Command::Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kSetPluginEnabled, std::move(request), //
+            [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kSetPluginEnabled || gr::message::endpoint(message) == scheduler::property::kPluginEnabledSet; });
+        expect(fatal(reply.has_value())) << "the scheduler must answer SetPluginEnabled";
+        return *reply;
+    };
+
+    const auto enableRequest = [](std::string_view moduleId, bool enabled) { return property_map{{std::string(module::plugins::key::kModule), std::string(moduleId)}, {std::string(module::plugins::key::kEnabled), enabled}}; };
+
+    const auto entryOf = [](const std::vector<property_map>& plugins, std::string_view moduleId) -> const property_map* {
+        const auto found = std::ranges::find_if(plugins, [moduleId](const property_map& plugin) { return plugin.value_or<std::string>(module::plugins::key::kModule, "") == moduleId; });
+        return found == plugins.end() ? nullptr : std::to_address(found);
+    };
+
+    const auto isLoaded = [](const property_map& plugin) { return plugin.value_or<bool>(module::plugins::key::kLoaded, false); };
+
+    const auto errorOf = [](const Message& reply) {
+        expect(!gr::message::data(reply).has_value()) << "an error reply has no payload";
+        return gr::message::data(reply).has_value() ? std::string{} : gr::message::data(reply).error().message;
+    };
+
+    const auto inGlobalRegistry = [](std::string_view moduleId) { return globalBlockRegistry().snapshot().visibleModule(moduleId).descriptor != nullptr; };
+
+    "kListPlugins replies kPluginsListed with the plugin maps of the plugin directories"_test = [&] {
+        const TempDirectory directory("scheduler_list");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+
+        const auto plugins = listPlugins(scheduler);
+        expect(eq(plugins.size(), 2UZ));
+        for (const std::string_view moduleId : {kMath, kConversion}) {
+            const property_map* plugin = entryOf(plugins, moduleId);
+            expect(fatal(plugin != nullptr)) << moduleId;
+            expect(!isLoaded(*plugin)) << moduleId;
+            for (const std::string_view key : {"module", "version", "license", "description", "file", "blocks", "loaded"}) {
+                expect(plugin->contains(key)) << key;
+            }
+        }
+    };
+
+    "kListPlugins without plugin directories lists no plugin"_test = [&] {
+        TestScheduler<> scheduler(gr::Graph{}, true, true, nullptr);
+        const auto      plugins = listPlugins(scheduler);
+        expect(std::ranges::none_of(plugins, [&](const property_map& plugin) { return plugin.value_or<std::string>(module::plugins::key::kModule, "") == kMath; }));
+        expect(eq(std::ranges::count_if(plugins, isLoaded), static_cast<std::ptrdiff_t>(plugins.size()))) << "only plugins that are loaded already, none are available";
+    };
+
+    "kSetPluginEnabled attaches a plugin to the global registry and detaches it again"_test = [&] {
+        const TempDirectory directory("scheduler_enable");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+        expect(!inGlobalRegistry(kMath));
+
+        const Message enabled = setPluginEnabled(scheduler, enableRequest(kMath, true));
+        expect(eq(std::string(gr::message::endpoint(enabled)), std::string(scheduler::property::kPluginEnabledSet)));
+        const auto enabledData = gr::message::data(enabled);
+        expect(fatal(enabledData.has_value()));
+        expect(eq(std::string(enabledData->get_if<std::string_view>("module").value_or(std::string_view{})), std::string(kMath)));
+        expect(*enabledData->get_if<bool>("loaded"));
+        expect(inGlobalRegistry(kMath));
+        const property_map* afterEnable  = nullptr;
+        const auto          listedLoaded = listPlugins(scheduler);
+        afterEnable                      = entryOf(listedLoaded, kMath);
+        expect(fatal(afterEnable != nullptr));
+        expect(isLoaded(*afterEnable));
+
+        const Message disabled = setPluginEnabled(scheduler, enableRequest(kMath, false));
+        expect(eq(std::string(gr::message::endpoint(disabled)), std::string(scheduler::property::kPluginEnabledSet)));
+        const auto disabledData = gr::message::data(disabled);
+        expect(fatal(disabledData.has_value()));
+        expect(!*disabledData->get_if<bool>("loaded"));
+        expect(!inGlobalRegistry(kMath));
+        const auto          listedAvailable = listPlugins(scheduler);
+        const property_map* afterDisable    = entryOf(listedAvailable, kMath);
+        expect(fatal(afterDisable != nullptr)) << "still available";
+        expect(!isLoaded(*afterDisable));
+    };
+
+    "kSetPluginEnabled replies with an error for what it cannot do"_test = [&] {
+        const TempDirectory directory("scheduler_errors");
+        std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+
+        expect(errorOf(setPluginEnabled(scheduler, enableRequest("gr-test-nothing", true))).contains("no plugin 'gr-test-nothing'"));
+        expect(errorOf(setPluginEnabled(scheduler, enableRequest(kConversion, false))).contains(std::format("plugin '{}' is not loaded", kConversion)));
+        expect(!errorOf(setPluginEnabled(scheduler, property_map{{std::string(module::plugins::key::kModule), std::string(kConversion)}})).empty()) << "no enabled flag";
+        expect(!errorOf(setPluginEnabled(scheduler, property_map{{std::string(module::plugins::key::kEnabled), true}})).empty()) << "no module";
+        expect(!errorOf(setPluginEnabled(scheduler, enableRequest("", true))).empty()) << "empty module";
+        expect(!inGlobalRegistry(kConversion));
+    };
+
+    "a scheduler with its own block registry lists plugins but refuses to enable one"_test = [&] {
+        const TempDirectory directory("scheduler_local_registry");
+        std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+
+        const auto  plugins = listPlugins(scheduler);
+        const auto* entry   = entryOf(plugins, kConversion);
+        expect(fatal(entry != nullptr));
+        expect(!isLoaded(*entry));
+
+        expect(errorOf(setPluginEnabled(scheduler, enableRequest(kConversion, true))).contains("global block registry"));
+        expect(!inGlobalRegistry(kConversion));
+    };
+
+    "addPluginDirectory extends the search once per directory"_test = [&] {
+        const TempDirectory first("scheduler_add_first");
+        const TempDirectory second("scheduler_add_second");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), first.path / "libgood.so");
+        std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), second.path / "libversioned.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({first.string()});
+        scheduler.scheduler().addPluginDirectory(second.string());
+        scheduler.scheduler().addPluginDirectory(second.string());
+        scheduler.run();
+
+        const auto plugins = listPlugins(scheduler);
+        expect(eq(plugins.size(), 2UZ)) << "the added directory is searched once";
+        expect(entryOf(plugins, kMath) != nullptr);
+        expect(entryOf(plugins, kConversion) != nullptr);
+    };
+
+    const auto setEnabledAndCollect = [&](auto& scheduler, std::string_view moduleId, bool enabled) {
+        gr::emit<gr::message::Command::Set>(scheduler.toScheduler, enableRequest(moduleId, enabled), {.endpoint = scheduler::property::kSetPluginEnabled, .serviceName = scheduler.unique_name()});
+        const auto reply = waitForReply(scheduler.fromScheduler, [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kPluginEnabledSet; });
+        expect(fatal(reply.has_value())) << "the scheduler must answer SetPluginEnabled";
+        std::vector<Message> collected = consumeAllReplyMessages(scheduler.fromScheduler);
+        std::erase_if(collected, [](const Message& message) { return gr::message::endpoint(message) == "start()"; }); // the scheduler's own start-up notifications
+        return collected;
+    };
+
+    const auto messageAt = [](const std::vector<Message>& messages, std::string_view endpoint) -> const Message* {
+        const auto found = std::ranges::find_if(messages, [endpoint](const Message& message) { return gr::message::endpoint(message) == endpoint; });
+        return found == messages.end() ? nullptr : std::to_address(found);
+    };
+
+    const auto hasTypeWithPrefix = [](const Message& notification, std::string_view prefix) {
+        const auto data = gr::message::data(notification);
+        expect(fatal(data.has_value()));
+        const pmt::Value types = data->find_value(gr::message::key::kTypes).value_or(pmt::Value{});
+        return std::ranges::any_of(types.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{}), [prefix](const pmt::Value& type) { return type.value_or(std::string_view{}).starts_with(prefix); });
+    };
+
+    "kSetPluginEnabled sends the subscribers of kListPlugins the plugin list and the registry types"_test = [&] {
+        const TempDirectory directory("scheduler_notify");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+        gr::emit<gr::message::Command::Subscribe>(scheduler.toScheduler, property_map{}, {.endpoint = scheduler::property::kListPlugins, .serviceName = scheduler.unique_name(), .clientRequestID = "plugin-dialog"});
+
+        const std::vector<Message> enabled = setEnabledAndCollect(scheduler, kMath, true);
+        expect(eq(enabled.size(), 4UZ)) << "three notifications and the reply";
+        const Message* blockTypes     = messageAt(enabled, graph::property::kRegistryBlockTypes);
+        const Message* schedulerTypes = messageAt(enabled, graph::property::kRegistrySchedulerTypes);
+        const Message* pluginsListed  = messageAt(enabled, scheduler::property::kPluginsListed);
+        expect(fatal(blockTypes != nullptr && schedulerTypes != nullptr && pluginsListed != nullptr));
+        expect(eq(std::string(gr::message::clientRequestID(*blockTypes)), "plugin-dialog"s));
+        expect(hasTypeWithPrefix(*blockTypes, "good::")) << "the blocks of the enabled plugin are listed";
+        const auto listed = gr::message::data(*pluginsListed);
+        expect(fatal(listed.has_value()));
+        const pmt::Value plugins = listed->find_value(module::plugins::key::kPlugins).value_or(pmt::Value{});
+        expect(eq(plugins.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{}).size(), 1UZ));
+
+        const std::vector<Message> disabled = setEnabledAndCollect(scheduler, kMath, false);
+        expect(eq(disabled.size(), 4UZ));
+        const Message* blockTypesAfter = messageAt(disabled, graph::property::kRegistryBlockTypes);
+        expect(fatal(blockTypesAfter != nullptr));
+        expect(!hasTypeWithPrefix(*blockTypesAfter, "good::")) << "the blocks of the disabled plugin are gone";
+    };
+
+    "kSetPluginEnabled sends nothing but the reply to a client that did not subscribe"_test = [&] {
+        const TempDirectory directory("scheduler_no_subscriber");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+
+        expect(eq(setEnabledAndCollect(scheduler, kMath, true).size(), 1UZ));
+        expect(eq(setEnabledAndCollect(scheduler, kMath, false).size(), 1UZ));
+    };
+};
+#endif // defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

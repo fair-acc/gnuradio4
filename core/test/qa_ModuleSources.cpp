@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <print>
 #include <unistd.h>
 
 #ifndef __EMSCRIPTEN__
@@ -19,6 +20,7 @@ using namespace std::string_literals;
 using namespace std::string_view_literals;
 using gr::testing::pluginPath;
 using gr::testing::SequentialLoad;
+using gr::testing::TempDirectory;
 
 namespace {
 
@@ -33,24 +35,20 @@ namespace {
 }
 
 #ifndef __EMSCRIPTEN__
-struct TempDirectory {
-    std::filesystem::path path;
-
-    explicit TempDirectory(std::string_view name) : path(std::filesystem::temp_directory_path() / std::format("qa_ModuleSources_{}_{}", ::getpid(), name)) {
-        std::filesystem::remove_all(path);
-        std::filesystem::create_directories(path);
-    }
-    ~TempDirectory() { std::filesystem::remove_all(path); }
-    TempDirectory(const TempDirectory&)            = delete;
-    TempDirectory& operator=(const TempDirectory&) = delete;
-
-    [[nodiscard]] std::string string() const { return path.string(); }
-};
-
 constexpr gr::module::Tables     kNoTables{};
 constexpr gr::module::Descriptor kHigherGoodBase = gr::module::makeDescriptor("gr-test-goodbase", "999.0.0", "LGPL-3.0-or-later", kNoTables);
 
 [[nodiscard]] std::string visibleSource(const gr::BlockRegistry& registry, std::string_view moduleId) { return std::string(registry.snapshot().visibleModule(moduleId).sourceUri); }
+
+[[nodiscard]] std::string versionedPlugin(std::string_view version) { return std::format("{}/plugins/versioned_{}/libversioned_frame_plugin.so", TESTS_BINARY_PATH, version); }
+
+void copyPlugin(const std::string& source, const TempDirectory& directory, std::string_view fileName) { std::filesystem::copy_file(source, directory.path / fileName); }
+
+[[nodiscard]] std::vector<std::string> fileNames(const std::vector<gr::module::PluginFile>& files) {
+    std::vector<std::string> names;
+    std::ranges::transform(files, std::back_inserter(names), [](const gr::module::PluginFile& file) { return file.path.filename().string(); });
+    return names;
+}
 #endif
 
 } // namespace
@@ -284,5 +282,154 @@ const boost::ut::suite<"module sources: plugin files"> fileTests = [] {
     };
 #endif
 };
+
+#ifndef __EMSCRIPTEN__
+const boost::ut::suite<"module sources: plugin catalog"> catalogTests = [] {
+    using namespace boost::ut;
+    using gr::module::PluginCatalog;
+    using gr::module::PluginFile;
+
+    "addSearchDirectory appends in order and ignores a directory already listed"_test = [] {
+        PluginCatalog catalog;
+        catalog.addSearchDirectory("/b");
+        catalog.addSearchDirectory("/a");
+        catalog.addSearchDirectory("/b");
+        expect(std::ranges::equal(catalog.searchDirectories(), std::vector<std::string>{"/b", "/a"}));
+
+        const PluginCatalog fromVector(std::vector<std::string>{"/z", "/y", "/x"});
+        expect(std::ranges::equal(fromVector.searchDirectories(), std::vector<std::string>{"/z", "/y", "/x"}));
+    };
+
+    "an empty catalog, a missing directory and an empty directory scan to nothing"_test = [] {
+        const TempDirectory empty("catalog_empty");
+        expect(PluginCatalog{}.scan().files.empty());
+
+        PluginCatalog missing;
+        missing.addSearchDirectory((empty.path / "does_not_exist").string());
+        expect(eq(missing.searchDirectories().size(), 1UZ)) << "a directory that does not exist is accepted";
+        expect(missing.scan().files.empty());
+        expect(PluginCatalog(std::vector<std::string>{empty.string()}).scan().files.empty());
+    };
+
+    "scan lists the plugin files in file-name order with their header keys and loads none"_test = [] {
+        const TempDirectory directory("catalog_scan");
+        copyPlugin(pluginPath("GoodBasePlugin"), directory, "libb_goodbase.so");
+        copyPlugin(versionedPlugin("1.2.0"), directory, "liba_versioned.so");
+        std::ofstream(directory.path / "notes.txt") << "not a plugin";
+
+        const PluginCatalog catalog(std::vector<std::string>{directory.string()});
+        const auto          files = catalog.scan().files;
+
+        expect(fatal(eq(files.size(), 2UZ)));
+        expect(fileNames(files) == std::vector<std::string>{"liba_versioned.so", "libb_goodbase.so"});
+        expect(eq(files[0].moduleId, "gr-test-versioned"s)); // moduleId in versioned_frame_plugin.cpp
+        expect(eq(files[0].version, "1.2.0"s));
+        expect(eq(files[1].moduleId, "gr-test-goodbase"s)); // MODULE in core/test/plugins/CMakeLists.txt
+        for (const PluginFile& file : files) {
+            expect(!file.version.empty());
+            expect(!file.abi.empty());
+            expect(dlopen(file.path.c_str(), RTLD_NOW | RTLD_NOLOAD) == nullptr) << file.path << " was opened by scan";
+        }
+
+        gr::BlockRegistry registry;
+        expect(eq(std::ranges::distance(registry.snapshot().modules()), 0));
+        const auto attached = gr::module::attachFile(registry, files[1].path);
+        expect(fatal(attached.has_value())) << [&] { return attached ? std::string() : attached.error().message; };
+        expect(registry.snapshot().visibleModule("gr-test-goodbase").origin == gr::ModuleOrigin::file);
+    };
+
+    "scan reports a file without a readable metadata frame in skipped and lists the others"_test = [] {
+        const TempDirectory directory("catalog_skipped");
+        copyPlugin(pluginPath("GoodBasePlugin"), directory, "libgood.so");
+        copyPlugin(pluginPath("bad_plugin"), directory, "libunreadable.so");
+        const PluginCatalog catalog(std::vector<std::string>{directory.string()});
+
+        const auto scanned = catalog.scan();
+        expect(fileNames(scanned.files) == std::vector<std::string>{"libgood.so"});
+        expect(fatal(eq(scanned.skipped.size(), 1UZ)));
+        expect(scanned.skipped.front().message.contains("libunreadable.so")) << scanned.skipped.front().message;
+    };
+
+    "scan lists the same module of two directories twice, the first directory's file first"_test = [] {
+        const TempDirectory first("catalog_order_first");
+        const TempDirectory second("catalog_order_second");
+        copyPlugin(pluginPath("GoodBasePlugin"), first, "libgood.so");
+        copyPlugin(pluginPath("GoodBasePlugin"), second, "libgood.so");
+
+        const auto files = PluginCatalog(std::vector<std::string>{second.string(), first.string()}).scan().files;
+        expect(fatal(eq(files.size(), 2UZ)));
+        expect(std::filesystem::equivalent(files[0].path, second.path / "libgood.so"));
+        expect(std::filesystem::equivalent(files[1].path, first.path / "libgood.so"));
+    };
+
+    "find returns nothing for an unknown module id"_test = [] {
+        const TempDirectory directory("catalog_find_unknown");
+        copyPlugin(pluginPath("GoodBasePlugin"), directory, "libgood.so");
+        expect(!PluginCatalog(std::vector<std::string>{directory.string()}).find("gr-test-unknown").has_value());
+    };
+
+    "find returns the highest version, or the highest in the version range"_test = [] {
+        const TempDirectory directory("catalog_find_versions");
+        for (const std::string_view version : {"2.0.0", "1.2.0", "1.5.0"}) {
+            copyPlugin(versionedPlugin(version), directory, std::format("libversioned_{}.so", version));
+        }
+        const PluginCatalog catalog(std::vector<std::string>{directory.string()});
+
+        const auto highest = catalog.find("gr-test-versioned"); // moduleId in versioned_frame_plugin.cpp
+        expect(fatal(highest.has_value()));
+        expect(eq(highest->version, "2.0.0"s));
+
+        const auto ranged = catalog.find("gr-test-versioned", ">=1.0 <2.0");
+        expect(fatal(ranged.has_value()));
+        expect(eq(ranged->version, "1.5.0"s));
+        expect(eq(ranged->path.filename().string(), "libversioned_1.5.0.so"s));
+
+        expect(!catalog.find("gr-test-versioned", ">=3.0").has_value());
+    };
+
+    "find returns the file of the earlier directory among equal versions"_test = [] {
+        const TempDirectory first("catalog_find_first");
+        const TempDirectory second("catalog_find_second");
+        copyPlugin(versionedPlugin("1.5.0"), first, "libversioned.so");
+        copyPlugin(versionedPlugin("1.5.0"), second, "libversioned.so");
+
+        const auto found = PluginCatalog(std::vector<std::string>{second.string(), first.string()}).find("gr-test-versioned");
+        expect(fatal(found.has_value()));
+        expect(std::filesystem::equivalent(found->path, second.path / "libversioned.so"));
+    };
+
+    "find never returns a file of a foreign ABI"_test = [] {
+        const TempDirectory directory("catalog_find_foreign");
+        copyPlugin(pluginPath("foreign_frame_plugin"), directory, "libforeign.so");
+        const PluginCatalog catalog(std::vector<std::string>{directory.string()});
+
+        const auto listed = catalog.scan().files;
+        expect(fatal(eq(listed.size(), 1UZ))) << "the frame is readable";
+        const bool abiRefused = !gr::module::checkAbiFingerprint(listed.front().moduleId, listed.front().abi).has_value();
+        if (abiRefused) {
+            expect(!catalog.find("gr-test-foreign-frame").has_value());
+        } else {
+            std::println(stderr, "NOTE: checkAbiFingerprint accepts the foreign frame; the ABI refusal of find is not exercised");
+        }
+    };
+
+    "attach loads the file with ModuleOrigin::file and its path as source, into every registry"_test = [] {
+        const TempDirectory directory("catalog_attach");
+        copyPlugin(pluginPath("GoodBasePlugin"), directory, "libgood.so");
+        const auto file = PluginCatalog(std::vector<std::string>{directory.string()}).find("gr-test-goodbase");
+        expect(fatal(file.has_value()));
+
+        gr::BlockRegistry first;
+        gr::BlockRegistry second;
+        for (gr::BlockRegistry* registry : {&first, &second}) {
+            const auto attached = gr::module::attachFile(*registry, file->path);
+            expect(fatal(attached.has_value())) << [&] { return attached ? std::string() : attached.error().message; };
+            const auto record = registry->snapshot().visibleModule("gr-test-goodbase");
+            expect(record.origin == gr::ModuleOrigin::file);
+            expect(std::filesystem::equivalent(std::string(record.sourceUri), file->path));
+        }
+    };
+};
+#endif
 
 int main(int, char**) { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

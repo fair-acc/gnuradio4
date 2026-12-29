@@ -1137,6 +1137,9 @@ namespace graph {
 // so a program that runs no scheduler links neither the registry nor the serialisation
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request);
 std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& graph, Message request);
+/// the sorted, distinct block and scheduler type names of `registry` as the payload of `RegistryBlockTypes` and `RegistrySchedulerTypes`
+property_map           blockTypes(const BlockRegistry& registry);
+property_map           schedulerTypes(const BlockRegistry& registry);
 std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message request);
 std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request);
 } // namespace graph
