@@ -17,12 +17,20 @@ namespace gr::timing {
 GR_REGISTER_BLOCK("gr::timing::GpsSource", gr::timing::GpsSource)
 
 struct GpsSource : gr::Block<GpsSource> {
-    using Description = Doc<R"(GPS/GNSS serial timing source. Reads NMEA sentences from a serial port (auto-detected
-or explicit device_path) on a background IO thread and emits PPS-synchronised samples with
-trigger_time, geolocation, and satellite metadata as tags. Supports POSIX, Win32, and WASM/WebSerial.
+    using Description = Doc<R"(@brief a GPS/GNSS timing source: reads NMEA sentences from a serial port (`device_path`, empty: auto-detected) on an I/O thread; POSIX, Win32 and WASM (WebSerial).
 
-N.B. This block/HW is particularly useful due to it's common sub-us level PPS HW trigger pulse, that can be used
-for synchronising otherwise undisciplined SDRs using their PPS)">;
+At each GPS second it emits one sample (`emit_mode` `ppsOnly`) or `sample_rate` samples (`clock`), the first tagged with:
+
+| key                     | value                                                       |
+| ----------------------- | ----------------------------------------------------------- |
+| `gr:trigger_name`       | `trigger_name`, with `(unlocked)` without a fix             |
+| `gr:trigger_time`       | UTC of that second in ns from the fix, else the local clock |
+| `gr:trigger_offset`     | 0                                                           |
+| `gr:ctx`, `gr:ctx_time` | `context` and the `gr:trigger_time`, when `context` is set  |
+| `gr:trigger_meta_info`  | with `emit_meta_info`, the keys below                       |
+
+- `gr:trigger_meta_info`: `geolocation` (a GeoJSON point), `local_time`, `satellites`, `hdop`, `fix_type`, `speed_kmh`, `heading_deg`, and `device_info` with `emit_device_info`;
+- a GNSS receiver's PPS output, accurate to well below a microsecond, can also discipline SDRs that lack a time reference of their own.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kGnss, gr::BlockShape::circle>;
 
     gr::PortOut<std::uint8_t> out;

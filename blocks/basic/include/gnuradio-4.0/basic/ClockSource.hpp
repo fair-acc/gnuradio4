@@ -24,7 +24,23 @@ GR_REGISTER_BLOCK("gr::basic::ClockSource", gr::basic::DefaultClockSource)
 
 template<typename T, typename ClockSourceType = std::chrono::system_clock>
 struct ClockSource : Block<ClockSource<T, ClockSourceType>>, BlockingSync<ClockSource<T, ClockSourceType>, ClockSourceType> {
-    using Description = Doc<R""(@brief generates clock signals with specified timing intervals.)"">;
+    using Description = Doc<R""(@brief a clock source: samples paced by the wall clock, dated by trigger tags at the times `tag_times` lists.
+
+Each time in `tag_times` (ns after the start, restarted every `repeat_period` once that exceeds the last time) tags its sample with:
+
+| key                 | value                                                  |
+| ------------------- | ------------------------------------------------------ |
+| `gr:trigger_name`   | the part of the matching `tag_values` entry before `/` |
+| `gr:ctx`            | the part after `/`, the context                        |
+| `gr:trigger_time`   | UTC of that sample in ns                               |
+| `gr:ctx_time`       | equal to `gr:trigger_time`                             |
+| `gr:trigger_offset` | 0                                                      |
+
+- `start_time` other than 0 is the UTC of sample 0: sample k is dated `start_time` + k / `sample_rate`, and sample 0 gets a `gr:trigger_time` of its own unless a time of 0 in `tag_times` dates it;
+- `start_time` 0 dates each tag by the wall clock;
+- more times than values: the last value repeats with `do_zero_order_hold`, else the value is empty;
+- `use_internal_thread` wakes the scheduler every `chunk_size` / `sample_rate`, otherwise the samples follow the elapsed time;
+- the source ends after `n_samples_max` samples (0: never).)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kClock, gr::BlockShape::circle>;
 
     using TimePoint = std::chrono::time_point<ClockSourceType>;

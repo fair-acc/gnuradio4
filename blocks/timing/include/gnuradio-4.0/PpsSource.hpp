@@ -125,9 +125,20 @@ inline constexpr std::string_view leapStatusName(std::uint8_t status) {
 } // namespace detail
 
 struct PpsSource : gr::Block<PpsSource> {
-    using Description = Doc<R"(PPS timing source using kernel clocks (NTP/PTP/TAI) or hardware PPS (/dev/ppsN).
-Emits one sample per UTC second boundary with trigger_time and kernel discipline metadata as tags.
-Linux only — uses clock_nanosleep, adjtimex, /dev/ptpN, and /dev/ppsN kernel interfaces.)">;
+    using Description = Doc<R"(@brief a pulse-per-second (PPS) source on a kernel clock (NTP, PTP, TAI) or a hardware PPS (`/dev/ppsN`); Linux only.
+
+At each UTC second it emits one sample (`emit_mode` `ppsOnly`) or `sample_rate` samples (`clock`), the first tagged with:
+
+| key                     | value                                                                                        |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `gr:trigger_name`       | `<trigger_name>_<clock mode>`, with ` (unlocked)` while the kernel clock is not synchronised |
+| `gr:trigger_time`       | UTC of that second in ns                                                                     |
+| `gr:trigger_offset`     | 0                                                                                            |
+| `gr:ctx`, `gr:ctx_time` | `context` and the `gr:trigger_time`, when `context` is set                                   |
+| `gr:trigger_meta_info`  | with `emit_meta_info`, the keys below                                                        |
+
+- `gr:trigger_meta_info`: `clock_mode`, `sequence`, `synchronised`, `wakeup_offset_ns`, and the kernel's discipline `kernel_offset_ns`, `est_error_ns`, `max_error_ns`, `freq_ppb`, `jitter_ns`, `tai_utc_offset_s`, `leap_status`;
+- `clock_mode` `Auto` takes the PTP clock `/dev/ptp<ptp_device_index>` when it can pace absolute waits, else NTP.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kSinglePulse, gr::BlockShape::circle>;
 
     gr::PortOut<std::uint8_t> out;
