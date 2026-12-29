@@ -6,6 +6,8 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
+#include "message_utils.hpp"
+
 using namespace boost::ut;
 using namespace gr;
 using namespace std::chrono_literals;
@@ -478,6 +480,56 @@ const boost::ut::suite<"Scheduler-driven free-running"> schedulerDriven = [] {
 
         // should produce some samples (scheduler calls processBulk)
         expect(gt(sink._nSamplesProduced, 0UZ)) << std::format("expected >0 samples, got {}", sink._nSamplesProduced);
+    };
+};
+
+const boost::ut::suite<"Stop"> stopping = [] {
+    using gr::testing::awaitCondition;
+
+    "a stop wakes the running timer at once instead of after its period"_test = [] {
+        const auto           pool = thread_pool::Manager::defaultIoPool();
+        TestGenerator<float> gen;
+        gen.sample_rate = 1.f;
+        gen.chunk_size  = 10U; // a 10 s period
+        gen.init(gen.progress);
+        expect(fatal(gen.changeStateTo(lifecycle::State::RUNNING).has_value()));
+        expect(fatal(awaitCondition(5s, [&pool] { return pool->numTasksQueued() == 0UZ; }))) << "the timer task did not start";
+
+        const auto stopRequestedAt = std::chrono::steady_clock::now();
+        expect(fatal(gen.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()));
+        expect(lt(std::chrono::steady_clock::now() - stopRequestedAt, 1s)) << "the stop waited for the timer's 10 s period";
+    };
+
+    "a stop does not wait for a timer still queued on a saturated I/O pool, and that timer never touches its block"_test = [] {
+        constexpr std::size_t kMaxBusyTasks = 64UZ;
+        const auto            pool          = thread_pool::Manager::defaultIoPool();
+        const auto [minThreads, maxThreads] = pool->threadBounds();
+        pool->setThreadBounds(1U, static_cast<std::uint32_t>(std::max(pool->numThreads(), 1UZ)));
+        on_scope_exit restoreBounds = [&] { pool->setThreadBounds(minThreads, maxThreads); };
+
+        std::atomic<bool>        releaseBusy{false};
+        std::atomic<std::size_t> nBusy{0UZ};
+        for (std::size_t nSubmitted = 1UZ; pool->numTasksQueued() == 0UZ && nSubmitted <= kMaxBusyTasks; ++nSubmitted) {
+            pool->execute([&releaseBusy, &nBusy] {
+                nBusy.fetch_add(1UZ);
+                releaseBusy.wait(false);
+            });
+            expect(awaitCondition(5s, [&] { return nBusy.load() == nSubmitted || pool->numTasksQueued() > 0UZ; }));
+        }
+        expect(fatal(pool->numTasksQueued() > 0UZ)) << "an I/O thread is still free";
+
+        {
+            TestGenerator<float> gen;
+            gen.init(gen.progress);
+            expect(fatal(gen.changeStateTo(lifecycle::State::RUNNING).has_value())) << "queues the timer";
+            expect(fatal(gen.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()));
+        } // the block is gone while its timer task is still queued
+
+        std::atomic<bool> drained{false};
+        pool->execute([&drained] { drained.store(true); });
+        releaseBusy.store(true);
+        releaseBusy.notify_all();
+        expect(awaitCondition(5s, [&drained] { return drained.load(); })) << "the tasks queued before the marker did not finish";
     };
 };
 
