@@ -1204,8 +1204,10 @@ protected:
         on_scope_exit     announceWorkerExit = [nRunningJobs, progress, &handedBack] {
             std::ignore = nRunningJobs->subAndGet(1UZ); // before the bump: a peer woken by it must already see this worker gone
             nRunningJobs->notify_all();
-            if (blocksWhenIdle(executionPolicy()) && !handedBack) { // wake peers parked on progress so they re-check for DONE
-                progress->incrementAndGet();
+            if (blocksWhenIdle(executionPolicy())) { // wake peers parked on progress so they re-check for DONE
+                if (!handedBack) {
+                    progress->incrementAndGet();
+                }
                 progress->notify_all();
             }
         };
