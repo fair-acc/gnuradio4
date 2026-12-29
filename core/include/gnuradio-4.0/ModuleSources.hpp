@@ -5,6 +5,7 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,6 +40,39 @@ namespace gr::module {
 /// a `bundle:` from its local `uri` (bundles are not searched); an http(s) `uri` is never fetched, a shadowed in-range version counts as met, nothing is pinned;
 /// the first entry still unmet is an `Error` naming it, the `uri` tried and the directories searched, entries before it stay attached
 [[nodiscard]] std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_view grcYaml, std::span<const std::string> directories);
+
+/// a plugin file whose metadata frame was read: the keys of its header
+struct PluginFile {
+    std::filesystem::path path;
+    std::string           moduleId;
+    std::string           version;
+    std::string           abi;
+};
+
+/// Directories to look for plugin files in, without loading any: the catalog only reads files, a plugin is attached on request.
+/// A plain value, it holds no registry; the file rule is that of `attachDirectories` (a plugin file extension, in file-name order) and a file whose metadata frame cannot be read is not listed.
+class PluginCatalog {
+    std::vector<std::string> _directories;
+
+public:
+    PluginCatalog() = default;
+    explicit PluginCatalog(std::vector<std::string> directories) : _directories(std::move(directories)) {}
+
+    /// appends `directory` to the search order unless it is listed already; nothing is read
+    void addSearchDirectory(std::string directory);
+
+    [[nodiscard]] std::span<const std::string> searchDirectories() const noexcept { return _directories; }
+
+    struct PluginScan {
+        std::vector<PluginFile> files;
+        std::vector<Error>      skipped;
+    };
+    /// the plugin files of every directory, in directory order and then file-name order
+    [[nodiscard]] PluginScan scan() const;
+
+    /// the file of the module `moduleId` with the highest version that is in `versionRange` (any, if empty) and has the host's ABI; of equal versions the earlier directory's
+    [[nodiscard]] std::optional<PluginFile> find(std::string_view moduleId, std::string_view versionRange = {}) const;
+};
 #endif
 
 #if defined(GR4_DYNAMIC_MODULES)

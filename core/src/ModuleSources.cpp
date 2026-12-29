@@ -386,6 +386,41 @@ std::vector<std::string> pluginDirectories(std::string_view overridePath, std::s
     return directories;
 }
 
+void PluginCatalog::addSearchDirectory(std::string directory) {
+    if (!std::ranges::contains(_directories, directory)) {
+        _directories.push_back(std::move(directory));
+    }
+}
+
+PluginCatalog::PluginScan PluginCatalog::scan() const {
+    PluginScan result;
+    for (const std::string& directory : _directories) {
+        for (const std::filesystem::path& file : pluginFilesOf(directory)) {
+            auto header = readModuleHeader(file);
+            if (!header) {
+                result.skipped.push_back(std::move(header).error());
+                continue;
+            }
+            result.files.push_back(PluginFile{file, std::move(header->moduleId), std::move(header->version), std::move(header->abi)});
+        }
+    }
+    return result;
+}
+
+std::optional<PluginFile> PluginCatalog::find(std::string_view moduleId, std::string_view versionRange) const {
+    std::optional<PluginFile> chosen;
+    for (PluginFile& file : scan().files) {
+        const bool inRange = module::checkVersion(file.version).has_value() && (versionRange.empty() || module::satisfies(file.version, versionRange).value_or(false));
+        if (file.moduleId != moduleId || !inRange || !checkAbiFingerprint(file.moduleId, file.abi)) {
+            continue;
+        }
+        if (!chosen || module::compareVersions(file.version, chosen->version) > 0) {
+            chosen = std::move(file);
+        }
+    }
+    return chosen;
+}
+
 std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_view grcYaml, std::span<const std::string> directories) {
     const auto requirements = parseRequires(grcYaml);
     if (!requirements) {

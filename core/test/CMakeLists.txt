@@ -277,6 +277,7 @@ if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
 
   add_ut_test(qa_SchedulerMessages)
   target_link_libraries(qa_SchedulerMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
+  add_dependencies(qa_SchedulerMessages GoodBasePlugin versioned_frame_plugin_1.5.0)
 
   add_subdirectory(plugins)
   add_app_test(qa_plugins_test)
@@ -294,9 +295,23 @@ if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
     bad_plugin
     foreign_frame_plugin
     GoodBasePlugin
+    versioned_frame_plugin_1.2.0
+    versioned_frame_plugin_1.5.0
+    versioned_frame_plugin_2.0.0
     gnuradio4::GrBasicBlocksShared)
   target_compile_definitions(qa_ModuleSources
                              PRIVATE PLAIN_BLOCKLIB_PATH="$<TARGET_FILE:gnuradio4::GrBasicBlocksShared>")
+
+  add_ut_test(qa_PluginMessages)
+  target_link_libraries(qa_PluginMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
+  add_dependencies(
+    qa_PluginMessages
+    bad_plugin
+    foreign_frame_plugin
+    GoodBasePlugin
+    versioned_frame_plugin_1.2.0
+    versioned_frame_plugin_1.5.0
+    versioned_frame_plugin_2.0.0)
 
   add_ut_test(qa_ModuleLoading)
   add_dependencies(
