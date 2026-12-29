@@ -614,9 +614,12 @@ const boost::ut::suite TopologyGraphTests = [] {
 
         std::optional<Message> edit(std::string_view endpoint, property_map data, std::string_view replyEndpoint) {
             data.insert_or_assign(std::string_view(gr::message::key::kTargetGraph), region);
-            const auto answersForRegion = [this, replyEndpoint](const Message& reply) {
+            const auto answersForRegion = [this, replyEndpoint](const Message& reply) -> bool { // ut's string_view `==` turns `&&` into an operator that evaluates every operand: the data is read only once it exists
                 const auto replyData = gr::message::data(reply);
-                return gr::message::endpoint(reply) == replyEndpoint && replyData.has_value() && replyData->get_if(gr::message::key::kTargetGraph).value_or(std::string_view{}) == region;
+                if (gr::message::endpoint(reply) != replyEndpoint || !replyData.has_value()) {
+                    return false;
+                }
+                return replyData->get_if(gr::message::key::kTargetGraph).value_or(std::string_view{}) == region;
             };
             return testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), endpoint, std::move(data), answersForRegion);
         }
