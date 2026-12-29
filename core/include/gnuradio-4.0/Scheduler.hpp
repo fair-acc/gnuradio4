@@ -193,22 +193,36 @@ private:
         static_assert(std::same_as<decltype(&Derived::reset), decltype(&Base::reset)>, "Derived defines 'reset()' (reserved). Use 'customReset()' instead.");
     }
 
-    gr::Graph* findTargetSubGraph(const ValueMapView& data) {
+    struct EditTarget {
+        gr::Graph*      graph = nullptr;
+        SchedulerModel* group = nullptr; // a DeviceGroup's body: only the group runs its members, so an edit neither adopts nor zombifies them
+        std::string     name;            // target_graph in the reply
+    };
+
+    EditTarget findEditTarget(const ValueMapView& data) {
+        const EditTarget root{std::addressof(*_graph), nullptr, std::string{_graph->unique_name.value()}};
         if (!data.contains(message::key::kTargetGraph)) {
-            return std::addressof(*_graph);
+            return root;
         }
         const std::string_view targetGraphName = data.get_if(message::key::kTargetGraph).value_or(std::string_view{});
         if (targetGraphName == std::string_view(_graph->unique_name.value()) || targetGraphName == std::string_view(this->unique_name.value())) {
-            return std::addressof(*_graph);
+            return root;
         }
         if (targetGraphName.empty()) {
-            return nullptr;
+            return {};
         }
         auto result = graph::findBlock(*_graph, targetGraphName);
-        if (!result || result.value()->typeName() != "gr::Graph") {
-            return nullptr;
+        if (!result) {
+            return {};
         }
-        return static_cast<gr::Graph*>(result.value()->raw());
+        if (result.value()->typeName() == "gr::Graph") {
+            auto* subGraph = static_cast<gr::Graph*>(result.value()->raw());
+            return {subGraph, nullptr, std::string{subGraph->unique_name.value()}};
+        }
+        if (result.value()->typeName() == "gr::DeviceGroup") {
+            return {result.value()->graph(), result.value()->asSchedulerModel(), std::string{targetGraphName}};
+        }
+        return {};
     }
 
 protected:
@@ -468,9 +482,20 @@ public:
 
     template<typename SchedulerType>
     struct WorkQuiescenceGuard {
-        SchedulerType* _scheduler;
-        explicit WorkQuiescenceGuard(SchedulerType* s) : _scheduler(s) { _scheduler->requestWorkQuiescenceAll(); }
-        ~WorkQuiescenceGuard() { _scheduler->releaseWorkQuiescenceAll(); }
+        SchedulerType*  _scheduler;
+        SchedulerModel* _restartedGroup; // a running DeviceGroup whose body is edited: stopped for the edit and restarted alone
+        explicit WorkQuiescenceGuard(SchedulerType* s, SchedulerModel* editedGroup = nullptr) : _scheduler(s), _restartedGroup(lifecycle::isActive(s->state()) ? editedGroup : nullptr) {
+            _scheduler->requestWorkQuiescenceAll();
+            if (_restartedGroup != nullptr) {
+                _restartedGroup->stop();
+            }
+        }
+        ~WorkQuiescenceGuard() {
+            if (_restartedGroup != nullptr) {
+                _restartedGroup->start();
+            }
+            _scheduler->releaseWorkQuiescenceAll();
+        }
         WorkQuiescenceGuard(const WorkQuiescenceGuard&)            = delete;
         WorkQuiescenceGuard& operator=(const WorkQuiescenceGuard&) = delete;
     };
@@ -1091,27 +1116,8 @@ protected:
         graph::forEachBlock<TransparentBlockGroup>(
             *_graph,
             [this](auto& block) {
-                const auto reportIfUnconnected = [this, &block](gr::DynamicPort& port, std::string_view portName) {
-                    const gr::port::BitMask mask = port.portMaskInfo();
-                    if (gr::port::decodePortType(mask) == gr::PortType::STREAM && !port.isOptional() && !port.isConnected() && port.typeName() != gr::meta::type_name<gr::property_map_view>()) {
-                        const std::string_view direction = gr::port::decodeDirection(mask) == gr::PortDirection::INPUT ? "input" : "output";
-                        this->emitMessage("start()", property_map{{message::key::kWarning, std::format("block '{}': mandatory {} port '{}' is not connected", block->uniqueName(), direction, portName)}});
-                    }
-                };
-                for (BlockModel::DynamicPorts* ports : {&block->dynamicInputPorts(), &block->dynamicOutputPorts()}) {
-                    for (auto& portOrCollection : *ports) {
-                        std::visit(
-                            [&reportIfUnconnected]<typename TEntry>(TEntry& entry) {
-                                if constexpr (std::is_same_v<TEntry, gr::DynamicPort>) {
-                                    reportIfUnconnected(entry, entry.metaInfo.name.value);
-                                } else {
-                                    for (std::size_t portIndex = 0UZ; portIndex < entry.ports.size(); portIndex++) {
-                                        reportIfUnconnected(entry.ports[portIndex], std::format("{}#{}", entry.name, portIndex));
-                                    }
-                                }
-                            },
-                            portOrCollection);
-                    }
+                for (const std::string& port : graph::unconnectedMandatoryPorts(*block)) {
+                    this->emitMessage("start()", property_map{{message::key::kWarning, std::format("block '{}': mandatory {} is not connected", block->uniqueName(), port)}});
                 }
             },
             NormalBlock);
@@ -1669,9 +1675,13 @@ protected:
         using enum lifecycle::State;
         const ValueMapView messageData = message::data(message).value_or(ValueMapView{});
 
-        auto* targetGraph = findTargetSubGraph(messageData);
-        if (targetGraph == nullptr) {
+        const EditTarget target = findEditTarget(messageData);
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
+        }
+        std::optional<WorkQuiescenceGuard<SchedulerBase>> bodyEdit; // this scheduler's own graph adopts a new block as it runs
+        if (target.group != nullptr) {
+            bodyEdit.emplace(this, target.group);
         }
 
         std::string  blockType;
@@ -1700,12 +1710,12 @@ protected:
                 blocksSeq.push_back(Value(*parsed));
                 graphMap.insert_or_assign(std::string_view{"blocks"}, std::move(blocksSeq));
 
-                const std::size_t blocksBefore = targetGraph->blocks().size();
-                if (auto loadResult = gr::detail::loadGraphFromMap(*targetGraph, graphMap, blockRegistry()); !loadResult) {
+                const std::size_t blocksBefore = target.graph->blocks().size();
+                if (auto loadResult = gr::detail::loadGraphFromMap(*target.graph, graphMap, blockRegistry()); !loadResult) {
                     return toErrorReply(message, std::format("Failed to create subgraph from yaml: {}", loadResult.error().message));
                 }
 
-                const auto& blocks = targetGraph->blocks();
+                const auto& blocks = target.graph->blocks();
                 if (blocks.size() <= blocksBefore) {
                     return toErrorReply(message, "No block was added from yaml");
                 }
@@ -1716,7 +1726,7 @@ protected:
                     }
                     adoptBlock(block);
                 };
-                for (std::size_t i = blocksBefore; i < blocks.size(); ++i) {
+                for (std::size_t i = blocksBefore; i < blocks.size() && target.group == nullptr; ++i) {
                     adoptWithInterior(blocks[i]);
                     if (blocks[i]->blockCategory() == TransparentBlockGroup) {
                         graph::forEachBlock<TransparentBlockGroup>(*blocks[i], adoptWithInterior); // start() schedules a transparent group's blocks, not only the group
@@ -1724,7 +1734,7 @@ protected:
                 }
 
                 auto replyData = serializeBlock(blocks[blocksBefore], BlockSerializationFlags::All, blockRegistry());
-                replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+                replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
                 this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
                 return {};
             }
@@ -1746,7 +1756,7 @@ protected:
         // the YAML path applies the serialised block's settings after emplacement, via loadParametersFromPropertyMap
         property_map yamlSettings = isYamlPath ? std::exchange(blockProperties, {}) : property_map{};
 
-        auto emplaceResult = targetGraph->emplaceBlock(blockType, blockProperties, blockRegistry());
+        auto emplaceResult = target.graph->emplaceBlock(blockType, blockProperties, blockRegistry());
         if (!emplaceResult) {
             return toErrorReply(message, emplaceResult.error());
         }
@@ -1754,15 +1764,17 @@ protected:
 
         if (isYamlPath && !yamlSettings.empty()) {
             if (auto loaded = newBlock->settings().loadParametersFromPropertyMap(yamlSettings); !loaded) {
-                std::ignore = targetGraph->removeBlockByName(newBlock->uniqueName());
+                std::ignore = target.graph->removeBlockByName(newBlock->uniqueName());
                 return toErrorReply(message, loaded.error());
             }
         }
 
-        adoptBlock(newBlock);
+        if (target.group == nullptr) {
+            adoptBlock(newBlock);
+        }
 
         auto replyData = serializeBlock(newBlock, BlockSerializationFlags::All, blockRegistry());
-        replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
         this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
 
         // Message is sent as a reaction to emplaceBlock, no need for a separate one
@@ -1778,22 +1790,24 @@ protected:
 
         message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kBlockRemoved));
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         {
-            WorkQuiescenceGuard quiescence(this);
-            if (auto removedBlock = targetGraph->removeBlockByName(uniqueName); removedBlock.has_value()) {
-                makeZombie(std::move(*removedBlock));
-            } else {
+            WorkQuiescenceGuard quiescence(this, target.group);
+            auto                removedBlock = target.graph->removeBlockByName(uniqueName);
+            if (!removedBlock.has_value()) {
                 return toErrorReply(message, removedBlock.error());
+            }
+            if (target.group == nullptr) {
+                makeZombie(std::move(*removedBlock));
             }
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name); // last: the reads above alias messageData
         return toReply(message, std::move(messageData));
     }
 
@@ -1816,29 +1830,29 @@ protected:
             return toErrorReply(message, std::format("No uniqueNames specified for the message {}", message));
         }
 
-        auto* targetGraph = findTargetSubGraph(messageData);
-        if (targetGraph == nullptr) {
+        const EditTarget target = findEditTarget(messageData);
+        if (target.graph == nullptr) {
             return toErrorReply(message, "No target graph specified");
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
         std::expected<std::shared_ptr<BlockModel>, Error> grouped;
         bool                                              edgesConnected = false;
         {
-            WorkQuiescenceGuard quiescence(this);
-            const auto          blocksToGroup = graph::findBlocks(*targetGraph, uniqueNames);
+            WorkQuiescenceGuard quiescence(this, target.group);
+            const auto          blocksToGroup = graph::findBlocks(*target.graph, uniqueNames);
             if (!blocksToGroup) {
                 return toErrorReply(message, blocksToGroup.error());
             }
 
             // create the subgraph and move blocks into it
             const property_map parameters(messageData.get_if(message::key::kProperties).value_or(ValueMapView{}));
-            grouped = targetGraph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry(), parameters);
+            grouped = target.graph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry(), parameters);
 
             // if the blocks have been grouped into a new scheduler, we must
             // stop referencing these blocks forever as they are now
             // potentially being worked on by this subscheduler
-            if (grouped.has_value() && grouped.value()->blockCategory() == block::Category::ScheduledBlockGroup) {
+            if (target.group == nullptr && grouped.has_value() && grouped.value()->blockCategory() == block::Category::ScheduledBlockGroup) {
                 removeBlocks(*blocksToGroup);
             }
             edgesConnected = grouped.has_value() && connectPendingEdges();
@@ -1847,7 +1861,9 @@ protected:
         if (!grouped.has_value()) {
             return toErrorReply(message, grouped.error());
         }
-        adoptBlock(grouped.value());
+        if (target.group == nullptr) {
+            adoptBlock(grouped.value());
+        }
         if (!edgesConnected) {
             return toErrorReply(message, std::format("failed to connect the edges of the group '{}'", grouped.value()->uniqueName()));
         }
@@ -1866,13 +1882,13 @@ protected:
             return toErrorReply(message, "No uniqueName specified");
         }
 
-        auto* targetGraph = findTargetSubGraph(messageData);
-        if (targetGraph == nullptr) {
+        const EditTarget target = findEditTarget(messageData);
+        if (target.graph == nullptr) {
             return toErrorReply(message, "No target graph specified");
         }
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
 
-        std::expected<std::shared_ptr<BlockModel>, Error> subGraphBlock = graph::findBlock(*targetGraph, std::string_view(uniqueName));
+        std::expected<std::shared_ptr<BlockModel>, Error> subGraphBlock = graph::findBlock(*target.graph, std::string_view(uniqueName));
         if (!subGraphBlock.has_value()) {
             return toErrorReply(message, subGraphBlock.error());
         }
@@ -1885,8 +1901,8 @@ protected:
         // if the subgraph is unmanaged, then we were already managing these blocks, this is relatively simple, just change the graph structure
         if (category == block::Category::TransparentBlockGroup) {
             {
-                WorkQuiescenceGuard quiescence(this);
-                if (auto result = targetGraph->ungroupBlocks(std::shared_ptr<BlockModel>(*subGraphBlock)); !result.has_value()) {
+                WorkQuiescenceGuard quiescence(this, target.group);
+                if (auto result = target.graph->ungroupBlocks(std::shared_ptr<BlockModel>(*subGraphBlock)); !result.has_value()) {
                     return toErrorReply(message, result.error());
                 }
                 if (!connectPendingEdges()) {
@@ -1902,7 +1918,9 @@ protected:
                     this->emitErrorMessageIfAny("ungroupBlocks -> STOPPED", (*subGraphBlock)->changeStateTo(lifecycle::State::STOPPED));
                 }
             }
-            makeZombie(std::move((*subGraphBlock)));
+            if (target.group == nullptr) {
+                makeZombie(std::move((*subGraphBlock)));
+            }
             return pendingEdgesError.has_value() ? toErrorReply(message, *pendingEdgesError) : toReply(message, std::move(messageData));
         }
 
@@ -1921,13 +1939,13 @@ protected:
         auto ungroupedBlocks = graphAboutToBeUngrouped->blocks() | std::ranges::to<std::vector>();
 
         {
-            WorkQuiescenceGuard thisQuiescence(this);
+            WorkQuiescenceGuard thisQuiescence(this, target.group);
             // although we have requested work quiescence which prevents worker threads from modifying the graph, there is also the
             // SchedulerModel's runner thread that could potentially read/write to the graph/ports during start(). If that thread
             // has not been started then this function will not block at all.
             schedulerModel->blockUntilWorking();
 
-            if (auto result = targetGraph->ungroupBlocks(*subGraphBlock); !result.has_value()) {
+            if (auto result = target.graph->ungroupBlocks(*subGraphBlock); !result.has_value()) {
                 return toErrorReply(message, result.error());
             }
             // some new edges had to be created, connecting ports directly instead of via exported ports.
@@ -1941,11 +1959,12 @@ protected:
             // come back online, they will not touch these blocks again
             schedulerModel->removeBlocks(ungroupedBlocks);
         }
-        makeZombie(std::move(*subGraphBlock));
-
-        // we must now run these blocks which have been extracted from the child graph while still running
-        for (const std::shared_ptr<BlockModel>& block : ungroupedBlocks) {
-            adoptBlock(block);
+        if (target.group == nullptr) {
+            makeZombie(std::move(*subGraphBlock));
+            // we must now run these blocks which have been extracted from the child graph while still running
+            for (const std::shared_ptr<BlockModel>& block : ungroupedBlocks) {
+                adoptBlock(block);
+            }
         }
 
         return pendingEdgesError.has_value() ? toErrorReply(message, *pendingEdgesError) : toReply(message, std::move(messageData));
@@ -1966,15 +1985,15 @@ protected:
 
         message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kEdgeRemoved));
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         {
-            WorkQuiescenceGuard quiescence(this);
-            const auto          result = [targetGraph, hasSource, hasDestination, sourceBlock, sourcePort, destinationBlock, destinationPort] {
+            WorkQuiescenceGuard quiescence(this, target.group);
+            const auto          result = [targetGraph = target.graph, hasSource, hasDestination, sourceBlock, sourcePort, destinationBlock, destinationPort] {
                 if (hasSource && hasDestination) {
                     return targetGraph->removeEdgeBySourceAndDestinationPorts(sourceBlock, sourcePort, destinationBlock, destinationPort);
                 }
@@ -1988,7 +2007,7 @@ protected:
             }
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name); // last: the reads above alias messageData
         return toReply(message, std::move(messageData));
     }
 
@@ -2008,20 +2027,20 @@ protected:
 
         message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kEdgeEmplaced));
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         {
-            WorkQuiescenceGuard quiescence(this);
+            WorkQuiescenceGuard quiescence(this, target.group);
             const std::size_t   effectiveMinBufferSize = (*minBufferSize == gr::undefined_Size) ? gr::undefined_size : static_cast<std::size_t>(*minBufferSize);
-            if (auto result = targetGraph->emplaceEdge(sourceBlock, std::string(sourcePort), destinationBlock, std::string(destinationPort), effectiveMinBufferSize, *weight, edgeName); !result.has_value()) {
+            if (auto result = target.graph->emplaceEdge(sourceBlock, std::string(sourcePort), destinationBlock, std::string(destinationPort), effectiveMinBufferSize, *weight, edgeName); !result.has_value()) {
                 return toErrorReply(message, result.error());
             }
-            if (lifecycle::isActive(this->state())) {
-                const Edge                               newEdge                   = targetGraph->edges().back();
+            if (target.group == nullptr && lifecycle::isActive(this->state())) {
+                const Edge                               newEdge                   = target.graph->edges().back();
                 const gr::Graph                          flatGraph                 = gr::graph::flatten(*_graph);
                 const auto                               isStoppedForLackOfReaders = [](const std::shared_ptr<BlockModel>& block) { return block->state() == lifecycle::State::STOPPED && block->stoppedForLackOfReaders(); };
                 std::vector<std::shared_ptr<BlockModel>> stoppedUpstream;
@@ -2047,7 +2066,7 @@ protected:
             }
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name); // last: the reads above alias messageData
         return toReply(message, std::move(messageData));
     }
 
@@ -2348,22 +2367,24 @@ protected:
         const std::optional<ValueMapView> givenProperties = messageData.get_if(message::key::kProperties);
         const property_map                properties      = givenProperties.has_value() ? property_map(*givenProperties) : property_map{};
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
-        WorkQuiescenceGuard quiescence(this);
-        auto                replaceResult = targetGraph->replaceBlock(uniqueName, type, properties, blockRegistry());
+        WorkQuiescenceGuard quiescence(this, target.group);
+        auto                replaceResult = target.graph->replaceBlock(uniqueName, type, properties, blockRegistry());
         if (!replaceResult) {
             return toErrorReply(message, replaceResult.error());
         }
         auto& [oldBlock, newBlockRaw] = *replaceResult;
-        makeZombie(std::move(oldBlock));
+        if (target.group == nullptr) {
+            makeZombie(std::move(oldBlock));
+        }
 
         property_map replaced = serializeBlock(newBlockRaw, BlockSerializationFlags::All, blockRegistry());
-        replaced.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        replaced.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
         replaced.insert_or_assign(std::string_view(message::key::kReplacedBlockUniqueName), std::string{uniqueName});
         return message::make(message::Command::Notify, {.endpoint = scheduler::property::kBlockReplaced}, std::move(replaced));
     }

@@ -177,6 +177,35 @@ std::expected<std::size_t, Error> blockIndex(const GraphLike auto& graph, const 
 template<block::Category traverseCategory, typename Fn>
 void forEachEdge(const GraphLike auto& root, Fn&& function, Edge::EdgeState filterCallable = Edge::EdgeState::Unknown);
 
+/// the block's stream ports that are neither optional nor connected, each named as `input port 'in'`
+inline std::vector<std::string> unconnectedMandatoryPorts(BlockModel& block) {
+    std::vector<std::string> unconnected;
+    const auto               collectIfUnconnected = [&unconnected](gr::DynamicPort& port, std::string_view portName) {
+        const gr::port::BitMask mask = port.portMaskInfo();
+        if (gr::port::decodePortType(mask) == gr::PortType::STREAM && !port.isOptional() && !port.isConnected() && port.typeName() != gr::meta::type_name<gr::property_map_view>()) {
+            const std::string_view direction = gr::port::decodeDirection(mask) == gr::PortDirection::INPUT ? "input" : "output";
+            unconnected.push_back(std::format("{} port '{}'", direction, portName));
+        }
+    };
+    block.initDynamicPorts();
+    for (BlockModel::DynamicPorts* ports : {&block.dynamicInputPorts(), &block.dynamicOutputPorts()}) {
+        for (auto& portOrCollection : *ports) {
+            std::visit(
+                [&collectIfUnconnected]<typename TEntry>(TEntry& entry) {
+                    if constexpr (std::is_same_v<TEntry, gr::DynamicPort>) {
+                        collectIfUnconnected(entry, entry.metaInfo.name.value);
+                    } else {
+                        for (std::size_t portIndex = 0UZ; portIndex < entry.ports.size(); portIndex++) {
+                            collectIfUnconnected(entry.ports[portIndex], std::format("{}#{}", entry.name, portIndex));
+                        }
+                    }
+                },
+                portOrCollection);
+        }
+    }
+    return unconnected;
+}
+
 } // namespace graph
 
 struct ExportedPortName {

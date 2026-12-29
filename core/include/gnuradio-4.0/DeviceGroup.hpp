@@ -132,6 +132,7 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
     device::DeviceContext*                   _groupContext = nullptr; // the group's single device domain, latched at start; NOT Block::_deviceContext, which is this group block's own residency
     MsgPortOutForChildren                    toMembers;               // no scheduler reaches a member, so the group passes on what is not its own
     std::string                              _refusal;                // why startDispatch() refused, sent to the flow graph by the next work()
+    bool                                     _awaitsNextEdit = false; // an edit left the body incomplete or refused: idles instead of ending the parent's run
 
     [[nodiscard]] const gr::Graph& graph() const noexcept { return *_graph; }
     [[nodiscard]] gr::Graph&       graph() noexcept { return *_graph; }
@@ -155,6 +156,7 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
         _order        = sweepOrder();
         _groupContext = nullptr; // cleared before the refusal below can return, or a restart keeps the last one
         _refusal.clear();
+        _awaitsNextEdit = false;
         if (auto singleDomain = gr::refuseTwoDeviceDomains(*_graph); !singleDomain) {
             failGroup(singleDomain.error().message);
             return;
@@ -178,6 +180,16 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
         }
         _graph->disconnectAllEdges();                // as a scheduler's start(): a restart must not see what a stopped run left in flight
         std::ignore = _graph->connectPendingEdges(); // interior edges only; the boundary ones belong to the parent
+
+        if (_quiescent) { // restarted after an edit: a member left unconnected would end, and disconnect, the blocks around the group
+            for (const auto& member : _order) {
+                if (const std::vector<std::string> unconnected = graph::unconnectedMandatoryPorts(*member); !unconnected.empty()) {
+                    _refusal        = std::format("device group '{}' waits for an edit that completes its body: member '{}' has its mandatory {} not connected", this->name.value, member->name(), unconnected.front());
+                    _awaitsNextEdit = true;
+                    return;
+                }
+            }
+        }
 
         const auto groupOut = this->msgOut.buffer();
         for (const auto& member : _order) {
@@ -265,7 +277,8 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
 
     /// a member's refusal is the group's: it names the member, because the parent only ever sees the group
     void failGroup(std::string reason) {
-        _refusal = std::move(reason);
+        _refusal        = std::move(reason);
+        _awaitsNextEdit = _quiescent; // the parent holds the group quiescent only while it edits the body
         for (auto& member : _order) {
             std::ignore = member->changeStateTo(lifecycle::State::ERROR);
         }
@@ -300,6 +313,12 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
     // before it started, and passing anything else would contradict the residency it already committed to
     [[nodiscard]] work::Result work(std::size_t requestedWork, [[maybe_unused]] device::DeviceContext& computeBackend = device::hostBackend()) noexcept {
         if (_quiescent) {
+            return {requestedWork, 0UZ, work::Status::OK};
+        }
+        if (_awaitsNextEdit) [[unlikely]] {
+            if (!_refusal.empty()) {
+                this->emitErrorMessage("start()", std::exchange(_refusal, {}));
+            }
             return {requestedWork, 0UZ, work::Status::OK};
         }
         for (auto& member : _order) {

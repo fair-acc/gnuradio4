@@ -584,6 +584,93 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(!scheduler.stop().has_value()) << "runAndWait() reports that the run ended in an error";
     };
 
+    struct RunningRegion { // source -> [first -> middle -> last] -> sink, the bracket a gr::DeviceGroup of a running multithreaded graph
+        BlockRegistry                                 registry;
+        Graph                                         flow;
+        Copy<float>&                                  first     = flow.emplaceBlock<Copy<float>>();
+        Copy<float>&                                  middle    = flow.emplaceBlock<Copy<float>>();
+        Copy<float>&                                  last      = flow.emplaceBlock<Copy<float>>();
+        AtomicCountingSink<float>&                    sink      = flow.emplaceBlock<AtomicCountingSink<float>>();
+        TestScheduler<ExecutionPolicy::multiThreaded> scheduler = [this] {
+            expect(registry.insert<gr::DeviceGroup>().has_value()) << fatal;
+            expect(registry.insert<gr::Graph>().has_value()) << fatal;
+            expect(registry.insert<Copy<float>>().has_value()) << fatal;
+            auto& source = flow.emplaceBlock<SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+            expect(flow.connect<"out", "in">(source, first).has_value()) << fatal;
+            expect(flow.connect<"out", "in">(first, middle).has_value()) << fatal;
+            expect(flow.connect<"out", "in">(middle, last).has_value()) << fatal;
+            expect(flow.connect<"out", "in">(last, sink).has_value()) << fatal;
+            return TestScheduler<ExecutionPolicy::multiThreaded>(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, registry);
+        }();
+        std::string region = [this] {
+            Tensor<Value> members;
+            for (const Copy<float>* member : {&first, &middle, &last}) {
+                members.push_back(Value(std::string(member->unique_name.value())));
+            }
+            const std::optional<Message> grouped = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kGroupBlocks, //
+                {{gr::message::key::kType, "gr::DeviceGroup"}, {gr::message::key::kUniqueNames, members}}, ReplyChecker{.expectedEndpoint = scheduler::property::kBlocksGrouped});
+            return std::string(gr::message::data(grouped.value()).value().get_if(gr::message::key::kUniqueName).value_or(std::string_view{}));
+        }();
+
+        std::optional<Message> edit(std::string_view endpoint, property_map data, std::string_view replyEndpoint) {
+            data.insert_or_assign(std::string_view(gr::message::key::kTargetGraph), region);
+            const auto answersForRegion = [this, replyEndpoint](const Message& reply) {
+                const auto replyData = gr::message::data(reply);
+                return gr::message::endpoint(reply) == replyEndpoint && replyData.has_value() && replyData->get_if(gr::message::key::kTargetGraph).value_or(std::string_view{}) == region;
+            };
+            return testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), endpoint, std::move(data), answersForRegion);
+        }
+        std::optional<Message> emplaceEdge(std::string_view sourceBlock, std::string_view destinationBlock) {
+            return edit(scheduler::property::kEmplaceEdge,
+                {{gr::message::key::kSourceBlock, std::string(sourceBlock)}, {gr::message::key::kSourcePort, "out"s}, {gr::message::key::kDestinationBlock, std::string(destinationBlock)}, {gr::message::key::kDestinationPort, "in"s}, //
+                    {gr::message::key::kMinBufferSize, gr::undefined_Size}, {gr::message::key::kWeight, 0}, {gr::message::key::kEdgeName, "edge"s}},
+                scheduler::property::kEdgeEmplaced);
+        }
+        bool samplesArriveAgain() {
+            const gr::Size_t counted = sink.loadCount();
+            return awaitCondition(4s, [this, counted] { return sink.loadCount() > counted; });
+        }
+    };
+
+    "edits naming a running gr::DeviceGroup rebuild its body step by step while the graph runs on, and the body runs again once complete"_test = [] {
+        RunningRegion running;
+        expect(running.samplesArriveAgain()) << fatal << "the region runs before the edit";
+
+        const std::string middle(running.middle.unique_name.value());
+        expect(running.edit(scheduler::property::kRemoveBlock, {{gr::message::key::kUniqueName, middle}}, scheduler::property::kBlockRemoved).has_value()) << fatal << "the reply names the region";
+        const std::optional<Message> emplaced = running.edit(scheduler::property::kEmplaceBlock, {{gr::message::key::kType, std::string(gr::meta::type_name<Copy<float>>())}, {gr::message::key::kProperties, property_map{}}}, scheduler::property::kBlockEmplaced);
+        expect(emplaced.has_value()) << fatal;
+        const std::string replacement = gr::test::getValueOrFail<std::string>(gr::message::data(*emplaced).value().find_value("unique_name").value());
+        expect(running.emplaceEdge(running.first.unique_name.value(), replacement).has_value()) << fatal;
+        expect(eq(running.scheduler.state(), lifecycle::State::RUNNING)) << "an incomplete body leaves the graph running";
+
+        expect(running.emplaceEdge(replacement, running.last.unique_name.value()).has_value()) << fatal;
+        expect(running.samplesArriveAgain()) << "the completed body passes samples through the region's original boundary edges";
+        expect(!jobListsContain(running.scheduler.scheduler(), replacement)) << "the region runs its new member, the graph's workers do not";
+        expect(eq(running.scheduler.state(), lifecycle::State::RUNNING));
+    };
+
+    "an edit that leaves a running gr::DeviceGroup's body unable to start tells the client why, and the graph runs on until a later edit lets it start"_test = [] {
+        RunningRegion running;
+        expect(running.samplesArriveAgain()) << fatal << "the region runs before the edit";
+
+        gr::emit<Set>(running.scheduler.toScheduler, {{gr::message::key::kType, "gr::Graph"s}, {gr::message::key::kProperties, property_map{}}, {gr::message::key::kTargetGraph, running.region}}, //
+            {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = running.scheduler.unique_name()});
+        const auto carriesRefusal = [](const Message& message) {
+            const auto payload = gr::message::data(message);
+            return !payload.has_value() && payload.error().message.contains("transparent block group");
+        };
+        expect(testing::waitForReply(running.scheduler.fromScheduler, carriesRefusal, 10s).has_value()) << fatal << "the client is told why the body does not run";
+        const std::optional<Message> emplaced = testing::waitForReply(running.scheduler.fromScheduler, ReplyChecker{.expectedEndpoint = scheduler::property::kBlockEmplaced});
+        expect(emplaced.has_value()) << fatal;
+        const std::string transparent = gr::test::getValueOrFail<std::string>(gr::message::data(*emplaced).value().find_value("unique_name").value());
+        testing::consumeAllReplyMessages(running.scheduler.fromScheduler);
+
+        expect(running.edit(scheduler::property::kRemoveBlock, {{gr::message::key::kUniqueName, transparent}}, scheduler::property::kBlockRemoved).has_value()) << fatal;
+        expect(running.samplesArriveAgain()) << "the body runs again after the next edit";
+        expect(eq(running.scheduler.state(), lifecycle::State::RUNNING)) << "the refusal did not end the graph's run";
+    };
+
     "Group block into *managed* subgraph, singlethreaded"_test         = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(); };
     "Group block into *managed* subgraph, multithreaded"_test          = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::multiThreaded>(); };
     "Group block into *managed* subgraph, multithreaded blocking"_test = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::multiThreadedBlocking>(); };
