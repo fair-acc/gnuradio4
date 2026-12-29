@@ -55,13 +55,21 @@ template<typename T>
 struct Loop : Block<Loop<T>, NoTagPropagation> {
     using Description = Doc<R""(@brief the head of a loop region: sends a value into the body on `out`, takes the body's answer back on `next`, and publishes the last value on `result` once a limit or a condition stops it.
 
-Before each pass the head alone decides: stop after `max_iterations` passes (reason `limit`), after a pass that ends past `max_duration` (reason `deadline`), or, with `test` connected, send the value on `test` and run the pass only if `more` answers non-zero (else reason `converged`).
-`index` carries the number of the pass, from 0, with each value on `out`.
-Each value on `cancel` ends one invocation before its next pass, one that arrives between invocations the next one before its first (reason `cancelled`); an answer on `next` tagged `error` ends its invocation at once (reason `error`, the tag's text forwarded).
-A `Set` on the `cancel` endpoint ends the running invocation the same way; with none running it is refused.
-`test_first = false` runs the first pass untested (do-while); `max_iterations = 0` publishes the initial value without a pass.
-`result` carries the reason and the number of passes as a tag; the head takes its next initial value once it has published a result.
-The tags on an initial value (its context, `ctx_time`) go with its first value on `out` and on `test`, and with its result.)"">;
+An invocation ends with one of these reasons, which `result` carries as a tag with the number of passes:
+
+| reason      | ends                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `limit`     | before a pass, after `max_iterations` passes                                               |
+| `deadline`  | before a pass, once a pass has ended past `max_duration`                                   |
+| `converged` | before a pass, with `test` connected: the value goes out on `test` and `more` answers zero |
+| `cancelled` | before its next pass, for each value on `cancel` or a `Set` on the `cancel` endpoint       |
+| `error`     | at once, for an answer on `next` tagged `error`; the tag's text is forwarded               |
+
+- `index` carries the number of the pass, from 0, with each value on `out`;
+- a value on `cancel` that arrives between invocations ends the next one before its first pass; a `Set` on the `cancel` endpoint with no invocation running is refused;
+- `test_first = false` runs the first pass untested (do-while); `max_iterations = 0` publishes the initial value without a pass;
+- the head takes its next initial value once it has published a result;
+- the tags on an initial value (its context, `ctx_time`) go with its first value on `out` and on `test`, and with its result.)"">;
 
     PortIn<T, Async, Optional>            in; // Optional: the head, not the framework, ends once its last value is back
     PortIn<T, Async, Optional>            next;
