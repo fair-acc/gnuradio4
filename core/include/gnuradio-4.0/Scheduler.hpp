@@ -148,6 +148,12 @@ inline static const char* const kEdgeRemoved     = "EdgeRemoved";
 inline static const char* const kGraphGRC           = "GraphGRC";
 inline static const char* const kSchedulerInspect   = "SchedulerInspect";
 inline static const char* const kSchedulerInspected = "SchedulerInspected";
+
+inline static const char* const kRegistryAvailableModules = "RegistryAvailableModules";
+inline static const char* const kRegistryAttachedModules  = "RegistryAttachedModules";
+inline static const char* const kAttachModule             = "AttachModule";
+inline static const char* const kDetachModule             = "DetachModule";
+inline static const char* const kPinModule                = "PinModule";
 } // namespace property
 
 enum class ExecutionPolicy {
@@ -258,6 +264,7 @@ protected:
 
     const BlockRegistry* _blockRegistry                                       = nullptr; // creates blocks by type name; see attachBlockRegistry()
     void (SchedulerBase::*_answerGraphRequests)(std::span<const gr::Message>) = nullptr; // set with the block-registry handlers, so a scheduler without a registry links none of them
+    std::function<void(Message, std::function<void(Message)>)> _serveModuleRequest;      // see serveModuleRequests()
 
     std::atomic_flag _processingScheduledMessages;
     bool             _workQuiescenceRequested{false};
@@ -278,6 +285,11 @@ protected:
         callbacks[scheduler::property::kUngroupBlocks] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackUngroupBlocks);
         callbacks[scheduler::property::kRemoveEdge]    = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackRemoveEdge);
         callbacks[scheduler::property::kEmplaceEdge]   = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackEmplaceEdge);
+        const std::array<const char*, 5UZ> moduleEndpoints{scheduler::property::kRegistryAvailableModules, scheduler::property::kRegistryAttachedModules, //
+            scheduler::property::kAttachModule, scheduler::property::kDetachModule, scheduler::property::kPinModule};
+        for (const char* endpoint : moduleEndpoints) {
+            callbacks[endpoint] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackModules);
+        }
 #if defined(EMBEDDED)
         // the endpoints registerBlockRegistryCallbacks() serves: until a registry is attached, a request is refused with an error reply, not left unanswered
         const std::array<const char*, 6UZ> blockRegistryEndpoints{scheduler::property::kGroupBlocks, graph::property::kInspectBlock, //
@@ -534,6 +546,11 @@ public:
         _blockRegistry = std::addressof(registry);
         registerBlockRegistryCallbacks();
     }
+
+    // a host that loads modules answers kRegistryAvailableModules, kRegistryAttachedModules, kAttachModule, kDetachModule and kPinModule with `serve`
+    // (`gr::module::moduleRequestServer()`), which sends its one reply through the callable it is given, from any thread, also after this scheduler is gone;
+    // call it before the scheduler starts; without it those requests are refused with an error reply
+    void serveModuleRequests(std::function<void(Message request, std::function<void(Message reply)> sendReply)> serve) { _serveModuleRequest = std::move(serve); }
 
     [[nodiscard]] std::expected<meta::indirect<Graph>, Error> exchange(Graph&& newGraph, const profiling::Options& option = {}) { return exchange(meta::indirect<Graph>(std::in_place, std::move(newGraph)), option); }
 
@@ -2271,6 +2288,28 @@ protected:
         }
 
         return toReply(message, property_map{{message::key::kOriginalSchedulerState, static_cast<std::int32_t>(originalState)}});
+    }
+
+    std::optional<Message> propertyCallbackModules(Message request) {
+        if (!_serveModuleRequest) {
+            return toErrorReply(request, std::format("'{}' is not served by this host (serveModuleRequests())", message::endpoint(request)));
+        }
+        if (!this->msgOut.isConnected()) {
+            return std::nullopt;
+        }
+        auto replyWriter = std::make_shared<decltype(this->msgOut.streamWriter().buffer().new_writer())>(this->msgOut.streamWriter().buffer().new_writer());
+        _serveModuleRequest(std::move(request), [replyWriter, serviceName = std::string(this->unique_name)](Message reply) {
+            reply.insert_or_assign(std::string_view(message::key::kCmd), std::to_underlying(message::Command::Final));
+            reply.insert_or_assign(std::string_view(message::key::kServiceName), std::string_view(serviceName));
+            WriterSpanLike auto replySpan = replyWriter->template tryReserve<SpanReleasePolicy::ProcessAll>(1UZ);
+            if (replySpan.empty()) [[unlikely]] {
+                gr::log::warning("scheduler '{}': msgOut is full, the reply to '{}' is dropped", serviceName, message::endpoint(reply));
+                return;
+            }
+            replySpan[0] = std::move(reply);
+            replySpan.publish(1UZ);
+        });
+        return std::nullopt;
     }
 
     std::optional<Message> propertyCallbackWithoutBlockRegistry(Message message) { return toErrorReply(message, std::format("'{}' needs a block registry, and none is attached (attachBlockRegistry())", message::endpoint(message))); }

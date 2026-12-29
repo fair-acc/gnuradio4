@@ -9,7 +9,11 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <future>
 #include <unistd.h>
+#ifndef __EMSCRIPTEN__
+#include <dlfcn.h>
+#endif
 
 #include <boost/ut.hpp>
 
@@ -302,6 +306,136 @@ const boost::ut::suite<"module loading: attachRequired"> requiresTests = [] {
         const auto        refused = attachRequired(registry, "requires:\n  - module: a\n    platform: linux\n", {});
         expect(fatal(!refused.has_value()));
         expect(eq(refused.error().message, std::string{"requires[0]: key 'platform' is not supported by this build"}));
+    };
+};
+
+namespace {
+
+gr::Message serveAndWait(const std::function<void(gr::Message, std::function<void(gr::Message)>)>& serve, std::string_view endpoint, gr::property_map data) {
+    using namespace std::chrono_literals;
+    auto replied = std::make_shared<std::promise<gr::Message>>();
+    auto future  = replied->get_future();
+    serve(gr::message::make(gr::message::Command::Set, {.endpoint = endpoint, .clientRequestID = "42"}, std::move(data)), [replied](gr::Message reply) { replied->set_value(std::move(reply)); });
+    boost::ut::expect(boost::ut::fatal(future.wait_for(10s) == std::future_status::ready)) << std::format("no reply to '{}' within 10 s", endpoint);
+    return future.get();
+}
+
+gr::property_map listedModule(const gr::Message& reply, std::string_view index) {
+    const gr::property_map payload(gr::message::data(reply).value());
+    return payload.value_or<gr::property_map>("modules", gr::property_map{}).value_or<gr::property_map>(std::string(index), gr::property_map{});
+}
+
+} // namespace
+
+const boost::ut::suite<"module loading: module requests"> moduleRequestTests = [] {
+    using namespace boost::ut;
+    using namespace std::string_literals;
+    namespace property = gr::scheduler::property;
+
+    "the available modules are listed from the frames of their files, none of which is loaded"_test = [] {
+        const TempDirectory directory("available");
+        copyVersioned("1.2.0", directory, "liba.so");
+        copyVersioned("2.0.0", directory, "libb.so");
+        gr::BlockRegistry registry;
+        const auto        serve = gr::module::moduleRequestServer(registry, {directory.string()}, {});
+
+        const gr::Message      reply  = serveAndWait(serve, property::kRegistryAvailableModules, {});
+        const gr::property_map first  = listedModule(reply, "0");
+        const gr::property_map second = listedModule(reply, "1");
+        expect(eq(first.value_or<std::string>("module", std::string()), "gr-test-versioned"s));
+        expect(eq(first.value_or<std::string>("version", std::string()), "1.2.0"s));
+        expect(first.value_or<bool>("abi_compatible", false));
+        expect(eq(second.value_or<std::string>("version", std::string()), "2.0.0"s));
+        expect(listedModule(reply, "2").empty()) << "two files, two modules";
+        for (const char* file : {"liba.so", "libb.so"}) {
+            expect(dlopen((directory.path / file).c_str(), RTLD_NOW | RTLD_NOLOAD) == nullptr) << file << " was loaded";
+        }
+        expect(attachedVersions(registry).empty());
+    };
+
+    "an attach by module id takes the highest version in range, and a detached module attaches again"_test = [] {
+        const TempDirectory directory("attach_by_id");
+        copyVersioned("1.2.0", directory, "liblow.so");
+        copyVersioned("1.5.0", directory, "libmid.so");
+        copyVersioned("2.0.0", directory, "libhigh.so");
+        gr::BlockRegistry      registry;
+        const auto             serve = gr::module::moduleRequestServer(registry, {directory.string()}, {});
+        const gr::property_map inRange{{"module", "gr-test-versioned"}, {"version", ">=1 <2"}};
+
+        const gr::Message attached = serveAndWait(serve, property::kAttachModule, inRange);
+        expect(fatal(gr::message::data(attached).has_value()));
+        expect(eq(gr::property_map(gr::message::data(attached).value()).value_or<std::string>("version", std::string()), "1.5.0"s));
+        expect(eq(gr::message::clientRequestID(attached), std::string_view("42")));
+        expect(attachedVersions(registry) == std::vector<std::string>{"gr-test-versioned 1.5.0"});
+
+        const gr::Message detached = serveAndWait(serve, property::kDetachModule, {{"module", "gr-test-versioned"}, {"version", "1.5.0"}});
+        expect(gr::message::data(detached).has_value());
+        expect(attachedVersions(registry).empty());
+
+        expect(gr::message::data(serveAndWait(serve, property::kAttachModule, inRange)).has_value());
+        expect(attachedVersions(registry) == std::vector<std::string>{"gr-test-versioned 1.5.0"});
+    };
+
+    "an attach of an unknown module, from a uri or naming no module, and a detach of a module not attached are refused"_test = [] {
+        const TempDirectory directory("refused");
+        copyVersioned("1.5.0", directory);
+        gr::BlockRegistry registry;
+        const auto        serve = gr::module::moduleRequestServer(registry, {directory.string()}, {"https://plugins.example.org"});
+        struct Refusal {
+            std::string_view endpoint;
+            gr::property_map data;
+            std::string_view reason;
+        };
+        for (const Refusal& refusal : {Refusal{property::kAttachModule, {{"module", "gr-test-unknown"}}, "no plugin file in range"},                                                       //
+                 Refusal{property::kAttachModule, {{"module", "gr-test-versioned"}, {"uri", "https://plugins.example.org/libversioned.so"}}, "on Emscripten only"},                        //
+                 Refusal{property::kAttachModule, {}, "names no module"}, Refusal{property::kDetachModule, {{"module", "gr-test-versioned"}, {"version", "1.5.0"}}, "is not attached"}}) { //
+            const auto reply = gr::message::data(serveAndWait(serve, refusal.endpoint, refusal.data));
+            expect(fatal(!reply.has_value())) << refusal.reason;
+            expect(reply.error().message.contains(refusal.reason)) << reply.error().message;
+        }
+        expect(attachedVersions(registry).empty());
+    };
+
+    "a uri is allowed only under an allowed origin followed by a slash"_test = [] {
+        using gr::module::detail::isAllowedOrigin;
+        const std::vector<std::string> origins{"https://plugins.example.org", "http://localhost:8080"};
+        for (const auto& [uri, allowed] : std::vector<std::pair<std::string_view, bool>>{{"https://plugins.example.org/gr/libx.wasm", true}, {"http://localhost:8080/libx.wasm", true}, //
+                 {"https://plugins.example.org@evil.org/libx.wasm", false}, {"https://plugins.example.org.evil.org/libx.wasm", false},                                                  //
+                 {"http://plugins.example.org/libx.wasm", false}, {"https://plugins.example.org", false}, {"/plugins/libx.wasm", false}}) {
+            expect(eq(isAllowedOrigin(uri, origins), allowed)) << uri;
+        }
+        expect(!isAllowedOrigin("https://plugins.example.org/libx.wasm", {})) << "no origin allows none";
+        expect(!isAllowedOrigin("/libx.wasm", std::vector<std::string>{""})) << "an empty origin allows no local path";
+    };
+
+    "a scheduler refuses module requests without a server, and a deferred reply arrives after the scheduler is gone"_test = [] {
+        gr::MsgPortIn         fromScheduler;
+        std::function<void()> replyLater;
+        const auto            takeReplies = [&fromScheduler] {
+            auto                     span = fromScheduler.streamReader().get();
+            std::vector<gr::Message> replies(span.begin(), span.end());
+            std::ignore = span.consume(span.size());
+            return replies;
+        };
+        {
+            gr::scheduler::Simple<> scheduler;
+            expect(fatal(scheduler.msgOut.connect(fromScheduler).has_value()));
+            const gr::Message request = gr::message::make(gr::message::Command::Set, {.endpoint = property::kPinModule, .clientRequestID = "7"}, {{"module", "gr-test-versioned"}, {"version", "1.5.0"}});
+            scheduler.processMessages(scheduler.msgIn, std::span(&request, 1UZ));
+            const std::vector<gr::Message> refused = takeReplies();
+            expect(fatal(eq(refused.size(), 1UZ)));
+            expect(!gr::message::data(refused.front()).has_value()) << "an error reply";
+
+            scheduler.serveModuleRequests([&replyLater](gr::Message pending, std::function<void(gr::Message)> sendReply) { replyLater = [pending, sendReply] mutable { sendReply(gr::toReply(pending, gr::property_map{{"module", "gr-test-versioned"}})); }; });
+            scheduler.processMessages(scheduler.msgIn, std::span(&request, 1UZ));
+            expect(takeReplies().empty()) << "the reply is deferred";
+        }
+        expect(fatal(static_cast<bool>(replyLater)));
+        replyLater();
+        const std::vector<gr::Message> replies = takeReplies();
+        expect(fatal(eq(replies.size(), 1UZ)));
+        expect(eq(gr::message::clientRequestID(replies.front()), std::string_view("7")));
+        expect(gr::message::data(replies.front()).has_value());
     };
 };
 #endif

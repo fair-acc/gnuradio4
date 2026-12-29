@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/BlockRegistry.hpp>
+#include <gnuradio-4.0/Message.hpp>
 #include <gnuradio-4.0/YamlPmt.hpp>
 
 #if defined(EMBEDDED)
@@ -45,6 +46,13 @@ namespace gr::module {
 /// attaches the files one after the other, each open finishing before the next starts (a browser main thread must not instantiate several side modules at once);
 /// `done` runs once after the last file, with the first error naming its file (`registry` must outlive it); files after a failure still load, a failed path is not retried
 void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> pathsOrUris, std::function<void(std::expected<void, Error>)> done);
+
+/// the `serve` of `SchedulerBase::serveModuleRequests`, one request at a time: natively on the I/O pool, on Emscripten on the main runtime thread; `registry` outlives the schedulers served.
+/// RegistryAvailableModules lists the frames of the plugin files in `directories`, none loaded (none on Emscripten); RegistryAttachedModules lists `registry`'s modules; DetachModule (not a built-in) and PinModule name `module` and `version`.
+/// AttachModule names `module` and, natively, a `version` range (empty: any), chosen in `directories` as `attachRequired` does;
+/// on Emscripten a `uri` instead, which must start with one of `allowedOrigins` (`scheme://host[:port]`) followed by '/'; a URI is never fetched natively.
+/// The host calls none of the other source functions meanwhile (one loading thread at a time).
+[[nodiscard]] std::function<void(Message, std::function<void(Message)>)> moduleRequestServer(BlockRegistry& registry, std::vector<std::string> directories, std::vector<std::string> allowedOrigins);
 #endif
 
 /// the metadata frame of the plugin file `path` (the `.gr4meta` section of an ELF64 file, or the data section of a WASM module) as one YAML document: the module keys, then `blocks:`, `schedulers:` and `subgraphs:`;
@@ -70,6 +78,9 @@ namespace detail {
 [[nodiscard]] std::expected<std::chrono::sys_seconds, pmt::yaml::ParseError> parseTimestamp(const std::string& ts);
 
 [[nodiscard]] std::string uriToCacheFilename(std::string_view uri);
+
+/// `uri` starts with one of `allowedOrigins` (each `scheme://host[:port]`) followed by '/'
+[[nodiscard]] bool isAllowedOrigin(std::string_view uri, std::span<const std::string> allowedOrigins);
 
 } // namespace detail
 
