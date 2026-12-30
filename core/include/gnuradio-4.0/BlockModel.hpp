@@ -624,6 +624,9 @@ public:
     virtual void isolateAfterError() noexcept { std::ignore = changeStateTo(lifecycle::State::REQUESTED_STOP); }
     /// Appended last, per the vtable-ABI note above.
     [[nodiscard]] virtual bool stoppedForLackOfReaders() const noexcept { return false; }
+    /// Points this block, every block nested in it and every nested scheduler at the one counter the root scheduler's workers wait on;
+    /// writes nothing already pointing there, so a running block's own threads never see the pointer change. Appended last, per the vtable-ABI note above.
+    virtual void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) noexcept = 0;
 };
 
 namespace serialization_fields {
@@ -968,6 +971,14 @@ public:
     }
 
     [[nodiscard]] bool stoppedForLackOfReaders() const noexcept override { return blockRef()._stoppedForLackOfReaders; }
+
+    void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) noexcept override {
+        if constexpr (requires { blockRef().shareProgress(schedulerProgress); }) { // a graph, region or scheduler also re-points what it holds
+            blockRef().shareProgress(schedulerProgress);
+        } else if (blockRef().progress != schedulerProgress) {
+            blockRef().progress = schedulerProgress;
+        }
+    }
 };
 
 namespace detail {

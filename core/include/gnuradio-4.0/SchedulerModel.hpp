@@ -109,8 +109,9 @@ public:
                 sched.emitErrorMessage("start()", started.error());
                 std::ignore = sched.changeStateTo(gr::lifecycle::State::ERROR);
             }
-            std::ignore = sched.waitDone(); // a run's state stays RUNNING once its jobs end: only this thread sees the end
+            std::ignore = sched.waitDone();
             _ranToEnd.store(true, std::memory_order_release);
+            sched.notifyProgress(); // the parent's worker that saw this run still going may have parked since
         });
     }
 
@@ -122,8 +123,8 @@ public:
         return {requestedWork, 0UZ, this->blockRef().state() == gr::lifecycle::State::ERROR ? work::Status::ERROR : work::Status::DONE};
     }
 
-    void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestWorkQuiescenceAll(); }
-    void releaseWorkQuiescenceAll() noexcept override { this->blockRef().releaseWorkQuiescenceAll(); }
+    void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestQuiescenceForParentEdit(); }
+    void releaseWorkQuiescenceAll() noexcept override { this->blockRef().releaseQuiescenceForParentEdit(); }
 
     [[nodiscard]] bool                          isProcessing() const noexcept override { return this->blockRef().isProcessing(); }
     bool                                        waitDone(std::chrono::milliseconds timeout = std::chrono::milliseconds::max(), std::chrono::milliseconds pollPeriod = std::chrono::milliseconds(1)) noexcept override { return this->blockRef().waitDone(timeout, pollPeriod); }

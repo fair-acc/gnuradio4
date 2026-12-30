@@ -1,10 +1,12 @@
 #ifndef GNURADIO_BLOCKINGSYNC_HPP
 #define GNURADIO_BLOCKINGSYNC_HPP
 
-#include <atomic>
 #include <chrono>
 #include <concepts>
+#include <condition_variable>
 #include <format>
+#include <memory>
+#include <mutex>
 #include <type_traits>
 
 #include <gnuradio-4.0/Block.hpp>
@@ -114,10 +116,17 @@ struct BlockingSync {
     using TimePoint = std::chrono::time_point<ClockSourceType>;
 
 private:
-    TimePoint _blockingSync_startTime{};
-    TimePoint _blockingSync_lastUpdateTime{};
-    bool      _blockingSync_timerRunning{false};
-    bool      _blockingSync_timerDone{true};
+    struct Timer { // shared with the timer task: one still queued when the block stops finds itself cancelled and never touches the block
+        std::mutex              mutex;
+        std::condition_variable wake;
+        bool                    stopRequested = false;
+        bool                    started       = false;
+        bool                    finished      = false;
+    };
+
+    TimePoint              _blockingSync_startTime{};
+    TimePoint              _blockingSync_lastUpdateTime{};
+    std::shared_ptr<Timer> _blockingSync_timer;
 
     [[nodiscard]] constexpr Derived&       self() noexcept { return *static_cast<Derived*>(this); }
     [[nodiscard]] constexpr const Derived& self() const noexcept { return *static_cast<const Derived*>(this); }
@@ -261,42 +270,45 @@ public:
 
 private:
     void startTimer() {
-        if (gr::atomic_ref(_blockingSync_timerRunning).exchange(true)) {
+        if (_blockingSync_timer) {
             return;
         }
-
-        gr::atomic_ref(_blockingSync_timerDone).store_release(false);
-        thread_pool::Manager::defaultIoPool()->execute([this]() {
+        _blockingSync_timer = std::make_shared<Timer>();
+        thread_pool::Manager::defaultIoPool()->execute([this, timer = _blockingSync_timer] {
+            std::unique_lock lock(timer->mutex);
+            if (timer->stopRequested) {
+                return;
+            }
+            timer->started = true;
             thread_pool::thread::setThreadName(std::format("sync:{}", self().name.value));
 
             TimePoint nextWakeUp = ClockSourceType::now();
-
-            while (gr::atomic_ref(_blockingSync_timerRunning).load_acquire() && getSampleRate() > 0.f && lifecycle::isActive(self().state())) {
-                const auto period = getChunkPeriod();
-                nextWakeUp += period;
-                std::this_thread::sleep_until(nextWakeUp);
-
-                if (!gr::atomic_ref(_blockingSync_timerRunning).load_acquire()) {
-                    break; // stop requested — exit without touching self()
+            while (getSampleRate() > 0.f && lifecycle::isActive(self().state())) {
+                nextWakeUp += getChunkPeriod();
+                if (timer->wake.wait_until(lock, nextWakeUp, [&timer] { return timer->stopRequested; })) {
+                    break;
                 }
-
                 if (self().state() == lifecycle::State::PAUSED) {
                     _blockingSync_lastUpdateTime = ClockSourceType::now();
                     continue;
                 }
-
                 self().progress->incrementAndGet();
                 self().progress->notify_all();
             }
-
-            gr::atomic_ref(_blockingSync_timerDone).store_release(true);
-            gr::atomic_ref(_blockingSync_timerDone).notify_all();
+            timer->finished = true;
+            timer->wake.notify_all();
         });
     }
 
     void stopTimer() {
-        gr::atomic_ref(_blockingSync_timerRunning).store_release(false);
-        gr::atomic_ref(_blockingSync_timerDone).wait(false);
+        const std::shared_ptr<Timer> timer = std::exchange(_blockingSync_timer, nullptr);
+        if (!timer) {
+            return;
+        }
+        std::unique_lock lock(timer->mutex);
+        timer->stopRequested = true;
+        timer->wake.notify_all();
+        timer->wake.wait(lock, [&timer] { return !timer->started || timer->finished; });
     }
 };
 

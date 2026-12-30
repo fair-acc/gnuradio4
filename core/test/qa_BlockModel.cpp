@@ -124,7 +124,7 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
     using gr::test::DrawableBlock;
 
     "dynamic ports: init, name/index/PortDefinition lookups, indices & sizes, protected helper"_test = [] { // NOSONAR (N.B. lambda size)
-        std::shared_ptr<Sequence>     _progress;
+        std::shared_ptr<Sequence>     _progress = std::make_shared<Sequence>();
         BlockWrapper<VectorPortBlock> dynBlock;
 
         auto rawBlockRef = static_cast<VectorPortBlock*>(dynBlock.raw());
