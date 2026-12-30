@@ -34,10 +34,10 @@ struct SchmittTrigger : public gr::Block<SchmittTrigger<T, Method>, NoTagPropaga
     in      ──╱‾‾‾‾╲__╱‾‾‾▶          (no RxMarbles equivalent: a condition on the waveform)
     evtOut  ───R────F───R──▶         R = rising, F = falling; a band of width hysteresis about threshold
 
-The first boundary reached after a start, a reset, a gap or a non-finite sample settles the state without an edge; a gap also ends the dead time.
-A timing tag dates the edges from its own sample; a `trigger_time` set by message anchors at the first sample it applies to.
+- the first boundary reached after a start, a reset, a gap or a non-finite sample settles the state without an edge; a gap also ends the dead time;
+- a timing tag dates the edges from its own sample; a `trigger_time` set by message anchors at the first sample it applies to.
 
- [1] specification: IEEE Std 181-2011, transition and pulse parameters
+- [1] specification: IEEE Std 181-2011, transition and pulse parameters
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kHysteresis>;
     using enum gr::trigger::EdgeDetection;

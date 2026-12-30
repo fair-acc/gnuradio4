@@ -30,13 +30,13 @@ template<typename T, bool takes>
 struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
     using Description = std::conditional_t<takes, Doc<R"(@brief emit items while a test holds, then end the stream or the segment [takeWhile]
 
- [1] example: https://rxmarbles.com/#takeWhile
- [2] detailed documentation: https://reactivex.io/documentation/operators/takewhile.html
+- [1] example: https://rxmarbles.com/#takeWhile
+- [2] detailed documentation: https://reactivex.io/documentation/operators/takewhile.html
 )">,
         Doc<R"(@brief discard items while a test holds, then emit everything [skipWhile]
 
- [1] example: https://rxmarbles.com/#skipWhile
- [2] detailed documentation: https://reactivex.io/documentation/operators/skipwhile.html
+- [1] example: https://rxmarbles.com/#skipWhile
+- [2] detailed documentation: https://reactivex.io/documentation/operators/skipwhile.html
 )">>;
     using Icon        = gr::BlockIcon<gr::glyph::kPulse, gr::BlockShape::diamond>;
 
@@ -140,8 +140,8 @@ struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
     in   ─2──30──22──5──60──1─▶    filter
     out  ────30──22────60─────▶    predicate = greater, threshold = 10
 
- [1] example: https://rxmarbles.com/#filter
- [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
+- [1] example: https://rxmarbles.com/#filter
+- [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kCompare, gr::BlockShape::diamond>;
 

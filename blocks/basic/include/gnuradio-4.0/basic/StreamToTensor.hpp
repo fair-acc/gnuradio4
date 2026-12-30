@@ -67,18 +67,17 @@ GR_REGISTER_BLOCK(gr::basic::StreamsToTensor, [T], [ uint8_t, int16_t, int32_t, 
 template<typename T, std::size_t nPorts = 0UZ>
 requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (nPorts <= port::kMaxPorts)
 struct StreamsToTensor : Block<StreamsToTensor<T, nPorts>, NoTagPropagation, Resampling<1U, 1U, false>, Stride<0U, false>, Framing> {
-    using Description = Doc<R""(@brief one tensor per frame of the M inputs, input m in row m (GR3: Streams to Vector):
-a frame is `size` samples of every input, one every `stride` samples -- of shape [M] for `size` 1, [M,N] channel-major for `size` N;
+    using Description = Doc<R""(@brief one tensor per frame of the M inputs, input m in row m (GR3: Streams to Vector).
+
+A frame is `size` samples of every input, one every `stride` samples -- of shape [M] for `size` 1, [M,N] channel-major for `size` N;
 `stride` 0 is `size`: back to back; smaller overlaps, larger skips.
 
-The frames arrive at the inputs' rate divided by the stride, their `gr:frame_rate`; `gr:sample_rate` stays the signal's; trailing samples short of a frame stay behind, and a last frame short of its stride is not
-emitted where its storage is device memory.
+The frames arrive at the inputs' rate divided by the stride, their `gr:frame_rate`; `gr:sample_rate` stays the signal's; trailing samples short of a frame stay behind, and a last frame short of its stride is not emitted where its storage is device memory.
 A tag on any input goes to the first frame holding its sample, or the next one when the sample is skipped; the same tag on several inputs goes once.
 A frame carries the time of its first sample: a forwarded `gr:trigger_time` moves by its sample's distance from the frame's first sample at the inputs' `gr:sample_rate`, and stays while that rate is unknown.
-`in` holds two inputs unless set or nPorts; a skip reads the whole stride, so `max(size, stride)` must fit the input buffers.
+`in` holds two inputs unless set or `nPorts`; a skip reads the whole stride, so `max(size, stride)` must fit the input buffers.
 
-Gated, with `evtIn` connected at start (host only): each event passing `filter`, dated on input 0's time base,
-opens one frame of `size` samples from `n_pre` before its sample, tagged with the event dated at the frame's first sample and the `sample_rate`.
+Gated, with `evtIn` connected at start (host only): each event passing `filter`, dated on input 0's time base, opens one frame of `size` samples from `n_pre` before its sample, tagged with the event dated at the frame's first sample and the `sample_rate`.
 An event within `holdoff_samples` of the last frame's event opens none.
 An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after its sample; later, undated and unplaceable ones are counted.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kTensorMerge>;
@@ -366,14 +365,16 @@ GR_REGISTER_BLOCK(gr::basic::TensorToStreams, [T], [ uint8_t, int16_t, int32_t, 
 template<typename T, std::size_t nPorts = 0UZ>
 requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (nPorts <= port::kMaxPorts)
 struct TensorToStreams : Block<TensorToStreams<T, nPorts>, NoTagPropagation, Resampling<1U, 1U, false>> {
-    using Description = Doc<R""(@brief row p of each tensor to output p (GR3: Vector to Streams): a tensor of shape [K] gives one sample per output,
+    using Description = Doc<R""(@brief row p of each tensor to output p (GR3: Vector to Streams).
+
+A tensor of shape [K] gives one sample per output,
 one of shape [K,N] N samples per output, at the signal's `gr:sample_rate`; N may change from tensor to tensor.
 
 A tensor of rank other than 1 or 2, with K other than the number of outputs, or wider than an output buffer stops the stream with an error,
 after the tensors before it; the output chunk grows to the widest tensor seen.
 A tag on a tensor goes to every output at the tensor's first sample, each output being one channel of the same moment;
 its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams again.
-`out` holds two outputs unless set or nPorts.)"">;
+`out` holds two outputs unless set or `nPorts`.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kTensorSplit>;
 
     struct Fit {

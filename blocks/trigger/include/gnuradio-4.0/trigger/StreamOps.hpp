@@ -37,8 +37,8 @@ struct Pairwise : gr::Block<Pairwise<T>, gr::NoTagPropagation> {
     previous  ────a──b──c─▶       the first sample has no predecessor, so no pair starts there
     current   ────b──c──d─▶
 
- [1] example: https://rxmarbles.com/#pairwise
- [2] detailed documentation: https://reactivex.io/documentation/operators/pairwise.html
+- [1] example: https://rxmarbles.com/#pairwise
+- [2] detailed documentation: https://reactivex.io/documentation/operators/pairwise.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUnitDelay>;
 
@@ -109,8 +109,8 @@ struct Scan : gr::Block<Scan<T>> {
     in   ─1──2──3───R:1──2─▶       scan
     out  ─1──3──6───1────3─▶       operation = sum, reset_filter = "R"
 
- [1] example: https://rxmarbles.com/#scan
- [2] detailed documentation: https://reactivex.io/documentation/operators/scan.html
+- [1] example: https://rxmarbles.com/#scan
+- [2] detailed documentation: https://reactivex.io/documentation/operators/scan.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kIntegral>;
 
@@ -186,8 +186,8 @@ struct Tail : gr::Block<Tail<T, keepsTheTail>, gr::NoTagPropagation> {
     TakeLast  ───────────c─d─▶     n = 2, segment ends at E
     SkipLast  ─a──b──────────▶
 
- [1] example: https://rxmarbles.com/#takeLast, https://rxmarbles.com/#skipLast
- [2] detailed documentation: https://reactivex.io/documentation/operators/takelast.html, https://reactivex.io/documentation/operators/skiplast.html
+- [1] example: https://rxmarbles.com/#takeLast, https://rxmarbles.com/#skipLast
+- [2] detailed documentation: https://reactivex.io/documentation/operators/takelast.html, https://reactivex.io/documentation/operators/skiplast.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 

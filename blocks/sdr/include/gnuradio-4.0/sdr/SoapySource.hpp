@@ -26,13 +26,14 @@ GR_REGISTER_BLOCK("gr::blocks::sdr::SoapyDualSource", gr::blocks::sdr::SoapySour
 
 template<typename T, std::size_t nPorts = std::dynamic_extent>
 struct SoapySource : Block<SoapySource<T, nPorts>> {
-    using Description = Doc<R"(SoapySDR source block for SDR hardware.
-Supports single and multi-channel RX via SoapySDR's device-agnostic API.
+    using Description = Doc<R"(@brief receives from SDR hardware, single or multi-channel, via SoapySDR's device-agnostic API.
+
 Uses a dedicated IO thread to decouple USB/hardware latency from the scheduler.
 
 Operating modes:
-  clk connected: forwards external timing tags (GPS/PPS) with clock-offset interpolation
-  clk disconnected: emits best-effort wall-clock timestamps on every chunk
+
+- `clk` connected: forwards external timing tags (GPS/PPS) with clock-offset interpolation;
+- `clk` disconnected: emits best-effort wall-clock timestamps on every chunk.
 
 Tested with RTL-SDR and LimeSDR drivers.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kAntennaRx, gr::BlockShape::source>;

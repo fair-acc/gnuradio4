@@ -33,17 +33,16 @@ struct Histogram : gr::Block<Histogram<T>, gr::NoTagPropagation> {
     evtIn ──────────────S──▶       S = snapshot
     out   ──────────────D──▶       D = DataSet: counts against bin centres, figures in its meta
 
-A measurement arriving as single values -- an interval between two triggers, a peak amplitude, a time of flight -- is
-read as a distribution, and the figures that go with it are the mean and the deviation. The range is explicit: a
-sample outside `[bin_min, bin_max)` is counted as under- or overflow rather than widening the axis, so two runs of one
-configuration are comparable. A snapshot is published on an event, every `n_samples`, or after `timeout` -- whichever
-comes first. Figures come from the values, not the bin centres, by Welford. An `UncertainValue` input is binned by
-its value: a count has no uncertainty of its own.
+A measurement arriving as single values -- an interval between two triggers, a peak amplitude, a time of flight -- is read as a distribution, and the figures that go with it are the mean and the deviation.
+The range is explicit: a sample outside `[bin_min, bin_max)` is counted as under- or overflow rather than widening the axis, so two runs of one configuration are comparable.
+A snapshot is published on an event, every `n_samples`, or after `timeout` -- whichever comes first.
+Figures come from the values, not the bin centres, by Welford.
+An `UncertainValue` input is binned by its value: a count has no uncertainty of its own.
 
-@code
+```cpp
 auto& jitter = graph.emplaceBlock<Histogram<double>>({{"bin_min", 0.}, {"bin_max", 1e-6}, {"n_bins", 100U},
                                                      {"n_samples", 1000U}, {"axis_name", gr::Tensor<gr::pmt::Value>(gr::data_from, {gr::pmt::Value("interval")})}, {"axis_unit", gr::Tensor<gr::pmt::Value>(gr::data_from, {gr::pmt::Value("s")})}});
-@endcode
+```
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kHistogram>;
 
@@ -190,12 +189,12 @@ GR_REGISTER_BLOCK(gr::blocks::math::Histogram2D, [T], [ float, double ])
 
 template<std::floating_point T>
 struct Histogram2D : gr::Block<Histogram2D<T>, gr::NoTagPropagation> {
-    using Description = Doc<R""(@brief bin (x, y) pairs into a map [n_bins_y, n_bins_x], published on an event or periodically; `TensorPeakFinder` finds its clusters.
+    using Description = Doc<R""(@brief bin (x, y) pairs into a map `[n_bins_y, n_bins_x]`, published on an event or periodically; `TensorPeakFinder` finds its clusters.
 
 The pairs come sample by sample from `x` and `y`, or as the rows of a tensor [K, >=2] on `points` (columns 0 and 1; column `weight_column` weighs each, else each counts 1): whichever is connected is binned.
 All three are synchronous, so connected together they are read in step, one tensor per pair.
 A pair outside `[x_min, x_max) x [y_min, y_max)`, or with a NaN coordinate, is counted apart rather than clamped into an edge bin.
-With `time_constant` > 0 the map forgets exponentially, by exp(-dt / time_constant) over the wall-clock time dt; 0 accumulates forever.
+With `time_constant` > 0 the map forgets exponentially, by `exp(-dt / time_constant)` over the wall-clock time dt; 0 accumulates forever.
 A snapshot is published on an event, every `n_samples` pairs, or after `timeout` -- whichever comes first -- and, with `reset_on_publish`, the next one starts empty.
 Its axes go out as `gr:axis_*` tags, y first, at the bin centres, with the first map and after each settings change.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kHistogram>;

@@ -2,6 +2,7 @@
 #define GNURADIO_DEVICE_GROUP_HPP
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
 #include <gnuradio-4.0/SchedulerModel.hpp>
@@ -127,6 +128,7 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
 - messages to every block, or naming a member, pass on to all members;
 - an edit message whose `target_graph` names the group changes its body: the body stops, takes the edit and restarts alone, its members keeping their names and settings;
 - a body that an edit leaves incomplete or unable to start reports why and waits for the next edit.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kToDevice>;
 
     GR_MAKE_REFLECTABLE(DeviceGroup);
 

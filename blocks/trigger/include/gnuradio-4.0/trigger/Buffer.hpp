@@ -67,18 +67,18 @@ using BufferDescription = std::conditional_t<kMode == BufferMode::count, Doc<R"(
     in   ─1──2──3──4──5──6──7──8─▶     bufferCount
     out  ──────[1,2,3]───[4,5,6]────▶  n_count = 3, n_skip = 0
 
- [1] example: https://rxmarbles.com/#bufferCount
- [2] detailed documentation: https://reactivex.io/documentation/operators/buffercount.html
+- [1] example: https://rxmarbles.com/#bufferCount
+- [2] detailed documentation: https://reactivex.io/documentation/operators/buffercount.html
 )">,
     std::conditional_t<kMode == BufferMode::time, Doc<R"(@brief gather the samples of a duration into a window, with an optional creation interval [bufferTime]
 
- [1] example: https://rxmarbles.com/#bufferTime
- [2] detailed documentation: https://reactivex.io/documentation/operators/buffertime.html
+- [1] example: https://rxmarbles.com/#bufferTime
+- [2] detailed documentation: https://reactivex.io/documentation/operators/buffertime.html
 )">,
         std::conditional_t<kMode == BufferMode::toggle, Doc<R"(@brief open a window on a trigger and close it after the duration that trigger carries [bufferToggle]
 
- [1] example: https://rxmarbles.com/#bufferToggle
- [2] detailed documentation: https://reactivex.io/documentation/operators/buffertoggle.html
+- [1] example: https://rxmarbles.com/#bufferToggle
+- [2] detailed documentation: https://reactivex.io/documentation/operators/buffertoggle.html
 )">,
             Doc<R"(@brief close a window on each trigger and open the next, so the windows tile the stream [bufferWhen]
 
@@ -86,8 +86,8 @@ using BufferDescription = std::conditional_t<kMode == BufferMode::count, Doc<R"(
     in     ─1─2─3─4─5─6─7─8──▶
     out    ─────[1,2]────[3..6]─▶
 
- [1] example: https://rxmarbles.com/#bufferWhen
- [2] detailed documentation: https://reactivex.io/documentation/operators/bufferwhen.html
+- [1] example: https://rxmarbles.com/#bufferWhen
+- [2] detailed documentation: https://reactivex.io/documentation/operators/bufferwhen.html
 )">>>>;
 
 /** one window collector behind the four Rx buffer operators; each name sets only the settings its mode reads */

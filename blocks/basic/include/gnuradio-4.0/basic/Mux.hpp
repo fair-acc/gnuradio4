@@ -202,10 +202,11 @@ GR_REGISTER_BLOCK(gr::basic::Mux, ([T], 0UZ, gr::basic::Routing::context), [ uin
 template<typename T, std::size_t nPorts = 0UZ, Routing routing = Routing::turns>
 requires(std::is_arithmetic_v<T> || meta::complex_like<T> || detail::kIsEvent<T>) && (nPorts <= port::kMaxPorts) && (routing == Routing::turns || nPorts == 0UZ)
 struct Mux : Block<Mux<T, nPorts, routing>, NoTagPropagation> {
-    using Description = Doc<R""(@brief takes turns of `lengths[p]` samples from each input p (GR3: Interleave, Stream Mux);
-equal lengths interleave, unequal ones put, for example, a header before each payload.
+    using Description = Doc<R""(@brief takes turns of `lengths[p]` samples from each input p (GR3: Interleave, Stream Mux).
 
-The inputs run at rates in proportion to their lengths; the output's is input 0's times sum(lengths) / lengths[0],
+Equal lengths interleave, unequal ones put, for example, a header before each payload.
+
+The inputs run at rates in proportion to their lengths; the output's is input 0's times `sum(lengths) / lengths[0]`,
 an input's rate being its `sample_rate` times its `num_channels` where tagged.
 A tag lands on its sample's place in the output, its `sample_rate` replaced by the output's (input 0) or dropped (other inputs), its `num_channels` dropped;
 the same tag on several inputs within one turn, as a Demux deals it to every channel, goes once, on its first place; a tag of a rate alone always goes.
@@ -382,10 +383,10 @@ struct Mux<T, 0UZ, Routing::context> : gr::Block<Mux<T, 0UZ, Routing::context>, 
     evtIn   ─RAMP───FLATTOP───▶
     out     ─a─a─a──b─b─b─────▶
 
-Without back_pressure every connected input moves on by the same count, so inputs from one source stay aligned across a switch.
+Without `back_pressure` every connected input moves on by the same count, so inputs from one source stay aligned across a switch.
 
- [1] example: https://rxmarbles.com/#merge
- [2] detailed documentation: https://reactivex.io/documentation/operators/merge.html
+- [1] example: https://rxmarbles.com/#merge
+- [2] detailed documentation: https://reactivex.io/documentation/operators/merge.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMerge, gr::BlockShape::merging>;
 
@@ -494,10 +495,11 @@ GR_REGISTER_BLOCK(gr::basic::Demux, ([T], 0UZ, gr::basic::Routing::context), [ u
 template<typename T, std::size_t nPorts = 0UZ, Routing routing = Routing::turns>
 requires(std::is_arithmetic_v<T> || meta::complex_like<T> || detail::kIsEvent<T>) && (nPorts <= port::kMaxPorts) && (routing == Routing::turns || nPorts == 0UZ)
 struct Demux : Block<Demux<T, nPorts, routing>, NoTagPropagation> {
-    using Description = Doc<R""(@brief deals turns of `lengths[p]` samples to each output p (GR3: Deinterleave, Stream Demux);
-equal lengths deinterleave, unequal ones split, for example, a header from each payload.
+    using Description = Doc<R""(@brief deals turns of `lengths[p]` samples to each output p (GR3: Deinterleave, Stream Demux).
 
-Output p's rate is the input's times lengths[p] / sum(lengths), the input's being its `sample_rate` times its `num_channels` where tagged:
+Equal lengths deinterleave, unequal ones split, for example, a header from each payload.
+
+Output p's rate is the input's times `lengths[p] / sum(lengths)`, the input's being its `sample_rate` times its `num_channels` where tagged:
 four interleaved channels tagged 48 kHz deal 48 kHz to each of four outputs.
 A tag goes to every output, each a channel of the same moment:
 on its own sample in that sample's output, on the first sample of the same turn in the others;

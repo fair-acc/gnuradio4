@@ -26,8 +26,8 @@ struct SampleAndHold : gr::Block<SampleAndHold<T>, gr::NoTagPropagation> {
     in   ─a──b──T:c──d──e─▶        sample
     out  ─x──x──c────c──c─▶        x = initial_value
 
- [1] example: https://rxmarbles.com/#sample
- [2] detailed documentation: https://reactivex.io/documentation/operators/sample.html
+- [1] example: https://rxmarbles.com/#sample
+- [2] detailed documentation: https://reactivex.io/documentation/operators/sample.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kZeroOrderHold>;
 

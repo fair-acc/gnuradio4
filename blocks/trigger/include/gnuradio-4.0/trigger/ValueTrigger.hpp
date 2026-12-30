@@ -66,11 +66,11 @@ struct ValueTrigger : gr::Block<ValueTrigger<T, condition>, gr::NoTagPropagation
     in      ──╱‾╲_╱‾‾‾╲__▏╲_▏╱▔▔▔▔   (no RxMarbles equivalent)
     evtOut  ───T───────────T──────▶  condition_mode picks which question is asked
 
-A transition that turns back is reported with class `reversed`, a level timeout still held with class `ongoing`.
-A `dead_time` after a reported trigger holds off the decisions dated within it, counted in `n_rejected`; the comparators keep running, and a gap ends it.
-`trigger_meta_info` also holds, while the event slot has room, the lower comparator's boundaries and the estimator.
+- a transition that turns back is reported with class `reversed`, a level timeout still held with class `ongoing`;
+- a `dead_time` after a reported trigger holds off the decisions dated within it, counted in `n_rejected`; the comparators keep running, and a gap ends it;
+- `trigger_meta_info` also holds, while the event slot has room, the lower comparator's boundaries and the estimator.
 
- [1] specification: IEEE Std 181-2011, transition and pulse parameters
+- [1] specification: IEEE Std 181-2011, transition and pulse parameters
 )">;
     using Icon        = typename ValueTriggerIcon<condition>::type;
 

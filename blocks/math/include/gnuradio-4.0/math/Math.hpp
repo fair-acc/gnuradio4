@@ -138,7 +138,7 @@ GR_REGISTER_BLOCK(gr::blocks::math::MagnitudeNormalise, [T], [ std::complex<floa
 template<meta::complex_like T>
 struct MagnitudeNormalise : Block<MagnitudeNormalise<T>> {
     using R           = meta::fundamental_base_value_type_t<T>;
-    using Description = Doc<"@brief each sample divided by its magnitude plus `eps`, z / (|z| + eps): its phase alone, the PHAT weighting of a cross-spectrum; 0 stays 0">;
+    using Description = Doc<"@brief each sample divided by its magnitude plus `eps`, `z / (|z| + eps)`: its phase alone, the PHAT weighting of a cross-spectrum; 0 stays 0">;
     using Icon        = gr::BlockIcon<gr::glyph::kMagnitudeNormalise>;
     PortIn<T>  in;
     PortOut<T> out;
@@ -215,7 +215,7 @@ struct ReduceIcon<Minimum<T>> {
 template<typename T, typename op>
 requires gr::arithmetic_or_complex_like<gr::meta::fundamental_base_value_type_t<T>>
 struct ReduceOp : Block<ReduceOp<T, op>> {
-    using Description = Doc<R""(@brief folds its inputs sample by sample with `op`: out = op(op(in#0, in#1), in#2) …; `in` holds two inputs unless set, or grown by an edge to a port past its end.
+    using Description = Doc<R""(@brief folds its inputs sample by sample with `op`: `out = op(op(in#0, in#1), in#2) …`; `in` holds two inputs unless set, or grown by an edge to a port past its end.
 
 Add, Subtract, Multiply, Divide, And, Or, Xor, Max (GR3: Max) and Min (GR3: Min) are its registered forms.)"">;
     using Icon        = typename ReduceIcon<op>::type;
@@ -249,12 +249,14 @@ using Divide = ReduceOp<T, std::divides<T>>;
 template<typename T, typename op>
 requires(gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>)
 struct PairOp : Block<PairOp<T, op>> {
-    using Description = Doc<R""(@brief Combines two streams sample by sample.
+    using Description = Doc<R""(@brief combines two streams sample by sample.
 
-The two-port form of Add/Subtract/Multiply/Divide, plus MultiplyConjugate: in0 · conj(in1) (GR3: Multiply Conjugate), and Mixer:
-the signal in0 times the local oscillator in1, which shifts the spectrum by the oscillator's frequency. It fixes the
-number of inputs at two, which is what lets it run per-sample on an accelerator: a port count that is only known
-at run time cannot be handed to a kernel.
+The two-port form of Add/Subtract/Multiply/Divide, plus:
+
+- MultiplyConjugate: `in0 · conj(in1)` (GR3: Multiply Conjugate);
+- Mixer: the signal `in0` times the local oscillator `in1`, which shifts the spectrum by the oscillator's frequency.
+
+It fixes the number of inputs at two, which is what lets it run per-sample on an accelerator: a port count that is only known at run time cannot be handed to a kernel.
 )"">;
     using Icon        = typename ReduceIcon<op>::type;
 
@@ -282,10 +284,10 @@ GR_REGISTER_BLOCK(gr::blocks::math::DataSetBinaryOp, [T], [ float, double ])
 
 template<std::floating_point T>
 struct DataSetBinaryOp : Block<DataSetBinaryOp<T>> {
-    using Description = Doc<R""(@brief combines two DataSets element by element, signal by signal: in0 `op` in1 as gr::dataset::mathFunction computes it, for every signal.
+    using Description = Doc<R""(@brief combines two DataSets element by element, signal by signal: `in0` `op` `in1` as `gr::dataset::mathFunction` computes it, for every signal.
 
-Axes, signal names, quantities, units, meta information and timing events come from in0, so the result keeps in0's units; each signal's range
-is the result's own minimum and maximum. DataSets of other extents or another number of signals stop the stream with an error.)"">;
+Axes, signal names, quantities, units, meta information and timing events come from `in0`, so the result keeps `in0`'s units; each signal's range is the result's own minimum and maximum.
+DataSets of other extents or another number of signals stop the stream with an error.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
 
     PortIn<DataSet<T>>  in0;
@@ -409,7 +411,7 @@ GR_REGISTER_BLOCK(gr::blocks::math::Log10, [T], [ float, double ])
 
 template<std::floating_point T>
 struct Log10 : Block<Log10<T>> {
-    using Description = Doc<"@brief scale · log10(x) + offset of each sample; scale = 10 gives a power in dB; x is floored at the smallest normal number, as GR3 does (GR3: Log10)">;
+    using Description = Doc<"@brief `scale · log10(x) + offset` of each sample; `scale` = 10 gives a power in dB; x is floored at the smallest normal number, as GR3 does (GR3: Log10)">;
     using Icon        = gr::BlockIcon<gr::glyph::kLog10>;
 
     PortIn<T>  in;

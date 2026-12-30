@@ -34,6 +34,7 @@ struct Run : gr::Block<Run<T, forwardsTheRun>, gr::NoTagPropagation> {
     in   ─a──b──T:c──d──e─▶        skip, started by a trigger
     out  ─a──b──────────e─▶        n = 2
 )">>;
+    using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     gr::PortIn<T>    in;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
@@ -164,8 +165,8 @@ struct ElementAt : gr::Block<ElementAt<T>> {
     in   ─1──2──3──7─▶             elementAt(2)
     out  ───────3────│
 
- [1] example: https://rxmarbles.com/#elementAt
- [2] detailed documentation: https://reactivex.io/documentation/operators/elementat.html
+- [1] example: https://rxmarbles.com/#elementAt
+- [2] detailed documentation: https://reactivex.io/documentation/operators/elementat.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kDownsample>;
 

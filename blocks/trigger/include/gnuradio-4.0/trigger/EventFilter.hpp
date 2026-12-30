@@ -25,8 +25,8 @@ struct EventFilter : gr::Block<EventFilter, gr::NoTagPropagation> {
     evtIn   ─A──B──A──C─▶          filter
     evtOut  ─A─────A────▶          filter = "A"
 
- [1] example: https://rxmarbles.com/#filter
- [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
+- [1] example: https://rxmarbles.com/#filter
+- [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag, gr::BlockShape::diamond>;
 

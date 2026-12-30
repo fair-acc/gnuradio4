@@ -14,19 +14,20 @@ GR_REGISTER_BLOCK(gr::basic::SyncBlock, [T], [ uint8_t, uint16_t, uint32_t, uint
 
 template<typename T>
 struct SyncBlock : Block<SyncBlock<T>, NoTagPropagation> {
-    using Description = Doc<R""(@brief SyncBlock synchronises data streams across multiple inputs.
+    using Description = Doc<R""(@brief synchronises data streams across multiple inputs.
 
 The SyncBlock addresses key scenarios including initial time shifts, clock drift, and significant delays.
-It synchronises input samples based on synchronization tags and publishes desynchronization tags with
-information about number of samples that were dropped.
+It synchronises input samples based on synchronisation tags and publishes desynchronisation tags with information about number of samples that were dropped.
 
-### Important Prerequisites
+### Important prerequisites
 The sample rate must be the same across all input ports.
 
 For the examples provided, consider the following:
-1) Samples (`s1, s2, ...`) represent samples where the index indicates their sequence of arrival.
-2) Samples for different ports may vary (`s1` for `port1` may may not be equal to `s1` for `port2`)
-3) Illustrated with examples for two inputs (`in1`, `in2`) and two outputs (`out1`, `out2`) for simplicity:
+
+- samples (`s1, s2, ...`) represent samples where the index indicates their sequence of arrival;
+- samples for different ports may vary (`s1` for `port1` may not be equal to `s1` for `port2`);
+- illustrated with examples for two inputs (`in1`, `in2`) and two outputs (`out1`, `out2`) for simplicity.
+
 ```text
        +-------------------------------+
 in1 +-+|                               |+-+ out1
@@ -37,13 +38,14 @@ in2 +-+|                               |+-+ out2
        +-------------------------------+
 ```
 
-### Implementing `SyncBlock`: Key Scenarios
+### Implementing `SyncBlock`: key scenarios
 When designing a `SyncBlock`, consider the following four scenarios:
 
-#### 1. Time Shift at Start
+#### 1. Time shift at start
 Devices may initiate data transmission at different times, leading to a time shift in data arrival.
 
 Example:
+
 ```text
                  T1                         T1,TD1
                   ↓                            ↓
@@ -53,15 +55,16 @@ in1: s2-s3-s4-s5-s6      →  out1: s2-s3-s4-s5-s6
                      ↓                         ↓
 in2: s1-s2-s3-s4-s5-s6   →  out2: s2-s3-s4-s5-s6
 ```
-Both ports align with synchronization tag `T1` at sample `s6`.
+Both ports align with synchronisation tag `T1` at sample `s6`.
 Samples received before `T1` are also included in the output, resulting in `out1` and `out2` both outputting `s2-s3-s4-s5-s6`.
-Note that the synchronization tags are forwarded further.
+Note that the synchronisation tags are forwarded further.
 In addition a desync tag (`TD1`) is published for `out1` which includes information about number of dropped samples.
 
-#### 2. Clock Drift
+#### 2. Clock drift
 This scenario accounts for a clock drift - minor timing discrepancy, such as several PPM (±1 sample per 100,000 samples).
 
 Example:
+
 ```text
      T1          T2               T1          T2
       ↓           ↓                ↓           ↓
@@ -71,11 +74,12 @@ in1: s1-s2-s3-s4-s5      →  out1: s1-s2-s3-s4-s5
       ↓              ↓             ↓           ↓
 in2: s1-s2-s3-s4-s5-s6   →  out2: s1-s2-s3-s4-s6
 ```
-Post-synchronization with `T1`, the `SyncBlock` adjusts to align the samples, dropping any excess samples.
-The `out1` is `s1-s2-s3-s4-s5`, the `out2` is `s1-s2-s3-s4-s6`. `s5` sample is skipped in the examples.
+Post-synchronisation with `T1`, the `SyncBlock` adjusts to align the samples, dropping any excess samples.
+The `out1` is `s1-s2-s3-s4-s5`, the `out2` is `s1-s2-s3-s4-s6`.
+`s5` sample is skipped in the examples.
 In addition a desync tag (`TD2`) is published for port `out2` which includes information about number of dropped samples.
 
-#### 3a. Time-Out: no data
+#### 3a. Time-out: no data
 This situation involves a significant delay in data reception (> time-out).
 
 ```text
@@ -88,10 +92,11 @@ in1: s1-s2-....-s5-s6-s7-s8-s9    →  out1: s1-s2   →  s5-s6-s7-s8-s9
 in2: s1-s2-s3-s4-s5-s6-s7-s8-s9   →  out2: s1-s2   →  s5-s6-s7-s8-s9
 ```
 
-New synchronization occurs with `s8`, including prior samples (`s5-s6-s7`) in the output after the desync period.
-`SyncBlock` publishes desynchronization tag (`TD1`) for all ports to indicate data stream desynchronization.
+New synchronisation occurs with `s8`, including prior samples (`s5-s6-s7`) in the output after the desync period.
+`SyncBlock` publishes desynchronisation tag (`TD1`) for all ports to indicate data stream desynchronisation.
 
-#### 3b. Time-Out: no tag
+#### 3b. Time-out: no tag
+
 ```text
      T1                T3                  T1         TD1        T3
       ↓                 ↓                   ↓         ↓           ↓
@@ -105,7 +110,7 @@ If port `in2` receives `T2` but port `in1` did not before a timeout, the `SyncBl
 The prior samples to `T3` (`s3-s4-s5-s6`) will be also included.
 
 #### 4. Zero padding (optional) -> timeout and zero padding to be discussed see https://github.com/fair-acc/gnuradio4/issues/466
-similar to 3a, this situation involves a significant delay in data reception (> time-out),
+Similar to 3a, this situation involves a significant delay in data reception (> time-out),
 but in this case `SyncBlock` publishes "zeros" after timeout.
 
 ```text
@@ -117,10 +122,10 @@ in1: s1-s2-...-s6-s7-s8-s9         → out1: s1-s2  →  0-0-0-0-0-s8-s9
       ↓                    ↓               ↓                         ↓
 in2: s1-s2-s3-s4-s5-s6-s7-s8-s9   → out2: s1-s2  →   s3-s4-s5-s6-s7-s8-s9
 ```
-`SyncBlock` publishes desynchronization tag (`TD1`) with the first "zero" sample.
-New synchronization occurs with `s8`, prior samples (`s6-s7`) are NOT included to the output for zero padding.
+`SyncBlock` publishes desynchronisation tag (`TD1`) with the first "zero" sample.
+New synchronisation occurs with `s8`, prior samples (`s6-s7`) are NOT included to the output for zero padding.
 
-Note: We assume that desynchronization should not exceed the buffer size of the SyncBlock; if it does, the samples will be dropped.
+Note: We assume that desynchronisation should not exceed the buffer size of the SyncBlock; if it does, the samples will be dropped.
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kSync>;
 

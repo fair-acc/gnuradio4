@@ -17,7 +17,7 @@ GR_REGISTER_BLOCK(gr::blocks::math::MultiplyByMatrix, [T], [ float, double, std:
 template<typename T>
 requires std::floating_point<T> || meta::complex_like<T>
 struct MultiplyByMatrix : Block<MultiplyByMatrix<T>> {
-    using Description = Doc<R""(@brief out#r = Σ_c matrix[r, c] · in#c, sample by sample (GR3: Multiply by Matrix).
+    using Description = Doc<R""(@brief `out#r = Σ_c matrix[r, c] · in#c`, sample by sample (GR3: Multiply by Matrix).
 
 The rows of `matrix` give the outputs, its columns the inputs; a matrix that is not of rank 2, has no element, or would reshape connected ports is refused and the previous one kept.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kMultiplyByMatrix>;

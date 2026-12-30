@@ -31,7 +31,8 @@ GR_REGISTER_BLOCK("gr::basic::StreamFilter", gr::basic::StreamFilterImpl, ([T], 
 template<typename T, bool streamOut = false, trigger::Matcher TMatcher = trigger::BasicTriggerNameCtxMatcher::Filter>
 requires(std::is_arithmetic_v<T> || gr::meta::complex_like<T>)
 struct StreamFilterImpl : Block<StreamFilterImpl<T, streamOut, TMatcher>, NoTagPropagation> {
-    using Description = Doc<R"(@brief Selects ranges from an input stream using trigger tags and publishes them as either a stream or DataSet<T>.
+    using Description = Doc<R"(@brief selects ranges from an input stream using trigger tags and publishes them as either a stream or `DataSet<T>`.
+
 One merged tag (every key seen, the newest value winning, a setting's key carrying its current value) is published once at the next output position.
 A tag in the selected range keeps its sample position, in `DataSet::timing_events` for StreamToDataSet.
 A tag carrying `gr:ctx_expire` is published whole, in order with the merged ones; StreamToDataSet turns `gr:ctx_reset` into the acquisition flag `ctx_reset` of the next DataSet it opens.

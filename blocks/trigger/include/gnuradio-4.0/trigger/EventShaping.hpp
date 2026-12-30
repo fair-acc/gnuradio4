@@ -37,16 +37,16 @@ struct Burst : gr::Block<Burst<T, keepsLast>> {
     in      ─T─T─T─────────T──▶    debounce
     evtOut  ───────T─────────T─▶   quiet = 3 samples
 
- [1] example: https://rxmarbles.com/#debounce
- [2] detailed documentation: https://reactivex.io/documentation/operators/debounce.html
+- [1] example: https://rxmarbles.com/#debounce
+- [2] detailed documentation: https://reactivex.io/documentation/operators/debounce.html
 )">,
         Doc<R"(@brief report the first trigger of a burst and inhibit the rest for a period [throttle]
 
     in      ─T─T─T─────────T──▶    throttle
     evtOut  ─T─────────────T───▶   inhibit = 3 samples
 
- [1] example: https://rxmarbles.com/#throttle
- [2] detailed documentation: https://reactivex.io/documentation/operators/throttle.html
+- [1] example: https://rxmarbles.com/#throttle
+- [2] detailed documentation: https://reactivex.io/documentation/operators/throttle.html
 )">>;
     using Icon        = gr::BlockIcon<gr::glyph::kPulse>;
 
@@ -208,8 +208,8 @@ struct DelayWhen : gr::Block<DelayWhen<T>> {
     delayIn  ─4──2──0─▶           (samples)
     out       ─3──2──1─▶           due at 2, 3, 4
 
- [1] example: https://rxmarbles.com/#delayWhen
- [2] detailed documentation: https://reactivex.io/documentation/operators/delaywhen.html
+- [1] example: https://rxmarbles.com/#delayWhen
+- [2] detailed documentation: https://reactivex.io/documentation/operators/delaywhen.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
@@ -319,8 +319,8 @@ struct Distinct : gr::Block<Distinct<T>> {
     in   ─1──2──1──3──2──4─▶       distinct
     out  ─1──2─────3─────4─▶       max_values bounds what is remembered
 
- [1] example: https://rxmarbles.com/#distinct
- [2] detailed documentation: https://reactivex.io/documentation/operators/distinct.html
+- [1] example: https://rxmarbles.com/#distinct
+- [2] detailed documentation: https://reactivex.io/documentation/operators/distinct.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUnequal>;
 
@@ -443,8 +443,8 @@ struct DistinctUntilChanged : gr::Block<DistinctUntilChanged<T>> {
     in   ─1──1──2──2──1──3─▶       distinctUntilChanged
     out  ─1─────2─────1──3─▶
 
- [1] example: https://rxmarbles.com/#distinctUntilChanged
- [2] detailed documentation: https://reactivex.io/documentation/operators/distinctuntilchanged.html
+- [1] example: https://rxmarbles.com/#distinctUntilChanged
+- [2] detailed documentation: https://reactivex.io/documentation/operators/distinctuntilchanged.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUnequal>;
 
@@ -492,8 +492,8 @@ struct Repeat : gr::Block<Repeat<T>> {
     in   ─T:1──2──T:3─▶            repeat(3)
     out  ─1──2──1──2──1──2─▶       segment = what lies between two triggers
 
- [1] example: https://rxmarbles.com/#repeat
- [2] detailed documentation: https://reactivex.io/documentation/operators/repeat.html
+- [1] example: https://rxmarbles.com/#repeat
+- [2] detailed documentation: https://reactivex.io/documentation/operators/repeat.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUpsample>;
 
@@ -654,8 +654,8 @@ struct SequenceEqual : gr::Block<SequenceEqual<T>> {
     reference  ─1──2──3──4─▶
     out        ──────────0─▶       0 = differ, 1 = equal (uint8_t: GR4 carries no bool stream)
 
- [1] example: https://rxmarbles.com/#sequenceEqual
- [2] detailed documentation: https://reactivex.io/documentation/operators/sequenceequal.html
+- [1] example: https://rxmarbles.com/#sequenceEqual
+- [2] detailed documentation: https://reactivex.io/documentation/operators/sequenceequal.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kEqual>;
 
