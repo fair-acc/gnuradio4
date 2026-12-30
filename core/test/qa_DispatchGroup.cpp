@@ -20,7 +20,7 @@ using namespace gr;
  * Pins down two traps the framework sets for a block group:
  * - `Block<Derived>::work()` returns immediately for any category other than `NormalBlock`, so a group must declare
  *   its own `work()` and rely on `BlockWrapper::work()` forwarding non-virtually.
- * - `BlockWrapper::dynamicPortsLoader()` registers static ports only for a `NormalBlock`, so boundary ports come
+ * - `BlockWrapper::loadDynamicPorts()` registers static ports only for a `NormalBlock`, so boundary ports come
  *   from `GraphWrapper::exportPort`.
  */
 struct PassthroughDispatchScheduler : gr::Block<PassthroughDispatchScheduler> {

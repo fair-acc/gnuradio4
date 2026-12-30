@@ -584,6 +584,34 @@ connections:
         }
     };
 
+    "an edge size of undefined_Size, as an inspected graph reports an edge without one, loads as an edge without a size"_test = [&] {
+        constexpr std::string_view testGrc = R"(
+blocks:
+  - id: good::fixed_source<float64>
+    parameters:
+      name: main_source
+      event_count: 100
+  - id: good::cout_sink<float64>
+    parameters:
+      name: sink
+      total_count: 100
+
+connections:
+  - [main_source, 0, sink, 0, 4294967295]
+)";
+
+        auto        graph  = loadGrcOrFail(context->registry, ymlDecodeEncode(testGrc));
+        std::size_t nEdges = 0UZ;
+        gr::graph::forEachEdge<gr::block::Category::NormalBlock>(*graph, [&nEdges](const auto& edge) {
+            ++nEdges;
+            expect(eq(edge.minBufferSize(), gr::undefined_size));
+            expect(eq(gr::serializeEdge(edge).template value_or<gr::Size_t>(gr::serialization_fields::kEdgeMinBufferSize, gr::Size_t{0U}), gr::undefined_Size)) << "and is reported as undefined_Size again";
+        });
+        expect(eq(nEdges, 1UZ));
+        expect(graph->connectPendingEdges());
+        gr::graph::forEachEdge<gr::block::Category::NormalBlock>(*graph, [](const auto& edge) { expect(lt(edge.bufferSize(), std::size_t{gr::undefined_Size})) << "the default buffer, not one of undefined_Size samples"; });
+    };
+
     "Array of Ports"_test = [&] {
         using namespace gr;
 

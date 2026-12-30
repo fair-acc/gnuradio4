@@ -314,10 +314,9 @@ std::expected<void, gr::Error> loadGraphFromMap(gr::Graph& resultGraph, const gr
         } else {
             std::size_t minBufferSize{};
             pmt::ValueVisitor([&minBufferSize]<typename TValue>(const TValue& value) {
-                if constexpr (std::is_same_v<TValue, std::size_t>) {
-                    minBufferSize = value;
-                } else if constexpr (std::is_integral_v<TValue>) {
-                    minBufferSize = static_cast<std::size_t>(value);
+                if constexpr (std::is_integral_v<TValue>) {
+                    const auto size = static_cast<std::size_t>(value);
+                    minBufferSize   = size < gr::undefined_Size ? size : undefined_size; // undefined_Size: how an inspected graph reports an edge without a size
                 } else {
                     minBufferSize = std::numeric_limits<std::size_t>::max();
                 }

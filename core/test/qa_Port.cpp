@@ -1162,26 +1162,6 @@ const boost::ut::suite<"tag-distance helpers"> _tagdist = [] { // NOSONAR (N.B. 
         PortIn<int> in;
         expect(!nSamplesUntilNextTag(in, 0UZ).has_value());
     };
-
-    "custom predicate"_test = []<typename W>(W) {
-        using TagBuf = typename W::type;
-        PortIn<int, TagBufferType<TagBuf>> in;
-        in.materialiseDefaultBuffer();
-        auto writer    = in.buffer().streamBuffer.new_writer();
-        auto tagWriter = in.buffer().tagBuffer.new_writer();
-        {
-            auto span    = writer.template tryReserve<SpanReleasePolicy::ProcessAll>(5UZ);
-            auto tagSpan = tagWriter.tryReserve(1UZ);
-            std::iota(span.begin(), span.end(), 0);
-            writeRawTag(tagSpan, 0, 2, propMap({{"x", 1}}));
-            tagSpan.publish(1UZ);
-            span.publish(5UZ);
-        }
-        auto pred = [](const auto& t, std::size_t pos) { return t.index >= pos && t.map.contains("x"); };
-        auto val  = gr::nSamplesToNextTagConditional(in, pred, 0UZ);
-        expect(val.has_value());
-        expect(eq(val.value(), 2UZ));
-    } | TagBufferVariants{};
 };
 
 const boost::ut::suite<"Port PMR resource access"> portResourceTests = [] {

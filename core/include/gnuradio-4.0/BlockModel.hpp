@@ -254,21 +254,7 @@ public:
     using DynamicPorts            = std::vector<DynamicPortOrCollection>;
 
 protected:
-    struct DynamicPortsLoader { // runs on every access to the port table: loads it, or reloads it after a port list moved
-        using LoaderFn = void (*)(BlockModel*);
-
-        LoaderFn    fn       = nullptr;
-        BlockModel* instance = nullptr;
-
-        void operator()() const {
-            if (instance) {
-                fn(instance);
-            }
-        }
-    };
-
     mutable gr::AtomicMutex<> _dynamicPortsInitLock;
-    DynamicPortsLoader        _dynamicPortsLoader;
     DynamicPorts              _dynamicInputPorts;
     DynamicPorts              _dynamicOutputPorts;
 
@@ -351,7 +337,7 @@ public:
 
     void initDynamicPorts() const {
         std::lock_guard lock(_dynamicPortsInitLock);
-        _dynamicPortsLoader();
+        const_cast<BlockModel*>(this)->loadDynamicPorts();
     }
 
     MsgPortInBuiltin*  msgIn;
@@ -568,6 +554,10 @@ public:
     virtual void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) noexcept = 0;
     /// sizes the port list `name` to `n` ports, as connecting an edge past its end does; the caller holds the block still. Appended last, per the vtable-ABI note above.
     [[nodiscard]] virtual std::expected<void, Error> resizePortList(std::string_view name, std::size_t n) = 0;
+
+protected:
+    /// runs on every access to the port table: loads it, or reloads it after a port list moved. Appended last, per the vtable-ABI note above.
+    virtual void loadDynamicPorts() = 0;
 };
 
 namespace serialization_fields {
@@ -643,7 +633,7 @@ property_map serializeEdge(const auto& edge) {
     serializePortDefinition(serialization_fields::kEdgeDestinationPort, edge.destinationPortDefinition());
 
     result.emplace(serialization_fields::kEdgeWeight, edge.weight());
-    result.emplace(serialization_fields::kEdgeMinBufferSize, static_cast<gr::Size_t>(edge.minBufferSize()));
+    result.emplace(serialization_fields::kEdgeMinBufferSize, edge.minBufferSize() == undefined_size ? gr::undefined_Size : static_cast<gr::Size_t>(edge.minBufferSize()));
     result.emplace(serialization_fields::kEdgeName, std::string(edge.name()));
 
     result.emplace("buffer_size", static_cast<gr::Size_t>(edge.bufferSize()));
@@ -696,7 +686,7 @@ protected:
         msgOut = std::addressof(blockRef().msgOut);
     }
 
-    void dynamicPortsLoader() {
+    void loadDynamicPorts() override {
         auto processPort = []<typename TPort>(auto& where, TPort& port) -> auto& {
             where.push_back(gr::DynamicPort(port, DynamicPort::non_owned_reference_tag{}));
             return where.back();
@@ -745,34 +735,23 @@ protected:
         }
     }
 
-    static void blockWrapperDynamicPortsLoader(BlockModel* base) {
-        auto* wrapper = static_cast<BlockWrapper*>(base);
-        wrapper->dynamicPortsLoader();
-    }
-
 public:
     explicit BlockWrapper(gr::property_map initParameter = {})
     requires(kOwning && std::is_constructible_v<T, property_map>)
         : _block(std::move(initParameter)) {
         initMessagePorts();
-        _dynamicPortsLoader.fn       = &BlockWrapper::blockWrapperDynamicPortsLoader;
-        _dynamicPortsLoader.instance = this;
     }
 
     explicit BlockWrapper(T&& original)
     requires kOwning
         : _block(std::move(original)) {
         initMessagePorts();
-        _dynamicPortsLoader.fn       = &BlockWrapper::blockWrapperDynamicPortsLoader;
-        _dynamicPortsLoader.instance = this;
     }
 
     explicit BlockWrapper(T& ref)
     requires(!kOwning)
         : _block(std::addressof(ref)) {
         initMessagePorts();
-        _dynamicPortsLoader.fn       = &BlockWrapper::blockWrapperDynamicPortsLoader;
-        _dynamicPortsLoader.instance = this;
     }
 
     BlockWrapper(const BlockWrapper& other)            = delete;
@@ -1055,7 +1034,8 @@ namespace detail {
 inline void appendEdgeText(std::string& out, const Edge& edge, std::string_view source, std::string_view destination) {
     out.append(source).append("/");
     appendText(out, edge._sourcePortDefinition);
-    gr::formatTo(out, " ⟶ (name: '{}', size: {:2}, weight: {:2}, state: {}) ⟶ {}/", edge._name, edge._minBufferSize, edge._weight, meta::enumName(edge._state).value_or(""), destination);
+    const std::string size = edge._minBufferSize == undefined_size ? std::string("default") : gr::format("{:2}", edge._minBufferSize);
+    gr::formatTo(out, " ⟶ (name: '{}', size: {}, weight: {:2}, state: {}) ⟶ {}/", edge._name, size, edge._weight, meta::enumName(edge._state).value_or(""), destination);
     appendText(out, edge._destinationPortDefinition);
 }
 } // namespace detail
