@@ -245,39 +245,29 @@ constexpr auto moduleMetadataTests = [] {
         expect(eq(familyText(PlainBlock{}, "qa::PlainBlock"), "  - family: \"qa::PlainBlock\"\n    first: \"\"\n    inputs: [\"in\"]\n    outputs: [\"out\"]\n"s)) << "neither glyph nor shape without an Icon";
     };
 
-    "the serialised data of a registered block carries the glyph and the shape or outline its type declares"_test = [] {
+    "a registered block's registry entry carries the glyph and the shape or outline its type declares"_test = [] {
         gr::BlockRegistry registry;
         expect(fatal(registry.insert<IconBlock>().has_value() && registry.insert<ShapeOnlyBlock>().has_value() && registry.insert<GlyphOnlyBlock>().has_value() && registry.insert<OutlineBlock>().has_value() && registry.insert<PlainBlock>().has_value()));
-        const auto iconOf = [&registry]<typename TBlock>(int flags) -> std::optional<gr::property_map> {
-            auto block = registry.create(gr::meta::type_name<TBlock>(), {});
-            expect(fatal(block.has_value()));
-            const Value icon    = fieldOf(gr::serializeBlock(*block, flags, registry), "icon");
-            const auto  iconMap = icon.get_if<gr::property_map>();
-            return iconMap ? std::optional(iconMap->owned()) : std::nullopt;
+        const gr::BlockRegistry::Snapshot snapshot = registry.snapshot();
+        const auto                        entryOf  = [&snapshot]<typename TBlock>() -> const gr::module::InstanceEntry& {
+            const gr::module::InstanceEntry* entry = snapshot.entry(gr::meta::type_name<TBlock>(), gr::BlockRegistry::EntryKind::block);
+            expect(fatal(entry != nullptr));
+            return *entry;
         };
-        constexpr int kAll = gr::BlockSerializationFlags::All;
 
-        const std::optional<gr::property_map> withIcon = iconOf.operator()<IconBlock>(kAll);
-        expect(fatal(withIcon.has_value()));
-        expect(eq(withIcon->size(), 2UZ) && eq(textOf(*withIcon, "glyph"), std::string(kPlusGlyph.view())) && eq(textOf(*withIcon, "shape"), "circle"s));
-
-        const std::optional<gr::property_map> shapeOnly = iconOf.operator()<ShapeOnlyBlock>(kAll);
-        expect(fatal(shapeOnly.has_value()));
-        expect(eq(shapeOnly->size(), 1UZ) && eq(textOf(*shapeOnly, "shape"), "merging"s)) << "no glyph, so no glyph key";
-
-        const std::optional<gr::property_map> glyphOnly = iconOf.operator()<GlyphOnlyBlock>(kAll);
-        expect(fatal(glyphOnly.has_value()));
-        expect(eq(glyphOnly->size(), 1UZ) && eq(textOf(*glyphOnly, "glyph"), std::string(kPlusGlyph.view()))) << "a rectangle writes no shape key";
-
-        const std::optional<gr::property_map> outline = iconOf.operator()<OutlineBlock>(kAll);
-        expect(fatal(outline.has_value()));
-        expect(eq(outline->size(), 2UZ) && eq(textOf(*outline, "outline"), std::string(kSquareOutline.view()))) << "an SVG outline replaces the shape key";
-
-        expect(!iconOf.operator()<PlainBlock>(kAll).has_value()) << "no icon key without an Icon";
-        expect(!iconOf.operator()<IconBlock>(kAll & ~gr::BlockSerializationFlags::Icon).has_value()) << "no icon key without the Icon flag";
+        const gr::module::InstanceEntry& icon = entryOf.operator()<IconBlock>();
+        expect(eq(icon.glyph, kPlusGlyph.view()) && icon.shape == gr::BlockShape::circle && icon.outline.empty());
+        const gr::module::InstanceEntry& shapeOnly = entryOf.operator()<ShapeOnlyBlock>();
+        expect(shapeOnly.glyph.empty() && shapeOnly.shape == gr::BlockShape::merging) << "no glyph";
+        const gr::module::InstanceEntry& glyphOnly = entryOf.operator()<GlyphOnlyBlock>();
+        expect(eq(glyphOnly.glyph, kPlusGlyph.view()) && glyphOnly.shape == gr::BlockShape::rectangle) << "a rectangle is the default frame";
+        const gr::module::InstanceEntry& outline = entryOf.operator()<OutlineBlock>();
+        expect(eq(outline.outline, kSquareOutline.view())) << "an SVG outline replaces the shape";
+        const gr::module::InstanceEntry& plain = entryOf.operator()<PlainBlock>();
+        expect(plain.glyph.empty() && plain.outline.empty() && plain.shape == gr::BlockShape::rectangle) << "neither glyph nor outline without an Icon";
     };
 
-    "an icon SVG of a hand-built registry entry that fails the allowlist is left out of the serialised data"_test = [] {
+    "a module whose hand-built icon SVG fails the allowlist is refused at attach, naming the block type"_test = [] {
         static constexpr std::array                                                kEntries{[] {
             gr::module::InstanceEntry entry = gr::module::instanceEntry<IconBlock>();
             entry.glyph                     = R"svg(<svg viewBox="6 6 36 36" onload="f()"></svg>)svg";
@@ -287,10 +277,32 @@ constexpr auto moduleMetadataTests = [] {
         static constexpr gr::module::Tables                                        kTables{kUnits, {}, {}};
         static constexpr gr::module::Descriptor                                    kDescriptor = gr::module::makeDescriptor("gr-test-hostile-icon", "1.0.0", "LGPL-3.0-or-later", kTables);
         gr::BlockRegistry                                                          registry;
-        expect(fatal(registry.attach(kDescriptor).has_value()));
-        auto block = registry.create(gr::meta::type_name<IconBlock>(), {});
-        expect(fatal(block.has_value()));
-        expect(!fieldOf(gr::serializeBlock(*block, gr::BlockSerializationFlags::All, registry), "icon").get_if<gr::property_map>());
+        const std::expected<void, gr::Error>                                       attached = registry.attach(kDescriptor, gr::ModuleOrigin::file);
+        expect(fatal(!attached.has_value()));
+        expect(attached.error().message.contains(gr::meta::type_name<IconBlock>())) << attached.error().message;
+        expect(!registry.create(gr::meta::type_name<IconBlock>(), {}).has_value()) << "nothing of the module is attached";
+    };
+
+    "a type's facts state its description, drawable category, own settings and port lists, and its registry entry points to them"_test = [] {
+        gr::BlockRegistry registry;
+        expect(fatal(registry.insert<IconBlock>().has_value()));
+        const gr::BlockRegistry::Snapshot snapshot = registry.snapshot();
+        const gr::module::InstanceEntry*  entry    = snapshot.entry(gr::meta::type_name<IconBlock>(), gr::BlockRegistry::EntryKind::block);
+        expect(fatal(entry != nullptr && entry->facts == &gr::module::kTypeFacts<IconBlock>));
+        expect(eq(entry->facts->description, GR_ENABLE_BLOCK_DOCS ? "adds a \"constant\""sv : ""sv) && entry->facts->drawableCategory == gr::UICategory::None);
+
+        const gr::module::TypeFacts& scaledFacts = gr::module::kTypeFacts<Scaled<float>>;
+        const auto                   gain        = std::ranges::find(scaledFacts.settings, "gain"sv, &gr::settings::SettingFacts::name);
+        expect(fatal(gain != scaledFacts.settings.end()));
+        expect(gain->min == gr::settings::SettingFacts::Limit{0.0} && gain->max == gr::settings::SettingFacts::Limit{4.0} && gain->visible) << "Limits<0, 4> and Visible, as `gain` declares them";
+        expect(std::ranges::equal(scaledFacts.settings | std::views::transform(&gr::settings::SettingFacts::name), std::array{"gain"sv, "label"sv})) << "only the settings the type declares itself";
+        expect(eq(std::ranges::find(scaledFacts.settings, "label"sv, &gr::settings::SettingFacts::name)->valueType, "string"sv)) << "a pmr::string is a portable string";
+
+        expect(fatal(eq(scaledFacts.ports.size(), 2UZ)));
+        const gr::module::PortFacts& in  = scaledFacts.ports[0];
+        const gr::module::PortFacts& out = scaledFacts.ports[1];
+        expect(eq(in.name, "in"sv) && eq(in.valueType, "float32"sv) && eq(in.count, 0UZ) && gr::port::any(in.mask, gr::port::BitMask::Input)) << "a vector of ports is a list sized at run time";
+        expect(eq(out.name, "out"sv) && eq(out.count, 1UZ) && !gr::port::any(out.mask, gr::port::BitMask::Input)) << "a single output port";
     };
 
     "a saved graph carries no icon of its blocks"_test = [] {
@@ -474,16 +486,20 @@ constexpr auto moduleMetadataTests = [] {
             expect(fatal(name != registered.end())) << family;
             const auto block = registry.create(*name, {});
             expect(fatal(block.has_value())) << family;
-            (*block)->settings().init(); // publishes the meta information a scheduler's block initialisation would
-            expect(eq(textOf(item, "description"), textOf((*block)->metaInformation(), "description"))) << family;
+            const gr::BlockRegistry::Snapshot snapshot = registry.snapshot();
+            const gr::module::InstanceEntry*  entry    = snapshot.entry(*name, gr::BlockRegistry::EntryKind::block);
+            expect(fatal(entry != nullptr && entry->facts != nullptr)) << family;
+            const gr::module::TypeFacts& facts = *entry->facts;
+            expect(eq(textOf(item, "description"), facts.description)) << family;
             expect(stringsOf(fieldOf(item, "inputs")) == portNames((*block)->dynamicInputPorts())) << family << " inputs";
             expect(stringsOf(fieldOf(item, "outputs")) == portNames((*block)->dynamicOutputPorts())) << family << " outputs";
             for (const gr::property_map& setting : mapsOf(fieldOf(item, "settings"))) {
-                const auto runTime = gr::settings::metaInformation((*block)->metaInformation(), textOf(setting, "name"));
-                expect(eq(textOf(setting, "description"), runTime.description)) << textOf(setting, "name");
-                expect(eq(textOf(setting, "documentation"), runTime.documentation)) << textOf(setting, "name");
-                expect(eq(textOf(setting, "unit"), runTime.unit)) << textOf(setting, "name");
-                expect(eq(fieldOf(setting, "visible").value_or(false), runTime.visible.value_or(false))) << textOf(setting, "name") << ": an absent visible is false";
+                const auto fact = std::ranges::find(facts.settings, textOf(setting, "name"), &gr::settings::SettingFacts::name);
+                expect(fatal(fact != facts.settings.end())) << textOf(setting, "name");
+                expect(eq(textOf(setting, "description"), fact->description)) << textOf(setting, "name");
+                expect(eq(textOf(setting, "documentation"), fact->documentation)) << textOf(setting, "name");
+                expect(eq(textOf(setting, "unit"), fact->unit)) << textOf(setting, "name");
+                expect(eq(fieldOf(setting, "visible").value_or(false), fact->visible)) << textOf(setting, "name") << ": an absent visible is false";
             }
         }
         expect(eq(nInstances, kGoodBaseInstances.size()));

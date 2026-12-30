@@ -192,6 +192,17 @@ std::expected<void, Error> BlockRegistry::attach(ModuleRef moduleRef, ModuleOrig
     if (const auto version = module::checkVersion(descriptor.version); !version) {
         return refuse(std::format("module '{}': {}", name, version.error().message));
     }
+    const auto isRefused = [origin](const module::InstanceEntry& entry) { // a built-in icon was checked at compile time by `gr::BlockIcon`
+        const bool isSafeIcon = isInertSvg(entry.glyph) && isSquareGlyph(entry.glyph) && isInertSvg(entry.outline);
+        return entry.facts == nullptr || (origin != ModuleOrigin::builtin && !isSafeIcon);
+    };
+    const module::Tables&                                                          moduleTables = *static_cast<const module::Tables*>(descriptor.tables);
+    const std::array<std::span<const module::InstanceEntry>, 2UZ>                  groupTables{moduleTables.schedulers, moduleTables.subgraphs};
+    const std::array<std::span<const std::span<const module::InstanceEntry>>, 2UZ> allTables{moduleTables.units, groupTables}; // no heap: attaching stays allocation-free
+    auto                                                                           moduleEntries = allTables | std::views::join | std::views::join;
+    if (const auto refused = std::ranges::find_if(moduleEntries, isRefused); refused != moduleEntries.end()) {
+        return refuse(std::format("module '{}': the entry of type '{}' has no type facts, or an icon SVG that fails gr::isInertSvg or gr::isSquareGlyph", name, (*refused).typeName));
+    }
     const Snapshot before(*this);
     if (std::ranges::any_of(before.heldSlots(), [&descriptor](const Slot& slot) { return slot.module.get() == &descriptor; })) {
         return {};

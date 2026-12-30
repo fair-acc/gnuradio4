@@ -518,6 +518,8 @@ struct PortDescriptor {
     static constexpr bool kIsDynamicCollection = Kind == DynamicPortCollection;
     static constexpr bool kIsStaticCollection  = Kind == StaticPortCollection;
 
+    static constexpr std::size_t kPortCount = Kind == DynamicPortCollection ? 0UZ : (Kind == StaticPortCollection ? KindExtraData : 1UZ); // 1: one port, N: a fixed array of N, 0: a list sized at run time
+
     // tuple-like
     static constexpr bool kPartOfTuple = Kind == TupleOfPorts;
 
@@ -527,6 +529,7 @@ struct PortDescriptor {
     static constexpr bool          kIsOutput                  = portDirection == PortDirection::OUTPUT;
     static constexpr bool          kIsArithmeticLikeValueType = gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>;
     static constexpr bool          kIsSynch                   = !std::disjunction_v<std::is_same<Async, Attributes>...>;
+    static constexpr bool          kIsOptional                = std::disjunction_v<std::is_same<Optional, Attributes>...>;
 
     using Domain   = meta::typelist<Attributes...>::template find_or_default<is_port_domain, CPU>;
     using Required = meta::typelist<Attributes...>::template find_or_default<is_required_samples, RequiredSamples<std::dynamic_extent, std::dynamic_extent>>;

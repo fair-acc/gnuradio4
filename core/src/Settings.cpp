@@ -499,21 +499,6 @@ std::optional<SettingsCtx> CtxSettingsBase::createSettingsCtxFromTag(const prope
     }
 }
 
-void settings::publishSetting(const PublishedSetting& setting, property_map& metaInformation) {
-    const auto key = [&setting](std::string_view suffix) { return std::pmr::string(setting.name).append(suffix); };
-    if (!setting.enumType.empty()) {
-        metaInformation.insert_or_assign(key(kEnumValuesSuffix), Value{std::vector<std::string>(setting.enumValues.begin(), setting.enumValues.end())});
-        metaInformation.insert_or_assign(key(kEnumTypeSuffix), std::string(setting.enumType));
-    }
-    if (setting.annotated) {
-        metaInformation.insert_or_assign(key(kDescriptionSuffix), std::string(setting.description));
-        metaInformation.insert_or_assign(key(kDocumentationSuffix), std::string(setting.documentation));
-        metaInformation.insert_or_assign(key(kUnitSuffix), std::string(setting.unit));
-        metaInformation.insert_or_assign(key(kVisibleSuffix), setting.visible);
-        setting.publishLimits(setting.name, metaInformation);
-    }
-}
-
 namespace {
 void stageDefaultsControl(std::string_view name, const ValueView& value, property_map& staged) {
     if (pmt::convert_safely<bool>(value).value_or(false)) {
@@ -550,10 +535,6 @@ property_map CtxSettingsBase::stage(const property_map& parameters) {
 }
 
 property_map CtxSettingsBase::init() {
-    if (_layout->publishMetaInformation != nullptr) {
-        _layout->publishMetaInformation(_block);
-    }
-
     storeDefaults();
 
     property_map refused = set(_initBlockParameters);
@@ -616,10 +597,6 @@ property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ct
     }
     addStoredParameters(newParameters, ctx, timed);
     removeExpiredStoredParameters();
-
-    if (property_map* metaInformation = blockMetaInformation()) { // what could not be matched to a setting is kept as meta-information
-        updateMaps(refused, *metaInformation);
-    }
 
     return refused;
 }
@@ -857,9 +834,6 @@ std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const 
         }
         if (reported.find(key) == reported.end()) {
             gr::log::warning("block '{}': '{}' is not a setting", _layout->blockName(_block), key);
-        }
-        if (property_map* metaInformation = blockMetaInformation(); metaInformation != nullptr && ctx.context.empty()) { // store meta_information only for default
-            metaInformation->insert_or_assign(key, value);
         }
     }
 

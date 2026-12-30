@@ -90,7 +90,7 @@ std::expected<BlockModel*, Error> createRecording(const CreateContext& context, 
 }
 
 struct RecordingModule {
-    static constexpr std::array<InstanceEntry, 2>                  kEntries{InstanceEntry{"registry_test::RecordedFirst", "registry_test::First", &createRecording<gRecordedFirst>}, InstanceEntry{"registry_test::RecordedSecond", "registry_test::First", &createRecording<gRecordedSecond>}};
+    static constexpr std::array<InstanceEntry, 2>                  kEntries{InstanceEntry{.name = "registry_test::RecordedFirst", .typeName = "registry_test::First", .create = &createRecording<gRecordedFirst>, .facts = &kTypeFacts<First>}, InstanceEntry{.name = "registry_test::RecordedSecond", .typeName = "registry_test::First", .create = &createRecording<gRecordedSecond>, .facts = &kTypeFacts<First>}};
     static constexpr std::array<std::span<const InstanceEntry>, 1> kUnits{std::span<const InstanceEntry>{kEntries}};
     static constexpr Tables                                        kTables{kUnits, {}, {}};
     static constexpr Descriptor                                    kDescriptor = makeDescriptor("recording-module", "1.0.0", "LGPL-3.0-or-later", kTables);
@@ -106,7 +106,7 @@ struct CountedSchedulerWrapper : SchedulerWrapper<scheduler::Simple<>> {
 std::expected<BlockModel*, Error> createCountedScheduler(const CreateContext&, const property_map& parameters) noexcept { return new CountedSchedulerWrapper(parameters); }
 
 struct CountedSchedulerModule {
-    static constexpr std::array<InstanceEntry, 1> kSchedulers{InstanceEntry{"registry_test::CountedScheduler", "registry_test::CountedSchedulerType", &createCountedScheduler}};
+    static constexpr std::array<InstanceEntry, 1> kSchedulers{InstanceEntry{.name = "registry_test::CountedScheduler", .typeName = "registry_test::CountedSchedulerType", .create = &createCountedScheduler, .facts = &kTypeFacts<scheduler::Simple<>>}};
     static constexpr Tables                       kTables{{}, kSchedulers, {}};
     static constexpr Descriptor                   kDescriptor = makeDescriptor("counted-scheduler-module", "1.0.0", "LGPL-3.0-or-later", kTables);
 };

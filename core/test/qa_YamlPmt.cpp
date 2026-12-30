@@ -718,6 +718,29 @@ positions: !!float64
         expect(eq(parsed.error().line, 6UZ)) << "the second row starts on line 6";
     };
 
+    "a list of scalars, or of such lists, that fits in 120 characters is written on one line; a longer one, or one holding a map or a multi-line string, one item per line"_test = [] {
+        gr::property_map map;
+        map["connection"]        = Tensor<pmt::Value>(data_from, {pmt::Value("source"s), pmt::Value(std::int64_t{0}), pmt::Value("sink"s), pmt::Value(Tensor<pmt::Value>(data_from, {pmt::Value(std::int64_t{0}), pmt::Value(std::int64_t{1})}))});
+        map["counts"]            = Tensor<std::int32_t>(data_from, {1, 2, 3});
+        map["long"]              = Tensor<std::int32_t>(gr::data_from, std::vector<std::int32_t>(30UZ, 12345));
+        map["requires"]          = Tensor<pmt::Value>(data_from, {pmt::Value(gr::property_map{{"module", "gr-basic"s}})});
+        map["names"]             = Tensor<pmt::Value>(data_from, {pmt::Value("a,b"s), pmt::Value("c"s)});
+        map["text"]              = Tensor<pmt::Value>(data_from, {pmt::Value("two\nlines"s)});
+        const std::string yaml   = yaml::serialize(map);
+        const std::string lines  = "\n" + yaml;
+        const auto        lineOf = [&lines](std::string_view key) -> std::string_view {
+            const std::size_t at = lines.find(std::format("\n{}:", key)) + 1UZ;
+            return std::string_view(lines).substr(at, lines.find('\n', at) - at);
+        };
+        expect(eq(lineOf("connection"), R"(connection: ["source", !!int64 0, "sink", !!int64 [0, 1]])"sv));
+        expect(eq(lineOf("counts"), "counts: !!int32 [1, 2, 3]"sv));
+        expect(eq(lineOf("long"), "long: !!int32"sv)) << "30 counts of 5 digits are 210 characters on one line";
+        expect(!lineOf("requires").contains('[')) << lineOf("requires");
+        expect(eq(lineOf("names"), R"(names: ["a,b", "c"])"sv)) << "a quoted string may hold a flow indicator";
+        expect(!lineOf("text").contains('[')) << lineOf("text");
+        testYAML(yaml, map);
+    };
+
     "Vectors"_test = [] {
         constexpr std::string_view src1 = R"(
 stringVector: !!str

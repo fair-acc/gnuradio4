@@ -247,18 +247,45 @@ void serialize(std::ostream& os, const pmt::ValueView& var, int level) {
                         Tensor<typename T::value_type> row(gr::extents_from, rowExtents);
                         std::copy_n(value.data() + i * rowSize, rowSize, row.data());
                         indent(os, level + 1);
-                        os << "-";
+                        os << "- ";
                         serialize<TypeTagMode::None>(os, pmt::Value(row), level + 1);
                     }
                     return;
                 }
             }
-            // block-style formatting
+            constexpr TypeTagMode childTagMode = tagMode == TypeTagMode::Auto ? std::is_same_v<typename T::value_type, pmt::Value> ? TypeTagMode::Auto : TypeTagMode::None : tagMode;
+            const auto            oneLine      = [&value, level] -> std::optional<std::string> {
+                constexpr std::size_t kMaxOneLineListCharacters = 120UZ;
+                std::string           line                      = "[";
+                for (const auto& item : value) {
+                    const pmt::Value element(item);
+                    if (element.is_map()) {
+                        return std::nullopt;
+                    }
+                    std::ostringstream itemStream;
+                    serialize<childTagMode>(itemStream, element, level + 1);
+                    const std::string_view itemText     = trim(itemStream.view());
+                    const bool             alwaysQuoted = childTagMode == TypeTagMode::Auto && element.is_string();
+                    const bool             safeInFlow   = element.is_tensor() || alwaysQuoted || itemText.find_first_of(",[]{}\"'") == std::string_view::npos; // YAML 1.2 §7.4: flow indicators end a plain scalar
+                    if (itemText.empty() || itemText.contains('\n') || !safeInFlow) {
+                        return std::nullopt;
+                    }
+                    line.append(line.size() > 1UZ ? ", " : "").append(itemText);
+                    if (line.size() >= kMaxOneLineListCharacters) {
+                        return std::nullopt;
+                    }
+                }
+                return line.append("]");
+            };
+            if (const std::optional<std::string> line = oneLine()) {
+                const bool tagged = tagMode == TypeTagMode::Auto && !tag_for_type<typename T::value_type>().empty();
+                os << (tagged ? " " : "") << *line << "\n";
+                return;
+            }
             os << "\n";
             for (const auto& item : value) {
                 indent(os, level + 1);
                 os << "- ";
-                constexpr TypeTagMode childTagMode = tagMode == TypeTagMode::Auto ? std::is_same_v<typename T::value_type, pmt::Value> ? TypeTagMode::Auto : TypeTagMode::None : tagMode;
                 serialize<childTagMode>(os, pmt::Value(item), level + 1);
             }
         }

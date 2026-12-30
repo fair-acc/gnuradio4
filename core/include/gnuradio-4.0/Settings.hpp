@@ -20,6 +20,7 @@
 #include <gnuradio-4.0/ValueHelper.hpp>
 #include <gnuradio-4.0/WaitStrategy.hpp>
 #include <gnuradio-4.0/annotated.hpp>
+#include <gnuradio-4.0/config.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
@@ -78,64 +79,29 @@ inline constexpr uint64_t convertTimePointToUint64Ns(const std::chrono::time_poi
     return static_cast<uint64_t>(ns);
 }
 
-/// a public setting's entries in a block's `meta_information` are `<setting><suffix>`, written by `CtxSettings` and read by `metaInformation`
-inline constexpr std::string_view kDescriptionSuffix   = "::description";
-inline constexpr std::string_view kDocumentationSuffix = "::documentation";
-inline constexpr std::string_view kUnitSuffix          = "::unit";
-inline constexpr std::string_view kVisibleSuffix       = "::visible";
-inline constexpr std::string_view kMinSuffix           = "::min";
-inline constexpr std::string_view kMaxSuffix           = "::max";
-inline constexpr std::string_view kEnumValuesSuffix    = "::enum_values";
-inline constexpr std::string_view kEnumTypeSuffix      = "::enum_type";
-
-/**
- * what a block's `meta_information` says of one public setting, for a client that holds the map rather than the block;
- * an entry the block does not publish stays empty: a plain setting has none, an enum only `enumValues` and `enumType`, an `Annotated` one no limits where its range is empty or spans its type
- */
-struct SettingMetaInformation {
-    std::string              description;
-    std::string              documentation;
-    std::string              unit;
-    std::optional<bool>      visible;
-    pmt::Value               min; // in the setting's own type, monostate without a limit
-    pmt::Value               max;
-    std::vector<std::string> enumValues;
-    std::string              enumType;
-};
-
-[[nodiscard]] inline SettingMetaInformation metaInformation(const property_map& blockMetaInformation, std::string_view settingName) {
-    const auto entry = [&](std::string_view suffix) -> pmt::Value {
-        const auto found = blockMetaInformation.find(std::string(settingName).append(suffix));
-        return found == blockMetaInformation.cend() ? pmt::Value{} : pmt::Value((*found).second);
-    };
-    const auto text = [&](std::string_view suffix) { return std::string(entry(suffix).value_or(std::string_view{})); };
-
-    const pmt::Value         visible = entry(kVisibleSuffix);
-    const auto*              flag    = visible.get_if<bool>();
-    const pmt::Value         names   = entry(kEnumValuesSuffix);
-    std::vector<std::string> enumValues;
-    if (const auto nameList = names.get_if<TensorView<pmt::Value>>()) {
-        for (const pmt::Value& name : *nameList) {
-            enumValues.emplace_back(name.value_or(std::string_view{}));
-        }
-    }
-    return {.description = text(kDescriptionSuffix), .documentation = text(kDocumentationSuffix), .unit = text(kUnitSuffix), .visible = flag != nullptr ? std::optional(*flag) : std::nullopt, .min = entry(kMinSuffix), .max = entry(kMaxSuffix), .enumValues = std::move(enumValues), .enumType = text(kEnumTypeSuffix)};
-}
-
-/// what `CtxSettings::init()` writes into a block's `meta_information` for one public enum or `Annotated` setting, fixed at compile time per block type
-struct PublishedSetting {
+/// what a type states about one of its public settings: constant, the same for every block of that type
+struct SettingFacts {
+    using Limit = std::variant<std::monostate, std::int64_t, std::uint64_t, double>; // in the setting's own type; monostate: no limit, or a range that is empty or spans the type
     std::string_view                  name;
-    std::string_view                  enumType; // empty: not an enum
+    std::string_view                  valueType; // portable type name, `string` for both string types
+    std::string_view                  enumType;  // empty: not an enum
     std::span<const std::string_view> enumValues;
-    bool                              annotated = false;
-    std::string_view                  description;
+    std::string_view                  description; // empty without `GR_ENABLE_BLOCK_DOCS`, as is `documentation`
     std::string_view                  documentation;
     std::string_view                  unit;
-    bool                              visible                                   = false;
-    void (*publishLimits)(std::string_view name, property_map& metaInformation) = nullptr; // set for an `Annotated` setting
+    bool                              visible = false;
+    Limit                             min;
+    Limit                             max;
 };
 
-void publishSetting(const PublishedSetting& setting, property_map& metaInformation);
+template<typename T>
+constexpr std::string_view portableTypeName() {
+    if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, std::pmr::string>) {
+        return "string";
+    } else {
+        return meta::type_name<T>();
+    }
+}
 
 template<typename E>
 inline constexpr auto kEnumNames = [] {
@@ -152,7 +118,7 @@ inline constexpr auto kEnumNames = [] {
 }();
 
 template<typename Type, typename TLimits>
-void publishLimits(std::string_view name, property_map& metaInformation) {
+constexpr std::pair<SettingFacts::Limit, SettingFacts::Limit> limitsOf() {
     using LimitValue          = typename TLimits::ValueType;
     constexpr bool kSpansType = [] {
         if constexpr (std::numeric_limits<LimitValue>::is_specialized) {
@@ -161,9 +127,21 @@ void publishLimits(std::string_view name, property_map& metaInformation) {
             return false;
         }
     }();
+    const auto asLimit = [](auto bound) -> SettingFacts::Limit {
+        if constexpr (std::floating_point<Type>) {
+            return static_cast<double>(static_cast<Type>(bound));
+        } else if constexpr (std::signed_integral<Type>) {
+            return static_cast<std::int64_t>(static_cast<Type>(bound));
+        } else if constexpr (std::unsigned_integral<Type> && !std::is_same_v<Type, bool>) {
+            return static_cast<std::uint64_t>(static_cast<Type>(bound));
+        } else {
+            return std::monostate{};
+        }
+    };
     if constexpr (TLimits::MinRange != TLimits::MaxRange && !kSpansType) {
-        metaInformation.insert_or_assign(std::pmr::string(name).append(kMinSuffix), static_cast<Type>(TLimits::MinRange));
-        metaInformation.insert_or_assign(std::pmr::string(name).append(kMaxSuffix), static_cast<Type>(TLimits::MaxRange));
+        return {asLimit(TLimits::MinRange), asLimit(TLimits::MaxRange)};
+    } else {
+        return {};
     }
 }
 
@@ -642,8 +620,6 @@ public:
         std::span<const ParameterReader> readers;
         const CanonicalIdFlags*          relevantIds                                                                              = nullptr; // the canonical tag keys `autoUpdate` acts on
         std::string_view (*blockName)(const void* block)                                                                          = nullptr;
-        property_map* (*metaInformation)(void* block)                                                                             = nullptr;
-        void (*publishMetaInformation)(void* block)                                                                               = nullptr;
         bool (*acceptsSettings)(void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) = nullptr;
         void (*reset)(void* block)                                                                                                = nullptr;
     };
@@ -733,7 +709,6 @@ public:
 protected:
     [[nodiscard]] const SettingRow* findRow(std::string_view name) const noexcept;
     [[nodiscard]] std::size_t       rowIndex(const SettingRow& row) const noexcept { return static_cast<std::size_t>(&row - _layout->rows.data()); }
-    [[nodiscard]] property_map*     blockMetaInformation() const { return _layout->metaInformation != nullptr ? _layout->metaInformation(_block) : nullptr; }
     [[nodiscard]] property_map      stage(const property_map& parameters); // the caller holds `_mutex`
     void                            storeCurrentParameters(property_map& parameters) const;
     void                            updateActiveParametersUnlocked() noexcept;
@@ -788,44 +763,26 @@ class CtxSettings : public CtxSettingsBase {
         }
     }
 
-    static void publishMetaInformation(void* block) {
-        TBlock& typed = *static_cast<TBlock*>(block);
-        if constexpr (requires { typed.description; }) {
-            static_assert(std::is_same_v<std::remove_cvref_t<unwrap_if_wrapped_t<decltype(TBlock::description)>>, std::string_view>);
-            typed.meta_information.value.insert_or_assign(std::string_view{"description"}, std::string(typed.description));
-        }
-        refl::for_each_data_member_index<TBlock>([&typed](auto kIdx) {
-            using RawType = std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>;
-            if constexpr (settings::kIsPublicSetting<TBlock, kIdx> && (std::is_enum_v<unwrap_if_wrapped_t<RawType>> || AnnotatedType<RawType>)) {
-                settings::publishSetting(kPublished<kIdx>, typed.meta_information.value);
-            }
-        });
-    }
-
 public:
-    static constexpr bool kHasMetaInformation = requires(TBlock t) {
-        {
-            unwrap_if_wrapped_t<decltype(t.meta_information)> {}
-        } -> std::same_as<property_map>;
-    };
-
     template<std::size_t kIdx>
-    static constexpr settings::PublishedSetting kPublished = [] {
+    static constexpr settings::SettingFacts kFacts = [] {
         using RawType = std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>;
         using Type    = unwrap_if_wrapped_t<RawType>;
-        settings::PublishedSetting setting{};
-        setting.name = refl::data_member_name<TBlock, kIdx>.view();
+        settings::SettingFacts setting{};
+        setting.name      = refl::data_member_name<TBlock, kIdx>.view();
+        setting.valueType = settings::portableTypeName<Type>();
         if constexpr (std::is_enum_v<Type>) {
             setting.enumType   = gr::meta::type_name<Type>();
             setting.enumValues = settings::kEnumNames<Type>;
         }
         if constexpr (AnnotatedType<RawType>) {
-            setting.annotated     = true;
-            setting.description   = RawType::description();
-            setting.documentation = RawType::documentation();
-            setting.unit          = RawType::unit();
-            setting.visible       = RawType::visible();
-            setting.publishLimits = &settings::publishLimits<Type, typename RawType::LimitType>;
+            if constexpr (GR_ENABLE_BLOCK_DOCS) {
+                setting.description   = RawType::description();
+                setting.documentation = RawType::documentation();
+            }
+            setting.unit                       = RawType::unit();
+            setting.visible                    = RawType::visible();
+            std::tie(setting.min, setting.max) = settings::limitsOf<Type, typename RawType::LimitType>();
         }
         return setting;
     }();
@@ -835,6 +792,28 @@ public:
         using MemberType = refl::data_member_type<TBlock, kIdx>;
         using Type       = unwrap_if_wrapped_t<std::remove_cvref_t<MemberType>>;
         return settings::isWritableMember<Type, MemberType>() && settings::kIsPublicSetting<TBlock, kIdx>;
+    }();
+
+    /// the facts of the public settings `TBlock` declares itself, or with `kInherited` those of its `gr::Block` base, in declaration order
+    template<bool kInherited>
+    static constexpr auto kSettingFacts = [] {
+        constexpr std::size_t kBaseCount = [] {
+            if constexpr (requires { typename TBlock::base_t; }) {
+                return refl::data_member_count<typename TBlock::base_t>;
+            } else {
+                return 0UZ;
+            }
+        }();
+        constexpr auto                              isListed = []<std::size_t kI>() { return kIsSettingMember<kI> && (kI < kBaseCount) == kInherited; };
+        constexpr std::size_t                       nListed  = [&isListed]<std::size_t... kIs>(std::index_sequence<kIs...>) { return (std::size_t{isListed.template operator()<kIs>()} + ... + 0UZ); }(std::make_index_sequence<refl::data_member_count<TBlock>>{});
+        std::array<settings::SettingFacts, nListed> facts{};
+        std::size_t                                 next = 0UZ;
+        refl::for_each_data_member_index<TBlock>([&facts, &next, &isListed](auto kIdx) {
+            if constexpr (isListed.template operator()<decltype(kIdx)::value>()) {
+                facts[next++] = kFacts<decltype(kIdx)::value>;
+            }
+        });
+        return facts;
     }();
 
     [[nodiscard]] static consteval auto makeSettingRows() {
@@ -900,10 +879,6 @@ public:
                     return gr::meta::type_name<TBlock>();
                 }
             };
-            if constexpr (kHasMetaInformation) {
-                result.metaInformation        = [](void* block) -> property_map* { return &static_cast<TBlock*>(block)->meta_information.value; };
-                result.publishMetaInformation = &publishMetaInformation;
-            }
             if constexpr (HasSettingsChangedCallback<TBlock>) {
                 result.acceptsSettings = [](void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) -> bool {
                     TBlock&    typed               = *static_cast<TBlock*>(block);

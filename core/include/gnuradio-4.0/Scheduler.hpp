@@ -373,6 +373,8 @@ protected:
                 return graph::listBlockTypes(blockRegistry(), request);
             } else if (endpoint == graph::property::kRegistrySchedulerTypes) {
                 return graph::listSchedulerTypes(blockRegistry(), request);
+            } else if (endpoint == graph::property::kRegistryTypeFacts) {
+                return graph::describeType(blockRegistry(), request);
             }
             return std::nullopt;
         };
@@ -2418,7 +2420,6 @@ protected:
         if (!yamlSerialize) {
             payload[std::pmr::string(serialization_fields::kBlockName)]       = std::string(this->name);
             payload[std::pmr::string(serialization_fields::kBlockUniqueName)] = std::string(this->unique_name);
-            payload[std::pmr::string(serialization_fields::kBlockCategory)]   = std::string(gr::meta::enumName(blockCategory).value_or(""));
 
             if (const std::optional<Message> graphData = graph::inspectGraph(blockRegistry(), *_graph, {}); graphData.has_value()) {
                 property_map serializedChildren;

@@ -471,10 +471,11 @@ struct Drawable {
 
 ### Block Members (inherited)
 
-| Member             | Type           | Description                           |
-| ------------------ | -------------- | ------------------------------------- |
-| `ui_constraints`   | `property_map` | Toolkit-specific layout hints         |
-| `meta_information` | `property_map` | Contains `"Drawable"` key if drawable |
+| Member           | Type           | Description                   |
+| ---------------- | -------------- | ----------------------------- |
+| `ui_constraints` | `property_map` | Toolkit-specific layout hints |
+
+A client finds the drawable types before creating a block: the registry entry's `facts->drawableCategory` and `facts->drawableToolkit` (`gr::module::TypeFacts`).
 
 ### BlockModel Interface
 

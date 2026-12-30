@@ -434,7 +434,7 @@ const boost::ut::suite SchedulerInspectTests_ = [] {
                 if (yamlData != data.cend()) {
                     const auto yamlStr = gr::test::getValueOrFail<std::string>(yamlData->second);
                     expect(!yamlStr.empty()) << "gr:yaml must not be empty";
-                    expect(yamlStr.find("ui_constraints") != std::string::npos);
+                    expect(yamlStr.find("unique_name") != std::string::npos) << "the YAML names the blocks it describes";
                 }
                 return true;
             });

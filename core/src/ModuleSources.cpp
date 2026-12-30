@@ -1089,7 +1089,8 @@ std::expected<ModuleRef, Error> attachYamlBundle(BlockRegistry& registry, std::s
     }
 
     for (const std::string& blockType : bundle->blockTypes) {
-        bundle->entries.push_back(InstanceEntry{blockType, blockType, &createYamlBundleBlock});
+        static constexpr TypeFacts kUnstatedFacts{}; // a bundle file states no description, and its exported ports' types follow from blocks of other modules
+        bundle->entries.push_back(InstanceEntry{.name = blockType, .typeName = blockType, .create = &createYamlBundleBlock, .facts = &kUnstatedFacts});
     }
     bundle->units                     = {std::span<const InstanceEntry>{bundle->entries}};
     bundle->ownTables                 = Tables{bundle->units, {}, {}};

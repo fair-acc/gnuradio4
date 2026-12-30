@@ -487,8 +487,7 @@ namespace block::property {
                                                                                      // N.B. 'Set' Settings are first staged before being applied within the work(...) function (real-time/non-real-time decoupling)
 [[maybe_unused]] inline static const char* const kStagedSetting = "StagedSettings";  ///< asynchronous message-based staging of settings
 
-[[maybe_unused]] inline static const char* const kMetaInformation = "MetaInformation"; ///< asynchronous message-based retrieval of the static meta-information (i.e. Annotated<> interfaces, constraints, etc...)
-[[maybe_unused]] inline static const char* const kUiConstraints   = "UiConstraints";   ///< asynchronous message-based retrieval of user-defined UI constraints
+[[maybe_unused]] inline static const char* const kUiConstraints = "UiConstraints"; ///< asynchronous message-based retrieval of user-defined UI constraints
 
 [[maybe_unused]] inline static const char* const kStoreDefaults    = "StoreDefaults";    ///< store present settings as default, for counterpart @see kResetDefaults
 [[maybe_unused]] inline static const char* const kResetDefaults    = "ResetDefaults";    ///< retrieve and reset to default setting, for counterpart @see kStoreDefaults
@@ -514,7 +513,6 @@ struct BlockBase {
         std::expected<void, Error> (*changeStateTo)(void*, lifecycle::State);
         std::string_view (*uniqueName)(const void*);
         std::string_view (*name)(const void*);
-        property_map& (*metaInformation)(void*);
         property_map& (*uiConstraints)(void*);
         MsgPortOutBuiltin& (*messageOut)(void*);
         MsgPortInBuiltin& (*messageIn)(void*);
@@ -546,7 +544,6 @@ struct BlockBase {
     std::expected<void, Error> cbChangeStateTo(lifecycle::State s) { return _accessors->changeStateTo(_blockSelf, s); }
     std::string_view           cbUniqueName() const { return _accessors->uniqueName(_blockSelf); }
     std::string_view           cbName() const { return _accessors->name(_blockSelf); }
-    property_map&              cbMetaInformation() { return _accessors->metaInformation(_blockSelf); }
     property_map&              cbUiConstraints() { return _accessors->uiConstraints(_blockSelf); }
 
     void emitMessage(std::string_view endpoint, property_map message, std::string_view clientRequestID = "") noexcept;
@@ -585,7 +582,6 @@ struct BlockBase {
     std::optional<Message> propertyCallbackActiveContext(Message message);
     std::optional<Message> propertyCallbackSettingsCtx(Message message);
     std::optional<Message> propertyCallbackSettingsContexts(Message message);
-    std::optional<Message> propertyCallbackMetaInformation(Message message);
     std::optional<Message> propertyCallbackUiConstraints(Message message);
     std::optional<Message> propertyCallbackSubgraphExport(Message message);
 };
@@ -691,7 +687,6 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  * - `kActiveContext`: Returns the stored context that applies (`context`, `ctx_time`) and the latest context tag's (`live_context`, `live_ctx_time`); Set activates one
  * - `kSettingsCtx`: Manages Settings Contexts Add/Remove/Get
  * - `kSettingsContexts`: Returns all Contextxs
- * - `kMetaInformation`: returns static meta-information (i.e. Annotated<> interfaces, constraints, etc...) (N.B. does not affect Block operation)
  * - `kUiConstraints`: returns user-defined UI constraints (N.B. does not affect Block operation)
  *
  * These properties can be interacted with through messages, supporting operations like setting values, querying states, and subscribing to updates.
@@ -804,22 +799,7 @@ public:
     static_assert(std::atomic_ref<lifecycle::State>::is_always_lock_free, "std::atomic_ref<lifecycle::State> is not lock-free");
 #endif
 
-    //
-    static property_map initMetaInfo() {
-        using namespace std::string_literals;
-        property_map ret;
-        if constexpr (!std::is_same_v<NotDrawable, DrawableControl>) {
-            property_map info;
-            info.insert_or_assign("Category", std::string(gr::meta::enumName(DrawableControl::kCategory).value_or("")));
-            info.insert_or_assign("Toolkit", std::string(DrawableControl::kToolkit));
-
-            ret.insert_or_assign("Drawable", info);
-        }
-        return ret;
-    }
-
-    A<property_map, "ui-constraints", Doc<"store non-graph-processing information like UI block position etc.">>         ui_constraints;
-    A<property_map, "meta-information", Doc<"store static non-graph-processing information like Annotated<> info etc.">> meta_information = initMetaInfo();
+    A<property_map, "ui-constraints", Doc<"store non-graph-processing information like UI block position etc.">> ui_constraints;
 
     GR_MAKE_REFLECTABLE(Block, input_chunk_size, output_chunk_size, stride, disconnect_on_done, compute_domain, unique_name, name, ui_constraints);
 
@@ -876,12 +856,11 @@ protected: // BlockBase function-pointer plumbing — not part of the user API
     static std::expected<void, Error> cbChangeStateToImpl(void* self, lifecycle::State s) { return static_cast<Block*>(self)->changeStateTo(s); }
     static std::string_view           cbUniqueNameImpl(const void* self) { return static_cast<const Block*>(self)->unique_name; }
     static std::string_view           cbNameImpl(const void* self) { return static_cast<const Block*>(self)->name; }
-    static property_map&              cbMetaInformationImpl(void* self) { return static_cast<Block*>(self)->meta_information.value; }
     static property_map&              cbUiConstraintsImpl(void* self) { return static_cast<Block*>(self)->ui_constraints.value; }
     static MsgPortOutBuiltin&         cbMessageOutImpl(void* self) { return static_cast<Block*>(self)->msgOut; }
     static MsgPortInBuiltin&          cbMessageInImpl(void* self) { return static_cast<Block*>(self)->msgIn; }
 
-    static constexpr BlockBase::Accessors kAccessors{&cbSettingsImpl, &cbStateImpl, &cbChangeStateToImpl, &cbUniqueNameImpl, &cbNameImpl, &cbMetaInformationImpl, &cbUiConstraintsImpl, &cbMessageOutImpl, &cbMessageInImpl};
+    static constexpr BlockBase::Accessors kAccessors{&cbSettingsImpl, &cbStateImpl, &cbChangeStateToImpl, &cbUniqueNameImpl, &cbNameImpl, &cbUiConstraintsImpl, &cbMessageOutImpl, &cbMessageInImpl};
 
 public:
     template<typename TFunction>
@@ -947,7 +926,7 @@ public:
           compute_domain(std::move(other.compute_domain)),                                                               //
           strideCounter(other.strideCounter),                                                                            //
           unique_id(std::move(other.unique_id)), unique_name(std::move(other.unique_name)), name(std::move(other.name)), //
-          ui_constraints(std::move(other.ui_constraints)), meta_information(std::move(other.meta_information)),          //
+          ui_constraints(std::move(other.ui_constraints)),                                                               //
           msgIn(std::move(other.msgIn)), msgOut(std::move(other.msgOut)),                                                //
           _allocResource(other._allocResource),                                                                          //
           inputStreamCache(static_cast<Derived&>(*this)), outputStreamCache(static_cast<Derived&>(*this)),               //

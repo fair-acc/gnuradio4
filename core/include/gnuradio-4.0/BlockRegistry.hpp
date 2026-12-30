@@ -48,6 +48,8 @@
 #define GR_REGISTER_BLOCK(...)     /* Marker macro for parse_registrations */
 #define GR_REGISTER_SCHEDULER(...) /* Marker macro for parse_registrations */
 #define GR_REGISTER_SUBGRAPH(...)  /* Marker macro for parse_registrations */
+/// `GR_BLOCK_GRAPH(type or template name, gr::module::GraphRole, "file.grc")`, the file relative to the header, next to its `GR_REGISTER_BLOCK`
+#define GR_BLOCK_GRAPH(...) /* Marker macro for parse_registrations */
 
 namespace gr {
 
@@ -68,9 +70,9 @@ using ModuleRef = std::shared_ptr<const module::Descriptor>;
  * Modules receive registries and never own one.
  */
 struct GNURADIO_EXPORT BlockRegistry {
-private:
     enum class EntryKind : std::uint8_t { block, scheduler, subgraph };
 
+private:
     /// `state`: phase in 2 bits (free, claimed, live, retired), reader pins in the upper 30.
     /// attach: free -> claimed (fields written, no reader) -> live; readers pin a live slot, read its fields, unpin;
     /// detach: live -> retired; the unpin that leaves a retired slot unpinned makes it claimed, releases `module`, then frees it.
@@ -146,6 +148,9 @@ public:
 
         /// the registered name of the block or scheduler of C++ type `typeName`, else `typeName`
         [[nodiscard]] std::string_view registeredName(std::string_view typeName) const noexcept;
+
+        /// the entry `create` uses for `nameOrTypeName`, null if none; its type's facts are `entry->facts`
+        [[nodiscard]] const module::InstanceEntry* entry(std::string_view nameOrTypeName, EntryKind kind) const noexcept { return find(nameOrTypeName, kind).entry; }
     };
     static_assert(sizeof(Snapshot) == sizeof(const BlockRegistry*) + sizeof(std::bitset<kMaxModules>), "the fingerprint's `modules` field covers the snapshot's size only while it holds exactly these two members");
 

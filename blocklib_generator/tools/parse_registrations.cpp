@@ -11,6 +11,7 @@
 ///   GR_REGISTER_BLOCK("blockN.hpp", gr::basic::BlockN, ([T],[U],3UZ,SomeAlgo<[T]>), [ short, int], [double])
 ///
 /// * each GR_REGISTER_* macro must be on a single line (no multi-line support).
+/// * GR_BLOCK_GRAPH(type, role, "file.grc") attaches the file to every GR_REGISTER_BLOCK of that type in this header: one unit `#embed`s and gzips it, the others declare the table.
 ///
 /// Usage:
 ///   parse_registrations <headerFile.hpp> <outputDir> --module <cid> [--split | -s] [--split-batch <n>] [--compress]
@@ -54,6 +55,8 @@ constexpr std::array kMarkers{
     Marker{RegistrationKind::scheduler, "GR_REGISTER_SCHEDULER", "scheduler", "gr::module::SchedulerLike", "GR_REGISTER_SCHEDULER on a type that is no scheduler"},
     Marker{RegistrationKind::subgraph, "GR_REGISTER_SUBGRAPH", "subgraph", "gr::module::SubGraphLike", "GR_REGISTER_SUBGRAPH on a type that is no sub-graph"},
 };
+
+constexpr std::string_view kGraphMacro = "GR_BLOCK_GRAPH";
 
 namespace detail {
 
@@ -132,6 +135,34 @@ struct RegisterBlock {
     std::string_view                           paramPack;    // e.g. "([T], [U])"
     std::vector<std::vector<std::string_view>> expansions;   // e.g. [float, double], [int] => expansions = { {"float","double"}, {"int"} }
 };
+
+struct BlockGraph {
+    std::string           type;
+    std::string           role;
+    std::filesystem::path file;
+};
+
+static std::expected<BlockGraph, std::string> parseBlockGraphMacro(std::string_view line, const std::filesystem::path& headerDirectory) {
+    const std::size_t open  = line.find('(', line.find(kGraphMacro));
+    const std::size_t close = line.rfind(')');
+    if (open == std::string_view::npos || close == std::string_view::npos || close <= open) {
+        return std::unexpected("expected GR_BLOCK_GRAPH(type, role, \"file\")");
+    }
+    const auto parts = detail::splitTopLevelCommaSeparatedValues(line.substr(open + 1, close - open - 1));
+    if (!parts.has_value() || parts->size() != 3UZ || (*parts)[2].size() < 3UZ || !(*parts)[2].starts_with('"') || !(*parts)[2].ends_with('"')) {
+        return std::unexpected("expected GR_BLOCK_GRAPH(type, role, \"file\")");
+    }
+    std::string_view role = (*parts)[1];
+    if (const std::size_t scope = role.rfind("::"); scope != std::string_view::npos) {
+        role.remove_prefix(scope + 2UZ);
+    }
+    const std::filesystem::path file = std::filesystem::absolute(headerDirectory / (*parts)[2].substr(1, (*parts)[2].size() - 2)).lexically_normal();
+    std::error_code             error;
+    if (const auto size = std::filesystem::file_size(file, error); error || size == 0U) {
+        return std::unexpected(std::format("graph file '{}' is missing or empty", file.string()));
+    }
+    return BlockGraph{std::string((*parts)[0]), std::string(role), file};
+}
 
 std::ofstream openFile(std::string fileName) {
     std::cout << std::format("\t=> Generating file: '{}'\n", fileName);
@@ -287,9 +318,28 @@ int main(int argc, char** argv) try {
     int  macroCount = 0UZ;
     int  fileCount  = 0UZ;
 
-    std::string line;
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(fin, line);) {
+        lines.push_back(std::move(line));
+    }
+
+    std::vector<BlockGraph> graphs;
+    for (const std::string& line : lines) {
+        const auto trimmed = detail::trim(line);
+        if (trimmed.starts_with("//") || !trimmed.contains(kGraphMacro) || trimmed.starts_with("#define")) {
+            continue;
+        }
+        auto graph = parseBlockGraphMacro(trimmed, options.headerPath.parent_path());
+        if (!graph.has_value()) {
+            throw std::format("{}: {}", options.headerPath.string(), graph.error());
+        }
+        graphs.push_back(std::move(*graph));
+    }
+    std::vector<std::string> definedGraphTypes;
+    std::vector<std::string> attachedGraphTypes;
+
     std::size_t lineNum = 0UZ;
-    while (std::getline(fin, line)) {
+    for (const std::string& line : lines) {
         lineNum++;
         auto       trimmed = detail::trim(line);
         const auto marker  = std::ranges::find_if(kMarkers, [&trimmed](const Marker& candidate) { return trimmed.contains(candidate.macroName); });
@@ -312,9 +362,43 @@ int main(int argc, char** argv) try {
             const std::string templateName = std::format("{}{}", info.templateName, replaced.empty() ? "" : std::format("<{}>", replaced));
             return std::pair{templateName, finalName};
         };
-        const auto entryFor = [&typeAndNameFor](const std::vector<std::string_view>& vars) {
+        std::vector<std::size_t> graphIndices;
+        for (std::size_t i = 0UZ; marker->kind == RegistrationKind::block && i < graphs.size(); ++i) {
+            if (graphs[i].type == info.templateName) {
+                graphIndices.push_back(i);
+            }
+        }
+        const std::string graphTable = graphIndices.empty() ? std::string{} : std::format("gr_module_{}_graphs_{}_{}", options.moduleCid, stem, graphIndices.front());
+        const std::string graphArray = std::format("std::array<gr::module::GraphFacts, {}>", graphIndices.size());
+        if (!graphTable.empty()) {
+            attachedGraphTypes.emplace_back(info.templateName);
+        }
+        const auto entryFor = [&typeAndNameFor, &graphTable](const std::vector<std::string_view>& vars) {
             const auto [templateName, finalName] = typeAndNameFor(vars);
-            return std::format("gr::module::instanceEntry<{}, \"{}\">()", templateName, finalName);
+            const std::string facts              = graphTable.empty() ? std::string{} : std::format("gr::module::kTypeFacts<{}, {}>", templateName, graphTable);
+            return std::format("gr::module::instanceEntry<{}, \"{}\">({})", templateName, finalName, facts);
+        };
+        // the declaration of the type's graph table, preceded in one unit by its definition
+        const auto graphLines = [&]() {
+            std::string declaration = std::format("[[gnu::visibility(\"hidden\")]] extern const {} {};\n", graphArray, graphTable);
+            if (std::ranges::contains(definedGraphTypes, info.templateName)) {
+                return declaration;
+            }
+            definedGraphTypes.emplace_back(info.templateName);
+            std::string files;
+            std::string table;
+            for (const std::size_t i : graphIndices) {
+                files += std::format("constexpr unsigned char kGraphFile{0}[] = {{\n#embed \"{1}\"\n}};\n"
+                                     "constexpr auto          kGraphPacked{0} = gr::compression::gzip<std::bit_cast<std::array<std::byte, sizeof(kGraphFile{0})>>(kGraphFile{0}), gr::compression::CompressionLevel::fast>();\n",
+                    i, graphs[i].file.generic_string());
+                table += std::format("    gr::module::GraphFacts{{.role = gr::module::GraphRole::{}, .name = \"{}\", .gzipped = kGraphPacked{}}},\n", graphs[i].role, graphs[i].file.stem().string(), i);
+            }
+            return std::format("#include <bit>\n#include <gnuradio-4.0/Compression.hpp>\n"
+                               "#if defined(__clang__)\n#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-Wc23-extensions\"\n#else\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wc++26-extensions\"\n#endif\n"
+                               "namespace {{\n{}}} // namespace\n"
+                               "#if defined(__clang__)\n#pragma clang diagnostic pop\n#else\n#pragma GCC diagnostic pop\n#endif\n"
+                               "{}extern const {} {}{{\n{}}};\n",
+                files, declaration, graphArray, graphTable, table);
         };
 
         const auto  combos = cartesianProduct(info.expansions);
@@ -363,6 +447,9 @@ int main(int argc, char** argv) try {
             std::ofstream unit = openFile(outFileBase + ".cpp");
             unit << std::format("// auto-generated by {}, do not edit.\n", commandPath.string());
             unit << std::format("#include <array>\n#include <gnuradio-4.0/ModuleDescriptor.hpp>\n#include \"{0}\" // for details: {0}:{1}\n\n", options.headerPath.string(), lineNum);
+            if (!graphTable.empty()) {
+                unit << graphLines();
+            }
             unit << std::format("[[gnu::visibility(\"hidden\")]] extern const {} {}{{\n", arrayType, unitSymbol);
             for (std::size_t comboIdx = batchStart; comboIdx < batchEnd; ++comboIdx) {
                 unit << std::format("    {},\n", entryFor(combos[comboIdx]));
@@ -403,6 +490,10 @@ static_assert(kFactsSize <= gr::module::kMaxMetadataSize, "the facts of this uni
 
         macroCount++;
         std::cout << std::endl;
+    }
+
+    if (const auto unused = std::ranges::find_if(graphs, [&attachedGraphTypes](const BlockGraph& graph) { return !std::ranges::contains(attachedGraphTypes, graph.type); }); unused != graphs.end()) {
+        throw std::format("{}: GR_BLOCK_GRAPH names '{}', which no GR_REGISTER_BLOCK of this header registers", options.headerPath.string(), unused->type);
     }
 
     std::cout << std::format("parse_registrations: Wrote {} file(s) for {} macro definition(s).\n", fileCount, macroCount);

@@ -1,0 +1,15 @@
+blocks:
+  - id: gr::testing::ConstantSource<float32>
+    parameters:
+      name: source
+      n_samples_max: !!uint32 16
+  - id: gr::basic::Repeat<float32>
+    parameters:
+      name: repeat
+      n: !!uint32 3
+  - id: gr::testing::CountingSink<float32>
+    parameters:
+      name: sink
+connections:
+  - [source, 0, repeat, 0]
+  - [repeat, 0, sink, 0]
