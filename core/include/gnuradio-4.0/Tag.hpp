@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception> // for std::terminate
 #include <limits>
 #include <memory> // for std::construct_at / std::destroy_at / std::uses_allocator
@@ -253,6 +255,22 @@ inline void setAcquisitionFlag(property_map& map, std::string_view flag) {
     flags.insert_or_assign(flag, true);
     details.insert_or_assign(std::string_view{kAcquisitionFlags.key()}, std::move(flags));
     map.insert_or_assign(key, std::move(details));
+}
+
+/** the time [ns] of a frame start `samplesAfterFrameStart` samples before a sample dated `sampleTimeNs`, at `sampleRate` [Hz]; unchanged at an unknown rate (0), saturated at the ends of the uint64 range */
+[[nodiscard]] inline std::uint64_t timeOfFrameStart(std::uint64_t sampleTimeNs, std::ptrdiff_t samplesAfterFrameStart, float sampleRate) noexcept {
+    if (!(sampleRate > 0.f)) {
+        return sampleTimeNs;
+    }
+    constexpr std::uint64_t kLatestNs = std::numeric_limits<std::uint64_t>::max();
+    const double            shiftNs   = std::round(static_cast<double>(samplesAfterFrameStart) * 1e9 / static_cast<double>(sampleRate));
+    if (shiftNs >= static_cast<double>(sampleTimeNs)) {
+        return 0U;
+    }
+    if (-shiftNs >= static_cast<double>(kLatestNs - sampleTimeNs)) {
+        return kLatestNs;
+    }
+    return shiftNs >= 0. ? sampleTimeNs - static_cast<std::uint64_t>(shiftNs) : sampleTimeNs + static_cast<std::uint64_t>(-shiftNs);
 }
 
 } // namespace tag

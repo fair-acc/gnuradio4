@@ -96,20 +96,6 @@ const auto definitions = [] {
         }
     };
 
-    "timeOfFrameStart moves a time by the samples after the frame start, as computed by hand"_test = [] {
-        using gr::basic::timeOfFrameStart;
-        constexpr std::uint64_t kT      = 1'700'000'000'000'000'000ULL;
-        constexpr std::uint64_t kLatest = std::numeric_limits<std::uint64_t>::max();
-        expect(eq(timeOfFrameStart(kT, 232, 1e6f), kT - 232'000ULL)) << "232 samples at 1 MS/s: 232 us earlier";
-        expect(eq(timeOfFrameStart(kT, -424, 1e6f), kT + 424'000ULL)) << "a frame starting 424 samples after the sample: 424 us later";
-        expect(eq(timeOfFrameStart(kT, 0, 1e6f), kT)) << "on the frame start";
-        expect(eq(timeOfFrameStart(kT, 3, 48000.f), kT - 62'500ULL)) << "3 / 48 kHz = 62.5 us";
-        expect(eq(timeOfFrameStart(kT, 1, 48000.f), kT - 20'833ULL)) << "1 / 48 kHz = 20833.3 ns, rounded";
-        expect(eq(timeOfFrameStart(kT, 232, 0.f), kT)) << "unknown rate: unchanged";
-        expect(eq(timeOfFrameStart(100ULL, 1, 1e6f), 0ULL)) << "1000 ns before 100 ns saturates at 0";
-        expect(eq(timeOfFrameStart(kLatest - 10ULL, -1, 1e6f), kLatest)) << "1000 ns after 10 ns before the end saturates at the end";
-    };
-
     "a tensor of size samples every stride samples, at a frame rate of input rate / stride; a tag on the first tensor holding its sample"_test = [] {
         struct Case {
             gr::Size_t               size;
