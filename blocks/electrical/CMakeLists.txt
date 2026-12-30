@@ -1,6 +1,6 @@
 add_library(gr-electrical INTERFACE)
 add_library(gnuradio4::gr-electrical ALIAS gr-electrical)
-target_link_libraries(gr-electrical INTERFACE gnuradio4::gnuradio-core gnuradio4::gnuradio-algorithm)
+target_link_libraries(gr-electrical INTERFACE gnuradio4::gnuradio-core)
 target_include_directories(gr-electrical INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/>
                                                    $<INSTALL_INTERFACE:include/>)
 install(TARGETS gr-electrical EXPORT gnuradio4Targets)
@@ -12,7 +12,7 @@ gr_add_block_library(
   MODULE gr-electrical
   MAKE_SHARED_LIBRARY MAKE_PLUGIN
   HEADERS include/gnuradio-4.0/electrical/PowerEstimators.hpp
-  LINK_LIBRARIES gnuradio4::gr-basic gr-electrical)
+  LINK_LIBRARIES gr-electrical)
 
 # the tests use the header-only interface target, not the shared block library, so they must build wherever testing is
 # on -- including a SYCL configuration, which is BUILD_SHARED_LIBS=OFF and so has no `...Shared` target. Gating them on

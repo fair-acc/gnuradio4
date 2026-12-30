@@ -2,266 +2,390 @@
 #define POWERESTIMATORS_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
+#include <format>
+#include <limits>
 #include <numbers>
+#include <numeric>
+#include <span>
+#include <tuple>
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockGlyphs.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
-
-#include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
-#include <gnuradio-4.0/basic/StreamToDataSet.hpp>
+#include <gnuradio-4.0/device/ParallelFor.hpp>
+#include <gnuradio-4.0/meta/DeviceAnnotations.hpp>
 #include <gnuradio-4.0/meta/UncertainValue.hpp>
 
 namespace gr::electrical {
 
-GR_REGISTER_BLOCK("gr::electrical::ThreePhasePowerMetrics", gr::electrical::PowerMetrics, ([T], 3UZ), [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
-GR_REGISTER_BLOCK("gr::electrical::SinglePhasePowerMetrics", gr::electrical::PowerMetrics, ([T], 1UZ), [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
+/** one phase's sums over the part of a measurement window summed so far; `fundamental` is Σ x·e^{-jωn}, n counted from the window's first sample, `variance` Σ of the samples' squared uncertainties */
+struct PhaseSums {
+    double               voltage = 0., current = 0., voltageSquares = 0., currentSquares = 0., products = 0.;
+    double               voltageVariance = 0., currentVariance = 0.;
+    std::complex<double> voltageFundamental{}, currentFundamental{};
+};
 
-template<typename T, std::size_t nPhases>
-requires(std::floating_point<T> or std::is_arithmetic_v<meta::fundamental_base_value_type_t<T>>)
-struct PowerMetrics : Block<PowerMetrics<T, nPhases>, Resampling<100U, 1UZ, false>> {
-    using TParent     = Block<PowerMetrics<T, nPhases>, Resampling<100U, 1UZ, false>>;
-    using Description = Doc<R""(@brief PowerMetrics
+template<typename T>
+using PhasorOf = std::conditional_t<UncertainValueLike<T>, UncertainValue<std::complex<meta::fundamental_base_value_type_t<T>>>, std::complex<meta::fundamental_base_value_type_t<T>>>;
 
-Computes per-phase active power (P), reactive power (Q), apparent power (S), RMS voltage (U_rms), and RMS current (I_rms)
-for single-phase or multi-phase electrical systems. It processes voltage and current inputs,
-applies low-pass filters to calculate average values, and outputs decimated results at a specified rate.
+/** adds `count` samples of one phase, the first `firstAngle` and each next `step` further into the fundamental's period [rad] */
+template<typename T>
+GR_DEVICE_FN void addSamples(PhaseSums& sums, const T* voltage, const T* current, std::size_t count, double firstAngle, double step) noexcept {
+    const std::complex<double> stepRotation(std::cos(step), -std::sin(step));
+    std::complex<double>       rotation(std::cos(firstAngle), -std::sin(firstAngle));
+    for (std::size_t n = 0UZ; n < count; ++n) {
+        const double u = static_cast<double>(gr::value(voltage[n]));
+        const double i = static_cast<double>(gr::value(current[n]));
+        sums.voltage += u;
+        sums.current += i;
+        sums.voltageSquares += u * u;
+        sums.currentSquares += i * i;
+        sums.products += u * i;
+        sums.voltageFundamental += u * rotation;
+        sums.currentFundamental += i * rotation;
+        if constexpr (UncertainValueLike<T>) {
+            const double sigmaU = static_cast<double>(gr::uncertainty(voltage[n]));
+            const double sigmaI = static_cast<double>(gr::uncertainty(current[n]));
+            sums.voltageVariance += sigmaU * sigmaU;
+            sums.currentVariance += sigmaI * sigmaI;
+        }
+        rotation *= stepRotation;
+    }
+}
 
-[0] "IEEE Standard Definitions for the Measurement of Electric Power Quantities Under Sinusoidal, Nonsinusoidal,
-    Balanced, or Unbalanced Conditions," in IEEE Std 1459-2010 (Revision of IEEE Std 1459-2000), vol., no., pp.1-50,
-    19 March 2010, doi: 10.1109/IEEESTD.2010.5439063, https://ieeexplore.ieee.org/document/5439063
-)"">;
+template<typename T>
+struct PhaseResults {
+    T           rmsVoltage, rmsCurrent, activePower, reactivePower, apparentPower, powerFactor;
+    PhasorOf<T> voltagePhasor, currentPhasor;
+};
+
+/**
+ * one phase's results from the sums of a window of `windowLength` samples; `acCoupling` removes the window's means first.
+ * an uncertainty constant over the window propagates exactly to first order, σ_u, σ_i per sample:
+ * σ(U_rms) = σ_u/√N, σ(P) = σ(S) = √((σ_u² I² + σ_i² U²)/N), σ(PF) = √((1 − PF²)(σ_u²/U² + σ_i²/I²)/N), σ(Q₁) = √((σ_u² |I₁|² + σ_i² |U₁|²)/N), σ of a phasor's real and imaginary part σ/√N
+ */
+template<typename T>
+GR_DEVICE_FN PhaseResults<T> resultsOf(const PhaseSums& sums, double windowLength, bool acCoupling) noexcept {
+    using TValue                                = meta::fundamental_base_value_type_t<T>;
+    const double               dcShare          = acCoupling ? 1. : 0.;
+    const double               meanU            = sums.voltage / windowLength;
+    const double               meanI            = sums.current / windowLength;
+    const double               squareU          = std::max(0., sums.voltageSquares / windowLength - dcShare * meanU * meanU);
+    const double               squareI          = std::max(0., sums.currentSquares / windowLength - dcShare * meanI * meanI);
+    const double               power            = sums.products / windowLength - dcShare * meanU * meanI;
+    const double               rmsU             = std::sqrt(squareU);
+    const double               rmsI             = std::sqrt(squareI);
+    const double               factor           = power / (rmsU * rmsI);
+    const std::complex<double> phasorU          = std::numbers::sqrt2 / windowLength * sums.voltageFundamental;
+    const std::complex<double> phasorI          = std::numbers::sqrt2 / windowLength * sums.currentFundamental;
+    const double               varianceU        = sums.voltageVariance / (windowLength * windowLength); // σ_u²/N
+    const double               varianceI        = sums.currentVariance / (windowLength * windowLength);
+    const double               powerUncertainty = std::sqrt(varianceU * squareI + varianceI * squareU);
+    const auto                 withUncertainty  = [](double value, double uncertainty) {
+        if constexpr (UncertainValueLike<T>) {
+            return T{static_cast<TValue>(value), static_cast<TValue>(uncertainty)};
+        } else {
+            return static_cast<T>(value);
+        }
+    };
+    const auto phasorWithUncertainty = [](std::complex<double> value, double uncertainty) {
+        const std::complex<TValue> narrowed(static_cast<TValue>(value.real()), static_cast<TValue>(value.imag()));
+        if constexpr (UncertainValueLike<T>) {
+            return PhasorOf<T>{narrowed, std::complex<TValue>(static_cast<TValue>(uncertainty), static_cast<TValue>(uncertainty))};
+        } else {
+            return narrowed;
+        }
+    };
+    return PhaseResults<T>{
+        .rmsVoltage    = withUncertainty(rmsU, std::sqrt(varianceU)),
+        .rmsCurrent    = withUncertainty(rmsI, std::sqrt(varianceI)),
+        .activePower   = withUncertainty(power, powerUncertainty),
+        .reactivePower = withUncertainty(phasorU.imag() * phasorI.real() - phasorU.real() * phasorI.imag(), std::sqrt(varianceU * std::norm(phasorI) + varianceI * std::norm(phasorU))),
+        .apparentPower = withUncertainty(rmsU * rmsI, powerUncertainty),
+        .powerFactor   = withUncertainty(factor, std::sqrt(std::max(0., 1. - factor * factor) * (varianceU / squareU + varianceI / squareI))),
+        .voltagePhasor = phasorWithUncertainty(phasorU, std::sqrt(varianceU)),
+        .currentPhasor = phasorWithUncertainty(phasorI, std::sqrt(varianceI)),
+    };
+}
+
+GR_REGISTER_BLOCK(gr::electrical::PowerMetrics, [T], [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
+
+template<typename T>
+requires std::floating_point<meta::fundamental_base_value_type_t<T>>
+struct PowerMetrics : Block<PowerMetrics<T>, NoTagPropagation, Reshaping> {
+    using Description = Doc<R""(Per-phase RMS voltage and current, active, reactive and apparent power, power factor and fundamental phasors, one result per window of whole periods.
+
+The inputs carry tensors of shape [K phases, N samples], N varying from tensor to tensor; each closed window gives one tensor of shape [K] on every output, at `sample_rate` / window samples.
+
+- **window**: `window_periods` periods of `fundamental_frequency`, rounded to whole samples, contiguous and not overlapping, as the IEC 61000-4-30 measurement interval (10 periods at 50 Hz, 12 at 60 Hz) but at the set frequency, not the measured one: off it, Q₁ reads low and a balanced system shows unbalance, at 10 periods 0.13 % and 0.1 % for 0.1 Hz off, 3.2 % and 0.5 % for 0.5 Hz.
+- **`ac_coupling`**: removes each window's mean from voltage and current, e.g. an ADC offset; without it a DC share counts, as a magnet's R·I².
+- **active power** P is the mean of u·i, **apparent power** S = U_rms·I_rms, **power factor** P/S, NaN where S is 0; **reactive power** Q₁ = Im(U₁·I₁\*) of the fundamental phasors, positive when the current lags (IEEE Std 1459); the non-active power is √(S² − P²).
+- **phasors** U₁, I₁: the fundamental's RMS amplitude and phase, relative to the window's first sample, so phases compare within one window.
+- an uncertain sample's uncertainty reaches each result to first order, from the window's mean input variance.
+- a tag goes onto the result of the window holding its tensor's first sample, once if both inputs carry it, its `gr:trigger_time` moved to the window's first sample; a setting that changes the window, or a restart, discards the open one.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kPowerMetrics>;
-    // ports
-    std::vector<PortIn<T>> U{nPhases};
-    std::vector<PortIn<T>> I{nPhases};
 
-    std::vector<PortOut<T>> P{nPhases}; // active power (in-phase)
-    std::vector<PortOut<T>> Q{nPhases}; // reactive power (i.e. 90-degree out of phase component)
-    std::vector<PortOut<T>> S{nPhases}; // apparent power (i.e. U*I)
-    std::vector<PortOut<T>> U_rms{nPhases};
-    std::vector<PortOut<T>> I_rms{nPhases};
+    using TPhasor = PhasorOf<T>;
 
-    // settings
-    gr::SampleRate                                                                                                 sample_rate{10'000.f};
-    Annotated<float, "high pass", Unit<"Hz">, Doc<"AC-input coupling (rejects ADC DC-bias)">>                      high_pass{2.f};
-    Annotated<float, "low pass", Unit<"Hz">, Doc<"Upper Low-Pass Frequency">>                                      low_pass{90.f};
-    Annotated<gr::Size_t, "decimation", Doc<"1: none, i.e. preserving the relationship: N_out = N_in/decimation">> decimation{100U};
+    TensorPortIn<T>                  voltage;
+    TensorPortIn<T>                  current;
+    TensorPortOut<T, Optional>       rmsVoltage;
+    TensorPortOut<T, Optional>       rmsCurrent;
+    TensorPortOut<T, Optional>       activePower;
+    TensorPortOut<T, Optional>       reactivePower;
+    TensorPortOut<T, Optional>       apparentPower;
+    TensorPortOut<T, Optional>       powerFactor;
+    TensorPortOut<TPhasor, Optional> voltagePhasor;
+    TensorPortOut<TPhasor, Optional> currentPhasor;
 
-    GR_MAKE_REFLECTABLE(PowerMetrics, U, I, P, Q, S, U_rms, I_rms, sample_rate, high_pass, low_pass, decimation);
+    gr::SampleRate                                                                                                                                                                                      sample_rate{1000.f};
+    Annotated<float, "fundamental frequency", Unit<"Hz">, Doc<"nominal frequency of the fundamental">, Limits<0.f, std::numeric_limits<float>::max(), [](float frequency) { return 0.f < frequency; }>> fundamental_frequency = 50.f;
+    Annotated<gr::Size_t, "window periods", Doc<"whole periods of the fundamental per result">, Limits<gr::Size_t{1}, std::numeric_limits<gr::Size_t>::max()>>                                          window_periods        = 10U;
+    Annotated<bool, "AC coupling", Doc<"removes each window's mean (DC) from voltage and current">>                                                                                                     ac_coupling           = true;
 
-    // private state for exponential moving average (EMA)
-    using FilterImpl = std::conditional_t<UncertainValueLike<T>, filter::ErrorPropagatingFilter<T>, filter::Filter<meta::fundamental_base_value_type_t<T>>>;
+    GR_MAKE_REFLECTABLE(PowerMetrics, voltage, current, rmsVoltage, rmsCurrent, activePower, reactivePower, apparentPower, powerFactor, voltagePhasor, currentPhasor, sample_rate, fundamental_frequency, window_periods, ac_coupling);
 
-    std::array<FilterImpl, nPhases> _hpVoltage;
-    std::array<FilterImpl, nPhases> _hpCurrent;
+    std::size_t               _windowSamples    = 0UZ;
+    double                    _radiansPerSample = 0.;
+    std::size_t               _summedSamples    = 0UZ; // of the open window
+    std::size_t               _summedOfTensor   = 0UZ; // of the front input tensor, which a full output left unfinished
+    std::vector<PhaseSums>    _sums;                   // one per phase; K is set by the first tensor
+    std::vector<property_map> _windowTags;             // published with the open window's result
 
-    std::array<FilterImpl, nPhases> _lpVoltageSquared;
-    std::array<FilterImpl, nPhases> _lpCurrentSquared;
-    std::array<FilterImpl, nPhases> _lpActivePower;
+    std::expected<void, gr::Error> start() {
+        _summedOfTensor = 0UZ;
+        _sums.clear();
+        _windowTags.clear();
+        _windowSamples = 0UZ;
+        return settingsChanged({}, {});
+    }
 
-    [[nodiscard]] std::expected<void, gr::Error> initFilters() {
-        using namespace gr::filter;
-        using ValueType = meta::fundamental_base_value_type_t<T>;
-        using Sections  = std::vector<FilterCoefficients<ValueType>>;
+    work::Status processBulk(InputSpanLike auto& voltages, InputSpanLike auto& currents, OutputSpanLike auto&... outputs) { return processBulk(gr::device::hostBackend(), voltages, currents, outputs...); }
 
-        const double                             cutoffFrequency = std::min(0.5 * (static_cast<double>(sample_rate) / static_cast<double>(decimation)), static_cast<double>(low_pass.value));
-        const std::expected<Sections, gr::Error> lowPass         = iir::designFilter<ValueType>(Type::LOWPASS, FilterParameters{.order = 2UZ, .fLow = cutoffFrequency, .fs = static_cast<double>(sample_rate)}, iir::Design::BUTTERWORTH);
-        const std::expected<Sections, gr::Error> highPass        = high_pass > 0.f ? iir::designFilter<ValueType>(Type::HIGHPASS, FilterParameters{.order = 2UZ, .fHigh = static_cast<double>(high_pass), .fs = static_cast<double>(sample_rate)}, iir::Design::BUTTERWORTH) : Sections{};
-        if (!lowPass || !highPass) {
-            return std::unexpected((lowPass ? highPass : lowPass).error());
+    work::Status processBulk(gr::device::DeviceContext& ctx, InputSpanLike auto& voltages, InputSpanLike auto& currents, OutputSpanLike auto&... outputs) {
+        static_assert(sizeof...(outputs) == 8UZ);
+        const std::size_t capacity = std::min({static_cast<std::size_t>(outputs.size())...});
+        const auto        refuse   = [this](std::string_view reason) {
+            this->emitErrorMessage("processBulk()", reason);
+            this->requestStop();
+        };
+        std::size_t             consumed = 0UZ;
+        std::size_t             emitted  = 0UZ;
+        bool                    failed   = false;
+        device::DeviceBuffer    scratch{};
+        PhaseSums*              sums = nullptr;
+        const gr::on_scope_exit release{[&] {
+            if (sums != nullptr && !ctx.peekDeviceError()) {
+                ctx.deallocate(scratch);
+            }
+        }};
+        for (; consumed < voltages.size() && !failed; ++consumed) {
+            const auto& voltageTensor = voltages[consumed];
+            const auto& currentTensor = currents[consumed];
+            if (voltageTensor.rank() != 2UZ || !std::ranges::equal(voltageTensor.extents(), currentTensor.extents()) || voltageTensor.extent(0UZ) == 0UZ) [[unlikely]] {
+                refuse("voltage and current must be tensors of one shape [K phases, N samples], K > 0");
+                break;
+            }
+            const std::size_t nPhases  = voltageTensor.extent(0UZ);
+            const std::size_t nSamples = voltageTensor.extent(1UZ);
+            if (_sums.empty()) {
+                _sums.resize(nPhases);
+            } else if (_sums.size() != nPhases) [[unlikely]] {
+                refuse(std::format("the number of phases changed from {} to {}", _sums.size(), nPhases));
+                break;
+            }
+            if (sums == nullptr) {
+                scratch = ctx.allocateShared<PhaseSums>(nPhases);
+                sums    = scratch.template devicePointer<PhaseSums>();
+                if (sums == nullptr) [[unlikely]] {
+                    refuse("could not allocate the window sums");
+                    break;
+                }
+                std::ranges::copy(_sums, sums);
+            }
+            if (_summedOfTensor == 0UZ) {
+                collectTags(voltages, consumed);
+                collectTags(currents, consumed);
+            }
+
+            while (_summedOfTensor < nSamples) {
+                const std::size_t part   = std::min(nSamples - _summedOfTensor, _windowSamples - _summedSamples);
+                const bool        closes = _summedSamples + part == _windowSamples;
+                if (closes && emitted == capacity) {
+                    break;
+                }
+                const T* const voltageData = voltageTensor.data() + _summedOfTensor;
+                const T* const currentData = currentTensor.data() + _summedOfTensor;
+                const double   firstAngle  = _radiansPerSample * static_cast<double>(_summedSamples);
+                const double   step        = _radiansPerSample;
+                gr::device::parallelFor(ctx, nPhases, [=] GR_DEVICE_LAMBDA(std::size_t phase) { addSamples(sums[phase], voltageData + phase * nSamples, currentData + phase * nSamples, part, firstAngle, step); });
+                if (ctx.pollDeviceError()) {
+                    failed = true;
+                    break;
+                }
+                _summedOfTensor += part;
+                _summedSamples += part;
+                if (!closes) {
+                    continue;
+                }
+
+                const std::array<std::size_t, 1UZ> shape{nPhases};
+                auto                               results = std::tuple{gr::emit(*this, outputs, emitted, shape)...};
+                if (!std::apply([](const auto&... result) { return (result.has_value() && ...); }, results)) {
+                    failed = true;
+                    break;
+                }
+                const auto [rmsU, rmsI, p, q, s, pf, u1, i1] = std::apply([](auto&... result) { return std::tuple{result->data()...}; }, results);
+                const double windowLength                    = static_cast<double>(_windowSamples);
+                const bool   acCoupling                      = ac_coupling;
+                gr::device::parallelFor(ctx, nPhases, [=] GR_DEVICE_LAMBDA(std::size_t phase) {
+                    const PhaseResults<T> result = resultsOf<T>(sums[phase], windowLength, acCoupling);
+                    rmsU[phase]                  = result.rmsVoltage;
+                    rmsI[phase]                  = result.rmsCurrent;
+                    p[phase]                     = result.activePower;
+                    q[phase]                     = result.reactivePower;
+                    s[phase]                     = result.apparentPower;
+                    pf[phase]                    = result.powerFactor;
+                    u1[phase]                    = result.voltagePhasor;
+                    i1[phase]                    = result.currentPhasor;
+                    sums[phase]                  = PhaseSums{};
+                });
+                if (ctx.pollDeviceError()) {
+                    failed = true;
+                    break;
+                }
+                for (const property_map& tag : _windowTags) {
+                    (outputs.publishTag(tag, emitted), ...);
+                }
+                _windowTags.clear();
+                _summedSamples = 0UZ;
+                ++emitted;
+            }
+            std::ranges::copy(std::span<const PhaseSums>(sums, nPhases), _sums.begin());
+            if (_summedOfTensor < nSamples) {
+                break; // the outputs are full; this tensor is finished by a later call
+            }
+            _summedOfTensor = 0UZ;
         }
+        std::ignore = voltages.consume(consumed);
+        std::ignore = currents.consume(consumed);
+        (outputs.publish(emitted), ...);
+        return failed ? work::Status::ERROR : work::Status::OK;
+    }
 
-        const auto     hpFilterInit = [&](auto) { return highPass->empty() ? FilterImpl() : FilterImpl(*highPass); };
-        constexpr auto indices      = std::views::iota(0UZ, nPhases);
-        std::ranges::transform(indices, _hpVoltage.begin(), hpFilterInit);
-        std::ranges::transform(indices, _hpCurrent.begin(), hpFilterInit);
-
-        if constexpr (not TParent::ResamplingControl::kIsConst) {
-            this->input_chunk_size = decimation;
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        const double samplesPerPeriod = static_cast<double>(sample_rate) / static_cast<double>(fundamental_frequency);
+        if (!(samplesPerPeriod > 2.)) {
+            return std::unexpected(gr::Error(std::format("sample_rate {} Hz must exceed twice the fundamental_frequency {} Hz", static_cast<float>(sample_rate), fundamental_frequency.value)));
         }
-
-        const auto lpFilterInit = [&](auto) { return FilterImpl(*lowPass); };
-
-        std::ranges::transform(indices, _lpVoltageSquared.begin(), lpFilterInit);
-        std::ranges::transform(indices, _lpCurrentSquared.begin(), lpFilterInit);
-        std::ranges::transform(indices, _lpActivePower.begin(), lpFilterInit);
+        const auto   windowSamples    = static_cast<std::size_t>(std::llround(samplesPerPeriod * static_cast<double>(window_periods)));
+        const double radiansPerSample = 2. * std::numbers::pi / samplesPerPeriod;
+        const bool   windowChanged    = windowSamples != _windowSamples || radiansPerSample != _radiansPerSample;
+        if (windowChanged) {
+            _windowSamples    = windowSamples;
+            _radiansPerSample = radiansPerSample;
+            _summedSamples    = 0UZ;
+            std::ranges::fill(_sums, PhaseSums{});
+        }
+        if (windowChanged || newSettings.contains("sample_rate")) { // a rate and a fundamental changed in proportion keep the window, not its rate
+            announceWindowRate();
+        }
         return {};
     }
 
-    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { return initFilters(); }
-
-    template<typename TInputSpanType, typename TOutputSpanType>
-    constexpr work::Status processBulk(std::span<TInputSpanType>& voltage, std::span<TInputSpanType>& current,                         // inputs
-        std::span<TOutputSpanType>& activePower, std::span<TOutputSpanType>& reactivePower, std::span<TOutputSpanType>& apparentPower, // power outputs
-        std::span<TOutputSpanType>& rmsVoltage, std::span<TOutputSpanType>& rmsCurrent) {
-        for (std::size_t phaseIdx = 0UZ; phaseIdx < nPhases; ++phaseIdx) {                      // process each phase
-            for (std::size_t i = 0UZ; i < voltage[phaseIdx].size(); ++i) {                      // iterate over samples
-                const T u_i = _hpVoltage[phaseIdx].processOne(gr::value(voltage[phaseIdx][i])); // removes DC-offset TODO: check uncertainty propagation
-                const T i_i = _hpCurrent[phaseIdx].processOne(gr::value(current[phaseIdx][i])); // removes DC-offset TODO: check uncertainty propagation
-
-                const T p_i    = u_i * i_i;                                         // instantaneous power
-                const T ema_p  = _lpActivePower[phaseIdx].processOne(p_i);          // update exponential moving average for power
-                const T ema_u2 = _lpVoltageSquared[phaseIdx].processOne(u_i * u_i); // update exponential moving average for voltage squared
-                const T ema_i2 = _lpCurrentSquared[phaseIdx].processOne(i_i * i_i); // update exponential moving average for current squared
-
-                if (i % static_cast<std::size_t>(decimation) == 0UZ) {
-                    const std::size_t outIdx = i / static_cast<std::size_t>(decimation);
-                    const T           u_rms  = math::sqrt(ema_u2);
-                    const T           i_rms  = math::sqrt(ema_i2);
-
-                    const T S_i = u_rms * i_rms;                                         // apparent power
-                    T       Q_i = math::sqrt(std::max(S_i * S_i - ema_p * ema_p, T(0))); // reactive power
-
-                    activePower[phaseIdx][outIdx]   = ema_p;
-                    reactivePower[phaseIdx][outIdx] = Q_i;
-                    apparentPower[phaseIdx][outIdx] = S_i;
-
-                    rmsVoltage[phaseIdx][outIdx] = u_rms;
-                    rmsCurrent[phaseIdx][outIdx] = i_rms;
+    // the tags of input tensor `index` as forwarding filters them, rates dropped and a trigger time moved to the open window's first sample, each once
+    void collectTags(InputSpanLike auto& input, std::size_t index) {
+        for (const auto& [relativeIndex, tagMap] : input.tags()) {
+            if (static_cast<std::size_t>(relativeIndex) != index) {
+                continue;
+            }
+            this->forwardedTag(tagMap.get(), [&](const auto& forwarded) {
+                property_map tag(forwarded);
+                std::ignore = tag.erase(gr::tag::kSampleRate.key());
+                std::ignore = tag.erase(gr::tag::kFrameRate.key());
+                if (const std::uint64_t* triggerTime = tag.get_if<std::uint64_t>(gr::tag::kTriggerTime.key())) {
+                    tag.insert_or_assign(gr::tag::kTriggerTime.key(), gr::tag::timeOfFrameStart(*triggerTime, static_cast<std::ptrdiff_t>(_summedSamples), static_cast<float>(sample_rate)));
                 }
-            }
+                if (!tag.empty() && !std::ranges::contains(_windowTags, tag)) {
+                    _windowTags.push_back(std::move(tag));
+                }
+            });
         }
+    }
 
-        return work::Status::OK;
+    void announceWindowRate() {
+        std::erase_if(_windowTags, [](const property_map& tag) { return tag.contains(gr::tag::kSampleRate.key()); });
+        _windowTags.push_back(property_map{{std::string(gr::tag::kSampleRate.key()), static_cast<float>(static_cast<double>(sample_rate) / static_cast<double>(_windowSamples))}});
     }
 };
 
-template<typename T>
-requires(std::floating_point<T> or std::is_arithmetic_v<meta::fundamental_base_value_type_t<T>>)
-using ThreePhasePowerMetrics = PowerMetrics<T, 3UZ>;
+GR_REGISTER_BLOCK(gr::electrical::SystemUnbalance, [T], [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
 
 template<typename T>
-requires(std::floating_point<T> or std::is_arithmetic_v<meta::fundamental_base_value_type_t<T>>)
-using SinglePhasePowerMetrics = PowerMetrics<T, 1UZ>;
+requires std::floating_point<meta::fundamental_base_value_type_t<T>>
+struct SystemUnbalance : Block<SystemUnbalance<T>> {
+    using Description = Doc<R""(Total active power and the voltage and current unbalance of a three-phase system, from the per-window phasors and active powers of `PowerMetrics`.
 
-GR_REGISTER_BLOCK("gr::electrical::SinglePhasePowerFactorCalculator", gr::electrical::PowerFactor, ([T], 1UZ), [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
-GR_REGISTER_BLOCK("gr::electrical::ThreePhasePowerFactorCalculator", gr::electrical::PowerFactor, ([T], 3UZ), [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
+- **unbalance**: negative- over positive-sequence magnitude of the fundamental, |X₂| / |X₁| · 100 % [1], the IEC 61000-4-30 supply voltage unbalance; rows 0, 1, 2 are phases a, b, c, b lagging a by 120°: a reversed sequence reads far above 100 %, no voltage as NaN.
+- **total active power**: the sum of `activePower` over its K phases, any K.
 
-template<typename T, std::size_t nPhases>
-requires(std::floating_point<T> or std::is_arithmetic_v<meta::fundamental_base_value_type_t<T>>)
-struct PowerFactor : gr::Block<PowerFactor<T, nPhases>> {
-    using Description = Doc<R""(@brief PowerFactor
-
-Calculates the power factor and phase angle for each phase using active power (P) and apparent power (S) inputs.
-It computes the power factor as cos(𝜙)=P/S, and the phase angle 𝜙=arccos(P/S), ensuring values are within valid ranges.
-)"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kPowerFactor>;
-    // ports
-    std::vector<PortIn<T>>  P{nPhases}; // active power
-    std::vector<PortIn<T>>  S{nPhases}; // apparent power
-    std::vector<PortOut<T>> power_factor{nPhases};
-    std::vector<PortOut<T>> phase{nPhases};
-
-    GR_MAKE_REFLECTABLE(PowerFactor, P, S, power_factor, phase);
-
-    template<typename TInputSpanType, typename TOutputSpanType>
-    constexpr work::Status processBulk(std::span<TInputSpanType> pIn, std::span<TInputSpanType> sIn, //
-        std::span<TOutputSpanType> powerFactorOut, std::span<TOutputSpanType> phaseAngle) {
-        for (std::size_t phaseIdx = 0; phaseIdx < nPhases; ++phaseIdx) {
-            const std::size_t n_samples = pIn[phaseIdx].size();
-
-            for (std::size_t n = 0; n < n_samples; ++n) {
-                T P_i = pIn[phaseIdx][n];
-                T S_i = sIn[phaseIdx][n];
-
-                T cos_phi = S_i != T(0) ? P_i / S_i : T(0); // avoid division by zero
-                cos_phi   = std::clamp(cos_phi, T(-1), T(1));
-
-                T phi = std::acos(gr::value(cos_phi));
-
-                powerFactorOut[phaseIdx][n] = cos_phi;
-                phaseAngle[phaseIdx][n]     = phi;
-            }
-        }
-
-        return work::Status::OK;
-    }
-};
-
-template<typename T>
-using SinglePhasePowerFactorCalculator = PowerFactor<T, 1>;
-
-template<typename T>
-using ThreePhasePowerFactorCalculator = PowerFactor<T, 3>;
-
-GR_REGISTER_BLOCK("gr::electrical::TwoPhaseSystemUnbalanceCalculator", gr::electrical::SystemUnbalance, ([T], 2UZ), [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
-GR_REGISTER_BLOCK("gr::electrical::ThreePhaseSystemUnbalanceCalculator", gr::electrical::SystemUnbalance, ([T], 3UZ), [ float, double, gr::UncertainValue<float>, gr::UncertainValue<double> ])
-
-template<typename T, std::size_t nPhases>
-requires((std::floating_point<T> or std::is_arithmetic_v<meta::fundamental_base_value_type_t<T>>) && (nPhases > 1)) // unbalance calculation requires at least two phases
-struct SystemUnbalance : Block<SystemUnbalance<T, nPhases>> {
-    using Description = Doc<R""(@brief SystemUnbalance
-
-Computes the total active power, voltage unbalance, and current unbalance in multi-phase systems. Unbalance percentages
-are calculated based on the maximum deviation from average RMS values across all phases.
-
-[0] IEC 61000-4-30 Electromagnetic compatibility (EMC) - Part 4-30:
-    Testing and measurement techniques - Power quality measurement methods, https://webstore.iec.ch/en/publication/21844
-)"">;
+[1] C. L. Fortescue, "Method of symmetrical co-ordinates applied to the solution of polyphase networks," Trans. AIEE, vol. 37, pt. II, pp. 1027–1140, 1918.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kSystemUnbalance>;
 
-    // ports
-    std::vector<PortIn<T>> voltage_rms_inputs{nPhases};  // U_rms_in
-    std::vector<PortIn<T>> current_rms_inputs{nPhases};  // I_rms_in
-    std::vector<PortIn<T>> active_power_inputs{nPhases}; // P_in
+    using TValue  = meta::fundamental_base_value_type_t<T>;
+    using TPhasor = PhasorOf<T>;
 
-    PortOut<T> total_active_power_output; // P_total_out
-    PortOut<T> voltage_unbalance_output;  // U_unbalance_out
-    PortOut<T> current_unbalance_output;  // I_unbalance_out
+    TensorPortIn<TPhasor> voltagePhasor;
+    TensorPortIn<TPhasor> currentPhasor;
+    TensorPortIn<T>       activePower;
+    PortOut<T>            totalActivePower;
+    PortOut<T>            voltageUnbalance;
+    PortOut<T>            currentUnbalance;
 
-    GR_MAKE_REFLECTABLE(SystemUnbalance, voltage_rms_inputs, current_rms_inputs, active_power_inputs, total_active_power_output, voltage_unbalance_output, current_unbalance_output);
+    GR_MAKE_REFLECTABLE(SystemUnbalance, voltagePhasor, currentPhasor, activePower, totalActivePower, voltageUnbalance, currentUnbalance);
 
-    template<typename TInputSpanType>
-    constexpr work::Status processBulk(std::span<TInputSpanType>& rmsUIn, std::span<TInputSpanType>& rmsIIn, std::span<TInputSpanType>& PIn, //
-        std::span<T>& totalP, std::span<T>& unbalancedU, std::span<T>& unbalancedI) {
-        const std::size_t n_samples = rmsUIn[0].size();
-
-        for (std::size_t n = 0; n < n_samples; ++n) {
-            T                      P_total = T(0);
-            std::array<T, nPhases> U_rms_values;
-            std::array<T, nPhases> I_rms_values;
-
-            for (std::size_t phaseIdx = 0; phaseIdx < nPhases; ++phaseIdx) {
-                U_rms_values[phaseIdx] = rmsUIn[phaseIdx][n];
-                I_rms_values[phaseIdx] = rmsIIn[phaseIdx][n];
-                P_total += PIn[phaseIdx][n];
-            }
-
-            // voltage unbalance
-            T U_avg      = std::accumulate(U_rms_values.begin(), U_rms_values.end(), T(0)) / static_cast<T>(nPhases);
-            T deltaU_max = std::transform_reduce(
-                U_rms_values.begin(), U_rms_values.end(), T(0), //
-                [](T a, T b) { return std::max(a, b); },        // reduction operator
-                [U_avg](T U_i) { return std::abs(gr::value(U_i - U_avg)); });
-
-            T VoltageUnbalance = gr::value(U_avg) > 0 ? (deltaU_max / U_avg) * T(100) : T(0);
-
-            // current Unbalance
-            T I_avg       = std::accumulate(I_rms_values.begin(), I_rms_values.end(), T(0)) / static_cast<T>(nPhases);
-            T Delta_I_max = *std::max_element(I_rms_values.begin(), I_rms_values.end(), //
-                [I_avg](T a, T b) { return std::abs(gr::value(a - I_avg)) < std::abs(gr::value(b - I_avg)); });
-            Delta_I_max   = std::abs(gr::value(Delta_I_max - I_avg));
-
-            T CurrentUnbalance = gr::value(I_avg) > 0 ? (Delta_I_max / I_avg) * T(100) : T(0);
-
-            // output values
-            totalP[n]      = P_total;
-            unbalancedU[n] = VoltageUnbalance;
-            unbalancedI[n] = CurrentUnbalance;
+    [[nodiscard]] std::tuple<T, T, T> processOne(const TensorView<TPhasor>& voltages, const TensorView<TPhasor>& currents, const TensorView<T>& powers) {
+        if (voltages.size() != 3UZ || currents.size() != 3UZ) [[unlikely]] {
+            this->emitErrorMessage("processOne()", std::format("unbalance needs the phasors of 3 phases, got {} and {}", voltages.size(), currents.size()));
+            this->requestStop();
+            const T undefined(std::numeric_limits<TValue>::quiet_NaN());
+            return {undefined, undefined, undefined};
         }
+        const T total = std::accumulate(powers.data(), powers.data() + powers.size(), T{});
+        return {total, unbalancePercent(voltages.data()), unbalancePercent(currents.data())};
+    }
 
-        return work::Status::OK;
+    // |X₂| / |X₁| · 100 of phases a, b, c with a = e^{j2π/3}: X₁ ∝ Xa + a Xb + a² Xc, X₂ ∝ Xa + a² Xb + a Xc
+    [[nodiscard]] static constexpr T unbalancePercent(const TPhasor* x) noexcept {
+        const auto real = [](const TPhasor& z) {
+            if constexpr (UncertainValueLike<T>) {
+                return T{z.value.real(), z.uncertainty.real()};
+            } else {
+                return z.real();
+            }
+        };
+        const auto imag = [](const TPhasor& z) {
+            if constexpr (UncertainValueLike<T>) {
+                return T{z.value.imag(), z.uncertainty.imag()};
+            } else {
+                return z.imag();
+            }
+        };
+        constexpr TValue c                 = TValue(-0.5);
+        constexpr TValue s                 = std::numbers::sqrt3_v<TValue> / TValue(2);
+        const T          positiveReal      = real(x[0]) + (c * real(x[1]) - s * imag(x[1])) + (c * real(x[2]) + s * imag(x[2]));
+        const T          positiveImaginary = imag(x[0]) + (s * real(x[1]) + c * imag(x[1])) + (c * imag(x[2]) - s * real(x[2]));
+        const T          negativeReal      = real(x[0]) + (c * real(x[1]) + s * imag(x[1])) + (c * real(x[2]) - s * imag(x[2]));
+        const T          negativeImaginary = imag(x[0]) + (c * imag(x[1]) - s * real(x[1])) + (s * real(x[2]) + c * imag(x[2]));
+        const T          negativeSquared   = gr::math::pow(negativeReal, TValue(2)) + gr::math::pow(negativeImaginary, TValue(2));
+        const T          positiveSquared   = gr::math::pow(positiveReal, TValue(2)) + gr::math::pow(positiveImaginary, TValue(2));
+        return TValue(100) * gr::math::sqrt(negativeSquared / positiveSquared);
     }
 };
-
-template<typename T>
-using TwoPhaseSystemUnbalanceCalculator = SystemUnbalance<T, 2>;
-
-template<typename T>
-using ThreePhaseSystemUnbalanceCalculator = SystemUnbalance<T, 3>;
 
 } // namespace gr::electrical
 

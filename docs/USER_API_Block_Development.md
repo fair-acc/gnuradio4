@@ -716,9 +716,9 @@ GR_REGISTER_BLOCK(my::Gain, [T], [float, double])
 // multiple type parameters — each [T], [U] has its own type list
 GR_REGISTER_BLOCK(my::Converter, ([T], [U]), [float, double], [int, long])
 
-// extra non-type template arguments (here: 3UZ)
-GR_REGISTER_BLOCK("gr::electrical::ThreePhasePower", gr::electrical::PowerMetrics,
-                   ([T], 3UZ), [float, double])
+// extra non-type template arguments (here: 2UZ)
+GR_REGISTER_BLOCK("gr::blocks::sdr::SoapyDualSink", gr::blocks::sdr::SoapySink,
+                   ([T], 2UZ), [uint8_t, int16_t, std::complex<float>])
 
 // custom name + policy template argument — [T] inside policy is also expanded
 GR_REGISTER_BLOCK("gr::blocks::math::AddConst", gr::blocks::math::ConstOp,
@@ -728,11 +728,11 @@ GR_REGISTER_BLOCK("gr::blocks::math::AddConst", gr::blocks::math::ConstOp,
 | Syntax element          | Meaning                                                      |
 | ----------------------- | ------------------------------------------------------------ |
 | `[T]`, `[U]`            | type parameters to expand                                    |
-| `3UZ`, `std::plus<[T]>` | fixed non-type/type template arguments                       |
+| `2UZ`, `std::plus<[T]>` | fixed non-type/type template arguments                       |
 | `[float, double]`       | type list for expansion of corresponding `[T]`               |
 | `"custom::name"`        | optional custom registered name (default: deduced from type) |
 
-Reference: [`CommonBlocks.hpp`](../blocks/basic/include/gnuradio-4.0/basic/CommonBlocks.hpp), [`Math.hpp`](../blocks/math/include/gnuradio-4.0/math/Math.hpp), [`PowerEstimators.hpp`](../blocks/electrical/include/gnuradio-4.0/electrical/PowerEstimators.hpp), [`Soapy.hpp`](../blocks/soapy/include/gnuradio-4.0/soapy/Soapy.hpp)
+Reference: [`CommonBlocks.hpp`](../blocks/basic/include/gnuradio-4.0/basic/CommonBlocks.hpp), [`Math.hpp`](../blocks/math/include/gnuradio-4.0/math/Math.hpp), [`SoapySink.hpp`](../blocks/sdr/include/gnuradio-4.0/sdr/SoapySink.hpp), [`Soapy.hpp`](../blocks/soapy/include/gnuradio-4.0/soapy/Soapy.hpp)
 
 ## Default icon and shape
 

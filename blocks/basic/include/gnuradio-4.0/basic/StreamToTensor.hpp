@@ -33,22 +33,6 @@ namespace gr::basic {
 /** the first window of `size` samples, one every `stride`, that holds sample i or, when i falls between windows, starts after it */
 [[nodiscard]] constexpr std::size_t firstWindowHolding(std::size_t i, std::size_t size, std::size_t stride) noexcept { return i < size ? 0UZ : (i - size) / stride + 1UZ; }
 
-/** [ns] at `sampleRate` [Hz]; unchanged at an unknown rate (0), saturated at the ends of the uint64 range */
-[[nodiscard]] inline std::uint64_t timeOfFrameStart(std::uint64_t sampleTimeNs, std::ptrdiff_t samplesAfterFrameStart, float sampleRate) noexcept {
-    if (!(sampleRate > 0.f)) {
-        return sampleTimeNs;
-    }
-    constexpr std::uint64_t kLatestNs = std::numeric_limits<std::uint64_t>::max();
-    const double            shiftNs   = std::round(static_cast<double>(samplesAfterFrameStart) * 1e9 / static_cast<double>(sampleRate));
-    if (shiftNs >= static_cast<double>(sampleTimeNs)) {
-        return 0U;
-    }
-    if (-shiftNs >= static_cast<double>(kLatestNs - sampleTimeNs)) {
-        return kLatestNs;
-    }
-    return shiftNs >= 0. ? sampleTimeNs - static_cast<std::uint64_t>(shiftNs) : sampleTimeNs + static_cast<std::uint64_t>(-shiftNs);
-}
-
 namespace detail {
 
 [[nodiscard]] std::size_t completeWindows(const auto& block, std::size_t available, std::size_t outputSpace) {
@@ -263,7 +247,7 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
             }
             if (const std::uint64_t* const sampleTimeNs = tag.get_if<std::uint64_t>(gr::tag::kTriggerTime.key())) {
                 const std::ptrdiff_t samplesAfterFrameStart = relativeIndex - static_cast<std::ptrdiff_t>(frame * hop);
-                const std::uint64_t  frameTimeNs            = timeOfFrameStart(*sampleTimeNs, samplesAfterFrameStart, _sampleRate);
+                const std::uint64_t  frameTimeNs            = gr::tag::timeOfFrameStart(*sampleTimeNs, samplesAfterFrameStart, _sampleRate);
                 tag.insert_or_assign(gr::tag::kTriggerTime.key(), frameTimeNs);
             }
         };
