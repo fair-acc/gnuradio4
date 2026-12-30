@@ -453,6 +453,28 @@ const boost::ut::suite TagTests = [] {
         expect(eq(triggerIndices, std::vector<std::size_t>{0UZ, 20UZ, 100UZ, 300UZ})) << "a sample rate set through its tag key paces the clock at 2 kHz";
     };
 
+    "ClockSource dates a context by its trigger time"_test = [] {
+        constexpr std::uint64_t ms        = 1'000'000;                    // ns
+        constexpr std::uint64_t startTime = 1'767'225'600'000'000'000ULL; // 2026-01-01T00:00:00Z
+
+        Graph testGraph;
+        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, 2'000.f}, {"n_samples_max", gr::Size_t{100}}, {"start_time", startTime}});
+        clockSrc.tag_times.value.push_back(10 * ms);
+        clockSrc.tag_values.value.push_back("CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1");
+        auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
+        expect(testGraph.connect<"out", "in">(clockSrc, sink).has_value());
+
+        gr::scheduler::Simple sched;
+        expect(sched.exchange(std::move(testGraph)).has_value());
+        expect(sched.runAndWait().has_value());
+
+        const auto contextTag = std::ranges::find_if(sink._tags, [](const auto& tag) { return tag.map.contains(gr::tag::kContext); });
+        expect(fatal(contextTag != sink._tags.end())) << "the time tag names a context";
+        expect(eq(contextTag->map.template value_or<std::string>(gr::tag::kContext, std::string()), std::string("FAIR.SELECTOR.C=1:S=1:P=1")));
+        expect(eq(contextTag->map.template value_or<std::uint64_t>(gr::tag::kContextTime, 0U), startTime + 10 * ms));
+        expect(eq(contextTag->map.template value_or<std::uint64_t>(gr::tag::kTriggerTime, 0U), startTime + 10 * ms));
+    };
+
     "FunctionGenerator tone types produce correct waveform"_test = [] {
         using namespace function_generator;
         constexpr float sampleRate = 1000.f;

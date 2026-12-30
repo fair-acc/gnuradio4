@@ -1267,6 +1267,9 @@ public:
                     return true;
                 }
             }
+            if (!_pendingForwardTags.empty() && _pendingForwardTags.find(gr::tag::settingsKey(*keyIt)) != _pendingForwardTags.end()) {
+                return true;
+            }
             const std::uint16_t id = keyIt.keyId();
             if (id != pmt::keys::kIdUnknown && id < settingKeyIds.size()) { // canonical: decided by id, no string read
                 if (resamples && pmt::keys::isRateKey(id)) {
@@ -1317,6 +1320,10 @@ public:
                     continue;
                 }
             }
+            if (auto forwarded = _pendingForwardTags.find(fieldKey); forwarded != _pendingForwardTags.end()) {
+                insertOutputValue(dst, key, (*forwarded).second);
+                continue;
+            }
             if (CtxSettings<Derived>::isSetting(fieldKey)) {
                 if (auto it = activeSettings.find(fieldKey); it != activeSettings.end()) {
                     insertOutputValue(dst, key, (*it).second);
@@ -1341,14 +1348,29 @@ public:
         }
     }
 
-    /// default tag forwarding -- called by work() unless the block is NoTagPropagation: each tag goes out filtered by forwardedTag(), on the sample it marks
+    /// default tag forwarding -- called by work() unless the block is NoTagPropagation: each tag goes out filtered by forwardedTag(), on the sample it marks;
+    /// `forwardedSettings` joins the first tag on the first sample, so a sample keeps one tag, and what is left of it the caller publishes
     template<typename TInputSpans, typename TOutputSpans>
-    void forwardInputTags(TInputSpans&& inputSpans, TOutputSpans&& outputSpans, std::size_t processedIn) noexcept {
-        const std::size_t tagWindow = backwardTagPropagation ? processedIn : 1UZ;
+    void forwardInputTags(TInputSpans&& inputSpans, TOutputSpans&& outputSpans, std::size_t processedIn, property_map* forwardedSettings = nullptr) noexcept {
+        const std::size_t tagWindow             = backwardTagPropagation ? processedIn : 1UZ;
+        const auto        joinForwardedSettings = [forwardedSettings](property_map& tag) {
+            for (const auto& [key, value] : *forwardedSettings) {
+                tag.insert_or_assign(key, value);
+            }
+            forwardedSettings->clear();
+        };
 
         auto publishFiltered = [&](std::ptrdiff_t relIndex, const ValueMapView& tagMap) {
             const auto offset = backwardTagPropagation ? 0UZ : static_cast<std::size_t>(std::max(std::ptrdiff_t(0), relIndex));
-            forwardedTag(tagMap, [&](const auto& forwarded) { publishTagToSingleProducerOutputs(outputSpans, forwarded, offset); });
+            forwardedTag(tagMap, [&](const auto& forwarded) {
+                if (offset != 0UZ || forwardedSettings == nullptr || forwardedSettings->empty() || gr::tag::isTargetedExpiry(tagMap)) {
+                    publishTagToSingleProducerOutputs(outputSpans, forwarded, offset);
+                    return;
+                }
+                property_map joined(forwarded);
+                joinForwardedSettings(joined);
+                publishTagToSingleProducerOutputs(outputSpans, joined, offset);
+            });
         };
 
         if constexpr (mergeTagPropagation) {
@@ -1365,6 +1387,9 @@ public:
                 },
                 inputSpans);
             settleFrameRate(merged);
+            if (forwardedSettings != nullptr) {
+                joinForwardedSettings(merged);
+            }
             if (!merged.empty()) {
                 publishTagToSingleProducerOutputs(outputSpans, merged, 0UZ);
             }
@@ -2565,7 +2590,7 @@ public:
         if (hasAnyTag) {
             applyInputTagsFromPorts(inputSpans, processedIn);
             if (_settings.changed()) {
-                applyChangedSettings(false);
+                applyChangedSettings(true, &_pendingForwardTags); // what settingsChanged() forwards also goes out when a tag changed the setting
             }
         }
     }
@@ -2781,8 +2806,25 @@ public:
             }
             applyInputTagsAndSettings(inputSpans, processedIn, limits.hasAnyTag);
 
-            if (!_pendingForwardTags.empty()) { // older than this call's own tags: offset 0 must not follow a later one
-                publishTagToSingleProducerOutputs(outputSpans, toOutputTags(_pendingForwardTags), 0UZ);
+            std::optional<property_map> forwardedSettings; // what settingsChanged() forwarded and no input tag on the first sample carries; a default property_map allocates
+            if (!_pendingForwardTags.empty()) {            // a key an input tag there carries goes out in that tag
+                property_map      notInInputTags = _pendingForwardTags;
+                const std::size_t tagWindow      = backwardTagPropagation ? processedIn : 1UZ;
+                for_each_reader_span(
+                    [&notInInputTags, tagWindow](auto& in) {
+                        if (!in.isSync || !in.isConnected) {
+                            return;
+                        }
+                        for (const auto& [relIndex, tagMap] : in.tags(tagWindow)) {
+                            for (const auto& [key, value] : tagMap.get()) {
+                                std::ignore = notInInputTags.erase(gr::tag::settingsKey(std::string_view{key}));
+                            }
+                        }
+                    },
+                    inputSpans);
+                if (!notInInputTags.empty()) {
+                    forwardedSettings.emplace(toOutputTags(notInInputTags));
+                }
             }
             if constexpr (!noTagPropagation) {
                 if constexpr (StrideControl::kEnabled) {
@@ -2790,7 +2832,10 @@ public:
                         publishTagToSingleProducerOutputs(outputSpans, skipped, 0UZ);
                     }
                 }
-                forwardInputTags(inputSpans, outputSpans, processedIn);
+                forwardInputTags(inputSpans, outputSpans, processedIn, forwardedSettings ? &*forwardedSettings : nullptr);
+            }
+            if (forwardedSettings && !forwardedSettings->empty()) {
+                publishTagToSingleProducerOutputs(outputSpans, *forwardedSettings, 0UZ);
             }
 
             userReturnStatus = dispatchProcessing(inputSpans, outputSpans, processedIn, processedOut);

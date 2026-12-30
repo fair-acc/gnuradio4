@@ -24,26 +24,29 @@ GR_REGISTER_BLOCK(gr::basic::SignalGenerator, [T], [ uint8_t, uint16_t, uint32_t
 
 template<typename T>
 struct SignalGenerator : Block<SignalGenerator<T>>, BlockingSync<SignalGenerator<T>> {
-    using Description = Doc<R""(@brief generates signal waveforms: sine, cosine, square, saw, triangle, constant, fast sine/cosine, noise and chirps.
+    using Description = Doc<R""(@brief generates a waveform: sine, cosine, square, saw, triangle, constant, noise or a chirp.
 
-Operating modes:
-  clk connected: generates one sample per clock input sample
-  clk disconnected: free-running mode synchronised to wall-clock time
+- `clk` connected: one sample per clock sample;
+- `clk` unconnected: free-running, paced by the wall clock.
 
-Signal types (A = amplitude, f = frequency, P = phase, O = offset):
-  Sin/Cos:          A * sin/cos(2π·f·t + P) + O  (std::sin/cos, high precision)
-  FastSin/FastCos:  A * sin/cos(2π·f·t + P) + O  (recursive phasor, ~10x faster)
-  Constant:         A + O
-  Square/Saw/Triangle: standard periodic waveforms
-  UniformNoise:     uniform random in [-A, +A) + O
-  TriangularNoise:  triangular random in [-A, +A) + O
-  GaussianNoise:    Gaussian N(0, A²) + O
-  LinearChirp:      A * sin(2π·∫f(t)dt + P) + O, f(t) from f_start to f_stop linear in t over duration;
-                    repeating every `period` (0: back to back), the rest O; `taper` gives the sweep Tukey edges;
-                    a non-empty `trigger_name` tags each sweep's first sample, its trigger_time the sweep's start on the system clock,
-                    counted from the generator's start, also when clk drives it
-  ExponentialChirp: as LinearChirp, f(t) = f_start·(f_stop/f_start)^(t/duration)
-)"">;
+With A = `amplitude`, f = `frequency`, P = `phase`, O = `offset`:
+
+| `signal_type`        | sample                                                                            |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `Sin`, `Cos`         | A·sin(2π·f·t + P) + O, A·cos(2π·f·t + P) + O, by `std::sin` and `std::cos`        |
+| `FastSin`, `FastCos` | as `Sin` and `Cos`, by a recursive phasor (about ten times faster)                |
+| `Const`              | A + O                                                                             |
+| `Square`             | +A for the first half of each period, −A for the second, + O                      |
+| `Saw`                | rising from −A to +A each period, + O                                             |
+| `Triangle`           | between −A and +A, + O                                                            |
+| `UniformNoise`       | uniform in [−A, +A) + O                                                           |
+| `TriangularNoise`    | triangular in [−A, +A) + O                                                        |
+| `GaussianNoise`      | N(0, A²) + O                                                                      |
+| `LinearChirp`        | A·sin(2π·∫f(t)dt + P) + O, f(t) linear from `f_start` to `f_stop` over `duration` |
+| `ExponentialChirp`   | as `LinearChirp`, f(t) = `f_start`·(`f_stop`/`f_start`)^(t/`duration`)            |
+
+With `repeat`, a chirp restarts every `period` (0: back to back) and holds O in between, without it O follows the one sweep; `taper` gives each sweep Tukey edges.
+A non-empty `trigger_name` tags each sweep's first sample, its `gr:trigger_time` the sweep's start on the system clock, counted from the generator's start, also when `clk` drives it.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kSignalGenerator, gr::BlockShape::source>;
 
     PortIn<std::uint8_t, Optional> clk;

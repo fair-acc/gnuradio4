@@ -21,6 +21,22 @@ const boost::ut::suite<"PolyphaseArbitraryResampler block"> arbBlockTests = [] {
     using gr::test::eq;
 
     "the forwarded sample rate follows the ratio"_test = [] {
+        constexpr float kInputRate = 50.f;
+        constexpr float kRatio     = 1.024f;
+        gr::Graph       flow;
+        auto&           source = flow.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(4096)}, {"sample_rate", kInputRate}, {"mark_tag", false}});
+        auto&           dut    = flow.emplaceBlock<gr::filter::PolyphaseArbitraryResampler<float>>({{"resample_ratio", kRatio}});
+        auto&           sink   = flow.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"log_samples", false}});
+        expect(flow.connect<"out", "in">(source, dut).has_value()) << fatal;
+        expect(flow.connect<"out", "in">(dut, sink).has_value()) << fatal;
+
+        gr::scheduler::Simple<> scheduler;
+        expect(scheduler.exchange(std::move(flow)).has_value()) << fatal;
+        expect(scheduler.runAndWait().has_value());
+        expect(std::abs(sink.sample_rate - kRatio * kInputRate) < 1e-3f) << std::format("sink saw {} Hz, {} × {} Hz expected", sink.sample_rate.value, kRatio, kInputRate);
+    };
+
+    "a ratio designs the bank and sets the shortest window a call can use"_test = [] {
         gr::filter::PolyphaseArbitraryResampler<float> block({{"resample_ratio", 4.f}});
         block.settings().init();
         const auto applied = block.settings().applyStagedParameters();

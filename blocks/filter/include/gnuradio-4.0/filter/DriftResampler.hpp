@@ -205,18 +205,26 @@ clean.
             if (reach >= static_cast<double>(nOut)) {
                 continue; // its output is not produced yet; the tag rides on to the next call
             }
-            output.publishTag(tagMap, reach <= 0.0 ? 0UZ : static_cast<std::size_t>(std::ceil(reach)));
-        }
-    }
-
-    /// A drifting ratio cannot be stated as a chunk pair, so the framework's static rescale cannot express it and
-    /// the block scales the forwarded rate itself. Without this a graph downstream of a 1.5x resampler still reads
-    /// the source's rate.
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/, property_map& forwardSettings) {
-        if (const auto it = forwardSettings.find(gr::tag::kSampleRate.shortKey()); it != forwardSettings.end()) {
-            if (const float* inputRate = (*it).second.template get_if<float>(); inputRate != nullptr && ratio > 0.f) {
-                forwardSettings.insert_or_assign(gr::tag::kSampleRate.shortKey(), ratio * (*inputRate));
+            const std::size_t        offset = reach <= 0.0 ? 0UZ : static_cast<std::size_t>(std::ceil(reach));
+            const property_map_view& tag    = tagMap;
+            std::string              rateKey;
+            float                    outputRate = 0.f;
+            for (const auto& [key, value] : tag) {
+                if (gr::tag::settingsKey(std::string_view{key}) != gr::tag::kSampleRate.shortKey()) {
+                    continue;
+                }
+                if (const auto inputRate = pmt::convert_safely<float>(value)) {
+                    rateKey    = std::string_view{key};
+                    outputRate = static_cast<float>(static_cast<double>(*inputRate) / step);
+                }
             }
+            if (rateKey.empty()) {
+                output.publishTag(tag, offset);
+                continue;
+            }
+            property_map rescaled(tag); // the ratio cannot be stated as a chunk pair, so the framework does not rescale the rate for this block
+            rescaled.insert_or_assign(rateKey, outputRate);
+            output.publishTag(rescaled, offset);
         }
     }
 };

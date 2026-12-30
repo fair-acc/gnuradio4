@@ -55,13 +55,21 @@ template<typename T>
 struct Loop : Block<Loop<T>, NoTagPropagation> {
     using Description = Doc<R""(@brief the head of a loop region: sends a value into the body on `out`, takes the body's answer back on `next`, and publishes the last value on `result` once a limit or a condition stops it.
 
-Before each pass the head alone decides: stop after `max_iterations` passes (reason `limit`), after a pass that ends past `max_duration` (reason `deadline`), or, with `test` connected, send the value on `test` and run the pass only if `more` answers non-zero (else reason `converged`).
-`index` carries the number of the pass, from 0, with each value on `out`.
-Each value on `cancel` ends one invocation before its next pass, one that arrives between invocations the next one before its first (reason `cancelled`); an answer on `next` tagged `error` ends its invocation at once (reason `error`, the tag's text forwarded).
-A `Set` on the `cancel` endpoint ends the running invocation the same way; with none running it is refused.
-`test_first = false` runs the first pass untested (do-while); `max_iterations = 0` publishes the initial value without a pass.
-`result` carries the reason and the number of passes as a tag; the head takes its next initial value once it has published a result.
-The tags on an initial value (its context, `ctx_time`) go with its first value on `out` and on `test`, and with its result.)"">;
+An invocation ends with one of these reasons, which `result` carries as a tag with the number of passes:
+
+| reason      | ends                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `limit`     | before a pass, after `max_iterations` passes                                               |
+| `deadline`  | before a pass, once a pass has ended past `max_duration`                                   |
+| `converged` | before a pass, with `test` connected: the value goes out on `test` and `more` answers zero |
+| `cancelled` | before its next pass, for each value on `cancel` or a `Set` on the `cancel` endpoint       |
+| `error`     | at once, for an answer on `next` tagged `error`; the tag's text is forwarded               |
+
+- `index` carries the number of the pass, from 0, with each value on `out`;
+- a value on `cancel` that arrives between invocations ends the next one before its first pass; a `Set` on the `cancel` endpoint with no invocation running is refused;
+- `test_first = false` runs the first pass untested (do-while); `max_iterations = 0` publishes the initial value without a pass;
+- the head takes its next initial value once it has published a result;
+- the tags on an initial value (its context, `ctx_time`) go with its first value on `out` and on `test`, and with its result.)"">;
 
     PortIn<T, Async, Optional>            in; // Optional: the head, not the framework, ends once its last value is back
     PortIn<T, Async, Optional>            next;
@@ -246,11 +254,18 @@ GR_REGISTER_BLOCK(gr::basic::Case, [T], [ int32_t, float, double, gr::DataSet<fl
 
 template<typename T>
 struct Case : Block<Case<T>, NoTagPropagation> {
-    using Description = Doc<R""(@brief the head of a case region: sends each value into the branch `select` names, on `out#k`, and publishes that branch's answer, from `next#k`, on `result`.
+    using Description = Doc<R""(@brief the head of a case region: sends each value into one branch, on `out#k`, and publishes that branch's answer, from `next#k`, on `result`.
 
-It takes the next value and selector only once the selected branch has answered, so results keep the order of their values; a selector outside [0, `n_branches`) stops the block with an error.
-It ends once `in` or `select` has ended and the last selected branch has answered; a change of `n_branches` is refused while a branch's answer is awaited.
-The tags on a value (its context, `ctx_time`) go with it into the branch and with its result.)"">;
+| `select`    | branch of each value                                       |
+| ----------- | ---------------------------------------------------------- |
+| connected   | the `select` value that comes with it                      |
+| unconnected | `active_branch`, a setting; a new one takes the next value |
+
+- the head takes the next value only once the selected branch has answered, so results keep the order of their values;
+- a branch outside [0, `n_branches`) stops the block with an error; with `select` unconnected and no branch named, the start is refused;
+- the head ends once `in`, or a connected `select`, has ended and the last selected branch has answered;
+- a change of `n_branches` is refused while a branch's answer is awaited;
+- the tags on a value (its context, `ctx_time`) go with it into the branch and with its result.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     PortIn<T, Async, Optional>              in; // Optional: the head, not the framework, ends once its last value is back
@@ -259,8 +274,8 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
     std::vector<PortOut<T, Async>>          out;
     PortOut<T, Async>                       result;
 
-    Annotated<gr::Size_t, "branches", Doc<"number of branches, one `out#k` and one `next#k` each">, Visible>                                                       n_branches    = 2U;
-    Annotated<gr::Size_t, "active branch", Doc<"branch of the running, else the last invocation; `n_branches` before any and after a change of the branch count">> active_branch = 2U;
+    Annotated<gr::Size_t, "branches", Doc<"number of branches, one `out#k` and one `next#k` each">, Visible>                                                                   n_branches    = 2U;
+    Annotated<gr::Size_t, "active branch", Doc<"branch of the running, else the last invocation, and with `select` unconnected the branch of each value; `n_branches`: none">> active_branch = 2U;
 
     GR_MAKE_REFLECTABLE(Case, in, select, next, out, result, n_branches, active_branch);
 
@@ -269,27 +284,30 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
 
     void reset() {
         _waitingOn.reset();
-        active_branch = n_branches.value;
         _invocationTags.clear();
     }
 
     std::expected<void, gr::Error> start() {
-        if (!select.isConnected()) {
-            return std::unexpected(gr::Error("`select` is not connected: each value waits for the branch it names"));
+        if (!select.isConnected() && active_branch.value >= n_branches.value) {
+            return std::unexpected(gr::Error(std::format("`select` is not connected and active_branch {} names no branch of the {}: each value waits for the branch it names", active_branch.value, n_branches.value)));
         }
         return {};
     }
 
-    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
+    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
         if (n_branches.value == next.size()) {
             return {};
         }
         if (_waitingOn) {
             return std::unexpected(gr::Error(std::format("n_branches cannot change while the head waits for branch {} to answer", *_waitingOn)));
         }
+        const auto oldBranchCount = oldSettings.value_or<gr::Size_t>("n_branches", static_cast<gr::Size_t>(next.size()));
+        const bool namedNone      = active_branch.value >= oldBranchCount && !gr::settings::changesValue(oldSettings, newSettings, "active_branch");
         next.resize(n_branches.value);
         out.resize(n_branches.value);
-        active_branch = n_branches.value;
+        if (namedNone || active_branch.value >= n_branches.value) {
+            active_branch = n_branches.value;
+        }
         return {};
     }
 
@@ -321,12 +339,14 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
                 nAnswered   = 1UZ;
                 _waitingOn.reset();
             }
-        } else if (inSpan.size() > 0UZ && selectSpan.size() > 0UZ) {
-            gr::Size_t selected = 0U;
-            ctx.copy(&selected, selectSpan.data(), sizeof(selected));
+        } else if (inSpan.size() > 0UZ && (selectSpan.size() > 0UZ || !select.isConnected())) {
+            gr::Size_t selected = active_branch.value;
+            if (select.isConnected()) {
+                ctx.copy(&selected, selectSpan.data(), sizeof(selected));
+            }
             const std::size_t branch = selected;
             if (branch >= outSpans.size()) [[unlikely]] {
-                this->emitErrorMessage("processBulk()", std::format("select {} names no branch of the {}", branch, outSpans.size()));
+                this->emitErrorMessage("processBulk()", std::format("{} {} names no branch of the {}", select.isConnected() ? "select" : "active_branch", branch, outSpans.size()));
                 return gr::work::Status::ERROR;
             }
             if (outSpans[branch].size() > 0UZ) {
@@ -345,11 +365,11 @@ The tags on a value (its context, `ctx_time`) go with it into the branch and wit
             outSpans[branch].publish(sentTo == branch ? 1UZ : 0UZ);
         }
         std::ignore = inSpan.consume(nIn);
-        std::ignore = selectSpan.consume(nIn);
+        std::ignore = selectSpan.consume(select.isConnected() ? nIn : 0UZ);
         resultSpan.publish(nAnswered);
 
         const bool inEnded     = inSpan.size() == nIn && gr::endsStreamAt(in, inSpan.streamIndex + inSpan.size());
-        const bool selectEnded = selectSpan.size() == nIn && gr::endsStreamAt(select, selectSpan.streamIndex + selectSpan.size());
+        const bool selectEnded = select.isConnected() && selectSpan.size() == nIn && gr::endsStreamAt(select, selectSpan.streamIndex + selectSpan.size());
         return !_waitingOn && (inEnded || selectEnded) ? gr::work::Status::DONE : gr::work::Status::OK;
     }
 };
