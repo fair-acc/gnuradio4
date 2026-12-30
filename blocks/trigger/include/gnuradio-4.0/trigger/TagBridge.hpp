@@ -178,7 +178,7 @@ struct EventToMessage : gr::Block<EventToMessage, gr::NoTagPropagation> {
     evtIn   ─E──F──E─▶                 filter = "E", fields = {value: threshold}
     msgOut  ─M─────M─▶                 M = Set target/endpoint {threshold: E's value}
 
-A value is read from the event's trigger_meta_info, else from the event itself; an event carrying none of the keys is skipped.
+A value is read from the event's `trigger_meta_info`, else from the event itself; an event carrying none of the keys is skipped.
 The scheduler forwards a block's messages to its own clients only, so `target` receives it through whoever routes them.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag>;

@@ -26,31 +26,32 @@ GR_REGISTER_BLOCK(gr::blocks::onnx::OnnxInference, ([T], [U], [A]), [double], [ 
 template<typename T, typename TIn = gr::DataSet<T>, typename TOut = gr::DataSet<T>>
 requires std::floating_point<T>
 struct OnnxInference : gr::Block<OnnxInference<T, TIn, TOut>, gr::Resampling<1UL, 1UL, false>> {
-    using Description = Doc<R""(Generic ONNX Runtime inference block.
+    using Description = Doc<R""(@brief runs generic ONNX Runtime inference.
 
-Processing mode follows the TIn/TOut port types: DataSet<T> -> DataSet<T> supports
-single-shot and history-based (M-frame) inference; DataSet<T> -> Tensor<T> strips
-metadata; Tensor<T> -> Tensor<T> is raw I/O; Tensor<T> -> DataSet<T> attaches metadata.
+The processing mode follows the `TIn`/`TOut` port types:
 
-History mode (history_depth M > 1): the window always covers the newest M frames.
-history_stride 1 slides 1:1, with a warm-up pass-through until the window fills;
-history_stride S > 1 decimates S:1 (one output per S inputs) via the framework's
-Resampling machinery.
+| `TIn`        | `TOut`       | processing                                                 |
+| ------------ | ------------ | ---------------------------------------------------------- |
+| `DataSet<T>` | `DataSet<T>` | supports single-shot and history-based (M-frame) inference |
+| `DataSet<T>` | `Tensor<T>`  | strips metadata                                            |
+| `Tensor<T>`  | `Tensor<T>`  | raw I/O                                                    |
+| `Tensor<T>`  | `DataSet<T>` | attaches metadata                                          |
 
-meta_out exposes model outputs 1..n-1, one Tensor<T> per inference. config_in ports
-and the model_overrides map both set overridable model initializers; precedence is
-fed config_in port > model_overrides entry > model-baked default, and a rejected
-model_overrides entry (unknown name, size mismatch, unsupported type) is reported
-through the block's error policy rather than silently dropped.
+History mode (`history_depth` M > 1): the window always covers the newest M frames.
 
-normalise_mode selects None/LogMAD/MinMax/ZScore/Expression; Expression evaluates
-the ExprTk normalise_expr over the resampled input, with vecIn -> vecOut and
-n/median/mad/min_val/max_val/mean_val/std_val pre-computed. A model may request its
-own normalisation via ONNX metadata.
+- `history_stride` 1 slides 1:1, with a warm-up pass-through until the window fills;
+- `history_stride` S > 1 decimates S:1 (one output per S inputs) via the framework's Resampling machinery.
 
-Frames forwarded unchanged (no model, history warm-up, ErrorPolicy::Passthrough)
-carry meta_information[0]["onnx_passthrough"] = true on DataSet outputs; bare
-Tensor<T> outputs have no metadata and stay unmarked.)"">;
+`meta_out` exposes model outputs 1..n-1, one `Tensor<T>` per inference.
+`config_in` ports and the `model_overrides` map both set overridable model initializers;
+precedence is fed `config_in` port > `model_overrides` entry > model-baked default, and a rejected `model_overrides` entry (unknown name, size mismatch, unsupported type) is reported through the block's error policy rather than silently dropped.
+
+`normalise_mode` selects `None`/`LogMAD`/`MinMax`/`ZScore`/`Expression`;
+`Expression` evaluates the ExprTk `normalise_expr` over the resampled input, with `vecIn` -> `vecOut` and `n`/`median`/`mad`/`min_val`/`max_val`/`mean_val`/`std_val` pre-computed.
+A model may request its own normalisation via ONNX metadata.
+
+Frames forwarded unchanged (no model, history warm-up, `ErrorPolicy::Passthrough`) carry `meta_information[0]["onnx_passthrough"] = true` on `DataSet` outputs;
+bare `Tensor<T>` outputs have no metadata and stay unmarked.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kNeuralNetwork>;
 
     gr::PortIn<TIn>                                     in;

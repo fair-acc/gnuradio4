@@ -70,6 +70,7 @@ An invocation ends with one of these reasons, which `result` carries as a tag wi
 - `test_first = false` runs the first pass untested (do-while); `max_iterations = 0` publishes the initial value without a pass;
 - the head takes its next initial value once it has published a result;
 - the tags on an initial value (its context, `ctx_time`) go with its first value on `out` and on `test`, and with its result.)"">;
+    using Icon        = gr::BlockIcon<gr::glyph::kCounter>;
 
     PortIn<T, Async, Optional>            in; // Optional: the head, not the framework, ends once its last value is back
     PortIn<T, Async, Optional>            next;

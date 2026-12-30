@@ -14,7 +14,7 @@ GR_REGISTER_BLOCK(gr::basic::Selector, [T], [ uint8_t, uint16_t, uint32_t, uint6
 
 template<typename T>
 struct Selector : Block<Selector<T>, NoTagPropagation> {
-    using Description = Doc<R""(@brief basic multiplexing class to route arbitrary inputs to outputs
+    using Description = Doc<R""(@brief routes arbitrary inputs to outputs, a basic multiplexing class.
 
 See https://wiki.gnuradio.org/index.php/Selector
 
@@ -23,9 +23,7 @@ The selector block allows arbitrary mapping between the input and output ports.
 Selector has an arbitrary number of input and output ports, the port lists `inputs` and `outputs`:
 none until set, or grown by an edge to a port past their end.
 
-The mapping is defined by a pair of vectors `map_in` and `map_out`, the
-corresponding indices from these two vectors define the
-(input port index, output port index pairs).
+The mapping is defined by a pair of vectors `map_in` and `map_out`, the corresponding indices from these two vectors define the (input port index, output port index pairs).
 
 For example, for arrays:
 
@@ -55,31 +53,24 @@ The mapping is as follows:
     -|-4 >-----/  4-|-
      +--------------+
 
-
-When multiple input ports are mapped to a single output port, their samples are synchronized.
+When multiple input ports are mapped to a single output port, their samples are synchronised.
 This means that all input ports are aligned to have the same number of samples.
 It is assumed that these ports should have the same sample rate; otherwise, the buffer may fill up quickly.
 
 Example: Assuming there are 3 input ports with sample counts of 1, 2, and 3, and these are mapped to one output, the output would look like:
 `1, 2, 3, 1, 2, 3, 1, 2, 3...`
 
-If you want to change this behavior, set `sync_combined_ports = false;`.
+If you want to change this behaviour, set `sync_combined_ports = false;`.
 In this case, samples are taken in order from each input, resulting in a sequence that copies samples sequentially from the first input, then the second, and so on.
 
 Set `sync_all_inputs = true` when the inputs are sampled together, such as the channels of one source, and the outputs are compared sample by sample.
 Every input then stays at the stream position of the routed inputs, also one that is not routed, so an input routed again resumes in step with the others, and an input behind them drops samples to catch up.
 The slowest routed input or output paces all of them; inputs of different sample rates need it off, or a second Selector.
 
+It also contains two additional ports -- `select` and `monitor`.
+Port `select` can be used to define which input port is passed on to the `monitor` port.
 
-It also contains two additional ports -- `select` and `monitor`. Port
-`select` which can be used to define which input port is passed on to the
-`monitor` port.
-
-For uses where all input ports should be read even if they are not connected
-to any output port (thus reading and ignoring all the values from the input),
-you can set the `back_pressure` property to false.
-
-)"">;
+For uses where all input ports should be read even if they are not connected to any output port (thus reading and ignoring all the values from the input), you can set the `back_pressure` property to `false`.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kCrossbar>;
 
     PortIn<gr::Size_t, Async, Optional> select{};  // optional select input

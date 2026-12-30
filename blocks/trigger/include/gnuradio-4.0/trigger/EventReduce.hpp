@@ -249,8 +249,8 @@ struct Count : gr::Block<Count, gr::NoTagPropagation> {
     evtIn   ─A──A──A──A──A──A─▶    count
     evtOut  ───────3────────6─▶    mode = every, n = 3
 
- [1] example: https://rxmarbles.com/#count
- [2] detailed documentation: https://reactivex.io/documentation/operators/count.html
+- [1] example: https://rxmarbles.com/#count
+- [2] detailed documentation: https://reactivex.io/documentation/operators/count.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kCounter>;
 
@@ -451,7 +451,7 @@ enum class OnOther : std::uint8_t { ignore, disarm };
 GR_REGISTER_BLOCK(gr::blocks::trigger::Then)
 
 struct Then : gr::Block<Then, gr::NoTagPropagation> {
-    using Description = Doc<R"(@brief report B when it follows A within [min_delay, max_delay], and report an A that waited in vain
+    using Description = Doc<R"(@brief report B when it follows A within [`min_delay`, `max_delay`], and report an A that waited in vain
 
     evtIn   ─A──B─────A────────────▶    (no RxMarbles equivalent: Rx has no armed window)
     evtOut  ────S─────────timeout──▶    min_delay = 0, max_delay = 1 s
@@ -700,8 +700,8 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
 
 `in` holds one port per fragment of an event: none until set, or grown by an edge to a port past its end.
 
- [1] example: https://rxmarbles.com/#zip
- [2] detailed documentation: https://reactivex.io/documentation/operators/zip.html
+- [1] example: https://rxmarbles.com/#zip
+- [2] detailed documentation: https://reactivex.io/documentation/operators/zip.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMerge>;
 

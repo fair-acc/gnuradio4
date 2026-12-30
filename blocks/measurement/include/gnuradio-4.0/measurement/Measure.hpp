@@ -135,11 +135,10 @@ struct Measure : gr::Block<Measure<T, quantity>, gr::NoTagPropagation> {
     evtIn   ───O──────────────C───▶   open_filter, close_filter
     evtOut  ──────────────────R───▶   value and unit, or a reason; the gate it covers
 
-`in` and `out` hold one port per channel and are sized together: one unless set, two for a delay or phase, which compares channel 1 against channel 0
-at their first rising mid-level crossings, phase in degrees in (-180, 180].
+`in` and `out` hold one port per channel and are sized together: one unless set, two for a delay or phase, which compares channel 1 against channel 0 at their first rising mid-level crossings, phase in degrees in (-180, 180].
 Times are in seconds where `sample_rate` is known, else in samples.
 
- [1] specification: IEEE Std 181-2011, transition and pulse parameters
+- [1] specification: IEEE Std 181-2011, transition and pulse parameters.
 )">;
     using Icon        = typename MeasureIcon<quantity>::type;
 

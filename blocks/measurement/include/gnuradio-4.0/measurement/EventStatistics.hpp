@@ -33,7 +33,7 @@ struct EventStatistics : gr::Block<EventStatistics, gr::NoTagPropagation> {
 The report is in the new event's `trigger_meta_info`, dated as the event that caused it.
 `sd_sample` (divisor n - 1) is absent for a single value, `sd_population` is zero.
 
- [1] B. P. Welford, "Note on a method for calculating corrected sums of squares and products", Technometrics 4(3), 1962
+- [1] B. P. Welford, "Note on a method for calculating corrected sums of squares and products", Technometrics 4(3), 1962.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kEventStatistics>;
 

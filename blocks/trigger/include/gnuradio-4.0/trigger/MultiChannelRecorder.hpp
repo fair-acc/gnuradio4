@@ -54,9 +54,9 @@ struct MultiChannelRecorder : gr::Block<MultiChannelRecorder<T>, gr::NoTagPropag
     in#1   ─b─b─b─b─b─b─b─b─▶
     out    ────────D────────▶        D = one DataSet, one signal per channel
 
-A window is [anchor - pre, anchor + post).
-`in` holds one port per channel: none until set, or grown by an edge to a port past its end.
-Each signal is named `<signal_name><channel index>`.
+- a window is [anchor - pre, anchor + post);
+- `in` holds one port per channel: none until set, or grown by an edge to a port past its end;
+- each signal is named `<signal_name><channel index>`.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMultiChannelRecorder, gr::BlockShape::cylinder>;
 

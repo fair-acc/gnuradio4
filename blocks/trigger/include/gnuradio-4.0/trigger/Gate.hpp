@@ -41,8 +41,8 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
     takeUntil       in: a b c T:d e f         out: a b c . . .
     skipUntil       in: a b c T:d e f         out: . . . T:d e f
 
- [1] example: https://rxmarbles.com/#takeUntil, https://rxmarbles.com/#skipUntil, https://rxmarbles.com/#throttle
- [2] detailed documentation: https://reactivex.io/documentation/operators/takeuntil.html, https://reactivex.io/documentation/operators/skipuntil.html, https://reactivex.io/documentation/operators/throttle.html
+- [1] example: https://rxmarbles.com/#takeUntil, https://rxmarbles.com/#skipUntil, https://rxmarbles.com/#throttle
+- [2] detailed documentation: https://reactivex.io/documentation/operators/takeuntil.html, https://reactivex.io/documentation/operators/skipuntil.html, https://reactivex.io/documentation/operators/throttle.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 

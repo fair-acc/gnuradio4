@@ -25,16 +25,15 @@ GR_REGISTER_BLOCK(gr::basic::PythonBlock, [T], [ int32_t, float, double ])
 template<typename T>
 requires std::is_arithmetic_v<T> /* || std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>> */
 struct PythonBlock : Block<PythonBlock<T>, NoTagPropagation> {
-    using Description       = Doc<R""(@brief PythonBlock enabling Python scripts to be executed in GR flow-graphs.
+    using Description       = Doc<R""(@brief executes Python scripts within a GR flow-graph.
 
 This Block encapsulates Python-based scripts that can be executed within the GR flow-graph.
-The class manages the Python environment setup, script execution, and data transfer between
-C++ and Python. This is a proof-of-concept implementation that can and should be further
-extended (e.g. notably pmt-integration, and message handling) but should provide a start for
-'processBulk(...)' based signal processing using Python.
+The class manages the Python environment setup, script execution, and data transfer between C++ and Python.
+This is a proof-of-concept implementation that can and should be further extended (e.g. notably pmt-integration, and message handling) but should provide a start for `processBulk(...)` based signal processing using Python.
 
-Usage Example:
-@code
+Usage example:
+
+```cpp
 #include <gnuradio-4.0/PythonBlock.hpp>
 
 // [...]
@@ -82,7 +81,7 @@ std::vector<std::span<int>>       outs = { out1, out2 };
 myBlock.processBulk(ins, outs);
 // check values of outs
 }
-@endcode
+```
 )"">;
     using Icon              = gr::BlockIcon<gr::glyph::kPython>;
     using StringPropertyMap = std::map<std::string, std::string, std::less<>>; // TODO: replace with gr::property_map once pmt::Value is Python-wrapped

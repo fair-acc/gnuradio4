@@ -17,11 +17,10 @@ GR_REGISTER_BLOCK("gr::blocks::sdr::SoapyQuadSink", gr::blocks::sdr::SoapySink, 
 
 template<typename T, std::size_t nPorts = std::dynamic_extent>
 struct SoapySink : Block<SoapySink<T, nPorts>> {
-    using Description = Doc<R"(SoapySDR sink block for SDR hardware.
-Supports single and multi-channel TX via SoapySDR's device-agnostic API.
+    using Description = Doc<R"(@brief transmits on SDR hardware, single or multi-channel, via SoapySDR's device-agnostic API.
+
 Uses a dedicated IO thread to decouple hardware latency from the scheduler.
-Shares the underlying SoapySDR device handle with SoapySource when both use
-the same driver string, enabling full-duplex TX/RX operation.)">;
+Shares the underlying SoapySDR device handle with SoapySource when both use the same driver string, enabling full-duplex TX/RX operation.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kAntennaTx, gr::BlockShape::sink>;
 
     using TSizeChecker  = Limits<std::uint32_t{1}, std::numeric_limits<std::uint32_t>::max(), [](std::uint32_t x) { return std::has_single_bit(x); }>;

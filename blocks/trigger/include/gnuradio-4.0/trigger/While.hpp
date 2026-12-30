@@ -29,7 +29,7 @@ GR_REGISTER_BLOCK(gr::blocks::trigger::While, [T], [ int16_t, int32_t, float, do
 
 template<typename T>
 struct While : gr::Block<While<T>, gr::NoTagPropagation> {
-    using Description = Doc<R"(@brief pass an event only if a line was at the required level at the event's trigger_time
+    using Description = Doc<R"(@brief pass an event only if a line was at the required level at the event's `trigger_time`
 
     in      ──▁▁▁▔▔▔▔▔▔▁▁▁▁▔▔▔──▶   (no RxMarbles equivalent: a state, not a stream of items)
     evtIn   ─E────E──────E───E─▶

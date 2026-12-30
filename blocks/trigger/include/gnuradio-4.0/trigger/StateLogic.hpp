@@ -61,7 +61,9 @@ struct StateLogic : gr::Block<StateLogic, gr::NoTagPropagation> {
     evtIn   ─a_on──b_on──a_off──▶       (no RxMarbles equivalent: a state, not a stream of items)
     evtOut  ───────entry──exit──▶       operation = allOf, filters = ['[a_on, a_off]', '[b_on, b_off]']
 
-False AND unknown is false, true OR unknown is true, otherwise unknown propagates.
+- false AND unknown is false;
+- true OR unknown is true;
+- otherwise unknown propagates.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kAnd>;
 

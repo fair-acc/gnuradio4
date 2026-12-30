@@ -117,15 +117,15 @@ GR_REGISTER_BLOCK(gr::electrical::PowerMetrics, [T], [ float, double, gr::Uncert
 template<typename T>
 requires std::floating_point<meta::fundamental_base_value_type_t<T>>
 struct PowerMetrics : Block<PowerMetrics<T>, NoTagPropagation, Reshaping> {
-    using Description = Doc<R""(Per-phase RMS voltage and current, active, reactive and apparent power, power factor and fundamental phasors, one result per window of whole periods.
+    using Description = Doc<R""(@brief measures per-phase RMS voltage and current, active, reactive and apparent power, power factor and fundamental phasors, one result per window of whole periods.
 
 The inputs carry tensors of shape [K phases, N samples], N varying from tensor to tensor; each closed window gives one tensor of shape [K] on every output, at `sample_rate` / window samples.
 
-- **window**: `window_periods` periods of `fundamental_frequency`, rounded to whole samples, contiguous and not overlapping, as the IEC 61000-4-30 measurement interval (10 periods at 50 Hz, 12 at 60 Hz) but at the set frequency, not the measured one: off it, Q₁ reads low and a balanced system shows unbalance, at 10 periods 0.13 % and 0.1 % for 0.1 Hz off, 3.2 % and 0.5 % for 0.5 Hz.
-- **`ac_coupling`**: removes each window's mean from voltage and current, e.g. an ADC offset; without it a DC share counts, as a magnet's R·I².
-- **active power** P is the mean of u·i, **apparent power** S = U_rms·I_rms, **power factor** P/S, NaN where S is 0; **reactive power** Q₁ = Im(U₁·I₁\*) of the fundamental phasors, positive when the current lags (IEEE Std 1459); the non-active power is √(S² − P²).
-- **phasors** U₁, I₁: the fundamental's RMS amplitude and phase, relative to the window's first sample, so phases compare within one window.
-- an uncertain sample's uncertainty reaches each result to first order, from the window's mean input variance.
+- **window**: `window_periods` periods of `fundamental_frequency`, rounded to whole samples, contiguous and not overlapping, as the IEC 61000-4-30 measurement interval (10 periods at 50 Hz, 12 at 60 Hz) but at the set frequency, not the measured one: off it, Q₁ reads low and a balanced system shows unbalance, at 10 periods 0.13 % and 0.1 % for 0.1 Hz off, 3.2 % and 0.5 % for 0.5 Hz;
+- **`ac_coupling`**: removes each window's mean from voltage and current, e.g. an ADC offset; without it a DC share counts, as a magnet's R·I²;
+- **active power** P is the mean of u·i, **apparent power** S = U_rms·I_rms, **power factor** P/S, NaN where S is 0; **reactive power** Q₁ = Im(U₁·I₁\*) of the fundamental phasors, positive when the current lags (IEEE Std 1459); the non-active power is √(S² − P²);
+- **phasors** U₁, I₁: the fundamental's RMS amplitude and phase, relative to the window's first sample, so phases compare within one window;
+- an uncertain sample's uncertainty reaches each result to first order, from the window's mean input variance;
 - a tag goes onto the result of the window holding its tensor's first sample, once if both inputs carry it, its `gr:trigger_time` moved to the window's first sample; a setting that changes the window, or a restart, discards the open one.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kPowerMetrics>;
 
@@ -328,12 +328,12 @@ GR_REGISTER_BLOCK(gr::electrical::SystemUnbalance, [T], [ float, double, gr::Unc
 template<typename T>
 requires std::floating_point<meta::fundamental_base_value_type_t<T>>
 struct SystemUnbalance : Block<SystemUnbalance<T>> {
-    using Description = Doc<R""(Total active power and the voltage and current unbalance of a three-phase system, from the per-window phasors and active powers of `PowerMetrics`.
+    using Description = Doc<R""(@brief computes the total active power and the voltage and current unbalance of a three-phase system, from the per-window phasors and active powers of `PowerMetrics`.
 
-- **unbalance**: negative- over positive-sequence magnitude of the fundamental, |X₂| / |X₁| · 100 % [1], the IEC 61000-4-30 supply voltage unbalance; rows 0, 1, 2 are phases a, b, c, b lagging a by 120°: a reversed sequence reads far above 100 %, no voltage as NaN.
+- **unbalance**: negative- over positive-sequence magnitude of the fundamental, |X₂| / |X₁| · 100 % [1], the IEC 61000-4-30 supply voltage unbalance; rows 0, 1, 2 are phases a, b, c, b lagging a by 120°: a reversed sequence reads far above 100 %, no voltage as NaN;
 - **total active power**: the sum of `activePower` over its K phases, any K.
 
-[1] C. L. Fortescue, "Method of symmetrical co-ordinates applied to the solution of polyphase networks," Trans. AIEE, vol. 37, pt. II, pp. 1027–1140, 1918.)"">;
+- [1] C. L. Fortescue, "Method of symmetrical co-ordinates applied to the solution of polyphase networks," Trans. AIEE, vol. 37, pt. II, pp. 1027–1140, 1918.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kSystemUnbalance>;
 
     using TValue  = meta::fundamental_base_value_type_t<T>;

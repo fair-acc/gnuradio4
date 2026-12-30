@@ -15,21 +15,25 @@ GR_REGISTER_BLOCK(gr::blocks::math::ExpressionSISO, [T], [ float, double ]);
 template<typename T>
 requires gr::algorithm::ExpressionValueType<T>
 struct ExpressionSISO : Block<ExpressionSISO<T>> {
-    using Description = Doc<R""(@brief Single-Input-Single-Output (SISO) expression evaluator.
+    using Description = Doc<R""(@brief evaluates a user-defined expression for each input sample (Single-Input-Single-Output, SISO).
 
 This block uses ExprTK to compute a user-defined expression for each input sample.
 The input sample is referenced by the variable `x`, and the output is produced as the evaluated expression.
 
 Examples:
-- `y := a * x + b`           // (simple linear scaling)
-- `a * x + b`                // (as above, the 'y:=' is optional)
-- `y := sin(pi * x)`         // (non-linear transformation)
-- `y := y + 0.1*x`           // (recursive IIR-like update using `y` as state)
-- `y := clamp(-1.0, x, 1.0)` // (clamping the input range)
+
+| expression                 | effect                                       |
+| -------------------------- | -------------------------------------------- |
+| `y := a * x + b`           | simple linear scaling                        |
+| `a * x + b`                | as above, the 'y:=' is optional              |
+| `y := sin(pi * x)`         | non-linear transformation                    |
+| `y := y + 0.1*x`           | recursive IIR-like update using `y` as state |
+| `y := clamp(-1.0, x, 1.0)` | clamping the input range                     |
 
 For full syntax, conditionals, loops, and advanced features:
-@see https://www.partow.net/programming/exprtk/index.html
-@see https://github.com/ArashPartow/exprtk
+
+- see https://www.partow.net/programming/exprtk/index.html
+- see https://github.com/ArashPartow/exprtk
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
 
@@ -84,21 +88,25 @@ GR_REGISTER_BLOCK(gr::blocks::math::ExpressionDISO, [T], [ float, double ]);
 template<typename T>
 requires gr::algorithm::ExpressionValueType<T>
 struct ExpressionDISO : Block<ExpressionDISO<T>> {
-    using Description = Doc<R""(@brief Dual-Input-Single-Output (DISO) expression evaluator.
+    using Description = Doc<R""(@brief evaluates a user-defined expression from two input samples (Dual-Input-Single-Output, DISO).
 
 This block uses ExprTK to compute a user-defined expression from two input samples.
 The two input samples are referenced by variables `x` and `y`, and the output is `z` (the evaluated expression).
 
 Examples:
-- `z := a * (x + y)`                     // (combining two inputs linearly)
-- `a * (x + y)`                          // (as above, the 'y:=' is optional)
-- `z := sin(x) * cos(y)`                 // (more complex trigonometric transformations)
-- `z := z + (x - y)`                     // (recursive usage: `z` can store state)
-- `z := inrange(-1, x+y, 1) ? (x+y) : 0` //  (conditional logic)
+
+| expression                             | effect                                     |
+| -------------------------------------- | ------------------------------------------ |
+| `z := a * (x + y)`                     | combining two inputs linearly              |
+| `a * (x + y)`                          | as above, the `z :=` is optional          |
+| `z := sin(x) * cos(y)`                 | more complex trigonometric transformations |
+| `z := z + (x - y)`                     | recursive usage: `z` can store state       |
+| `z := inrange(-1, x+y, 1) ? (x+y) : 0` | conditional logic                          |
 
 For full syntax, conditionals, loops, and advanced features:
-@see https://www.partow.net/programming/exprtk/index.html
-@see https://github.com/ArashPartow/exprtk
+
+- see https://www.partow.net/programming/exprtk/index.html
+- see https://github.com/ArashPartow/exprtk
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
 
@@ -158,20 +166,24 @@ GR_REGISTER_BLOCK(gr::blocks::math::ExpressionBulk, [T], [ float, double ]);
 template<typename T>
 requires gr::algorithm::ExpressionValueType<T>
 struct ExpressionBulk : Block<ExpressionBulk<T>> {
-    using Description = Doc<R""(@@brief Bulk array expression evaluator.
+    using Description = Doc<R""(@brief evaluates a user-defined expression over arrays of samples (bulk array expression evaluator).
 
 This block uses ExprTK to process arrays of input samples (`vecIn`) and produce arrays of output samples (`vecOut`) per work call.
 The user-defined expression can manipulate entire arrays at once.
 
 For example:
-- `vecOut := a * vecIn;`                  (simple scaling of all input samples)
-- `for (i,0,vecIn.size()) vecOut[i] := vecIn[i] + c;` (element-wise operations)
-- `vecOut := vecOut + a * vecIn;`         (recursive updates across consecutive calls)
+
+| expression                                          | effect                                     |
+| --------------------------------------------------- | ------------------------------------------ |
+| `vecOut := a * vecIn;`                              | simple scaling of all input samples        |
+| `for (i,0,vecIn.size()) vecOut[i] := vecIn[i] + c;` | element-wise operations                    |
+| `vecOut := vecOut + a * vecIn;`                     | recursive updates across consecutive calls |
 
 Complex operations (e.g., loops, conditions, indexing) are supported by ExprTK.
 For full syntax, conditionals, loops, and advanced features:
-@see https://www.partow.net/programming/exprtk/index.html
-@see https://github.com/ArashPartow/exprtk
+
+- see https://www.partow.net/programming/exprtk/index.html
+- see https://github.com/ArashPartow/exprtk
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
 

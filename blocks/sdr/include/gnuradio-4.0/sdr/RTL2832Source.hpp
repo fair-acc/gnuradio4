@@ -37,12 +37,15 @@ GR_REGISTER_BLOCK("gr::blocks::sdr::RTL2832Source", gr::blocks::sdr::RTL2832Sour
 
 template<typename T>
 struct RTL2832Source : gr::Block<RTL2832Source<T>> {
-    using Description = Doc<R"(RTL2832U SDR source for USB dongles with the R820T/R820T2/R860, R828D, and E4000 tuners.
-Native: Linux USB ioctl (zero-dependency). WASM: WebUSB via thin JS shims.
+    using Description = Doc<R"(@brief receives samples from RTL2832U SDR USB dongles with the R820T/R820T2/R860, R828D, and E4000 tuners.
+
+- native: Linux USB ioctl (zero-dependency);
+- WASM: WebUSB via thin JS shims.
 
 Operating modes:
-  clk connected: forwards external timing tags (GPS/PPS) with clock-offset interpolation
-  clk disconnected: emits best-effort wall-clock timestamps on every chunk
+
+- `clk` connected: forwards external timing tags (GPS/PPS) with clock-offset interpolation;
+- `clk` disconnected: emits best-effort wall-clock timestamps on every chunk.
 
 A full output buffer drops samples; the next chunk carries their count in `n_dropped_samples`.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kAntennaRx, gr::BlockShape::source>;

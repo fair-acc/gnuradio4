@@ -16,7 +16,11 @@ GR_REGISTER_BLOCK(gr::basic::TagDispatch, [T], [ uint8_t, int16_t, int32_t, floa
 template<typename T, std::size_t nPorts = 0UZ>
 requires(nPorts <= port::kMaxPorts)
 struct TagDispatch : Block<TagDispatch<T, nPorts>, NoTagPropagation> {
-    using Description = Doc<"Copies each input to its output; the selected input's tags reach every output, kAllInputs: all; canonical tags (gr: or short key) stay on their stream. `in` and `out` hold one port per stream, one unless set or nPorts, and are sized together.">;
+    using Description = Doc<R""(@brief copies each input to its output.
+
+- the selected input's tags reach every output, `kAllInputs`: all;
+- canonical tags (`gr:` or short key) stay on their stream;
+- `in` and `out` hold one port per stream, one unless set or `nPorts`, and are sized together.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
     static constexpr gr::Size_t kAllInputs = std::numeric_limits<gr::Size_t>::max();

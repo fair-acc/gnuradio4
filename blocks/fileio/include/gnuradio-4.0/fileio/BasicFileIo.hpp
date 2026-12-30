@@ -44,9 +44,11 @@ GR_REGISTER_BLOCK(gr::blocks::fileio::BasicFileSink, [T], [ uint8_t, uint16_t, u
 
 template<typename T>
 struct BasicFileSink : Block<BasicFileSink<T>> {
-    using Description = Doc<R""(A sink block for writing a stream to a binary file.
-The file can be played back using a 'BasicFileSource' or read by any program that supports binary files (e.g. Python, C, C++, MATLAB).
-For complex types, the binary file contains [float, double]s in IQIQIQ order. No metadata is included with the binary data.)
+    using Description = Doc<R""(@brief writes a stream to a binary file.
+
+The file can be played back using a `BasicFileSource` or read by any program that supports binary files (e.g. Python, C, C++, MATLAB).
+For complex types, the binary file contains [float, double]s in IQIQIQ order.
+No metadata is included with the binary data.
 Important: this implementation assumes a host-order, CPU architecture specific byte order!)"">;
     using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
 
@@ -148,9 +150,11 @@ GR_REGISTER_BLOCK(gr::blocks::fileio::BasicFileSource, [T], [ uint8_t, uint16_t,
 
 template<typename T>
 struct BasicFileSource : Block<BasicFileSource<T>> {
-    using Description = Doc<R""(A source block for reading a binary file and outputting the data.
-This source is the counterpart to 'BasicFileSink'.
-For complex types, the binary file contains [float, double]s in IQIQIQ order. No metadata is expected in the binary data.
+    using Description = Doc<R""(@brief reads a binary file and outputs the data.
+
+This source is the counterpart to `BasicFileSink`.
+For complex types, the binary file contains [float, double]s in IQIQIQ order.
+No metadata is expected in the binary data.
 Important: this implementation assumes a host-order, CPU architecture specific byte order!)"">;
     using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
 
