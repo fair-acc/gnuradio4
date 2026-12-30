@@ -11,6 +11,7 @@
 #include <gnuradio-4.0/ModuleMetadata.hpp>
 #include <gnuradio-4.0/ModuleSources.hpp>
 #include <gnuradio-4.0/SharedLibrary.hpp>
+#include <gnuradio-4.0/YamlPmt.hpp>
 
 using gr::pmt::Value;
 

@@ -4,10 +4,12 @@
 #include <array>
 #include <charconv>
 #include <cstring>
+#include <deque>
 #include <format>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <ranges>
 #include <tuple>
@@ -21,11 +23,23 @@
 #include <gnuradio-4.0/ModuleMetadata.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/SharedLibrary.hpp>
+#include <gnuradio-4.0/YamlPmt.hpp>
 #include <gnuradio-4.0/algorithm/fileio/FileIo.hpp>
+#include <gnuradio-4.0/meta/reflection.hpp>
+#include <gnuradio-4.0/thread/thread_pool.hpp>
+
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/proxying.h>
+#include <emscripten/threading.h>
+#endif
 
 namespace gr::module {
 
 namespace detail {
+
+bool isAllowedOrigin(std::string_view uri, std::span<const std::string> allowedOrigins) {
+    return std::ranges::any_of(allowedOrigins, [uri](const std::string& origin) { return origin.contains("://") && uri.size() > origin.size() && uri.starts_with(origin) && uri[origin.size()] == '/'; });
+}
 
 std::string assetsCacheDir() {
     if (const char* env = ::getenv("GR_DATA_CACHE_DIR"); env != nullptr) {
@@ -232,13 +246,18 @@ void attachNextFile(const std::shared_ptr<AttachFilesState>& state) {
         }
         return;
     }
-    const std::string path = state->paths[state->next++];
-    openFile(path, [state, path](const Opened& opened) {
-        if (const std::expected<ModuleRef, Error> attached = attachOpened(state->registry, path, opened); !attached && !state->firstError) {
+    const std::string path       = state->paths[state->next++];
+    const auto        recordNext = [state](const std::expected<ModuleRef, Error>& attached) {
+        if (!attached && !state->firstError) {
             state->firstError = attached.error();
         }
         attachNextFile(state);
-    });
+    };
+#if defined(__EMSCRIPTEN__)
+    openFile(path, [state, path, recordNext](const Opened& opened) { recordNext(attachOpened(state->registry, path, opened)); });
+#else
+    recordNext(attachFile(state->registry, path));
+#endif
 }
 
 #endif // GR4_DYNAMIC_MODULES
@@ -304,6 +323,31 @@ std::expected<BlockModel*, Error> createYamlBundleBlock(const CreateContext& con
     return subGraph->release();
 }
 
+bool isInRange(std::string_view version, std::string_view versionRange) { return module::checkVersion(version).has_value() && (versionRange.empty() || module::satisfies(version, versionRange).value_or(false)); }
+
+// the licence, description and block families the metadata frame of `file` names, none if it cannot be read; the file is read, not loaded
+ModuleInfo moduleInfoOf(std::string moduleId, std::string version, const std::filesystem::path& file) {
+    ModuleInfo info{.module = std::move(moduleId), .version = std::move(version), .file = file.string()};
+    const auto metadata = readModuleMetadata(file);
+    if (!metadata) {
+        return info;
+    }
+    const auto document = pmt::yaml::deserialize(*metadata);
+    if (!document) {
+        return info;
+    }
+    info.license                    = document->value_or<std::string>("license", "");
+    info.description                = document->value_or<std::string>("description", "");
+    const Tensor<pmt::Value> blocks = document->value_or<Tensor<pmt::Value>>("blocks", Tensor<pmt::Value>{});
+    for (const pmt::Value& block : blocks) {
+        std::string family = block.get_if<property_map>().value_or(property_map{}).value_or<std::string>("family", "");
+        if (!family.empty() && !std::ranges::contains(info.blocks, family)) {
+            info.blocks.push_back(std::move(family));
+        }
+    }
+    return info;
+}
+
 } // namespace
 
 #if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__)
@@ -322,7 +366,12 @@ std::expected<ModuleHeader, Error> readModuleHeader(const std::filesystem::path&
 
 std::expected<ModuleRef, Error> attachFile(BlockRegistry& registry, const std::filesystem::path& path) {
     const std::string pathText = path.string();
-    Opened            opened   = refuse("plugin file was not opened");
+    if (pathText.contains("://")) {
+        return refuse(std::format("plugin file '{}': a URI is not a local path", pathText));
+    }
+    static std::mutex                 oneFileAtATime; // module requests attach on the I/O pool while a host may attach its own
+    const std::lock_guard<std::mutex> lock(oneFileAtATime);
+    Opened                            opened = refuse("plugin file was not opened");
     openFile(pathText, [&opened](const Opened& result) { opened = result; });
     return attachOpened(registry, pathText, opened);
 }
@@ -386,6 +435,40 @@ std::vector<std::string> pluginDirectories(std::string_view overridePath, std::s
     return directories;
 }
 
+namespace {
+
+// the highest attached version of `moduleId` in `versionRange`, of any origin
+std::optional<std::string> attachedVersionInRange(const BlockRegistry& registry, std::string_view moduleId, std::string_view versionRange) {
+    std::optional<std::string>    highest;
+    const BlockRegistry::Snapshot snapshot = registry.snapshot();
+    for (const ModuleRecord& record : snapshot.modules()) {
+        const std::string_view version = record.descriptor->version;
+        if (moduleId == record.descriptor->moduleId && isInRange(version, versionRange) && (!highest || module::compareVersions(version, *highest) > 0)) {
+            highest = std::string(version);
+        }
+    }
+    return highest;
+}
+
+// of each module, the file in `versionRange` with the host's ABI and the highest version, of equal versions the earlier one; in the order the modules first appear
+std::vector<PluginFile> newestOfEachModule(std::vector<PluginFile> files, std::string_view versionRange) {
+    std::vector<PluginFile> chosen;
+    for (PluginFile& file : files) {
+        if (!isInRange(file.version, versionRange) || !checkAbiFingerprint(file.moduleId, file.abi)) {
+            continue;
+        }
+        const auto same = std::ranges::find(chosen, file.moduleId, &PluginFile::moduleId);
+        if (same == chosen.end()) {
+            chosen.push_back(std::move(file));
+        } else if (module::compareVersions(file.version, same->version) > 0) {
+            *same = std::move(file);
+        }
+    }
+    return chosen;
+}
+
+} // namespace
+
 void PluginCatalog::addSearchDirectory(std::string directory) {
     if (!std::ranges::contains(_directories, directory)) {
         _directories.push_back(std::move(directory));
@@ -408,17 +491,54 @@ PluginCatalog::PluginScan PluginCatalog::scan() const {
 }
 
 std::optional<PluginFile> PluginCatalog::find(std::string_view moduleId, std::string_view versionRange) const {
-    std::optional<PluginFile> chosen;
-    for (PluginFile& file : scan().files) {
-        const bool inRange = module::checkVersion(file.version).has_value() && (versionRange.empty() || module::satisfies(file.version, versionRange).value_or(false));
-        if (file.moduleId != moduleId || !inRange || !checkAbiFingerprint(file.moduleId, file.abi)) {
-            continue;
-        }
-        if (!chosen || module::compareVersions(file.version, chosen->version) > 0) {
-            chosen = std::move(file);
+    std::vector<PluginFile> newest = newestOfEachModule(scan().files, versionRange);
+    const auto              found  = std::ranges::find(newest, moduleId, &PluginFile::moduleId);
+    return found == newest.end() ? std::nullopt : std::optional<PluginFile>(std::move(*found));
+}
+
+std::vector<ModuleInfo> listModules(const BlockRegistry& registry, const PluginCatalog& catalog) {
+    std::vector<ModuleInfo> modules = loadedModules(registry);
+    std::vector<PluginFile> files   = catalog.scan().files;
+    std::erase_if(files, [](const PluginFile& file) { return !isInRange(file.version, {}) || !checkAbiFingerprint(file.moduleId, file.abi); });
+    for (const PluginFile& newest : newestOfEachModule(files, {})) {
+        if (!std::ranges::contains(modules, newest.moduleId, &ModuleInfo::module)) {
+            modules.push_back(moduleInfoOf(newest.moduleId, newest.version, newest.path));
         }
     }
-    return chosen;
+    for (const PluginFile& file : files) {
+        ModuleInfo& entry = *std::ranges::find(modules, file.moduleId, &ModuleInfo::module);
+        if (!std::ranges::contains(entry.versions, file.version, &ModuleVersion::version)) {
+            entry.versions.push_back(ModuleVersion{.version = file.version, .file = file.path.string()});
+        }
+    }
+    std::ranges::sort(modules, {}, &ModuleInfo::module);
+    return modules;
+}
+
+std::expected<ModuleInfo, Error> enableModule(BlockRegistry& registry, const PluginCatalog& catalog, std::string_view moduleId, std::string_view versionRange, bool pin) {
+    const std::string          inRange = versionRange.empty() ? std::string() : std::format(" in range '{}'", versionRange);
+    std::optional<std::string> version = attachedVersionInRange(registry, moduleId, versionRange);
+    if (!version) {
+        const std::optional<PluginFile> file = catalog.find(moduleId, versionRange);
+        if (!file) {
+            return std::unexpected(Error(std::format("no module '{}'{} in the plugin directories", moduleId, inRange)));
+        }
+        if (auto attached = attachFile(registry, file->path); !attached) {
+            return std::unexpected(std::move(attached.error()));
+        }
+        version = file->version;
+    }
+    if (pin) {
+        if (auto pinned = registry.pin(moduleId, *version); !pinned) {
+            return std::unexpected(std::move(pinned.error()));
+        }
+    }
+    std::vector<ModuleInfo> loaded = loadedModules(registry);
+    const auto              entry  = std::ranges::find(loaded, moduleId, &ModuleInfo::module);
+    if (entry == loaded.end()) {
+        return std::unexpected(Error(std::format("the plugin file of module '{}'{} attached no module of that id", moduleId, inRange)));
+    }
+    return std::move(*entry);
 }
 
 std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_view grcYaml, std::span<const std::string> directories) {
@@ -428,32 +548,11 @@ std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_v
     }
 
     for (const Requirement& requirement : *requirements) {
-        const auto inRange = [&requirement](std::string_view version) { return module::checkVersion(version).has_value() && (requirement.versionRange.empty() || module::satisfies(version, requirement.versionRange).value_or(false)); };
-        const auto isMet   = [&] {
-            const BlockRegistry::Snapshot snapshot = registry.snapshot();
-            return std::ranges::any_of(snapshot.modules(), [&](const ModuleRecord& record) { return requirement.id == record.descriptor->moduleId && inRange(record.descriptor->version); });
-        };
+        const auto inRange = [&requirement](std::string_view version) { return isInRange(version, requirement.versionRange); };
+        const auto isMet   = [&] { return attachedVersionInRange(registry, requirement.id, requirement.versionRange).has_value(); };
         if (isMet()) {
             continue;
         }
-
-        // the frame of `file` must name this entry's module in range and the host's ABI; returns its version
-        const auto frameVersion = [&](const std::filesystem::path& file) -> std::expected<std::string, Error> {
-            const auto header = readModuleHeader(file);
-            if (!header) {
-                return std::unexpected(header.error());
-            }
-            if (header->moduleId != requirement.id) {
-                return refuse(std::format("plugin file '{}': names module '{}'", file.string(), header->moduleId));
-            }
-            if (!inRange(header->version)) {
-                return refuse(std::format("plugin file '{}': version '{}' is outside the range", file.string(), header->version));
-            }
-            if (const auto compatible = checkAbiFingerprint(header->moduleId, header->abi); !compatible) {
-                return std::unexpected(compatible.error());
-            }
-            return header->version;
-        };
 
         std::vector<std::string> reasons;
         bool                     attached = false;
@@ -471,8 +570,15 @@ std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_v
                 attached = true;
             }
         } else if (!requirement.uri.empty()) {
-            if (const auto version = frameVersion(requirement.uri); !version) {
-                reasons.push_back(version.error().message);
+            const auto header = readModuleHeader(requirement.uri);
+            if (!header) {
+                reasons.push_back(header.error().message);
+            } else if (header->moduleId != requirement.id) {
+                reasons.push_back(std::format("plugin file '{}': names module '{}'", requirement.uri, header->moduleId));
+            } else if (!inRange(header->version)) {
+                reasons.push_back(std::format("plugin file '{}': version '{}' is outside the range", requirement.uri, header->version));
+            } else if (const auto compatible = checkAbiFingerprint(header->moduleId, header->abi); !compatible) {
+                reasons.push_back(compatible.error().message);
             } else if (const auto file = attachFile(registry, requirement.uri); !file) {
                 reasons.push_back(file.error().message);
             } else {
@@ -481,20 +587,10 @@ std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_v
         }
 
         if (!attached && requirement.kind == RequirementKind::module) {
-            std::filesystem::path chosen;
-            std::string           chosenVersion;
-            for (const std::string& directory : directories) {
-                for (const std::filesystem::path& file : pluginFilesOf(directory)) {
-                    const auto version = frameVersion(file);
-                    if (version && (chosen.empty() || module::compareVersions(*version, chosenVersion) > 0)) {
-                        chosen        = file;
-                        chosenVersion = *version;
-                    }
-                }
-            }
-            if (chosen.empty()) {
+            const std::optional<PluginFile> chosen = PluginCatalog(std::vector<std::string>(directories.begin(), directories.end())).find(requirement.id, requirement.versionRange);
+            if (!chosen) {
                 reasons.push_back(std::format("no plugin file in range in {}", directories.empty() ? std::string("no directory") : directories | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>()));
-            } else if (const auto file = attachFile(registry, chosen); !file) {
+            } else if (const auto file = attachFile(registry, chosen->path); !file) {
                 reasons.push_back(file.error().message);
             } else {
                 attached = true;
@@ -509,9 +605,187 @@ std::expected<void, Error> attachRequired(BlockRegistry& registry, std::string_v
 
 #endif
 
+property_map serializeModule(const ModuleInfo& info) {
+    Tensor<pmt::Value> blocks(info.blocks | std::views::transform([](const std::string& block) { return pmt::Value(block); }));
+    Tensor<pmt::Value> versions(info.versions | std::views::transform([](const ModuleVersion& version) { //
+        return pmt::Value(property_map{{std::string(key::kVersion), version.version}, {std::string(key::kFile), version.file}, {std::string(key::kLoaded), version.loaded}, {std::string(key::kPinned), version.pinned}});
+    }));
+    return property_map{{std::string(key::kModule), info.module}, {std::string(key::kVersion), info.version}, {std::string(key::kLicense), info.license}, {std::string(key::kDescription), info.description}, //
+        {std::string(key::kFile), info.file}, {std::string(key::kOrigin), std::string(meta::enumName(info.origin).value_or(""))}, {std::string(key::kBlocks), blocks}, {std::string(key::kVersions), versions}, {std::string(key::kLoaded), info.loaded}};
+}
+
+property_map serializeModules(std::span<const ModuleInfo> modules) {
+    Tensor<pmt::Value> list(modules | std::views::transform([](const ModuleInfo& info) { return pmt::Value(serializeModule(info)); }));
+    return property_map{{std::string(key::kModules), list}};
+}
+
+std::vector<ModuleInfo> loadedModules(const BlockRegistry& registry) {
+    std::vector<ModuleInfo>       modules;
+    const BlockRegistry::Snapshot snapshot = registry.snapshot();
+    for (const ModuleRecord& record : snapshot.modules()) {
+        const std::string_view moduleId = record.descriptor == nullptr ? std::string_view{} : std::string_view(record.descriptor->moduleId);
+        if (moduleId.empty()) {
+            continue;
+        }
+        auto entry = std::ranges::find(modules, moduleId, &ModuleInfo::module);
+        if (entry == modules.end()) {
+            const ModuleRecord visible = snapshot.visibleModule(moduleId);
+            ModuleInfo         info    = visible.origin == ModuleOrigin::file ? moduleInfoOf(std::string(moduleId), visible.descriptor->version, visible.sourceUri) : ModuleInfo{.module = std::string(moduleId), .version = visible.descriptor->version};
+            info.file                  = std::string(visible.sourceUri);
+            info.license               = visible.descriptor->spdxLicense;
+            info.origin                = visible.origin;
+            info.loaded                = true;
+            entry                      = modules.insert(modules.end(), std::move(info));
+        }
+        entry->versions.push_back(ModuleVersion{.version = record.descriptor->version, .file = std::string(record.sourceUri), .loaded = true, .pinned = record.pinned});
+    }
+    std::ranges::sort(modules, {}, &ModuleInfo::module);
+    return modules;
+}
+
+std::expected<ModuleInfo, Error> disableModule(BlockRegistry& registry, std::string_view moduleId, std::string_view versionRange) {
+    const BlockRegistry::Snapshot snapshot    = registry.snapshot();
+    const auto                    isCandidate = [&](const ModuleRecord& record) { return record.descriptor != nullptr && record.origin == ModuleOrigin::file && moduleId == record.descriptor->moduleId && isInRange(record.descriptor->version, versionRange); };
+    std::optional<ModuleRecord>   chosen;
+    if (const ModuleRecord visible = snapshot.visibleModule(moduleId); isCandidate(visible)) {
+        chosen = visible;
+    } else {
+        for (const ModuleRecord& record : snapshot.modules() | std::views::filter(isCandidate)) {
+            if (!chosen || module::compareVersions(record.descriptor->version, chosen->descriptor->version) > 0) {
+                chosen = record;
+            }
+        }
+    }
+    if (!chosen) {
+        return std::unexpected(Error(std::format("module '{}' is not loaded{}", moduleId, versionRange.empty() ? std::string() : std::format(" in range '{}'", versionRange))));
+    }
+    ModuleInfo info{.module = std::string(moduleId), .version = chosen->descriptor->version, .license = chosen->descriptor->spdxLicense, .file = std::string(chosen->sourceUri), .origin = ModuleOrigin::file, .loaded = false};
+    if (auto detached = registry.detach(*chosen->descriptor); !detached) {
+        return std::unexpected(std::move(detached.error()));
+    }
+    return info;
+}
+
 #if defined(GR4_DYNAMIC_MODULES)
 
 void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> pathsOrUris, std::function<void(std::expected<void, Error>)> done) { attachNextFile(std::make_shared<AttachFilesState>(registry, std::vector<std::string>(pathsOrUris.begin(), pathsOrUris.end()), 0UZ, std::nullopt, std::move(done))); }
+
+namespace {
+
+// answers on the calling thread, natively before it returns; an Emscripten attach answers from a later event-loop turn
+void answerModuleRequest(ModuleRequest request, std::function<void(ModuleAnswer)> answered) {
+    BlockRegistry& registry = globalBlockRegistry();
+#if defined(__EMSCRIPTEN__)
+    const auto listed = [&registry] { return serializeModules(loadedModules(registry)); };
+#else
+    const auto listed = [&registry, &request] { return serializeModules(listModules(registry, PluginCatalog(request.directories))); };
+#endif
+    const auto changed = [&listed](std::expected<ModuleInfo, Error> info) -> ModuleAnswer {
+        if (!info) {
+            return {std::unexpected(std::move(info.error())), std::nullopt};
+        }
+        return {serializeModule(*info), listed()};
+    };
+    switch (request.action) {
+    case ModuleRequest::Action::list: answered({listed(), std::nullopt}); return;
+    case ModuleRequest::Action::disable: answered(changed(disableModule(registry, request.module, request.versionRange))); return;
+    case ModuleRequest::Action::enable: break;
+    }
+#if defined(__EMSCRIPTEN__)
+    if (!detail::isAllowedOrigin(request.uri, request.allowedOrigins)) {
+        answered({std::unexpected(Error(std::format("module '{}': uri '{}' is not under an allowed origin (allowPluginOrigins())", request.module, request.uri))), std::nullopt});
+        return;
+    }
+    const std::string uri = request.uri;
+    attachFilesAsync(registry, std::span(&uri, 1UZ), [request = std::move(request), answered = std::move(answered)](std::expected<void, Error> attached) {
+        if (!attached) {
+            answered({std::unexpected(std::move(attached.error())), std::nullopt});
+            return;
+        }
+        BlockRegistry&                global      = globalBlockRegistry();
+        const std::vector<ModuleInfo> loaded      = loadedModules(global);
+        const auto                    entry       = std::ranges::find(loaded, request.module, &ModuleInfo::module);
+        const bool                    holdsModule = entry != loaded.end() && std::ranges::any_of(entry->versions, [&request](const ModuleVersion& version) { return version.file == request.uri && isInRange(version.version, request.versionRange); });
+        if (!holdsModule) {
+            answered({std::unexpected(Error(std::format("uri '{}' holds no module '{}' in range '{}'", request.uri, request.module, request.versionRange))), std::nullopt});
+            return;
+        }
+        const std::string version = std::ranges::find(entry->versions, request.uri, &ModuleVersion::file)->version;
+        if (request.pin) {
+            if (auto pinned = global.pin(request.module, version); !pinned) {
+                answered({std::unexpected(std::move(pinned.error())), std::nullopt});
+                return;
+            }
+        }
+        const std::vector<ModuleInfo> afterPin = loadedModules(global);
+        answered({serializeModule(*std::ranges::find(afterPin, request.module, &ModuleInfo::module)), serializeModules(afterPin)});
+    });
+#else
+    if (!request.uri.empty()) {
+        answered({std::unexpected(Error(std::format("module '{}': a uri is attached on Emscripten only; natively a module comes from the plugin directories", request.module))), std::nullopt});
+        return;
+    }
+    answered(changed(enableModule(registry, PluginCatalog(request.directories), request.module, request.versionRange, request.pin)));
+#endif
+}
+
+using ModuleJob = std::function<void(std::function<void()> done)>;
+
+struct ModuleJobs {
+    std::mutex            mutex;
+    std::deque<ModuleJob> pending;
+    bool                  running = false;
+};
+
+void runNextModuleJob(std::shared_ptr<ModuleJobs> jobs);
+
+void dispatchModuleJobs(std::shared_ptr<ModuleJobs> jobs) {
+#if defined(__EMSCRIPTEN__)
+    auto owned = std::make_unique<std::shared_ptr<ModuleJobs>>(std::move(jobs));
+    emscripten_proxy_async(emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(), [](void* argument) { runNextModuleJob(std::move(*std::unique_ptr<std::shared_ptr<ModuleJobs>>(static_cast<std::shared_ptr<ModuleJobs>*>(argument)))); }, owned.release());
+#else
+    thread_pool::Manager::defaultIoPool()->execute([jobs = std::move(jobs)] mutable { runNextModuleJob(std::move(jobs)); });
+#endif
+}
+
+void runNextModuleJob(std::shared_ptr<ModuleJobs> jobs) {
+    ModuleJob job;
+    {
+        const std::lock_guard<std::mutex> lock(jobs->mutex);
+        if (jobs->pending.empty()) {
+            jobs->running = false;
+            return;
+        }
+        job = std::move(jobs->pending.front());
+        jobs->pending.pop_front();
+    }
+#if defined(__EMSCRIPTEN__)
+    job([jobs] { dispatchModuleJobs(jobs); });
+#else
+    job([] {}); // a job answers before it returns, so the next runs on this pool thread: asking the pool for itself, it may hold the pool's last reference at exit
+    runNextModuleJob(std::move(jobs));
+#endif
+}
+
+} // namespace
+
+void queueModuleRequest(ModuleRequest request, std::function<void(ModuleAnswer)> deliver) {
+    static const std::shared_ptr<ModuleJobs> jobs = std::make_shared<ModuleJobs>(); // each job holds it, so it outlives the static at exit
+    bool                                     isIdle;
+    {
+        const std::lock_guard<std::mutex> lock(jobs->mutex);
+        jobs->pending.push_back([request = std::move(request), deliver = std::move(deliver)](std::function<void()> done) mutable { //
+            answerModuleRequest(std::move(request), [deliver = std::move(deliver), done = std::move(done)](ModuleAnswer answer) {
+                deliver(std::move(answer));
+                done();
+            });
+        });
+        isIdle = !std::exchange(jobs->running, true);
+    }
+    if (isIdle) {
+        dispatchModuleJobs(jobs);
+    }
+}
 
 #endif
 

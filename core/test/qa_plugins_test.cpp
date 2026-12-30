@@ -10,6 +10,7 @@
 
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/ModuleSources.hpp>
+#include <gnuradio-4.0/YamlPmt.hpp>
 #include <gnuradio-4.0/basic/CommonBlocks.hpp>
 
 #include <gnuradio-4.0/GrBasicBlocks.hpp>

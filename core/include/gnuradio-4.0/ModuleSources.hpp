@@ -12,16 +12,87 @@
 #include <vector>
 
 #include <gnuradio-4.0/BlockRegistry.hpp>
-#include <gnuradio-4.0/YamlPmt.hpp>
 
 #if defined(EMBEDDED)
 static_assert(false, "ModuleSources.hpp is not available under EMBEDDED: attach the compiled modules with BlockRegistry::attach");
 #endif
 
+namespace gr::pmt::yaml {
+struct ParseError;
+}
+
 /// Where modules come from besides the compiler: plugin files and YAML bundles.
 /// A bundle is released when its last `ModuleRef` or block is; a plugin file, once opened, stays mapped for the life of the process.
-/// One loading thread at a time: callers serialise the source functions; any thread natively, the main runtime thread on Emscripten.
+/// Natively the source functions may be called from any thread and open and attach one file at a time; on Emscripten they run on the main runtime thread.
 namespace gr::module {
+
+namespace key {
+inline constexpr std::string_view kModules     = "modules"; ///< `ListModules` reply: a list of module maps
+inline constexpr std::string_view kModule      = "module";  ///< request and module map: the module id, e.g. gr-spectrum
+inline constexpr std::string_view kVersion     = "version"; ///< module map: the visible version; `SetModuleEnabled` request: a version range, empty for any
+inline constexpr std::string_view kLicense     = "license";
+inline constexpr std::string_view kDescription = "description";
+inline constexpr std::string_view kFile        = "file";
+inline constexpr std::string_view kBlocks      = "blocks";   ///< module map: the block families it registers, if the file could be read
+inline constexpr std::string_view kLoaded      = "loaded";   ///< module map: true when attached to the registry
+inline constexpr std::string_view kEnabled     = "enabled";  ///< `SetModuleEnabled` request: true attaches the module, false detaches it
+inline constexpr std::string_view kOrigin      = "origin";   ///< module map: `builtin`, `file` or `yamlBundle`, of the visible version
+inline constexpr std::string_view kVersions    = "versions"; ///< module map: one map per attached version and per available plugin file
+inline constexpr std::string_view kPinned      = "pinned";   ///< `SetModuleEnabled` request: true pins the attached or chosen version; version map: it is visible by a pin
+inline constexpr std::string_view kUri         = "uri";      ///< `SetModuleEnabled` request on Emscripten: the side module to attach, under an allowed origin
+} // namespace key
+
+struct ModuleVersion {
+    std::string version{};
+    std::string file{};
+    bool        loaded = false;
+    bool        pinned = false;
+};
+
+struct ModuleInfo {
+    std::string                module{};
+    std::string                version{};
+    std::string                license{};
+    std::string                description{};
+    std::string                file{};
+    ModuleOrigin               origin = ModuleOrigin::file;
+    std::vector<std::string>   blocks{};
+    std::vector<ModuleVersion> versions{};
+    bool                       loaded = false;
+};
+
+[[nodiscard]] property_map serializeModule(const ModuleInfo& info);
+/// the `ListModules` payload
+[[nodiscard]] property_map serializeModules(std::span<const ModuleInfo> modules);
+
+/// every module attached to `registry` but those of an empty id, one entry per id, sorted by it: the visible record's keys and every attached version
+[[nodiscard]] std::vector<ModuleInfo> loadedModules(const BlockRegistry& registry);
+/// detaches the attached plugin-file version of `moduleId` in `versionRange` (any, if empty): the visible one, else the highest; built-in and bundle modules are refused.
+/// Blocks already created from it keep it alive until they are destroyed; the plugin file stays mapped
+[[nodiscard]] std::expected<ModuleInfo, Error> disableModule(BlockRegistry& registry, std::string_view moduleId, std::string_view versionRange = {});
+
+#if defined(GR4_DYNAMIC_MODULES)
+/// a `ListModules` or `SetModuleEnabled` request as plain values, read on the scheduler's thread
+struct ModuleRequest {
+    enum class Action : std::uint8_t { list, enable, disable };
+    Action                   action = Action::list;
+    std::string              module{};
+    std::string              versionRange{};
+    std::string              uri{};
+    bool                     pin = false;
+    std::vector<std::string> directories{};    ///< the plugin catalog's search order
+    std::vector<std::string> allowedOrigins{}; ///< where a `uri` may come from, each `scheme://host[:port]`
+};
+
+struct ModuleAnswer {
+    std::expected<property_map, Error> reply;
+    std::optional<property_map>        modulesAfterChange; ///< the `ListModules` payload, after a request that changed the registry
+};
+
+/// answers `request` against the global block registry off the caller's thread, after every request queued before it: on the I/O pool natively, on the main runtime thread on Emscripten;
+/// `deliver` runs once, on that thread, also after the caller is gone
+void queueModuleRequest(ModuleRequest request, std::function<void(ModuleAnswer)> deliver);
+#endif
 
 #if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__)
 /// opens `path` (keyed by its canonical path) unless it is already open and attaches its module with `ModuleOrigin::file`; one open file serves every registry; a file whose metadata frame names a foreign ABI is refused without being opened;
@@ -73,6 +144,12 @@ public:
     /// the file of the module `moduleId` with the highest version that is in `versionRange` (any, if empty) and has the host's ABI; of equal versions the earlier directory's
     [[nodiscard]] std::optional<PluginFile> find(std::string_view moduleId, std::string_view versionRange = {}) const;
 };
+
+/// the loaded modules and the available plugin files with the host's ABI, one entry per module id, sorted by it: an id that is not attached has the keys of its highest available version
+[[nodiscard]] std::vector<ModuleInfo> listModules(const BlockRegistry& registry, const PluginCatalog& catalog);
+/// a no-op if a version of `moduleId` in `versionRange` (any, if empty) is attached, else attaches the file `PluginCatalog::find` chooses; `pin` then makes that version the visible one
+[[nodiscard]] std::expected<ModuleInfo, Error> enableModule(BlockRegistry& registry, const PluginCatalog& catalog, std::string_view moduleId, std::string_view versionRange = {}, bool pin = false);
+
 #endif
 
 #if defined(GR4_DYNAMIC_MODULES)
@@ -95,6 +172,9 @@ void attachFilesAsync(BlockRegistry& registry, std::span<const std::string> path
 [[nodiscard]] std::expected<void, Error> checkEmbeddedVersionConsistency(const BlockRegistry& registry, const property_map& definition, std::string_view blockType);
 
 namespace detail {
+
+/// `uri` starts with one of `allowedOrigins` (each `scheme://host[:port]`) followed by '/'
+[[nodiscard]] bool isAllowedOrigin(std::string_view uri, std::span<const std::string> allowedOrigins);
 
 [[nodiscard]] std::string assetsCacheDir();
 

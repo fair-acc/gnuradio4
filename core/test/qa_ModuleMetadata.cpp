@@ -19,6 +19,7 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
 #include <gnuradio-4.0/ModuleMetadata.hpp>
+#include <gnuradio-4.0/YamlPmt.hpp>
 
 #include <boost/ut.hpp>
 
