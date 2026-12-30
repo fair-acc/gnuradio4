@@ -65,9 +65,6 @@ False AND unknown is false, true OR unknown is true, otherwise unknown propagate
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kAnd>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     constexpr static std::size_t kMaxStates = 8UZ;
 
     gr::EventPortIn  evtIn;

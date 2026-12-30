@@ -60,9 +60,6 @@ Each signal is named `<signal_name><channel index>`.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMultiChannelRecorder, gr::BlockShape::cylinder>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn                        evtIn;
     std::vector<gr::PortIn<T>>             in;
     gr::EventPortOut                       evtOut;

@@ -37,9 +37,6 @@ The report is in the new event's `trigger_meta_info`, dated as the event that ca
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kEventStatistics>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 

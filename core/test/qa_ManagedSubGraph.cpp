@@ -175,8 +175,8 @@ const boost::ut::suite ManagedSubGraph = [] {
         testing::sendAndWaitForReply<Set>(toScheduler, fromScheduler, demo.wrapper->uniqueName(), graph::property::kSubgraphExportPort, //
             property_map{{gr::message::key::kUniqueName, std::string_view(demo.pass1->unique_name)}, {gr::message::key::kPortDirection, "input"}, {gr::message::key::kPortName, "in"}, {gr::message::key::kExportedName, "inExp"}, {gr::message::key::kExportFlag, true}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kSubgraphExportedPort; });
 
-        expect(eq(demo.wrapper->dynamicInputPortsSize(), 1UZ));
-        expect(eq(demo.wrapper->dynamicOutputPortsSize(), 1UZ));
+        expect(eq(demo.wrapper->dynamicPortsSize(PortDirection::INPUT), 1UZ));
+        expect(eq(demo.wrapper->dynamicPortsSize(PortDirection::OUTPUT), 1UZ));
 
         // Make connections
         sendAndWaitMessageEmplaceEdge(toScheduler, fromScheduler, source.unique_name, "out", std::string(demo.wrapper->uniqueName()), "inExp", scheduler.unique_name);

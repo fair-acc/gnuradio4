@@ -389,9 +389,6 @@ Without back_pressure every connected input moves on by the same count, so input
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMerge, gr::BlockShape::merging>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn                       evtIn;
     std::vector<gr::PortIn<T, gr::Async>> in;
     gr::PortOut<T>                        out;
@@ -659,9 +656,6 @@ Each run on `unmatched` opens with a tag naming its context and its `unmatched_r
 A tag carrying the select key or a trigger travels with its run; any other tag describes the stream and reaches every output.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSplit, gr::BlockShape::splitting>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn                         evtIn;
     gr::PortIn<T>                           in;
@@ -1033,9 +1027,6 @@ struct Switch : gr::Block<Switch<T>, gr::NoTagPropagation> {
 Only the passed group's tags go out, and each switch as a `group` tag (G) on every output; the other groups' tags are dropped with their samples.
 The stream ends when the passed group's ends; every input needs a connection.)">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     constexpr static gr::Size_t kDefaultGroups   = 2U;
     constexpr static gr::Size_t kDefaultChannels = 1U;

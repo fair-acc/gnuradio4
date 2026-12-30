@@ -25,7 +25,7 @@ GR_REGISTER_BLOCK(gr::basic::PythonBlock, [T], [ int32_t, float, double ])
 template<typename T>
 requires std::is_arithmetic_v<T> /* || std::is_same_v<T, std::complex<float>> || std::is_same_v<T, std::complex<double>> */
 struct PythonBlock : Block<PythonBlock<T>, NoTagPropagation> {
-    using Description = Doc<R""(@brief PythonBlock enabling Python scripts to be executed in GR flow-graphs.
+    using Description       = Doc<R""(@brief PythonBlock enabling Python scripts to be executed in GR flow-graphs.
 
 This Block encapsulates Python-based scripts that can be executed within the GR flow-graph.
 The class manages the Python environment setup, script execution, and data transfer between
@@ -84,10 +84,7 @@ myBlock.processBulk(ins, outs);
 }
 @endcode
 )"">;
-    using Icon        = gr::BlockIcon<gr::glyph::kPython>;
-    // optional shortening
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A                 = Annotated<U, description, Arguments...>;
+    using Icon              = gr::BlockIcon<gr::glyph::kPython>;
     using StringPropertyMap = std::map<std::string, std::string, std::less<>>; // TODO: replace with gr::property_map once pmt::Value is Python-wrapped
 
     // PoC projection of gr::Tag for the script side: pmt values are rendered as strings until property_map is Python-wrapped

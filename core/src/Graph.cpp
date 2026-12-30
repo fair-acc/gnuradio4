@@ -415,16 +415,15 @@ std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& 
         return toErrorReply(reply, "Invalid block specification");
     }
 
-    const auto blocks = graph.blocks();
-    auto       it     = std::ranges::find_if(blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
-    if (it == blocks.end()) {
-        return toErrorReply(reply, gr::format("Block {} was not found in {}", uniqueName, graph.unique_name));
+    const std::expected<std::shared_ptr<BlockModel>, Error> block = graph::findBlock(graph, uniqueName);
+    if (!block.has_value()) {
+        return toErrorReply(reply, block.error());
     }
 
     if (data->get_if(message::key::kSerializationFormat).value_or(std::string_view{}) == "yaml") {
-        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::SavedGraph, registry))}});
+        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*block, BlockSerializationFlags::SavedGraph, registry))}});
     }
-    return toReply(reply, serializeBlock(*it, BlockSerializationFlags::All, registry));
+    return toReply(reply, serializeBlock(*block, BlockSerializationFlags::All, registry));
 }
 
 std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& graph, Message request) {

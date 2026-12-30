@@ -72,7 +72,7 @@ const suite<"module flavour"> tests = [] {
 #else
     "a throwing work() in a module built with exceptions gives status ERROR in a host built without them"_test = [&] {
         std::unique_ptr<BlockModel> thrower(*createFlavour("flavour::Thrower"));
-        expect(thrower->work(1UZ, device::hostBackend()).status == work::Status::ERROR);
+        expect(thrower->work(1UZ).status == work::Status::ERROR);
     };
 
     "a throwing init() in that module leaves the block in ERROR"_test = [&] {

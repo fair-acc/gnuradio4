@@ -42,9 +42,6 @@ struct Pairwise : gr::Block<Pairwise<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUnitDelay>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>  in;
     gr::PortOut<T> previous;
     gr::PortOut<T> current;
@@ -116,9 +113,6 @@ struct Scan : gr::Block<Scan<T>> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/scan.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kIntegral>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
@@ -196,9 +190,6 @@ struct Tail : gr::Block<Tail<T, keepsTheTail>, gr::NoTagPropagation> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/takelast.html, https://reactivex.io/documentation/operators/skiplast.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::PortIn<T>             in;
     gr::PortOut<T, gr::Async> out;

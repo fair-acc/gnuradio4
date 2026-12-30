@@ -26,8 +26,6 @@ struct ImChartMonitor : Block<ImChartMonitor<T, drawAsynchronously>, std::condit
     using ClockSourceType               = std::chrono::system_clock;
     using TimePoint                     = ClockSourceType::time_point;
     constexpr static bool isDataSetLike = gr::DataSetLike<T>;
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = Annotated<U, description, Arguments...>;
 
     PortIn<T> in;
 

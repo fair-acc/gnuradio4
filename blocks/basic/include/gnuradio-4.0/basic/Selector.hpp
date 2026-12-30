@@ -81,9 +81,6 @@ you can set the `back_pressure` property to false.
 
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kCrossbar>;
-    // optional shortening
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = Annotated<U, description, Arguments...>;
 
     PortIn<gr::Size_t, Async, Optional> select{};  // optional select input
     PortOut<T, Async, Optional>         monitor{}; // optional monitor output (for diagnostics and debugging purposes)

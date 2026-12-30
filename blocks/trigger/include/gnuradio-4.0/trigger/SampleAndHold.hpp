@@ -31,9 +31,6 @@ struct SampleAndHold : gr::Block<SampleAndHold<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kZeroOrderHold>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>  in;
     gr::PortOut<T> out;
 

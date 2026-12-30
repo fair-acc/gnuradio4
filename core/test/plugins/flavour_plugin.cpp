@@ -28,7 +28,7 @@ struct Thrower : gr::Block<Thrower> {
     GR_MAKE_REFLECTABLE(Thrower, out);
 
     void             init(std::shared_ptr<gr::Sequence> /*progress*/, std::string_view /*ioThreadPool*/) { throw std::runtime_error("init failed"); }
-    gr::work::Result work(std::size_t /*requestedWork*/ = std::numeric_limits<std::size_t>::max(), gr::device::DeviceContext& /*computeBackend*/ = gr::device::hostBackend()) { throw std::runtime_error("work failed"); }
+    gr::work::Result work(std::size_t /*requestedWork*/ = std::numeric_limits<std::size_t>::max()) { throw std::runtime_error("work failed"); }
 };
 #endif
 

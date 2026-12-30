@@ -97,9 +97,6 @@ struct Buffer : gr::Block<Buffer<T, kMode>, gr::NoTagPropagation> {
     using Icon        = gr::BlockIcon<"", gr::BlockShape::cylinder>;
     using Window      = std::conditional_t<kMode == BufferMode::count, gr::Tensor<T>, gr::DataSet<T>>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn                evtIn;
     gr::PortIn<T>                  in;
     gr::PortOut<Window, gr::Async> out;

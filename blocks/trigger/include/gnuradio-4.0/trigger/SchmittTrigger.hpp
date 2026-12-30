@@ -43,9 +43,6 @@ A timing tag dates the edges from its own sample; a `trigger_time` set by messag
     using enum gr::trigger::EdgeDetection;
     using value_t = meta::fundamental_base_value_type_t<T>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     constexpr static std::size_t kNHistory = 32UZ;
 
     PortIn<T>        in;

@@ -160,7 +160,7 @@ struct AudioSource : gr::Block<AudioSource<T, portMode>> {
         _diagnostics.markStopped();
     }
 
-    gr::work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), [[maybe_unused]] gr::device::DeviceContext& computeBackend = gr::device::hostBackend()) noexcept {
+    gr::work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         if (auto done = this->ioTaskDone(requestedWork, _ioTask)) {
             return *done;
         }

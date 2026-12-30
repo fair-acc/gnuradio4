@@ -33,7 +33,7 @@ int main() {
     while (sink.count < kSamplesToRun) {
         std::size_t performed = 0UZ;
         for (const auto& block : graph.blocks()) {
-            performed += block->work(kUnlimitedWork, gr::device::hostBackend()).performed_work;
+            performed += block->work(kUnlimitedWork).performed_work;
         }
         if (performed == 0UZ) {
             return EXIT_FAILURE;

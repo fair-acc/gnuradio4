@@ -38,9 +38,6 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kPattern>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     std::vector<gr::PortIn<T>> in;
     gr::EventPortOut           evtOut{{.streamSlotsPerPublish = 8UZ}};
 

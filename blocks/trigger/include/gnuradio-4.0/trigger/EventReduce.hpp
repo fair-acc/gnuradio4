@@ -84,9 +84,6 @@ struct Accumulate : gr::Block<Accumulate<T, accumulation>, gr::NoTagPropagation>
 )">;
     using Icon                     = gr::BlockIcon<gr::glyph::kSum>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn              evtIn;
     gr::PortIn<T>                in;
     gr::PortOut<TOut, gr::Async> out;
@@ -256,9 +253,6 @@ struct Count : gr::Block<Count, gr::NoTagPropagation> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/count.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kCounter>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
@@ -463,9 +457,6 @@ struct Then : gr::Block<Then, gr::NoTagPropagation> {
     evtOut  ────S─────────timeout──▶    min_delay = 0, max_delay = 1 s
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
@@ -713,9 +704,6 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/zip.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMerge>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     std::vector<gr::PortIn<gr::DataSet<T>>> in;
     gr::EventPortOut                        evtOut{{.streamSlotsPerPublish = 8UZ}};

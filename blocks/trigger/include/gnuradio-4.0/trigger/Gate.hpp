@@ -46,9 +46,6 @@ struct Gate : gr::Block<Gate<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn                                   evtIn;
     gr::PortIn<T>                                     in;
     gr::PortIn<std::uint8_t, gr::Async, gr::Optional> control;

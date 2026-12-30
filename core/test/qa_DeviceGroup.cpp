@@ -272,7 +272,7 @@ const boost::ut::suite<"DeviceGroup"> _deviceGroupTests = [] {
         // get samples into the group first: with externalStep nothing runs until it is asked to
         for (std::size_t warmUp = 0UZ; warmUp < 4UZ; ++warmUp) {
             std::ignore = src.work(256UZ);
-            std::ignore = domainBlock->work(256UZ, gr::device::hostBackend());
+            std::ignore = domainBlock->work(256UZ);
         }
 
         // stage the same change on both members, then take ONE group work() call
@@ -281,7 +281,7 @@ const boost::ut::suite<"DeviceGroup"> _deviceGroupTests = [] {
         }
         OrderProbe::log.clear();
         std::ignore = src.work(256UZ);
-        std::ignore = domainBlock->work(256UZ, gr::device::hostBackend());
+        std::ignore = domainBlock->work(256UZ);
 
         const auto firstRun     = std::ranges::find_if(OrderProbe::log, [](const std::string& entry) { return entry.ends_with("ran"); });
         const auto lastApplied  = std::ranges::find_last_if(OrderProbe::log, [](const std::string& entry) { return entry.ends_with("applied"); });

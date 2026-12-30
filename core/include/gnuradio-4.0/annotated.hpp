@@ -595,6 +595,9 @@ struct Annotated {
     constexpr const T* operator->() const noexcept { return &value; }
 };
 
+template<typename T, gr::meta::fixed_string description = "", typename... Arguments>
+using A = Annotated<T, description, Arguments...>;
+
 template<typename T>
 struct is_annotated : std::false_type {};
 

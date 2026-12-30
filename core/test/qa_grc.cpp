@@ -1604,7 +1604,7 @@ const boost::ut::suite<"port lists in a flow-graph file"> portListTests = [] {
             std::pair<std::size_t, std::size_t> sizes;
             gr::graph::forEachBlock<gr::block::Category::NormalBlock>(graph, [&sizes](const auto& block) {
                 if (block->name() == "channels") {
-                    sizes = {block->dynamicInputPortsSize(0UZ), block->dynamicOutputPortsSize(0UZ)};
+                    sizes = {block->dynamicPortsSize(PortDirection::INPUT, 0UZ), block->dynamicPortsSize(PortDirection::OUTPUT, 0UZ)};
                 }
             });
             return sizes;

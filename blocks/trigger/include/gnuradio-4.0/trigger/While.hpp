@@ -37,9 +37,6 @@ struct While : gr::Block<While<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kPulse, gr::BlockShape::diamond>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     constexpr static std::size_t kHistory = 64UZ; /// level changes retained
     constexpr static std::size_t kPending = 64UZ; /// events awaiting the line
 

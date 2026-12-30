@@ -27,12 +27,9 @@ This enables blocks to render visualizations, controls, and status information w
 template<typename T>
 requires std::is_arithmetic_v<T>
 struct PlotSink : gr::Block<PlotSink<T>, gr::Drawable<gr::UICategory::Content, "ImGui">> {
-    template<typename U, gr::meta::fixed_string description = "", typename... Args>
-    using A = gr::Annotated<U, description, Args...>;
-
     gr::PortIn<T> in;
 
-    A<gr::Size_t, "history length", gr::Doc<"samples retained in ring buffer">> n_history = 1000UZ;
+    gr::A<gr::Size_t, "history length", gr::Doc<"samples retained in ring buffer">> n_history = 1000UZ;
 
     GR_MAKE_REFLECTABLE(PlotSink, in, n_history);
 
@@ -68,15 +65,12 @@ struct PlotSink : gr::Block<PlotSink<T>, gr::Drawable<gr::UICategory::Content, "
 template<typename T>
 requires std::is_arithmetic_v<T>
 struct SliderControl : gr::Block<SliderControl<T>, gr::Drawable<gr::UICategory::Toolbar, "ImGui">> {
-    template<typename U, gr::meta::fixed_string description = "", typename... Args>
-    using A = gr::Annotated<U, description, Args...>;
-
     gr::PortOut<gr::property_map, gr::Async> out;
 
-    A<std::string, "target key", gr::Doc<"settings key to emit (e.g. 'sample_rate', 'gain')">> target_key = "gain";
-    A<T, "value">     value     = T{0.5};
-    A<T, "min value"> min_value = T{0};
-    A<T, "max value"> max_value = T{1};
+    gr::A<std::string, "target key", gr::Doc<"settings key to emit (e.g. 'sample_rate', 'gain')">> target_key = "gain";
+    gr::A<T, "value">     value     = T{0.5};
+    gr::A<T, "min value"> min_value = T{0};
+    gr::A<T, "max value"> max_value = T{1};
 
     GR_MAKE_REFLECTABLE(SliderControl, out, target_key, value, min_value, max_value);
 
@@ -219,22 +213,6 @@ struct SettingsPanel : gr::Block<SettingsPanel, gr::Drawable<gr::UICategory::Pan
 
 Interpretation of these hints is entirely toolkit-specific.
 
-### Runtime Category Query
-
-The `BlockModel` interface exposes category for runtime discovery:
-
-```cpp
-// From BlockModel (type-erased interface)
-[[nodiscard]] virtual UICategory uiCategory() const;
-
-// Usage: find all Content blocks in a graph
-for (auto& block : graph.blocks()) {
-    if (block->uiCategory() == UICategory::Content) {
-        // Register with Content renderer
-    }
-}
-```
-
 ## Data Flow Patterns
 
 ### Pattern 1: Visualization Sink (data in, display out)
@@ -345,13 +323,10 @@ The `config` parameter in `draw(const property_map& config)` follows a similar p
 template<typename T>
 requires std::is_arithmetic_v<T>
 struct ChartMonitor : gr::Block<ChartMonitor<T>, gr::Drawable<gr::UICategory::Content, "console">> {
-    template<typename U, gr::meta::fixed_string description = "", typename... Args>
-    using A = gr::Annotated<U, description, Args...>;
-
     gr::PortIn<T> in;
 
-    A<gr::Size_t, "history length", gr::Doc<"samples in ring buffer">> n_history  = 1000UZ;
-    A<bool, "reset view", gr::Doc<"trigger view reset on next draw">>  reset_view = false;
+    gr::A<gr::Size_t, "history length", gr::Doc<"samples in ring buffer">> n_history  = 1000UZ;
+    gr::A<bool, "reset view", gr::Doc<"trigger view reset on next draw">>  reset_view = false;
 
     GR_MAKE_REFLECTABLE(ChartMonitor, in, n_history, reset_view);
 
@@ -389,15 +364,12 @@ template<typename T>
 requires std::is_arithmetic_v<T>
 struct ParameterSlider : gr::Block<ParameterSlider<T>,
                                    gr::Drawable<gr::UICategory::Toolbar, "console">> {
-    template<typename U, gr::meta::fixed_string description = "", typename... Args>
-    using A = gr::Annotated<U, description, Args...>;
-
     MsgPortOut out;
 
-    A<std::string, "target key", gr::Doc<"settings key to emit">> target_key = "gain";
-    A<T, "value">                                                  value     = T{1};
-    A<T, "min value">                                              min_value = T{0};
-    A<T, "max value">                                              max_value = T{10};
+    gr::A<std::string, "target key", gr::Doc<"settings key to emit">> target_key = "gain";
+    gr::A<T, "value">                                                  value     = T{1};
+    gr::A<T, "min value">                                              min_value = T{0};
+    gr::A<T, "max value">                                              max_value = T{10};
 
     GR_MAKE_REFLECTABLE(ParameterSlider, out, target_key, value, min_value, max_value);
 
@@ -481,7 +453,6 @@ A client finds the drawable types before creating a block: the registry entry's 
 
 | Method         | Returns        | Description                        |
 | -------------- | -------------- | ---------------------------------- |
-| `uiCategory()` | `UICategory`   | Runtime category query             |
 | `draw(config)` | `work::Status` | Invoke block's draw implementation |
 
 ## See Also

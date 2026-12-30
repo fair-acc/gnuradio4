@@ -50,9 +50,6 @@ struct Burst : gr::Block<Burst<T, keepsLast>> {
 )">>;
     using Icon        = gr::BlockIcon<gr::glyph::kPulse>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn  evtIn;
     gr::PortIn<T>    in;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
@@ -216,9 +213,6 @@ struct DelayWhen : gr::Block<DelayWhen<T>> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTimeDelay>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>             in;
     gr::PortIn<gr::Size_t>    delayIn;
     gr::PortOut<T, gr::Async> out;
@@ -329,9 +323,6 @@ struct Distinct : gr::Block<Distinct<T>> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/distinct.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUnequal>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn           evtIn;
     gr::PortIn<T>             in;
@@ -457,9 +448,6 @@ struct DistinctUntilChanged : gr::Block<DistinctUntilChanged<T>> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUnequal>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>             in;
     gr::PortOut<T, gr::Async> out;
 
@@ -508,9 +496,6 @@ struct Repeat : gr::Block<Repeat<T>> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/repeat.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kUpsample>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn           evtIn;
     gr::PortIn<T>             in;
@@ -673,9 +658,6 @@ struct SequenceEqual : gr::Block<SequenceEqual<T>> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/sequenceequal.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kEqual>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn                      evtIn;
     gr::PortIn<T>                        in;

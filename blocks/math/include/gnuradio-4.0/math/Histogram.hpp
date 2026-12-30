@@ -47,9 +47,6 @@ auto& jitter = graph.emplaceBlock<Histogram<double>>({{"bin_min", 0.}, {"bin_max
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kHistogram>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn                             evtIn;
     gr::PortIn<T>                               in;
     gr::PortOut<gr::DataSet<TValue>, gr::Async> out;
@@ -202,9 +199,6 @@ With `time_constant` > 0 the map forgets exponentially, by exp(-dt / time_consta
 A snapshot is published on an event, every `n_samples` pairs, or after `timeout` -- whichever comes first -- and, with `reset_on_publish`, the next one starts empty.
 Its axes go out as `gr:axis_*` tags, y first, at the bin centres, with the first map and after each settings change.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kHistogram>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn                   evtIn;
     gr::PortIn<T, gr::Optional>       x;

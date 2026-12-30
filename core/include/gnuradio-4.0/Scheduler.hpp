@@ -1079,7 +1079,7 @@ protected:
         std::size_t       performedWorkAllBlocks = 0UZ;
         bool              unfinishedBlocksExist  = false; // i.e. at least one block returned OK, INSUFFICIENT_INPUT_ITEMS, or INSUFFICIENT_OUTPU_ITEMS
         for (auto& currentBlock : blocks) {
-            const auto [requested_work, performed_work, status] = currentBlock->work(requestedWorkAllBlocks, currentBlock->computeBackend());
+            const auto [requested_work, performed_work, status] = currentBlock->work(requestedWorkAllBlocks);
             performedWorkAllBlocks += performed_work;
 
             if (status == work::Status::ERROR && block_error_policy.value == BlockErrorPolicy::isolateBlock && currentBlock->state() == lifecycle::State::RUNNING) {

@@ -37,9 +37,6 @@ struct TagToEvent : gr::Block<TagToEvent<T>> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>    in;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;

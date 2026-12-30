@@ -55,10 +55,6 @@ struct Source : public Block<Source<T>> {
     }
 };
 
-// optional shortening
-template<typename T, gr::meta::fixed_string description = "", typename... Arguments>
-using A = Annotated<T, description, Arguments...>;
-
 template<typename T, bool Average = false>
 struct Decimate : public Block<Decimate<T, Average>, SupportedTypes<float, double>, Resampling<>> {
     using Description = Doc<R""(
