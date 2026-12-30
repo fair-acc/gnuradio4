@@ -1695,7 +1695,7 @@ const auto _underscoredMembersArePrivate = [] {
     using namespace boost::ut;
 
     "it is not offered as a settable parameter"_test = [] {
-        const auto writable = gr::CtxSettings<BlockWithPrivateMirroredState<float>>::settingRows() | std::views::transform(&gr::CtxSettingsBase::SettingRow::name) | std::ranges::to<std::vector>();
+        const auto writable = gr::CtxSettings<BlockWithPrivateMirroredState<float>>::settingRows() | std::views::transform(&gr::SettingsBase::SettingRow::name) | std::ranges::to<std::vector>();
         expect(std::ranges::contains(writable, std::string_view{"gain"})) << "an ordinary setting is still writable";
         expect(!std::ranges::contains(writable, std::string_view{"_derivedScale"})) << "an underscored member must not appear in the settings surface";
     };

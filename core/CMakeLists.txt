@@ -102,7 +102,7 @@ add_library(gnuradio4::gnuradio-plugin ALIAS gnuradio-core)
 #
 # On Emscripten it: • Compiles SharedLibraryEmscriptenDlopen.cpp (emscripten_dlopen) into a static archive that is
 # whole-archived so the strong open hook overrides the weak null fallback in SharedLibrary.cpp. • WHOLE_ARCHIVEs
-# gnuradio-core so SIDE_MODULE GOT imports (RTTI, pmt::Value, CtxSettingsBase, …) exist in the MAIN_MODULE even when the
+# gnuradio-core so SIDE_MODULE GOT imports (RTTI, pmt::Value, SettingsBase, …) exist in the MAIN_MODULE even when the
 # host never references them directly. • Propagates -sMAIN_MODULE=1, -Wl,--export-all, and -Wl,--no-gc-sections. Mode 2
 # + Release -O3 dead-strips relocatable env imports (notably __stack_pointer as a WebAssembly.Global), so runtime
 # SIDE_MODULE dlopen fails with "imported mutable global must be a WebAssembly.Global object". Mode 1 keeps those

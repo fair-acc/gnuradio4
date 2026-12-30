@@ -553,7 +553,7 @@ inline void reset(property_map& state) noexcept {
     /// std::println("filter {} -> '{}'/'{}' & '{}'/'{}'\nfilter state: {}", filterDefinition, startTriggerName, startCtx, stopTriggerName, stopCtx, filterState);
 
     // Trigger tags travel gr:-prefixed on the wire (auto-forwarded by Block); legacy producers may still emit the bare
-    // form. Read the wire form first and fall back to the bare form — matches CtxSettingsBase::contextInTag in Settings.cpp.
+    // form. Read the wire form first and fall back to the bare form — matches SettingsBase::contextInTag in Settings.cpp.
     auto readTagString = [&tag](const auto& defaultTag) -> std::string {
         auto it = tag.map.find(std::string_view{defaultTag});
         if (it == tag.map.end()) {

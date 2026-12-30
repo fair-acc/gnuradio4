@@ -1707,20 +1707,19 @@ const boost::ut::suite<"EndOfStreamMatcher"> _endOfStreamMatcher = [] {
         std::vector<std::byte> storage;
         const gr::Tag          foreign = tagWithInlineEndOfStream(true, storage);
         expect(eq(foreign.map.keys().begin().keyId(), gr::pmt::keys::kInlineKeyId));
-        expect(gr::detail::defaultEOSTagMatcher(foreign, 0UZ));
-        expect(!gr::detail::defaultEOSTagMatcher(foreign, 1UZ)) << "a tag before the read position is not seen";
+        expect(gr::detail::endsStream(foreign));
     };
 
     "a foreign blob storing gr:end_of_stream inline as false does not end the stream"_test = [&] {
         std::vector<std::byte> storage;
-        expect(!gr::detail::defaultEOSTagMatcher(tagWithInlineEndOfStream(false, storage), 0UZ));
+        expect(!gr::detail::endsStream(tagWithInlineEndOfStream(false, storage)));
     };
 
     "the canonical end_of_stream still ends the stream and any other key does not"_test = [] {
         const gr::property_map canonical{{std::string(tag::kEndOfStream.key()), true}};
         const gr::property_map other{{std::string(tag::kTriggerName.key()), "t"}};
-        expect(gr::detail::defaultEOSTagMatcher(gr::makeStoredTag(0UZ, canonical.blob()), 0UZ));
-        expect(!gr::detail::defaultEOSTagMatcher(gr::makeStoredTag(0UZ, other.blob()), 0UZ));
+        expect(gr::detail::endsStream(gr::makeStoredTag(0UZ, canonical.blob())));
+        expect(!gr::detail::endsStream(gr::makeStoredTag(0UZ, other.blob())));
     };
 };
 

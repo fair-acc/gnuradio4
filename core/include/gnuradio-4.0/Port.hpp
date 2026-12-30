@@ -575,12 +575,7 @@ concept PortDescription = requires {
 } // namespace detail
 
 namespace detail {
-template<typename T>
-concept TagPredicate = requires(const T& t, const Tag& tag, std::size_t readPosition) {
-    { t(tag, readPosition) } -> std::convertible_to<bool>;
-};
-inline constexpr TagPredicate auto defaultTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition; };
-inline constexpr auto              endsStream        = [](const auto& tag) noexcept {
+inline constexpr auto endsStream = [](const auto& tag) noexcept {
     const auto     keys  = tag.map.keys();
     std::ptrdiff_t index = 0;
     for (auto it = keys.begin(); it != keys.end(); ++it, ++index) {
@@ -592,7 +587,6 @@ inline constexpr auto              endsStream        = [](const auto& tag) noexc
     }
     return false;
 };
-inline constexpr TagPredicate auto defaultEOSTagMatcher = [](const auto& tag, std::size_t readPosition) noexcept { return tag.index >= readPosition && endsStream(tag); };
 } // namespace detail
 
 /**
@@ -1758,24 +1752,19 @@ template<PortLike T, bool owning>
 
 static_assert(PortLike<DynamicPort>);
 
-inline constexpr std::optional<std::size_t> nSamplesToNextTagConditional(PortLike auto& port, detail::TagPredicate auto& predicate, std::size_t readOffset) {
+inline constexpr std::optional<std::size_t> nSamplesUntilNextTag(PortLike auto& port, std::size_t offset = 0) {
     ReaderSpanLike auto tagData = port.tagReader().get();
     if (!port.isConnected() || tagData.empty()) [[likely]] {
-        return std::nullopt; // default: no tags in sight
-    }
-    const std::size_t readPosition = port.streamReader().position();
-
-    // at least one tag is present -> if tag is not on the first tag position read up to the tag position
-    /** no consume(0): the request would be shared with a live InputSpan and hold back its tags */
-    const auto firstMatchingTag = std::ranges::find_if(tagData, [&](const auto& tag) { return predicate(tag, readPosition + readOffset); });
-    if (firstMatchingTag != tagData.end()) {
-        return static_cast<std::size_t>(std::max(firstMatchingTag->index - readPosition, std::size_t(0))); // Tags in the past will have a negative distance -> deliberately map them to '0'
-    } else {
         return std::nullopt;
     }
+    const std::size_t readPosition = port.streamReader().position();
+    /** no consume(0): the request would be shared with a live InputSpan and hold back its tags */
+    const auto nextTag = std::ranges::find_if(tagData, [&](const auto& tag) { return tag.index >= readPosition + offset; });
+    if (nextTag == tagData.end()) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(nextTag->index - readPosition);
 }
-
-inline constexpr std::optional<std::size_t> nSamplesUntilNextTag(PortLike auto& port, std::size_t offset = 0) { return nSamplesToNextTagConditional(port, detail::defaultTagMatcher, offset); }
 
 /** samples from the read position to the first pending tag at or after `offset` that ends the stream */
 inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& port, std::size_t offset = 0) { // gr:ignore public API
@@ -1806,7 +1795,7 @@ inline constexpr std::optional<std::size_t> samples_to_eos_tag(PortLike auto& po
 /** whether the end-of-stream tag sits at stream index `at`; reads without consuming, so a work call may ask while it holds the port's spans, which `samples_to_eos_tag` must not */
 [[nodiscard]] inline bool endsStreamAt(PortLike auto& port, std::size_t at) {
     const auto pending = port.tagReader().template get<SpanReleasePolicy::ProcessNone>();
-    return std::ranges::any_of(pending, [at](const auto& tag) { return tag.index == at && detail::defaultEOSTagMatcher(tag, at); });
+    return std::ranges::any_of(pending, [at](const auto& tag) { return tag.index == at && detail::endsStream(tag); });
 }
 
 } // namespace gr

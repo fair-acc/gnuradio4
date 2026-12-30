@@ -223,21 +223,20 @@ protected:
         return exported.has_value() ? std::move(message) : toErrorReply(message, exported.error());
     }
 
-    static void rebindExportedPorts(BlockModel* base) { // an exported port refers into its inner block's port list, which may have moved or shrunk since
-        auto* wrapper = static_cast<GraphWrapper*>(base);
-        std::erase_if(wrapper->wrappedGraph()._exportedPorts, [wrapper](const ExportedPortName& exported) {
-            auto&                                                   portCollection = exported.direction == PortDirection::INPUT ? wrapper->_dynamicInputPorts : wrapper->_dynamicOutputPorts;
+    void loadDynamicPorts() override { // an exported port refers into its inner block's port list, which may have moved or shrunk since
+        std::erase_if(this->wrappedGraph()._exportedPorts, [this](const ExportedPortName& exported) {
+            auto&                                                   portCollection = exported.direction == PortDirection::INPUT ? this->_dynamicInputPorts : this->_dynamicOutputPorts;
             const auto                                              entry          = std::ranges::find_if(portCollection, [&exported](const auto& portOrCollection) {
                 const auto* port = std::get_if<DynamicPort>(&portOrCollection);
                 return port != nullptr && port->metaInfo.name == exported.exportedName;
             });
-            const std::expected<std::shared_ptr<BlockModel>, Error> innerBlock     = graph::findBlock(wrapper->wrappedGraph(), exported.blockUniqueName);
+            const std::expected<std::shared_ptr<BlockModel>, Error> innerBlock     = graph::findBlock(this->wrappedGraph(), exported.blockUniqueName);
             if (entry == portCollection.end() || !innerBlock.has_value()) {
                 return false;
             }
             const std::expected<DynamicPort*, Error> inner = exported.direction == PortDirection::INPUT ? (*innerBlock)->dynamicInputPort(exported.internalName) : (*innerBlock)->dynamicOutputPort(exported.internalName);
             if (!inner.has_value()) {
-                gr::log::warning("{} no longer exports '{}': {}", wrapper->uniqueName(), exported.exportedName, inner.error().message);
+                gr::log::warning("{} no longer exports '{}': {}", this->uniqueName(), exported.exportedName, inner.error().message);
                 portCollection.erase(entry);
                 return true;
             }
@@ -250,9 +249,6 @@ protected:
     }
 
     void initExportPorts() {
-        this->_dynamicPortsLoader.fn       = &GraphWrapper::rebindExportedPorts; // the exported ports are this wrapper's port table
-        this->_dynamicPortsLoader.instance = this;
-
         // Register the handler for subgraph export port messages on the inner block
         // (works for both Graph and Scheduler wrapped types via BlockBase fields)
         this->_block._subgraphExportHandler                                  = &GraphWrapper::subgraphExportHandler;
@@ -551,9 +547,7 @@ public:
             return std::unexpected(Error(gr::format("{}.{} can not be connected to {}.{} -- different types", sourceBlock, sourcePort, destinationBlock, destinationPort)));
         }
 
-        const bool        isArithmeticLike       = sourcePortRef.isArithmeticLikeValueType();
-        const std::size_t sanitizedMinBufferSize = minBufferSize == undefined_size ? graph::defaultMinBufferSize(isArithmeticLike) : minBufferSize;
-        Edge&             edge                   = _edges.emplace_back(*sourceBlockModel, sourcePort, *destinationBlockModel, destinationPort, sanitizedMinBufferSize, weight, std::string(edgeName));
+        Edge& edge = _edges.emplace_back(*sourceBlockModel, sourcePort, *destinationBlockModel, destinationPort, minBufferSize, weight, std::string(edgeName));
         if (applyEdgeConnection(edge) != Edge::EdgeState::Connected) {
             // wiring may already have displaced a source or merged two buses, so the edge stays listed with why it failed
             gr::log::warning("emplaceEdge({}.{} -> {}.{}): {}", sourceBlock, sourcePort, destinationBlock, destinationPort, gr::meta::enumName(edge.state()).value_or(std::string_view{"unknown"}));
@@ -638,10 +632,6 @@ public:
         EdgeParameters                 parameters = {},                                                                  //
         [[maybe_unused]] log::CallSite location   = {}) {
 
-        auto       srcPortResult    = sourceBlock->dynamicOutputPort(sourcePort);
-        const bool isArithmeticLike = srcPortResult ? srcPortResult.value()->isArithmeticLikeValueType() : true;
-        parameters.minBufferSize    = parameters.minBufferSize == undefined_size ? graph::defaultMinBufferSize(isArithmeticLike) : parameters.minBufferSize;
-
         _edges.emplace_back(sourceBlock, std::move(sourcePort), //
             destinationBlock, std::move(destinationPort),       //
             std::move(parameters));
@@ -685,16 +675,11 @@ public:
         static_assert(!std::is_same_v<void, DestinationPortDescriptor>);
         static_assert(std::is_same_v<typename SourcePortDescriptor::inner_value_type, typename DestinationPortDescriptor::inner_value_type>);
 
-        struct Result {
-            PortDefinition definition;
-            bool           isArithmeticLike;
-        };
-
-        auto getPortDefinition = [&](const auto& ports, std::string_view portString) -> std::expected<Result, Error> {
+        auto getPortDefinition = [&](const auto& ports, std::string_view portString) -> std::expected<PortDefinition, Error> {
             auto info = detail::parsePort(portString);
 
-            std::size_t                  currentIndex = 0UZ;
-            std::expected<Result, Error> result       = std::unexpected(Error("Not found"));
+            std::size_t                          currentIndex = 0UZ;
+            std::expected<PortDefinition, Error> result       = std::unexpected(Error("Not found"));
 
             gr::meta::tuple_for_each(
                 [&currentIndex, &result, &info]<typename PortOrCollection>(const PortOrCollection& portOrCollection) {
@@ -704,10 +689,7 @@ public:
                                 result = std::unexpected(Error("This is a port, not a collection of ports"));
 
                             } else {
-                                result = Result{
-                                    PortDefinition(currentIndex, meta::invalid_index), //
-                                    portOrCollection.kIsArithmeticLikeValueType,       //
-                                };
+                                result = PortDefinition(currentIndex, meta::invalid_index);
                             }
                         }
                     } else if constexpr (traits::block::detail::array_traits<PortOrCollection>::is_array) {
@@ -716,10 +698,7 @@ public:
                             assert(!portOrCollection[0].metaInfo.name.value.empty());
                             if (portOrCollection[0].metaInfo.name == info.portName) {
                                 if (info.portIndex < arraySize) {
-                                    result = Result{
-                                        PortDefinition(currentIndex, info.portIndex),   //
-                                        portOrCollection[0].kIsArithmeticLikeValueType, //
-                                    };
+                                    result = PortDefinition(currentIndex, info.portIndex);
                                 } else {
                                     result = std::unexpected(Error("Index out of range"));
                                 }
@@ -749,12 +728,8 @@ public:
             return std::unexpected(destinationPortDefinition.error());
         }
 
-        const bool        isArithmeticLike       = sourcePortDefinition->isArithmeticLike;
-        const std::size_t sanitizedMinBufferSize = parameters.minBufferSize == undefined_size ? graph::defaultMinBufferSize(isArithmeticLike) : parameters.minBufferSize;
-
-        parameters.minBufferSize = sanitizedMinBufferSize;
-        _edges.emplace_back(sourceBlockModel.value(), sourcePortDefinition->definition, //
-            destinationBlockModel.value(), destinationPortDefinition->definition,       //
+        _edges.emplace_back(sourceBlockModel.value(), *sourcePortDefinition, //
+            destinationBlockModel.value(), *destinationPortDefinition,       //
             std::move(parameters));
 
         return {};
@@ -956,7 +931,7 @@ public:
             const bool joinsExistingBus = destinationPort.isConnected() && destinationPort.admitsSeveralSources();
             bool       resizeResult     = true;
             if (sourcePort.nReaders() == 0UZ && !joinsExistingBus) {
-                const std::size_t bufferSize = calculateStreamBufferSize(edge);
+                const std::size_t bufferSize = calculateStreamBufferSize(edge, sourcePort);
                 resizeResult                 = sourcePort.resizeBuffer(bufferSize, edge._dataResource, edge._tagResource).has_value();
             } else if (joinsExistingBus && edge._minBufferSize != undefined_size) {
                 gr::log::warning("applyEdgeConnection({}): the bus already has a ring, so this edge's buffer size and resources do not apply", edge);
@@ -979,7 +954,7 @@ public:
         return edge._state;
     }
 
-    std::size_t calculateStreamBufferSize(const Edge& refEdge) const {
+    std::size_t calculateStreamBufferSize(const Edge& refEdge, const DynamicPort& sourcePort) const {
         // if one of the edge with the same source port is already connected -> use already existing buffer size
         for (const Edge& e : _edges) {
             if (refEdge.hasSameSourcePort(e) && e._state == Edge::EdgeState::Connected) {
@@ -987,13 +962,11 @@ public:
             }
         }
 
-        std::size_t maxSize = 0UZ;
-        graph::forEachEdge<block::Category::All>(*this, [this, &refEdge, &maxSize](const Edge& e) {
+        const std::size_t unsetSize = graph::defaultMinBufferSize(sourcePort.isArithmeticLikeValueType());
+        std::size_t       maxSize   = 0UZ;
+        graph::forEachEdge<block::Category::All>(*this, [this, &refEdge, &maxSize, unsetSize](const Edge& e) {
             if (refEdge.hasSameSourcePort(e)) {
-                std::size_t minBufferSize = e.minBufferSize();
-                if (minBufferSize != undefined_size) {
-                    maxSize = std::max(maxSize, e.minBufferSize());
-                }
+                maxSize = std::max(maxSize, e.minBufferSize() == undefined_size ? unsetSize : e.minBufferSize());
                 if (auto_size_edges_to_chunks) {
                     maxSize = std::max({maxSize, kChunksPerEdge * declaredChunkSize(e.sourceBlock(), &gr::Ratio::denominator), kChunksPerEdge * declaredChunkSize(e.destinationBlock(), &gr::Ratio::numerator)});
                 }
@@ -1616,7 +1589,8 @@ inline void printFeedbackLoop(const FeedbackLoop& loop, std::size_t loopIdx = 0U
 
     std::size_t edgeIdx = 0UZ;
     for (const auto& edge : loop.edges) {
-        gr::println("  [{}] {} -> {} (buffer: {}, weight: {})", edgeIdx++, edge.sourceBlock()->name(), edge.destinationBlock()->name(), edge.minBufferSize(), edge.weight());
+        const std::string buffer = edge.minBufferSize() == undefined_size ? std::string("default") : gr::format("{}", edge.minBufferSize());
+        gr::println("  [{}] {} -> {} (buffer: {}, weight: {})", edgeIdx++, edge.sourceBlock()->name(), edge.destinationBlock()->name(), buffer, edge.weight());
     }
 
     gr::println("  Recommended priming: {} samples\n", calculateLoopPrimingSize(loop, location));

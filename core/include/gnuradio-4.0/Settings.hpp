@@ -456,97 +456,14 @@ template<typename Type>
 /** one bit per public writable setting, by its row in the block's name-sorted settings table: set = the setting follows tags */
 using AutoUpdateBits = std::pmr::vector<bool>;
 
-struct SettingsBase {
+/** the type-independent part of a block's settings, compiled once in Settings.cpp */
+class SettingsBase {
+public:
     struct CtxSettingsPair {
         SettingsCtx  context;
         property_map settings;
         bool         timed = false; // stored with an explicit time; only a timed version expires by `gr:ctx_expire`
     };
-    virtual ~SettingsBase() = default;
-
-    /**
-     * @brief returns if there are stored settings that haven't been applied yet.
-     */
-    [[nodiscard]] virtual bool changed() const noexcept    = 0;
-    virtual void               setChanged(bool b) noexcept = 0;
-
-    /**
-     * @brief Set initial parameters provided in the Block constructor to ensure they are available during Settingd::init()
-     */
-    virtual void setInitBlockParameters(const property_map& parameters) = 0;
-
-    /// applies the init parameters provided in the Block constructor; returns those it could not apply, which keep their defaults
-    virtual property_map init() = 0;
-
-    /**
-     * @brief Add new key-value pairs to stored parameters.
-     * N.B. settings become staged after calling activateContext(), and after executing 'applyStagedParameters()' settings are applied (usually done early on in the 'Block::work()' function)
-     * @return key-value pairs that could not be set
-     */
-    [[nodiscard]] virtual property_map set(const property_map& parameters, SettingsCtx ctx = {}) = 0;
-
-    /**
-     * @brief Add new key-value pairs to stagedParameters. The changes do not affect storedParameters.
-     * @return key-value pairs that could not be set
-     */
-    [[nodiscard]] virtual property_map setStaged(const property_map& parameters) = 0;
-
-    virtual void storeDefaults() = 0;
-    virtual void resetDefaults() = 0;
-
-    /**
-     * @brief return the name of the active context
-     */
-    [[nodiscard]] virtual const SettingsCtx& activeContext() const noexcept = 0;
-
-    /**
-     * @brief removes the given context
-     * @return true on success
-     */
-    [[nodiscard]] virtual bool removeContext(SettingsCtx ctx) = 0;
-
-    /**
-     * @brief Set new activate context and set staged parameters
-     * @return best match context or std::nullopt if best match context is not found in storage
-     */
-    [[nodiscard]] virtual std::optional<SettingsCtx> activateContext(SettingsCtx ctx = {}) = 0;
-
-    /**
-     * @brief updates parameters based on block input tags for those with keys stored in `autoUpdateParameters()`
-     * a changed standard setting (`gr::tag::kDefaultTags`) is published downstream as a tag; other settings stay local
-     */
-    virtual void autoUpdate(const property_map_view& tagMap) = 0;
-
-    /**
-     * @brief return all (or for selected multiple keys) available active block settings as key-value pairs
-     */
-    [[nodiscard]] virtual property_map get(std::span<const std::string> parameter_keys = {}) const noexcept = 0;
-
-    /**
-     * @brief return available active block setting as key-value pair for a single key
-     */
-    [[nodiscard]] virtual std::optional<Value> get(const std::string& parameter_key) const noexcept = 0;
-
-    /**
-     * @brief return all (or for selected multiple keys) stored block settings for provided context as key-value pairs
-     */
-    [[nodiscard]] virtual std::optional<property_map> getStored(std::span<const std::string> parameterKeys = {}, SettingsCtx ctx = {}) const noexcept = 0;
-
-    /**
-     * @brief return available stored block setting for provided context as key-value pair for a single key
-     */
-    [[nodiscard]] virtual std::optional<Value> getStored(const std::string& parameter_key, SettingsCtx ctx = {}) const noexcept = 0;
-
-    /**
-     * @brief return number of all sets of stored parameters
-     */
-    [[nodiscard]] virtual gr::Size_t getNStoredParameters() const noexcept = 0;
-
-    /**
-     * @brief return number of sets of auto update parameters
-     */
-    [[nodiscard]] virtual gr::Size_t getNAutoUpdateParameters() const noexcept = 0;
-
     // transparent string-view comparator: cross-allocator lookups (std::string ↔ std::pmr::string ↔ string_view).
     struct PmrStringLess {
         using is_transparent = void;
@@ -554,61 +471,6 @@ struct SettingsBase {
     };
     using StoredParametersMap = std::pmr::map<std::pmr::string, std::vector<CtxSettingsPair>, PmrStringLess>;
 
-    /**
-     * @brief return _storedParameters
-     */
-    [[nodiscard]] virtual StoredParametersMap getStoredAll() const noexcept = 0;
-
-    /**
-     * @brief returns the staged/not-yet-applied new parameters
-     */
-    [[nodiscard]] virtual const property_map& stagedParameters() const = 0;
-
-    /** the names of the settings that follow tags, sorted; a copy taken under the settings mutex */
-    [[nodiscard]] virtual std::pmr::vector<std::string_view> autoUpdateParameters(SettingsCtx ctx = {}) noexcept = 0;
-
-    [[nodiscard]] virtual const property_map& defaultParameters() const noexcept = 0;
-
-    /** unlocked: the block's work thread writes it (applyStagedParameters, updateActiveParameters) and is the only thread that may read it by reference; others use get() */
-    [[nodiscard]] virtual const property_map& activeParameters() const noexcept = 0;
-
-    /**
-     * @brief synchronise map-based with actual block field-based settings
-     * returns map with key-value tags that should be forwarded
-     * to dependent/child blocks.
-     */
-    [[nodiscard]] virtual ApplyStagedParametersResult applyStagedParameters() = 0;
-
-    /**
-     * @brief synchronises the map-based with the block's field-based parameters
-     * (N.B. usually called after the staged parameters have been synchronised)
-     */
-    virtual void updateActiveParameters() noexcept = 0;
-
-    virtual void deferNotification(const property_map& appliedParameters) = 0;
-
-    [[nodiscard]] virtual std::optional<property_map> takeDeferredNotification() = 0;
-
-    /**
-     * @brief Loads parameters from a property_map by matching pmt keys to TBlock's writable data members.
-     * Handles type conversion and special cases, such as std::vector<bool>.
-     */
-    [[nodiscard]] virtual std::expected<void, Error> loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {}) = 0;
-
-    /// the context of the latest context tag, as the stream carries it, before it resolved to `activeContext()`; empty before the first one and after one that ends its context
-    [[nodiscard]] virtual const SettingsCtx& liveContext() const noexcept = 0;
-
-    /// sizes the port list `name` to `n` ports, as connecting an edge past its end does: only this row applies, and `settingsChanged` may refuse it;
-    /// the caller holds the block still (stopped, or its workers paused)
-    [[nodiscard]] virtual std::expected<void, Error> resizePortList(std::string_view name, std::size_t n) = 0;
-}; // struct SettingsBase
-
-/**
- * @brief Non-templated base class for CtxSettings containing all type-independent data and logic.
- * This is compiled once in Settings.cpp rather than instantiated per block type. (Optimization I)
- */
-class CtxSettingsBase : public SettingsBase {
-public:
     /// one public writable setting: `set` converts a value into a parameter map, `applyStaged` writes it into the block's member
     struct SettingRow {
         std::string_view name;
@@ -666,59 +528,65 @@ protected:
 
     const std::size_t _timePrecisionTolerance = 100; // ns, now used for emscripten
 
-    CtxSettingsBase(const SettingsLayout& layout, void* block) noexcept : _layout(&layout), _block(block) {}
+    SettingsBase(const SettingsLayout& layout, void* block) noexcept : _layout(&layout), _block(block) {}
+    ~SettingsBase() = default;
 
 public:
-    // Settings configuration
     std::uint64_t expiry_time{std::numeric_limits<std::uint64_t>::max()};
 
-    // --- Type-independent virtual method implementations (defined in Settings.cpp) ---
+    [[nodiscard]] bool changed() const noexcept { return gr::atomic_ref(_changed).load_acquire(); }
+    void               setChanged(bool b) noexcept;
+    void               setInitBlockParameters(const property_map& parameters);
 
-    [[nodiscard]] bool changed() const noexcept override { return gr::atomic_ref(_changed).load_acquire(); }
-    void               setChanged(bool b) noexcept override;
-    void               setInitBlockParameters(const property_map& parameters) override;
+    [[nodiscard]] const SettingsCtx& activeContext() const noexcept;
+    /// the context of the latest context tag, as the stream carries it, before it resolved to `activeContext()`; empty before the first one and after one that ends its context
+    [[nodiscard]] const SettingsCtx& liveContext() const noexcept;
 
-    [[nodiscard]] const SettingsCtx& activeContext() const noexcept override;
-    [[nodiscard]] const SettingsCtx& liveContext() const noexcept override;
+    [[nodiscard]] const property_map& defaultParameters() const noexcept;
+    /** unlocked: the block's work thread writes it (applyStagedParameters, updateActiveParameters) and is the only thread that may read it by reference; others use get() */
+    [[nodiscard]] const property_map& activeParameters() const noexcept;
 
-    [[nodiscard]] const property_map& defaultParameters() const noexcept override;
-    [[nodiscard]] const property_map& activeParameters() const noexcept override;
+    [[nodiscard]] property_map         get(std::span<const std::string> parameterKeys = {}) const noexcept;
+    [[nodiscard]] std::optional<Value> get(const std::string& parameterKey) const noexcept;
 
-    [[nodiscard]] property_map         get(std::span<const std::string> parameterKeys = {}) const noexcept override;
-    [[nodiscard]] std::optional<Value> get(const std::string& parameterKey) const noexcept override;
+    [[nodiscard]] std::optional<property_map> getStored(std::span<const std::string> parameterKeys = {}, SettingsCtx ctx = {}) const noexcept;
+    [[nodiscard]] std::optional<Value>        getStored(const std::string& parameterKey, SettingsCtx ctx = {}) const noexcept;
 
-    [[nodiscard]] std::optional<property_map> getStored(std::span<const std::string> parameterKeys = {}, SettingsCtx ctx = {}) const noexcept override;
-    [[nodiscard]] std::optional<Value>        getStored(const std::string& parameterKey, SettingsCtx ctx = {}) const noexcept override;
+    [[nodiscard]] gr::Size_t getNStoredParameters() const noexcept;
+    [[nodiscard]] gr::Size_t getNAutoUpdateParameters() const noexcept;
 
-    [[nodiscard]] gr::Size_t getNStoredParameters() const noexcept override;
-    [[nodiscard]] gr::Size_t getNAutoUpdateParameters() const noexcept override;
+    [[nodiscard]] StoredParametersMap getStoredAll() const noexcept;
 
-    [[nodiscard]] StoredParametersMap getStoredAll() const noexcept override;
+    [[nodiscard]] const property_map& stagedParameters() const;
 
-    [[nodiscard]] const property_map& stagedParameters() const override;
+    /** the names of the settings that follow tags, sorted; a copy taken under the settings mutex */
+    [[nodiscard]] std::pmr::vector<std::string_view> autoUpdateParameters(SettingsCtx ctx = {}) noexcept;
 
-    [[nodiscard]] std::pmr::vector<std::string_view> autoUpdateParameters(SettingsCtx ctx = {}) noexcept override;
+    /// stages without changing the stored parameters; returns the pairs that could not be set
+    [[nodiscard]] property_map setStaged(const property_map& parameters);
 
-    [[nodiscard]] property_map setStaged(const property_map& parameters) override;
+    void                                      deferNotification(const property_map& appliedParameters);
+    [[nodiscard]] std::optional<property_map> takeDeferredNotification();
 
-    void                                      deferNotification(const property_map& appliedParameters) override;
-    [[nodiscard]] std::optional<property_map> takeDeferredNotification() override;
+    [[nodiscard]] std::optional<SettingsCtx> activateContext(SettingsCtx ctx = {});
+    [[nodiscard]] bool                       removeContext(SettingsCtx ctx);
 
-    [[nodiscard]] std::optional<SettingsCtx> activateContext(SettingsCtx ctx = {}) override;
-    [[nodiscard]] bool                       removeContext(SettingsCtx ctx) override;
+    void assignFrom(const SettingsBase& other);
+    void assignFrom(SettingsBase&& other) noexcept;
 
-    void assignFrom(const CtxSettingsBase& other);
-    void assignFrom(CtxSettingsBase&& other) noexcept;
-
-    property_map                              init() override;
-    [[nodiscard]] property_map                set(const property_map& parameters, SettingsCtx ctx = {}) override;
-    void                                      storeDefaults() override;
-    void                                      resetDefaults() override;
-    void                                      autoUpdate(const property_map_view& tagMap) override;
-    [[nodiscard]] ApplyStagedParametersResult applyStagedParameters() override;
-    void                                      updateActiveParameters() noexcept override;
-    [[nodiscard]] std::expected<void, Error>  loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {}) override;
-    [[nodiscard]] std::expected<void, Error>  resizePortList(std::string_view name, std::size_t n) override;
+    /// applies the init parameters provided in the Block constructor; returns those it could not apply, which keep their defaults
+    property_map init();
+    /// stores for `ctx`, staged by the next `activateContext()`; returns the pairs that could not be set
+    [[nodiscard]] property_map set(const property_map& parameters, SettingsCtx ctx = {});
+    void                       storeDefaults();
+    void                       resetDefaults();
+    /// stages the tag values of the settings that follow tags; a changed standard setting (`gr::tag::kDefaultTags`) is published downstream, others stay local
+    void                                      autoUpdate(const property_map_view& tagMap);
+    [[nodiscard]] ApplyStagedParametersResult applyStagedParameters();
+    void                                      updateActiveParameters() noexcept;
+    [[nodiscard]] std::expected<void, Error>  loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {});
+    /// sizes the port list `name` to `n` ports: only this row applies, and `settingsChanged` may refuse it; the caller holds the block still (stopped, or its workers paused)
+    [[nodiscard]] std::expected<void, Error> resizePortList(std::string_view name, std::size_t n);
 
 protected:
     [[nodiscard]] const SettingRow*  findRow(std::string_view name) const noexcept;
@@ -728,7 +596,6 @@ protected:
     void                             storeCurrentParameters(property_map& parameters) const;
     void                             updateActiveParametersUnlocked() noexcept;
 
-    // --- Private helpers (defined in Settings.cpp) ---
     [[nodiscard]] std::optional<std::string>    findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const; // time 0: any version
     [[nodiscard]] std::optional<SettingsCtx>    findBestMatchSettingsCtx(const SettingsCtx& ctx) const;
     [[nodiscard]] std::optional<property_map>   getBestMatchStoredParameters(const SettingsCtx& ctx) const;
@@ -742,10 +609,10 @@ protected:
     [[nodiscard]] std::optional<std::string>    contextInTag(const property_map_view& tagMap) const;
     [[nodiscard]] std::optional<std::uint64_t>  contextTimeInTag(const property_map_view& tagMap) const;
     [[nodiscard]] std::optional<SettingsCtx>    createSettingsCtxFromTag(const property_map_view& tagMap) const;
-}; // class CtxSettingsBase
+}; // class SettingsBase
 
 template<typename TBlock>
-class CtxSettings : public CtxSettingsBase {
+class CtxSettings : public SettingsBase {
     template<std::size_t kIdx, typename RawType, typename Type, bool kValidate>
     static bool applyStagedImpl(void* block, std::string_view key, const ValueView& stagedValue) {
         auto&               member = refl::data_member<kIdx>(*static_cast<TBlock*>(block));
@@ -969,7 +836,7 @@ public:
         return kLayout;
     }
 
-    explicit CtxSettings(TBlock& block) noexcept : CtxSettingsBase(layout(), &block) {
+    explicit CtxSettings(TBlock& block) noexcept : SettingsBase(layout(), &block) {
         static_assert(refl::reflectable<TBlock>, "a block's settings are its reflected members");
         if constexpr (requires { &TBlock::settingsChanged; }) { // if settingsChanged is defined
             static_assert(HasSettingsChangedCallback<TBlock>, "if provided, settingsChanged must have either a `(const property_map& old, property_map& new, property_map& fwd)`"
@@ -988,9 +855,9 @@ public:
     CtxSettings& operator=(const CtxSettings& other) = delete;
     CtxSettings& operator=(CtxSettings&& other)      = delete;
 
-    CtxSettings(TBlock& block, const CtxSettings& other) : CtxSettingsBase(layout(), &block) { assignFrom(other); }
+    CtxSettings(TBlock& block, const CtxSettings& other) : SettingsBase(layout(), &block) { assignFrom(other); }
 
-    CtxSettings(TBlock& block, CtxSettings&& other) noexcept : CtxSettingsBase(layout(), &block) { assignFrom(std::move(other)); }
+    CtxSettings(TBlock& block, CtxSettings&& other) noexcept : SettingsBase(layout(), &block) { assignFrom(std::move(other)); }
 }; // class CtxSettings
 
 } // namespace gr

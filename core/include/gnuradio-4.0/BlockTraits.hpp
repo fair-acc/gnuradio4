@@ -27,7 +27,7 @@ namespace work {
 enum class Status;
 struct Result;
 } // namespace work
-struct SettingsBase;
+class SettingsBase;
 
 template<typename T>
 concept HasWork = requires(T t, std::size_t requested_work) {

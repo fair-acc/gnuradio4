@@ -8,18 +8,18 @@
 
 namespace gr {
 
-void CtxSettingsBase::setChanged(bool b) noexcept { gr::atomic_ref(_changed).store_release(b); }
+void SettingsBase::setChanged(bool b) noexcept { gr::atomic_ref(_changed).store_release(b); }
 
-void CtxSettingsBase::setInitBlockParameters(const property_map& parameters) { _initBlockParameters = parameters; }
+void SettingsBase::setInitBlockParameters(const property_map& parameters) { _initBlockParameters = parameters; }
 
-const SettingsCtx& CtxSettingsBase::activeContext() const noexcept { return _activeCtx; }
-const SettingsCtx& CtxSettingsBase::liveContext() const noexcept { return _liveCtx; }
+const SettingsCtx& SettingsBase::activeContext() const noexcept { return _activeCtx; }
+const SettingsCtx& SettingsBase::liveContext() const noexcept { return _liveCtx; }
 
-const property_map& CtxSettingsBase::defaultParameters() const noexcept { return _defaultParameters; }
+const property_map& SettingsBase::defaultParameters() const noexcept { return _defaultParameters; }
 
-const property_map& CtxSettingsBase::activeParameters() const noexcept { return _activeParameters; }
+const property_map& SettingsBase::activeParameters() const noexcept { return _activeParameters; }
 
-property_map CtxSettingsBase::get(std::span<const std::string> parameterKeys) const noexcept {
+property_map SettingsBase::get(std::span<const std::string> parameterKeys) const noexcept {
     std::lock_guard lg(_mutex);
     if (parameterKeys.empty()) {
         return property_map{_activeParameters, _activeParameters.resource()};
@@ -27,7 +27,7 @@ property_map CtxSettingsBase::get(std::span<const std::string> parameterKeys) co
     return _activeParameters.project(parameterKeys | std::views::transform([](const std::string& k) { return std::string(gr::tag::settingsKey(convert_string_domain(k))); }));
 }
 
-std::optional<Value> CtxSettingsBase::get(const std::string& parameterKey) const noexcept {
+std::optional<Value> SettingsBase::get(const std::string& parameterKey) const noexcept {
     std::lock_guard lg(_mutex);
     if (auto v = _activeParameters.find_value(std::string(gr::tag::settingsKey(convert_string_domain(parameterKey))))) {
         return Value{*v, std::pmr::get_default_resource()};
@@ -35,7 +35,7 @@ std::optional<Value> CtxSettingsBase::get(const std::string& parameterKey) const
     return std::nullopt;
 }
 
-std::optional<property_map> CtxSettingsBase::getStored(std::span<const std::string> parameterKeys, SettingsCtx ctx) const noexcept {
+std::optional<property_map> SettingsBase::getStored(std::span<const std::string> parameterKeys, SettingsCtx ctx) const noexcept {
     std::lock_guard lg(_mutex);
     if (ctx.time == 0ULL) {
         ctx.time = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
@@ -55,7 +55,7 @@ std::optional<property_map> CtxSettingsBase::getStored(std::span<const std::stri
     return allBestMatchParameters->project(parameterKeys | std::views::transform([](const std::string& k) { return std::string(gr::tag::settingsKey(convert_string_domain(k))); }));
 }
 
-std::optional<Value> CtxSettingsBase::getStored(const std::string& parameterKey, SettingsCtx ctx) const noexcept {
+std::optional<Value> SettingsBase::getStored(const std::string& parameterKey, SettingsCtx ctx) const noexcept {
     auto res = getStored(std::array<std::string, 1>({parameterKey}), ctx);
     if (!res) {
         return std::nullopt;
@@ -66,7 +66,7 @@ std::optional<Value> CtxSettingsBase::getStored(const std::string& parameterKey,
     return std::nullopt;
 }
 
-gr::Size_t CtxSettingsBase::getNStoredParameters() const noexcept {
+gr::Size_t SettingsBase::getNStoredParameters() const noexcept {
     std::lock_guard lg(_mutex);
     gr::Size_t      nParameters{0};
     for (const auto& stored : _storedParameters) {
@@ -75,19 +75,19 @@ gr::Size_t CtxSettingsBase::getNStoredParameters() const noexcept {
     return nParameters;
 }
 
-gr::Size_t CtxSettingsBase::getNAutoUpdateParameters() const noexcept {
+gr::Size_t SettingsBase::getNAutoUpdateParameters() const noexcept {
     std::lock_guard lg(_mutex);
     return static_cast<gr::Size_t>(_autoUpdateParameters.size());
 }
 
-CtxSettingsBase::StoredParametersMap CtxSettingsBase::getStoredAll() const noexcept { return _storedParameters; }
+SettingsBase::StoredParametersMap SettingsBase::getStoredAll() const noexcept { return _storedParameters; }
 
-const property_map& CtxSettingsBase::stagedParameters() const {
+const property_map& SettingsBase::stagedParameters() const {
     std::lock_guard lg(_mutex);
     return _stagedParameters;
 }
 
-std::pmr::vector<std::string_view> CtxSettingsBase::autoUpdateParameters(SettingsCtx ctx) noexcept {
+std::pmr::vector<std::string_view> SettingsBase::autoUpdateParameters(SettingsCtx ctx) noexcept {
     std::lock_guard lg(_mutex);
     const auto      bestMatchSettingsCtx = findBestMatchSettingsCtx(ctx);
     const auto      it                   = bestMatchSettingsCtx ? _autoUpdateParameters.find(*bestMatchSettingsCtx) : _autoUpdateParameters.end();
@@ -97,7 +97,7 @@ std::pmr::vector<std::string_view> CtxSettingsBase::autoUpdateParameters(Setting
     return std::views::zip(_layout->rows | std::views::transform(&SettingRow::name), it->second) | std::views::filter([](const auto& nameAndBit) { return static_cast<bool>(std::get<1>(nameAndBit)); }) | std::views::keys | std::ranges::to<std::pmr::vector<std::string_view>>();
 }
 
-property_map CtxSettingsBase::setStaged(const property_map& parameters) {
+property_map SettingsBase::setStaged(const property_map& parameters) {
     std::lock_guard    lg(_mutex);
     const property_map refused  = stage(parameters);
     auto [followsTag, inserted] = _autoUpdateParameters.try_emplace(_activeCtx);
@@ -115,7 +115,7 @@ property_map CtxSettingsBase::setStaged(const property_map& parameters) {
     return refused;
 }
 
-std::optional<SettingsCtx> CtxSettingsBase::activateContext(SettingsCtx ctx) {
+std::optional<SettingsCtx> SettingsBase::activateContext(SettingsCtx ctx) {
     if (ctx.time == 0ULL) {
         ctx.time = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 #ifdef __EMSCRIPTEN__
@@ -175,7 +175,7 @@ std::optional<SettingsCtx> CtxSettingsBase::activateContext(SettingsCtx ctx) {
     return bestMatchSettingsCtx;
 }
 
-bool CtxSettingsBase::removeContext(SettingsCtx ctx) {
+bool SettingsBase::removeContext(SettingsCtx ctx) {
     if (ctx.context.empty()) {
         return false; // Forbid removing default context
     }
@@ -214,7 +214,7 @@ bool CtxSettingsBase::removeContext(SettingsCtx ctx) {
     return true;
 }
 
-void CtxSettingsBase::deferNotification(const property_map& appliedParameters) {
+void SettingsBase::deferNotification(const property_map& appliedParameters) {
     std::lock_guard lg(_mutex);
     for (const auto& [key, value] : appliedParameters) {
         _deferredNotification.insert_or_assign(key, value);
@@ -222,7 +222,7 @@ void CtxSettingsBase::deferNotification(const property_map& appliedParameters) {
     gr::atomic_ref(_notificationPending).store_release(true);
 }
 
-std::optional<property_map> CtxSettingsBase::takeDeferredNotification() {
+std::optional<property_map> SettingsBase::takeDeferredNotification() {
     if (!gr::atomic_ref(_notificationPending).load_acquire()) {
         return std::nullopt;
     }
@@ -233,7 +233,7 @@ std::optional<property_map> CtxSettingsBase::takeDeferredNotification() {
     return applied;
 }
 
-void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
+void SettingsBase::assignFrom(const SettingsBase& other) {
     const bool      thisFirst = std::less<>{}(&_mutex, &other._mutex);
     std::lock_guard firstLock(thisFirst ? _mutex : other._mutex);
     std::lock_guard secondLock(thisFirst ? other._mutex : _mutex);
@@ -252,7 +252,7 @@ void CtxSettingsBase::assignFrom(const CtxSettingsBase& other) {
     _activeParameters            = other._activeParameters;
 }
 
-void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
+void SettingsBase::assignFrom(SettingsBase&& other) noexcept {
     const bool      thisFirst = std::less<>{}(&_mutex, &other._mutex);
     std::lock_guard firstLock(thisFirst ? _mutex : other._mutex);
     std::lock_guard secondLock(thisFirst ? other._mutex : _mutex);
@@ -271,7 +271,7 @@ void CtxSettingsBase::assignFrom(CtxSettingsBase&& other) noexcept {
     _activeParameters            = std::move(other._activeParameters);
 }
 
-std::optional<std::string> CtxSettingsBase::findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const {
+std::optional<std::string> SettingsBase::findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const {
     const auto validAt       = [time](const auto& stored) { return !stored.second.empty() && (time == 0ULL || stored.second.front().context.time <= time); }; // versions are sorted by time
     auto       validContexts = _storedParameters | std::views::filter(validAt) | std::views::keys;
     if (const auto found = context_selector::bestMatch(validContexts, contextToSearch); found != validContexts.end()) {
@@ -283,7 +283,7 @@ std::optional<std::string> CtxSettingsBase::findBestMatchCtx(std::string_view co
     return std::nullopt;
 }
 
-std::optional<SettingsCtx> CtxSettingsBase::findBestMatchSettingsCtx(const SettingsCtx& ctx) const {
+std::optional<SettingsCtx> SettingsBase::findBestMatchSettingsCtx(const SettingsCtx& ctx) const {
     const auto bestMatchCtx = findBestMatchCtx(ctx.context, ctx.time);
     if (bestMatchCtx == std::nullopt) {
         return std::nullopt;
@@ -311,7 +311,7 @@ std::optional<SettingsCtx> CtxSettingsBase::findBestMatchSettingsCtx(const Setti
     return std::nullopt;
 }
 
-std::optional<property_map> CtxSettingsBase::getBestMatchStoredParameters(const SettingsCtx& ctx) const {
+std::optional<property_map> SettingsBase::getBestMatchStoredParameters(const SettingsCtx& ctx) const {
     const auto bestMatchSettingsCtx = findBestMatchSettingsCtx(ctx);
     if (bestMatchSettingsCtx == std::nullopt) {
         return std::nullopt;
@@ -326,9 +326,9 @@ std::optional<property_map> CtxSettingsBase::getBestMatchStoredParameters(const 
     return parameters != vec.end() ? std::optional(parameters->settings) : std::nullopt;
 }
 
-AutoUpdateBits CtxSettingsBase::allWritableBits() const { return AutoUpdateBits(_layout->rows.size(), true, _autoUpdateParameters.get_allocator().resource()); }
+AutoUpdateBits SettingsBase::allWritableBits() const { return AutoUpdateBits(_layout->rows.size(), true, _autoUpdateParameters.get_allocator().resource()); }
 
-std::optional<AutoUpdateBits> CtxSettingsBase::getBestMatchAutoUpdateParameters(const SettingsCtx& ctx) const {
+std::optional<AutoUpdateBits> SettingsBase::getBestMatchAutoUpdateParameters(const SettingsCtx& ctx) const {
     const auto bestMatchSettingsCtx = findBestMatchSettingsCtx(ctx);
     if (!bestMatchSettingsCtx) {
         return std::nullopt;
@@ -337,7 +337,7 @@ std::optional<AutoUpdateBits> CtxSettingsBase::getBestMatchAutoUpdateParameters(
     return found != _autoUpdateParameters.end() ? std::optional(found->second) : std::nullopt;
 }
 
-void CtxSettingsBase::resolveDuplicateTimestamp(SettingsCtx& ctx) {
+void SettingsBase::resolveDuplicateTimestamp(SettingsCtx& ctx) {
     const auto vecIt = _storedParameters.find(ctx.context);
     if (vecIt == _storedParameters.end() || vecIt->second.empty()) {
         return;
@@ -352,7 +352,7 @@ void CtxSettingsBase::resolveDuplicateTimestamp(SettingsCtx& ctx) {
     }
 }
 
-void CtxSettingsBase::addStoredParameters(const property_map& newParameters, const SettingsCtx& ctx, bool timed) {
+void SettingsBase::addStoredParameters(const property_map& newParameters, const SettingsCtx& ctx, bool timed) {
     if (!_autoUpdateParameters.contains(ctx)) {
         auto inherited             = getBestMatchAutoUpdateParameters(ctx);
         _autoUpdateParameters[ctx] = inherited ? std::move(*inherited) : allWritableBits();
@@ -365,7 +365,7 @@ void CtxSettingsBase::addStoredParameters(const property_map& newParameters, con
     sortedVectorForContext.insert(it, {ctx, newParameters, timed});
 }
 
-void CtxSettingsBase::amendStoredParameters(const property_map& staged, const property_map& kept) {
+void SettingsBase::amendStoredParameters(const property_map& staged, const property_map& kept) {
     const auto vecIt = _storedParameters.find(_activeCtx.context);
     if (kept.empty() || vecIt == _storedParameters.end()) {
         return;
@@ -381,7 +381,7 @@ void CtxSettingsBase::amendStoredParameters(const property_map& staged, const pr
     }
 }
 
-void CtxSettingsBase::removeExpiredStoredParameters() {
+void SettingsBase::removeExpiredStoredParameters() {
     const auto removeFromAutoUpdateParameters = [this](const auto& begin, const auto& end) {
         for (auto it = begin; it != end; it++) {
             _autoUpdateParameters.erase(it->context);
@@ -421,7 +421,7 @@ void CtxSettingsBase::removeExpiredStoredParameters() {
     }
 }
 
-void CtxSettingsBase::expireContexts(std::uint64_t before, std::optional<std::string_view> target, std::string_view exempt) {
+void SettingsBase::expireContexts(std::uint64_t before, std::optional<std::string_view> target, std::string_view exempt) {
     const auto expires = [before](const CtxSettingsPair& version) { return version.timed && version.context.time < before; };
     for (auto stored = _storedParameters.begin(); stored != _storedParameters.end();) {
         const std::string_view        context{stored->first};
@@ -451,7 +451,7 @@ void CtxSettingsBase::expireContexts(std::uint64_t before, std::optional<std::st
     }
 }
 
-std::optional<std::string> CtxSettingsBase::contextInTag(const property_map_view& tagMap) const {
+std::optional<std::string> SettingsBase::contextInTag(const property_map_view& tagMap) const {
     for (const auto& [key, value] : tagMap) {
         if (gr::tag::settingsKey(key) == gr::tag::kContext.shortKey()) {
             const auto context = value.value_or(std::string_view{});
@@ -461,7 +461,7 @@ std::optional<std::string> CtxSettingsBase::contextInTag(const property_map_view
     return std::nullopt;
 }
 
-std::optional<std::uint64_t> CtxSettingsBase::contextTimeInTag(const property_map_view& tagMap) const {
+std::optional<std::uint64_t> SettingsBase::contextTimeInTag(const property_map_view& tagMap) const {
     std::optional<std::uint64_t> contextTime;
     for (const auto& [key, value] : tagMap) {
         const std::string_view stripped = gr::tag::settingsKey(key);
@@ -477,7 +477,7 @@ std::optional<std::uint64_t> CtxSettingsBase::contextTimeInTag(const property_ma
     return contextTime;
 }
 
-std::optional<SettingsCtx> CtxSettingsBase::createSettingsCtxFromTag(const property_map_view& tagMap) const {
+std::optional<SettingsCtx> SettingsBase::createSettingsCtxFromTag(const property_map_view& tagMap) const {
     // If CONTEXT is not present then return std::nullopt
 
     if (auto ctxValue = contextInTag(tagMap); ctxValue.has_value()) {
@@ -507,8 +507,8 @@ void stageDefaultsControl(std::string_view name, const ValueView& value, propert
 }
 
 // a block that refuses may already have sized a partner list, so every list returns to the size it had, not only the one that was set
-void restorePortLists(std::span<const CtxSettingsBase::PortListRow> lists, void* block, const property_map& oldSettings) {
-    for (const CtxSettingsBase::PortListRow& list : lists) {
+void restorePortLists(std::span<const SettingsBase::PortListRow> lists, void* block, const property_map& oldSettings) {
+    for (const SettingsBase::PortListRow& list : lists) {
         const auto                      previous     = oldSettings.find(list.name);
         const std::optional<gr::Size_t> previousSize = previous != oldSettings.end() ? detail::stagedAs<gr::Size_t>(list.name, (*previous).second) : std::nullopt;
         [[maybe_unused]] const bool     restored     = previousSize.has_value() && (list.size(block) == *previousSize || list.resize(block, *previousSize).has_value());
@@ -517,19 +517,19 @@ void restorePortLists(std::span<const CtxSettingsBase::PortListRow> lists, void*
 }
 } // namespace
 
-const CtxSettingsBase::SettingRow* CtxSettingsBase::findRow(std::string_view name) const noexcept {
+const SettingsBase::SettingRow* SettingsBase::findRow(std::string_view name) const noexcept {
     const std::span<const SettingRow> rows = _layout->rows;
     const auto                        it   = std::ranges::lower_bound(rows, name, {}, &SettingRow::name);
     return it != rows.end() && it->name == name ? std::to_address(it) : nullptr;
 }
 
-const CtxSettingsBase::PortListRow* CtxSettingsBase::findPortList(std::string_view name) const noexcept {
+const SettingsBase::PortListRow* SettingsBase::findPortList(std::string_view name) const noexcept {
     const std::span<const PortListRow> lists = _layout->portLists;
     const auto                         it    = std::ranges::lower_bound(lists, name, {}, &PortListRow::name);
     return it != lists.end() && it->name == name ? std::to_address(it) : nullptr;
 }
 
-property_map CtxSettingsBase::stage(const property_map& parameters) {
+property_map SettingsBase::stage(const property_map& parameters) {
     property_map ret;
     for (const auto& [key, value] : parameters) {
         const auto fieldKey = gr::tag::settingsKey(key);
@@ -555,7 +555,7 @@ property_map CtxSettingsBase::stage(const property_map& parameters) {
     return ret;
 }
 
-property_map CtxSettingsBase::init() {
+property_map SettingsBase::init() {
     storeDefaults();
 
     property_map refused = set(_initBlockParameters);
@@ -566,7 +566,7 @@ property_map CtxSettingsBase::init() {
     return refused;
 }
 
-property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ctx) {
+property_map SettingsBase::set(const property_map& parameters, SettingsCtx ctx) {
     property_map    refused;
     std::lock_guard lg(_mutex);
     const bool      timed = ctx.time != 0ULL;
@@ -628,14 +628,14 @@ property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ct
     return refused;
 }
 
-void CtxSettingsBase::storeDefaults() {
+void SettingsBase::storeDefaults() {
     storeCurrentParameters(_defaultParameters);
     for (const PortListRow& list : _layout->portLists) {
         _defaultParameters.erase(list.name);
     }
 }
 
-void CtxSettingsBase::resetDefaults() {
+void SettingsBase::resetDefaults() {
     // add default parameters to stored and apply the parameters
     auto ctx = SettingsCtx{settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()), std::string()};
 #ifdef __EMSCRIPTEN__
@@ -652,7 +652,7 @@ void CtxSettingsBase::resetDefaults() {
     }
 }
 
-void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
+void SettingsBase::autoUpdate(const property_map_view& tagMap) {
     auto tagCarriesRelevantKey = [&]() noexcept {
         if (tagMap.empty()) {
             return false;
@@ -767,7 +767,7 @@ void CtxSettingsBase::autoUpdate(const property_map_view& tagMap) {
     }
 }
 
-ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
+ApplyStagedParametersResult SettingsBase::applyStagedParameters() {
     ApplyStagedParametersResult result;
     const auto [resetRequested, storeRequested, stateResetRequested] = [this] {
         std::lock_guard lg(_mutex);
@@ -881,12 +881,12 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
     return result;
 }
 
-void CtxSettingsBase::updateActiveParameters() noexcept {
+void SettingsBase::updateActiveParameters() noexcept {
     std::lock_guard lg(_mutex);
     updateActiveParametersUnlocked();
 }
 
-std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx) {
+std::expected<void, Error> SettingsBase::loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx) {
     property_map reported;
     storeCurrentParameters(reported);
     property_map newProperties;
@@ -906,9 +906,9 @@ std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const 
     return {};
 }
 
-void CtxSettingsBase::updateActiveParametersUnlocked() noexcept { storeCurrentParameters(_activeParameters); }
+void SettingsBase::updateActiveParametersUnlocked() noexcept { storeCurrentParameters(_activeParameters); }
 
-void CtxSettingsBase::storeCurrentParameters(property_map& parameters) const {
+void SettingsBase::storeCurrentParameters(property_map& parameters) const {
     for (const ParameterReader reader : _layout->readers) {
         reader(_block, parameters);
     }
@@ -917,7 +917,7 @@ void CtxSettingsBase::storeCurrentParameters(property_map& parameters) const {
     }
 }
 
-std::expected<void, Error> CtxSettingsBase::resizePortList(std::string_view name, std::size_t n) {
+std::expected<void, Error> SettingsBase::resizePortList(std::string_view name, std::size_t n) {
     const PortListRow* list = findPortList(name);
     if (list == nullptr) {
         return std::unexpected(Error(gr::format("block '{}' has no port list '{}'", _layout->blockName(_block), name)));
