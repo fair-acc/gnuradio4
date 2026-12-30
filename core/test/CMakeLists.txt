@@ -302,10 +302,10 @@ if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
   target_compile_definitions(qa_ModuleSources
                              PRIVATE PLAIN_BLOCKLIB_PATH="$<TARGET_FILE:gnuradio4::GrBasicBlocksShared>")
 
-  add_ut_test(qa_PluginMessages)
-  target_link_libraries(qa_PluginMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
+  add_ut_test(qa_ModuleMessages)
+  target_link_libraries(qa_ModuleMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
   add_dependencies(
-    qa_PluginMessages
+    qa_ModuleMessages
     bad_plugin
     foreign_frame_plugin
     GoodBasePlugin

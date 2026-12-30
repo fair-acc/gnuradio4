@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <latch>
 #include <utility>
 
 #include <gnuradio-4.0/DeviceGroup.hpp>
@@ -2315,7 +2316,7 @@ parameters:
 };
 
 #if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-const boost::ut::suite PluginMessageTests = [] {
+const boost::ut::suite ModuleMessageTests = [] {
     using namespace std::string_literals;
     using namespace boost::ut;
     using namespace gr;
@@ -2326,35 +2327,37 @@ const boost::ut::suite PluginMessageTests = [] {
     constexpr std::string_view kMath       = "gr-test-goodbase";  // MODULE in core/test/plugins/CMakeLists.txt
     constexpr std::string_view kConversion = "gr-test-versioned"; // moduleId in versioned_frame_plugin.cpp
 
-    const auto listPlugins = [](auto& scheduler) {
-        const auto reply = sendAndWaitForReply<gr::message::Command::Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kListPlugins, property_map{}, //
-            [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kPluginsListed; });
-        expect(fatal(reply.has_value())) << "the scheduler must answer ListPlugins";
+    const auto listModules = [](auto& scheduler) {
+        const auto reply = sendAndWaitForReply<gr::message::Command::Get>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kListModules, property_map{}, //
+            [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kModulesListed; });
+        expect(fatal(reply.has_value())) << "the scheduler must answer ListModules";
         const auto data = gr::message::data(*reply);
         expect(fatal(data.has_value()));
-        std::vector<property_map> plugins;
-        const pmt::Value          list = data->find_value(module::plugins::key::kPlugins).value_or(pmt::Value{});
-        for (const pmt::Value& plugin : list.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{})) {
-            plugins.push_back(plugin.get_if<property_map>().value_or(property_map{}).owned());
+        std::vector<property_map> modules;
+        const pmt::Value          list = data->find_value(module::key::kModules).value_or(pmt::Value{});
+        for (const pmt::Value& entry : list.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{})) {
+            modules.push_back(entry.get_if<property_map>().value_or(property_map{}).owned());
         }
-        return plugins;
+        return modules;
     };
 
-    const auto setPluginEnabled = [](auto& scheduler, property_map request) {
-        const auto reply = sendAndWaitForReply<gr::message::Command::Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kSetPluginEnabled, std::move(request), //
-            [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kSetPluginEnabled || gr::message::endpoint(message) == scheduler::property::kPluginEnabledSet; });
-        expect(fatal(reply.has_value())) << "the scheduler must answer SetPluginEnabled";
+    const auto setModuleEnabled = [](auto& scheduler, property_map request) {
+        const auto reply = sendAndWaitForReply<gr::message::Command::Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kSetModuleEnabled, std::move(request), //
+            [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kSetModuleEnabled || gr::message::endpoint(message) == scheduler::property::kModuleEnabledSet; });
+        expect(fatal(reply.has_value())) << "the scheduler must answer SetModuleEnabled";
         return *reply;
     };
 
-    const auto enableRequest = [](std::string_view moduleId, bool enabled) { return property_map{{std::string(module::plugins::key::kModule), std::string(moduleId)}, {std::string(module::plugins::key::kEnabled), enabled}}; };
+    const auto enableRequest = [](std::string_view moduleId, bool enabled) { return property_map{{std::string(module::key::kModule), std::string(moduleId)}, {std::string(module::key::kEnabled), enabled}}; };
 
-    const auto entryOf = [](const std::vector<property_map>& plugins, std::string_view moduleId) -> const property_map* {
-        const auto found = std::ranges::find_if(plugins, [moduleId](const property_map& plugin) { return plugin.value_or<std::string>(module::plugins::key::kModule, "") == moduleId; });
-        return found == plugins.end() ? nullptr : std::to_address(found);
+    const auto entryOf = [](const std::vector<property_map>& modules, std::string_view moduleId) -> const property_map* {
+        const auto found = std::ranges::find_if(modules, [moduleId](const property_map& entry) { return entry.value_or<std::string>(module::key::kModule, "") == moduleId; });
+        return found == modules.end() ? nullptr : std::to_address(found);
     };
 
-    const auto isLoaded = [](const property_map& plugin) { return plugin.value_or<bool>(module::plugins::key::kLoaded, false); };
+    const auto isLoaded = [](const property_map& entry) { return entry.value_or<bool>(module::key::kLoaded, false); };
+
+    const auto fileEntryCount = [](const std::vector<property_map>& modules) { return std::ranges::count_if(modules, [](const property_map& entry) { return entry.value_or<std::string>(module::key::kOrigin, "") == "file"; }); };
 
     const auto errorOf = [](const Message& reply) {
         expect(!gr::message::data(reply).has_value()) << "an error reply has no payload";
@@ -2363,7 +2366,7 @@ const boost::ut::suite PluginMessageTests = [] {
 
     const auto inGlobalRegistry = [](std::string_view moduleId) { return globalBlockRegistry().snapshot().visibleModule(moduleId).descriptor != nullptr; };
 
-    "kListPlugins replies kPluginsListed with the plugin maps of the plugin directories"_test = [&] {
+    "kListModules replies kModulesListed with the module maps of the plugin directories"_test = [&] {
         const TempDirectory directory("scheduler_list");
         std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
         std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned.so");
@@ -2371,26 +2374,26 @@ const boost::ut::suite PluginMessageTests = [] {
         scheduler.scheduler().setPluginDirectories({directory.string()});
         scheduler.run();
 
-        const auto plugins = listPlugins(scheduler);
-        expect(eq(plugins.size(), 2UZ));
+        const auto modules = listModules(scheduler);
+        expect(eq(fileEntryCount(modules), 2)) << "the built-in modules of the global registry are listed beside them";
         for (const std::string_view moduleId : {kMath, kConversion}) {
-            const property_map* plugin = entryOf(plugins, moduleId);
-            expect(fatal(plugin != nullptr)) << moduleId;
-            expect(!isLoaded(*plugin)) << moduleId;
-            for (const std::string_view key : {"module", "version", "license", "description", "file", "blocks", "loaded"}) {
-                expect(plugin->contains(key)) << key;
+            const property_map* entry = entryOf(modules, moduleId);
+            expect(fatal(entry != nullptr)) << moduleId;
+            expect(!isLoaded(*entry)) << moduleId;
+            for (const std::string_view key : {"module", "version", "license", "description", "file", "origin", "blocks", "versions", "loaded"}) {
+                expect(entry->contains(key)) << key;
             }
         }
     };
 
-    "kListPlugins without plugin directories lists no plugin"_test = [&] {
+    "kListModules without plugin directories lists only the loaded modules"_test = [&] {
         TestScheduler<> scheduler(gr::Graph{}, true, true, nullptr);
-        const auto      plugins = listPlugins(scheduler);
-        expect(std::ranges::none_of(plugins, [&](const property_map& plugin) { return plugin.value_or<std::string>(module::plugins::key::kModule, "") == kMath; }));
-        expect(eq(std::ranges::count_if(plugins, isLoaded), static_cast<std::ptrdiff_t>(plugins.size()))) << "only plugins that are loaded already, none are available";
+        const auto      modules = listModules(scheduler);
+        expect(std::ranges::none_of(modules, [&](const property_map& entry) { return entry.value_or<std::string>(module::key::kModule, "") == kMath; }));
+        expect(eq(std::ranges::count_if(modules, isLoaded), static_cast<std::ptrdiff_t>(modules.size()))) << "only modules that are loaded already, none are available";
     };
 
-    "kSetPluginEnabled attaches a plugin to the global registry and detaches it again"_test = [&] {
+    "kSetModuleEnabled attaches a module to the global registry and detaches it again"_test = [&] {
         const TempDirectory directory("scheduler_enable");
         std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
         TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
@@ -2398,59 +2401,59 @@ const boost::ut::suite PluginMessageTests = [] {
         scheduler.run();
         expect(!inGlobalRegistry(kMath));
 
-        const Message enabled = setPluginEnabled(scheduler, enableRequest(kMath, true));
-        expect(eq(std::string(gr::message::endpoint(enabled)), std::string(scheduler::property::kPluginEnabledSet)));
+        const Message enabled = setModuleEnabled(scheduler, enableRequest(kMath, true));
+        expect(eq(std::string(gr::message::endpoint(enabled)), std::string(scheduler::property::kModuleEnabledSet)));
         const auto enabledData = gr::message::data(enabled);
         expect(fatal(enabledData.has_value()));
         expect(eq(std::string(enabledData->get_if<std::string_view>("module").value_or(std::string_view{})), std::string(kMath)));
         expect(*enabledData->get_if<bool>("loaded"));
         expect(inGlobalRegistry(kMath));
         const property_map* afterEnable  = nullptr;
-        const auto          listedLoaded = listPlugins(scheduler);
+        const auto          listedLoaded = listModules(scheduler);
         afterEnable                      = entryOf(listedLoaded, kMath);
         expect(fatal(afterEnable != nullptr));
         expect(isLoaded(*afterEnable));
 
-        const Message disabled = setPluginEnabled(scheduler, enableRequest(kMath, false));
-        expect(eq(std::string(gr::message::endpoint(disabled)), std::string(scheduler::property::kPluginEnabledSet)));
+        const Message disabled = setModuleEnabled(scheduler, enableRequest(kMath, false));
+        expect(eq(std::string(gr::message::endpoint(disabled)), std::string(scheduler::property::kModuleEnabledSet)));
         const auto disabledData = gr::message::data(disabled);
         expect(fatal(disabledData.has_value()));
         expect(!*disabledData->get_if<bool>("loaded"));
         expect(!inGlobalRegistry(kMath));
-        const auto          listedAvailable = listPlugins(scheduler);
+        const auto          listedAvailable = listModules(scheduler);
         const property_map* afterDisable    = entryOf(listedAvailable, kMath);
         expect(fatal(afterDisable != nullptr)) << "still available";
         expect(!isLoaded(*afterDisable));
     };
 
-    "kSetPluginEnabled replies with an error for what it cannot do"_test = [&] {
+    "kSetModuleEnabled replies with an error for what it cannot do"_test = [&] {
         const TempDirectory directory("scheduler_errors");
         std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned.so");
         TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
         scheduler.scheduler().setPluginDirectories({directory.string()});
         scheduler.run();
 
-        expect(errorOf(setPluginEnabled(scheduler, enableRequest("gr-test-nothing", true))).contains("no plugin 'gr-test-nothing'"));
-        expect(errorOf(setPluginEnabled(scheduler, enableRequest(kConversion, false))).contains(std::format("plugin '{}' is not loaded", kConversion)));
-        expect(!errorOf(setPluginEnabled(scheduler, property_map{{std::string(module::plugins::key::kModule), std::string(kConversion)}})).empty()) << "no enabled flag";
-        expect(!errorOf(setPluginEnabled(scheduler, property_map{{std::string(module::plugins::key::kEnabled), true}})).empty()) << "no module";
-        expect(!errorOf(setPluginEnabled(scheduler, enableRequest("", true))).empty()) << "empty module";
+        expect(errorOf(setModuleEnabled(scheduler, enableRequest("gr-test-nothing", true))).contains("no module 'gr-test-nothing'"));
+        expect(errorOf(setModuleEnabled(scheduler, enableRequest(kConversion, false))).contains(std::format("module '{}' is not loaded", kConversion)));
+        expect(!errorOf(setModuleEnabled(scheduler, property_map{{std::string(module::key::kModule), std::string(kConversion)}})).empty()) << "no enabled flag";
+        expect(!errorOf(setModuleEnabled(scheduler, property_map{{std::string(module::key::kEnabled), true}})).empty()) << "no module";
+        expect(!errorOf(setModuleEnabled(scheduler, enableRequest("", true))).empty()) << "empty module";
         expect(!inGlobalRegistry(kConversion));
     };
 
-    "a scheduler with its own block registry lists plugins but refuses to enable one"_test = [&] {
+    "a scheduler with its own block registry lists modules but refuses to enable one"_test = [&] {
         const TempDirectory directory("scheduler_local_registry");
         std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned.so");
         TestScheduler<> scheduler(gr::Graph{}, true, false);
         scheduler.scheduler().setPluginDirectories({directory.string()});
         scheduler.run();
 
-        const auto  plugins = listPlugins(scheduler);
-        const auto* entry   = entryOf(plugins, kConversion);
+        const auto  modules = listModules(scheduler);
+        const auto* entry   = entryOf(modules, kConversion);
         expect(fatal(entry != nullptr));
         expect(!isLoaded(*entry));
 
-        expect(errorOf(setPluginEnabled(scheduler, enableRequest(kConversion, true))).contains("global block registry"));
+        expect(errorOf(setModuleEnabled(scheduler, enableRequest(kConversion, true))).contains("global block registry"));
         expect(!inGlobalRegistry(kConversion));
     };
 
@@ -2465,16 +2468,114 @@ const boost::ut::suite PluginMessageTests = [] {
         scheduler.scheduler().addPluginDirectory(second.string());
         scheduler.run();
 
-        const auto plugins = listPlugins(scheduler);
-        expect(eq(plugins.size(), 2UZ)) << "the added directory is searched once";
-        expect(entryOf(plugins, kMath) != nullptr);
-        expect(entryOf(plugins, kConversion) != nullptr);
+        const auto modules = listModules(scheduler);
+        expect(eq(fileEntryCount(modules), 2)) << "the added directory is searched once";
+        expect(entryOf(modules, kMath) != nullptr);
+        expect(entryOf(modules, kConversion) != nullptr);
+    };
+
+    "kSetModuleEnabled requests sent back to back are answered in the order sent"_test = [&] {
+        const TempDirectory directory("scheduler_back_to_back");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+
+        gr::emit<gr::message::Command::Set>(scheduler.toScheduler, enableRequest(kMath, true), {.endpoint = scheduler::property::kSetModuleEnabled, .serviceName = scheduler.unique_name(), .clientRequestID = "first"});
+        gr::emit<gr::message::Command::Set>(scheduler.toScheduler, enableRequest(kMath, false), {.endpoint = scheduler::property::kSetModuleEnabled, .serviceName = scheduler.unique_name(), .clientRequestID = "second"});
+        const auto isAnswer = [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kModuleEnabledSet; };
+        expect(fatal(waitForReply(scheduler.fromScheduler, [&](const Message& message) { return isAnswer(message) && gr::message::clientRequestID(message) == "second"; }).has_value())) << "the second request is answered";
+        std::vector<Message> answers = consumeAllReplyMessages(scheduler.fromScheduler);
+        std::erase_if(answers, [&](const Message& message) { return !isAnswer(message); });
+        expect(fatal(eq(answers.size(), 2UZ)));
+        expect(eq(std::string(gr::message::clientRequestID(answers[0])), "first"s));
+        expect(eq(std::string(gr::message::clientRequestID(answers[1])), "second"s));
+        expect(*gr::message::data(answers[0])->get_if<bool>("loaded"));
+        expect(!*gr::message::data(answers[1])->get_if<bool>("loaded"));
+        expect(!inGlobalRegistry(kMath)) << "enabled, then disabled";
+    };
+
+    "kSetModuleEnabled with a version range and pinned pins the version it chose; pinned false and a pinned disable are refused"_test = [&] {
+        const TempDirectory directory("scheduler_range_pin");
+        std::filesystem::copy_file(std::format("{}/plugins/versioned_1.5.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned_a.so");
+        std::filesystem::copy_file(std::format("{}/plugins/versioned_2.0.0/libversioned_frame_plugin.so", TESTS_BINARY_PATH), directory.path / "libversioned_b.so");
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.scheduler().setPluginDirectories({directory.string()});
+        scheduler.run();
+        const auto request = [&](bool enabled, std::string_view version, std::optional<bool> pinned) {
+            property_map map{{std::string(module::key::kModule), std::string(kConversion)}, {std::string(module::key::kEnabled), enabled}, {std::string(module::key::kVersion), std::string(version)}};
+            if (pinned.has_value()) {
+                map.insert_or_assign(std::string(module::key::kPinned), *pinned);
+            }
+            return map;
+        };
+
+        const Message pinnedOlder = setModuleEnabled(scheduler, request(true, ">=1 <2", true));
+        expect(fatal(gr::message::data(pinnedOlder).has_value())) << "enabled, not an error";
+        expect(eq(std::string(gr::message::data(pinnedOlder)->get_if<std::string_view>("version").value_or(std::string_view{})), "1.5.0"s));
+        const Message newer = setModuleEnabled(scheduler, request(true, ">=2", std::nullopt));
+        expect(eq(std::string(gr::message::data(newer)->get_if<std::string_view>("version").value_or(std::string_view{})), "1.5.0"s)) << "2.0.0 is attached, the pinned 1.5.0 stays visible";
+        expect(errorOf(setModuleEnabled(scheduler, request(true, ">=2", false))).contains("`pinned: false` is refused"));
+        expect(errorOf(setModuleEnabled(scheduler, request(false, "1.5.0", true))).contains("`pinned` with `enabled: false` is refused"));
+
+        for (const std::string_view version : {"2.0.0", "1.5.0"}) {
+            const Message disabled = setModuleEnabled(scheduler, request(false, version, std::nullopt));
+            expect(gr::message::data(disabled).has_value()) << version;
+        }
+        expect(!inGlobalRegistry(kConversion));
+    };
+
+    "kSetModuleEnabled runs off the scheduler: its reply arrives after the scheduler is gone, and it runs with no reader"_test = [&] {
+        const TempDirectory directory("scheduler_gone");
+        std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
+        using Scheduler      = gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep>;
+        const auto requestTo = [&](Scheduler& scheduler, gr::MsgPortOut& toScheduler, bool enabled) {
+            scheduler.setPluginDirectories({directory.string()});
+            expect(fatal(toScheduler.connect(scheduler.msgIn).has_value()));
+            gr::emit<gr::message::Command::Set>(toScheduler, enableRequest(kMath, enabled), {.endpoint = scheduler::property::kSetModuleEnabled, .serviceName = scheduler.unique_name});
+            scheduler.processScheduledMessages(); // queued when it returns
+        };
+
+        const auto gate = std::make_shared<std::latch>(1);
+        module::queueModuleRequest({}, [gate](module::ModuleAnswer) { gate->wait(); });
+        gr::MsgPortIn replies;
+        {
+            Scheduler      scheduler;
+            gr::MsgPortOut toScheduler;
+            expect(fatal(scheduler.msgOut.connect(replies).has_value()));
+            requestTo(scheduler, toScheduler, true);
+        }
+        gate->count_down();
+        const auto reply = waitForReply(replies, [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kModuleEnabledSet; });
+        expect(fatal(reply.has_value())) << "the reply reaches a reader of the gone scheduler's ring";
+        expect(*gr::message::data(*reply)->get_if<bool>("loaded"));
+        expect(inGlobalRegistry(kMath));
+
+        {
+            Scheduler      scheduler;
+            gr::MsgPortOut toScheduler;
+            requestTo(scheduler, toScheduler, false);
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (inGlobalRegistry(kMath) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        expect(!inGlobalRegistry(kMath)) << "disabled within 30 s, though no one reads the reply";
+    };
+
+    "kSetModuleEnabled refuses a uri natively: a module comes from the plugin directories"_test = [&] {
+        TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
+        scheduler.run();
+        property_map withUri = enableRequest(kMath, true);
+        withUri.insert_or_assign(std::string(module::key::kUri), std::string("https://plugins.example.org/libgood.so"));
+        expect(errorOf(setModuleEnabled(scheduler, std::move(withUri))).contains("Emscripten only"));
+        expect(!inGlobalRegistry(kMath));
     };
 
     const auto setEnabledAndCollect = [&](auto& scheduler, std::string_view moduleId, bool enabled) {
-        gr::emit<gr::message::Command::Set>(scheduler.toScheduler, enableRequest(moduleId, enabled), {.endpoint = scheduler::property::kSetPluginEnabled, .serviceName = scheduler.unique_name()});
-        const auto reply = waitForReply(scheduler.fromScheduler, [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kPluginEnabledSet; });
-        expect(fatal(reply.has_value())) << "the scheduler must answer SetPluginEnabled";
+        gr::emit<gr::message::Command::Set>(scheduler.toScheduler, enableRequest(moduleId, enabled), {.endpoint = scheduler::property::kSetModuleEnabled, .serviceName = scheduler.unique_name()});
+        const auto reply = waitForReply(scheduler.fromScheduler, [](const Message& message) { return gr::message::endpoint(message) == scheduler::property::kModuleEnabledSet; });
+        expect(fatal(reply.has_value())) << "the scheduler must answer SetModuleEnabled";
         std::vector<Message> collected = consumeAllReplyMessages(scheduler.fromScheduler);
         std::erase_if(collected, [](const Message& message) { return gr::message::endpoint(message) == "start()"; }); // the scheduler's own start-up notifications
         return collected;
@@ -2492,26 +2593,30 @@ const boost::ut::suite PluginMessageTests = [] {
         return std::ranges::any_of(types.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{}), [prefix](const pmt::Value& type) { return type.value_or(std::string_view{}).starts_with(prefix); });
     };
 
-    "kSetPluginEnabled sends the subscribers of kListPlugins the plugin list and the registry types"_test = [&] {
+    "kSetModuleEnabled sends the subscribers of kListModules the module list and the registry types"_test = [&] {
         const TempDirectory directory("scheduler_notify");
         std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
         TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);
         scheduler.scheduler().setPluginDirectories({directory.string()});
         scheduler.run();
-        gr::emit<gr::message::Command::Subscribe>(scheduler.toScheduler, property_map{}, {.endpoint = scheduler::property::kListPlugins, .serviceName = scheduler.unique_name(), .clientRequestID = "plugin-dialog"});
+        gr::emit<gr::message::Command::Subscribe>(scheduler.toScheduler, property_map{}, {.endpoint = scheduler::property::kListModules, .serviceName = scheduler.unique_name(), .clientRequestID = "entry-dialog"});
 
         const std::vector<Message> enabled = setEnabledAndCollect(scheduler, kMath, true);
         expect(eq(enabled.size(), 4UZ)) << "three notifications and the reply";
         const Message* blockTypes     = messageAt(enabled, graph::property::kRegistryBlockTypes);
         const Message* schedulerTypes = messageAt(enabled, graph::property::kRegistrySchedulerTypes);
-        const Message* pluginsListed  = messageAt(enabled, scheduler::property::kPluginsListed);
-        expect(fatal(blockTypes != nullptr && schedulerTypes != nullptr && pluginsListed != nullptr));
-        expect(eq(std::string(gr::message::clientRequestID(*blockTypes)), "plugin-dialog"s));
+        const Message* modulesListed  = messageAt(enabled, scheduler::property::kModulesListed);
+        expect(fatal(blockTypes != nullptr && schedulerTypes != nullptr && modulesListed != nullptr));
+        expect(eq(std::string(gr::message::clientRequestID(*blockTypes)), "entry-dialog"s));
         expect(hasTypeWithPrefix(*blockTypes, "good::")) << "the blocks of the enabled plugin are listed";
-        const auto listed = gr::message::data(*pluginsListed);
+        const auto listed = gr::message::data(*modulesListed);
         expect(fatal(listed.has_value()));
-        const pmt::Value plugins = listed->find_value(module::plugins::key::kPlugins).value_or(pmt::Value{});
-        expect(eq(plugins.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{}).size(), 1UZ));
+        const pmt::Value          modules = listed->find_value(module::key::kModules).value_or(pmt::Value{});
+        std::vector<property_map> entries;
+        for (const pmt::Value& entry : modules.value_or<Tensor<pmt::Value>>(Tensor<pmt::Value>{})) {
+            entries.push_back(entry.get_if<property_map>().value_or(property_map{}).owned());
+        }
+        expect(eq(fileEntryCount(entries), 1)) << "the plugin file of the directory";
 
         const std::vector<Message> disabled = setEnabledAndCollect(scheduler, kMath, false);
         expect(eq(disabled.size(), 4UZ));
@@ -2520,7 +2625,7 @@ const boost::ut::suite PluginMessageTests = [] {
         expect(!hasTypeWithPrefix(*blockTypesAfter, "good::")) << "the blocks of the disabled plugin are gone";
     };
 
-    "kSetPluginEnabled sends nothing but the reply to a client that did not subscribe"_test = [&] {
+    "kSetModuleEnabled sends nothing but the reply to a client that did not subscribe"_test = [&] {
         const TempDirectory directory("scheduler_no_subscriber");
         std::filesystem::copy_file(pluginPath("GoodBasePlugin"), directory.path / "libgood.so");
         TestScheduler<> scheduler(gr::Graph{}, true, false, nullptr);

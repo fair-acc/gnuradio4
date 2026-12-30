@@ -35,10 +35,8 @@
 #include <gnuradio-4.0/meta/reflection.hpp>
 #include <gnuradio-4.0/thread/thread_pool.hpp>
 
-// plugin files are opened by the hosted, dynamic-module builds only; the scheduler's plugin endpoints answer an error elsewhere
-#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
+#if !defined(EMBEDDED)
 #include <gnuradio-4.0/ModuleSources.hpp>
-#include <gnuradio-4.0/YamlPmt.hpp>
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -63,155 +61,6 @@ inline void waitForChangeOrNotify(gr::Sequence& sequence, std::size_t oldValue, 
     sequence.waitChangedOrNotified(oldValue);
 #endif
 }
-
-namespace gr::module::plugins {
-
-namespace key {
-inline constexpr std::string_view kPlugins     = "plugins"; ///< `ListPlugins` reply: a list of plugin maps
-inline constexpr std::string_view kModule      = "module";  ///< request and plugin map: the module id, e.g. gr-spectrum
-inline constexpr std::string_view kVersion     = "version";
-inline constexpr std::string_view kLicense     = "license";
-inline constexpr std::string_view kDescription = "description";
-inline constexpr std::string_view kFile        = "file";
-inline constexpr std::string_view kBlocks      = "blocks";  ///< plugin map: the block families it registers, if the file could be read
-inline constexpr std::string_view kLoaded      = "loaded";  ///< plugin map: true when attached to the registry
-inline constexpr std::string_view kEnabled     = "enabled"; ///< `SetPluginEnabled` request: true attaches the plugin, false detaches it
-} // namespace key
-
-struct PluginInfo {
-    std::string              module{};
-    std::string              version{};
-    std::string              license{};
-    std::string              description{};
-    std::string              file{};
-    std::vector<std::string> blocks{};
-    bool                     loaded = false;
-};
-
-[[nodiscard]] inline property_map serializePlugin(const PluginInfo& plugin) {
-    Tensor<pmt::Value> blocks(plugin.blocks | std::views::transform([](const std::string& block) { return pmt::Value(block); }));
-    return property_map{{std::string(key::kModule), plugin.module}, {std::string(key::kVersion), plugin.version}, {std::string(key::kLicense), plugin.license}, {std::string(key::kDescription), plugin.description}, //
-        {std::string(key::kFile), plugin.file}, {std::string(key::kBlocks), blocks}, {std::string(key::kLoaded), plugin.loaded}};
-}
-
-#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-
-namespace detail {
-
-/// the plugin `file` is: its header keys, and from the rest of the metadata frame the licence, description and block families (empty if that cannot be read)
-[[nodiscard]] inline PluginInfo loadPluginInfo(const PluginFile& file) {
-    PluginInfo plugin{.module = file.moduleId, .version = file.version, .file = file.path.string()};
-    const auto metadata = gr::module::readModuleMetadata(file.path); // reads the file, does not load it
-    if (!metadata) {
-        return plugin;
-    }
-    const auto document = pmt::yaml::deserialize(*metadata);
-    if (!document) {
-        return plugin;
-    }
-    plugin.license                  = document->value_or<std::string>("license", "");
-    plugin.description              = document->value_or<std::string>("description", "");
-    const Tensor<pmt::Value> blocks = document->value_or<Tensor<pmt::Value>>("blocks", Tensor<pmt::Value>{});
-    for (const pmt::Value& block : blocks) {
-        std::string family = block.get_if<property_map>().value_or(property_map{}).value_or<std::string>("family", "");
-        if (!family.empty() && !std::ranges::contains(plugin.blocks, family)) {
-            plugin.blocks.push_back(std::move(family));
-        }
-    }
-    return plugin;
-}
-
-} // namespace detail
-
-/// the plugin files of `catalog` that have the host's ABI, one per module id: the highest valid version, of equal versions the earlier directory's; the files are read, not opened
-[[nodiscard]] inline std::vector<PluginInfo> scanPluginDirectories(const PluginCatalog& catalog) {
-    std::vector<PluginFile> chosen;
-    for (PluginFile& file : catalog.scan().files) {
-        if (!checkAbiFingerprint(file.moduleId, file.abi) || !module::checkVersion(file.version).has_value()) {
-            continue;
-        }
-        const auto same = std::ranges::find(chosen, file.moduleId, &PluginFile::moduleId);
-        if (same == chosen.end()) {
-            chosen.push_back(std::move(file));
-        } else if (module::compareVersions(file.version, same->version) > 0) {
-            *same = std::move(file);
-        }
-    }
-    return chosen | std::views::transform([](const PluginFile& file) { return detail::loadPluginInfo(file); }) | std::ranges::to<std::vector>();
-}
-
-/// the plugins attached to `registry` (modules of `ModuleOrigin::file`); of one module id, the visible record
-[[nodiscard]] inline std::vector<PluginInfo> loadedPlugins(const BlockRegistry& registry) {
-    std::vector<PluginInfo> plugins;
-    const auto              snapshot = registry.snapshot();
-    for (const ModuleRecord& record : snapshot.modules()) {
-        if (record.origin != ModuleOrigin::file || record.descriptor == nullptr) {
-            continue;
-        }
-        const std::string module = record.descriptor->moduleId;
-        if (std::ranges::contains(plugins, module, &PluginInfo::module)) {
-            continue;
-        }
-        PluginInfo plugin{.module = module, .version = record.descriptor->version, .license = record.descriptor->spdxLicense, .file = std::string(record.sourceUri), .loaded = true};
-        if (!plugin.file.empty()) { // description and blocks only come from the file
-            const PluginInfo described = detail::loadPluginInfo(PluginFile{plugin.file, plugin.module, plugin.version, {}});
-            plugin.description         = described.description;
-            plugin.blocks              = described.blocks;
-        }
-        plugins.push_back(std::move(plugin));
-    }
-    return plugins;
-}
-
-/// the available and the loaded plugins, one entry per module id, sorted by it: `loaded` says which are attached
-[[nodiscard]] inline std::vector<PluginInfo> listPlugins(const BlockRegistry& registry, const PluginCatalog& catalog) {
-    std::vector<PluginInfo> plugins = loadedPlugins(registry);
-    for (PluginInfo& available : scanPluginDirectories(catalog)) {
-        if (!std::ranges::contains(plugins, available.module, &PluginInfo::module)) {
-            plugins.push_back(std::move(available));
-        }
-    }
-    std::ranges::sort(plugins, {}, &PluginInfo::module);
-    return plugins;
-}
-
-/// attaches the available plugin `moduleId` (the file `PluginCatalog::find` chooses); attached already: no-op
-[[nodiscard]] inline std::expected<PluginInfo, Error> enablePlugin(BlockRegistry& registry, const PluginCatalog& catalog, std::string_view moduleId) {
-    std::vector<PluginInfo> loaded = loadedPlugins(registry);
-    if (const auto found = std::ranges::find(loaded, moduleId, &PluginInfo::module); found != loaded.end()) {
-        return *found;
-    }
-    const std::optional<PluginFile> file = catalog.find(moduleId);
-    if (!file) {
-        return std::unexpected(Error(std::format("no plugin '{}' in the plugin directories", moduleId)));
-    }
-    if (auto attached = attachFile(registry, file->path); !attached) {
-        return std::unexpected(std::move(attached.error()));
-    }
-    PluginInfo plugin = detail::loadPluginInfo(*file);
-    plugin.loaded     = true;
-    return plugin;
-}
-
-/// detaches the loaded plugin `moduleId`; blocks already created from it keep it alive until they are destroyed. The plugin file stays mapped
-[[nodiscard]] inline std::expected<PluginInfo, Error> disablePlugin(BlockRegistry& registry, std::string_view moduleId) {
-    const auto snapshot = registry.snapshot();
-    for (const ModuleRecord& record : snapshot.modules()) {
-        if (record.origin != ModuleOrigin::file || record.descriptor == nullptr || std::string_view(record.descriptor->moduleId) != moduleId) {
-            continue;
-        }
-        PluginInfo plugin{.module = std::string(moduleId), .version = record.descriptor->version, .license = record.descriptor->spdxLicense, .file = std::string(record.sourceUri), .loaded = false};
-        if (auto detached = registry.detach(*record.descriptor); !detached) {
-            return std::unexpected(std::move(detached.error()));
-        }
-        return plugin;
-    }
-    return std::unexpected(Error(std::format("plugin '{}' is not loaded", moduleId)));
-}
-
-#endif // defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-
-} // namespace gr::module::plugins
 
 namespace gr::scheduler {
 
@@ -308,10 +157,10 @@ inline static const char* const kBlocksUngrouped = "BlocksUngrouped";
 inline static const char* const kEdgeEmplaced    = "EdgeEmplaced";
 inline static const char* const kEdgeRemoved     = "EdgeRemoved";
 
-inline static const char* const kListPlugins      = "ListPlugins";
-inline static const char* const kSetPluginEnabled = "SetPluginEnabled";
-inline static const char* const kPluginsListed    = "PluginsListed";
-inline static const char* const kPluginEnabledSet = "PluginEnabledSet";
+inline static const char* const kListModules      = "ListModules";
+inline static const char* const kSetModuleEnabled = "SetModuleEnabled";
+inline static const char* const kModulesListed    = "ModulesListed";
+inline static const char* const kModuleEnabledSet = "ModuleEnabledSet";
 
 inline static const char* const kGraphGRC           = "GraphGRC";
 inline static const char* const kSchedulerInspect   = "SchedulerInspect";
@@ -445,7 +294,10 @@ protected:
 
     const BlockRegistry* _blockRegistry = nullptr; // creates blocks by type name; see attachBlockRegistry()
 #if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-    module::PluginCatalog _pluginCatalog; // where `ListPlugins` and `SetPluginEnabled` look for plugin files; see setPluginDirectories()
+    module::PluginCatalog _pluginCatalog; // where `ListModules` and `SetModuleEnabled` look for plugin files; see setPluginDirectories()
+#endif
+#if defined(GR4_DYNAMIC_MODULES) && !defined(EMBEDDED)
+    std::vector<std::string> _allowedPluginOrigins; // see allowPluginOrigins()
 #endif
     void (SchedulerBase::*_answerGraphRequests)(std::span<const gr::Message>) = nullptr; // set with the block-registry handlers, so a scheduler without a registry links none of them
 
@@ -473,7 +325,7 @@ protected:
         // the endpoints registerBlockRegistryCallbacks() serves: until a registry is attached, a request is refused with an error reply, not left unanswered
         const std::array<const char*, 8UZ> blockRegistryEndpoints{scheduler::property::kGroupBlocks, graph::property::kInspectBlock,                        //
             scheduler::property::kEmplaceBlock, scheduler::property::kReplaceBlock, scheduler::property::kGraphGRC, scheduler::property::kSchedulerInspect, //
-            scheduler::property::kListPlugins, scheduler::property::kSetPluginEnabled};
+            scheduler::property::kListModules, scheduler::property::kSetModuleEnabled};
         for (const char* endpoint : blockRegistryEndpoints) {
             callbacks[endpoint] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackWithoutBlockRegistry);
         }
@@ -492,8 +344,8 @@ protected:
         callbacks[scheduler::property::kReplaceBlock]     = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackReplaceBlock);
         callbacks[scheduler::property::kGraphGRC]         = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackGraphGRC);
         callbacks[scheduler::property::kSchedulerInspect] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackSchedulerInspect);
-        callbacks[scheduler::property::kListPlugins]      = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackListPlugins);
-        callbacks[scheduler::property::kSetPluginEnabled] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackSetPluginEnabled);
+        callbacks[scheduler::property::kListModules]      = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackListModules);
+        callbacks[scheduler::property::kSetModuleEnabled] = static_cast<PropertyCallback>(&SchedulerBase::propertyCallbackSetModuleEnabled);
         _answerGraphRequests                              = &SchedulerBase::answerGraphRequests;
     }
 
@@ -758,17 +610,24 @@ public:
         registerBlockRegistryCallbacks();
     }
 
-    // the directories whose plugin files `ListPlugins` offers and `SetPluginEnabled` attaches from (e.g. `gr::module::pluginDirectories(...)`); call it before the scheduler starts
+    // the directories whose plugin files `ListModules` offers and `SetModuleEnabled` attaches from (e.g. `gr::module::pluginDirectories(...)`); call it before the scheduler starts
     void setPluginDirectories([[maybe_unused]] std::vector<std::string> directories) {
 #if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
         _pluginCatalog = module::PluginCatalog(std::move(directories));
 #endif
     }
 
-    // appends a directory to the search order; nothing in it is loaded, `SetPluginEnabled` attaches a plugin on request
+    // appends a directory to the search order; nothing in it is loaded, `SetModuleEnabled` attaches a module on request
     void addPluginDirectory([[maybe_unused]] std::string directory) {
 #if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
         _pluginCatalog.addSearchDirectory(std::move(directory));
+#endif
+    }
+
+    // the origins (each `scheme://host[:port]`) under which an Emscripten client may name the `uri` of a module to enable; none by default. The side module's code is not checked
+    void allowPluginOrigins([[maybe_unused]] std::vector<std::string> origins) {
+#if defined(GR4_DYNAMIC_MODULES) && !defined(EMBEDDED)
+        _allowedPluginOrigins = std::move(origins);
 #endif
     }
 
@@ -2574,54 +2433,100 @@ protected:
         return toReply(message, std::move(payload));
     }
 
-    std::optional<Message> propertyCallbackListPlugins(Message message) {
-#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-        message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kPluginsListed));
-        return toReply(message, pluginsPayload());
+    std::optional<Message> propertyCallbackListModules(Message message) {
+#if defined(GR4_DYNAMIC_MODULES) && !defined(EMBEDDED)
+        return moduleRequest(std::move(message), module::ModuleRequest{}, scheduler::property::kModulesListed);
 #else
-        return toErrorReply(message, "plugins need a hosted build with GR4_DYNAMIC_MODULES");
+        return toErrorReply(message, "modules are listed and enabled by a hosted build with GR4_DYNAMIC_MODULES");
 #endif
     }
 
-    std::optional<Message> propertyCallbackSetPluginEnabled(Message message) {
-#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-        const std::expected<ValueMapView, Error> data     = message::data(message);
-        const std::string_view                   moduleId = data.has_value() ? data->get_if<std::string_view>(module::plugins::key::kModule).value_or(std::string_view{}) : std::string_view{};
-        const bool*                              enabled  = data.has_value() ? data->get_if<bool>(module::plugins::key::kEnabled) : nullptr;
+    std::optional<Message> propertyCallbackSetModuleEnabled(Message message) {
+#if defined(GR4_DYNAMIC_MODULES) && !defined(EMBEDDED)
+        const ValueMapView     data     = message::data(message).value_or(ValueMapView{});
+        const std::string_view moduleId = data.get_if<std::string_view>(module::key::kModule).value_or(std::string_view{});
+        const bool*            enabled  = data.get_if<bool>(module::key::kEnabled);
+        const bool*            pinned   = data.get_if<bool>(module::key::kPinned);
         if (moduleId.empty() || enabled == nullptr) {
             return toErrorReply(message, std::format("No module or enabled flag in the message {}", message));
         }
-        BlockRegistry* registry = mutableBlockRegistry();
-        if (registry == nullptr) {
-            return toErrorReply(message, "plugins can only be enabled or disabled in the global block registry");
+        if (pinned != nullptr && !*pinned) {
+            return toErrorReply(message, "a pin is replaced by pinning another version, never removed: `pinned: false` is refused");
         }
-        auto changed = *enabled ? module::plugins::enablePlugin(*registry, _pluginCatalog, moduleId) : module::plugins::disablePlugin(*registry, moduleId);
-        if (!changed) {
-            return toErrorReply(message, changed.error());
+        if (pinned != nullptr && !*enabled) {
+            return toErrorReply(message, "a pin goes with the version an `enabled: true` request chooses: `pinned` with `enabled: false` is refused");
         }
-        if (const auto subscribers = this->propertySubscriptions.find(std::string_view(scheduler::property::kListPlugins)); subscribers != this->propertySubscriptions.end()) {
-            const std::array<std::pair<std::string_view, property_map>, 3UZ> notifications{{ {scheduler::property::kPluginsListed, pluginsPayload()}, {graph::property::kRegistryBlockTypes, graph::blockTypes(*registry)}, { graph::property::kRegistrySchedulerTypes, graph::schedulerTypes(*registry) } }};
-            for (const auto& clientRequestID : subscribers->second) {
-                for (const auto& [endpoint, payload] : notifications) {
-                    this->emitMessage(endpoint, payload, clientRequestID);
-                }
-            }
-        }
-        message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kPluginEnabledSet));
-        return toReply(message, module::plugins::serializePlugin(*changed));
+        using enum module::ModuleRequest::Action;
+        module::ModuleRequest request{.action = *enabled ? enable : disable,
+            .module                           = std::string(moduleId),
+            .versionRange                     = std::string(data.get_if<std::string_view>(module::key::kVersion).value_or(std::string_view{})), //
+            .uri                              = std::string(data.get_if<std::string_view>(module::key::kUri).value_or(std::string_view{})),
+            .pin                              = pinned != nullptr};
+        return moduleRequest(std::move(message), std::move(request), scheduler::property::kModuleEnabledSet);
 #else
-        return toErrorReply(message, "plugins need a hosted build with GR4_DYNAMIC_MODULES");
+        return toErrorReply(message, "modules are listed and enabled by a hosted build with GR4_DYNAMIC_MODULES");
 #endif
     }
 
-#if defined(GR4_DYNAMIC_MODULES) && !defined(__EMSCRIPTEN__) && !defined(EMBEDDED)
-    [[nodiscard]] property_map pluginsPayload() {
-        const std::vector<module::plugins::PluginInfo> plugins = module::plugins::listPlugins(blockRegistry(), _pluginCatalog);
-        Tensor<pmt::Value>                             list(plugins | std::views::transform([](const module::plugins::PluginInfo& plugin) { return pmt::Value(module::plugins::serializePlugin(plugin)); }));
-        return property_map{{ module::plugins::key::kPlugins, list }};
+#if defined(GR4_DYNAMIC_MODULES) && !defined(EMBEDDED)
+    // a registry of the host's may be gone before a queued request runs: it is listed here and never changed
+    std::optional<Message> moduleRequest(Message message, module::ModuleRequest request, std::string_view replyEndpoint) {
+        if (mutableBlockRegistry() == nullptr) {
+            if (request.action != module::ModuleRequest::Action::list) {
+                return toErrorReply(message, "modules can only be enabled or disabled in the global block registry");
+            }
+            message.insert_or_assign(std::string_view(message::key::kEndpoint), replyEndpoint);
+#if defined(__EMSCRIPTEN__)
+            return toReply(message, module::serializeModules(module::loadedModules(blockRegistry())));
+#else
+            return toReply(message, module::serializeModules(module::listModules(blockRegistry(), _pluginCatalog)));
+#endif
+        }
+#if !defined(__EMSCRIPTEN__)
+        request.directories.assign(_pluginCatalog.searchDirectories().begin(), _pluginCatalog.searchDirectories().end());
+#endif
+        request.allowedOrigins                    = _allowedPluginOrigins;
+        const auto               listSubscription = this->propertySubscriptions.find(std::string_view(scheduler::property::kListModules));
+        std::vector<std::string> subscribers      = listSubscription == this->propertySubscriptions.end() ? std::vector<std::string>{} : std::vector<std::string>(listSubscription->second.begin(), listSubscription->second.end());
+        using Writer                              = decltype(this->msgOut.streamWriter().buffer().new_writer());
+        auto writer                               = this->msgOut.isConnected() ? std::make_shared<Writer>(this->msgOut.streamWriter().buffer().new_writer()) : nullptr; // without a reader the request still runs
+        module::queueModuleRequest(std::move(request), [writer, reply = message.owned(), replyEndpoint = std::string(replyEndpoint), serviceName = std::string(this->unique_name), subscribers = std::move(subscribers)](module::ModuleAnswer answer) mutable {
+            if (writer == nullptr) {
+                return;
+            }
+            std::vector<Message> messages;
+            if (answer.modulesAfterChange.has_value()) {
+                const std::array<std::pair<std::string_view, property_map>, 3UZ> notifications{
+                    { {scheduler::property::kModulesListed, std::move(*answer.modulesAfterChange)}, //
+                        {graph::property::kRegistryBlockTypes, graph::blockTypes(globalBlockRegistry())},
+                        { graph::property::kRegistrySchedulerTypes,
+                            graph::schedulerTypes(globalBlockRegistry()) } }};
+                for (const std::string& clientRequestID : subscribers) {
+                    for (const auto& [endpoint, payload] : notifications) {
+                        messages.push_back(message::make(message::Command::Notify, {.endpoint = endpoint, .serviceName = serviceName, .clientRequestID = clientRequestID}, payload));
+                    }
+                }
+            }
+            if (answer.reply.has_value()) {
+                reply.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(replyEndpoint));
+                messages.push_back(toReply(reply, std::move(*answer.reply)));
+            } else {
+                messages.push_back(toErrorReply(reply, answer.reply.error()));
+            }
+            messages.back().insert_or_assign(std::string_view(message::key::kCmd), std::to_underlying(message::Command::Final));
+            messages.back().insert_or_assign(std::string_view(message::key::kServiceName), std::string_view(serviceName));
+            WriterSpanLike auto span = writer->template tryReserve<SpanReleasePolicy::ProcessAll>(messages.size());
+            if (span.empty()) [[unlikely]] {
+                gr::log::warning("scheduler '{}': msgOut is full, the reply to '{}' and its {} notifications are dropped", serviceName, replyEndpoint, messages.size() - 1UZ);
+                return;
+            }
+            std::ranges::move(messages, span.begin());
+            span.publish(messages.size());
+        });
+        return std::nullopt;
     }
 
-    // the registry plugins are attached to: only the global one, as a registry given to attachBlockRegistry() is const
+    // the registry modules are attached to: only the global one, as a registry given to attachBlockRegistry() is const
     [[nodiscard]] BlockRegistry* mutableBlockRegistry() noexcept { return _blockRegistry == nullptr || _blockRegistry == std::addressof(globalBlockRegistry()) ? std::addressof(globalBlockRegistry()) : nullptr; }
 #endif
 
