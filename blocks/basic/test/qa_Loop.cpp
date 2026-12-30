@@ -889,7 +889,7 @@ const boost::ut::suite<"Case"> caseTests = [] {
         expect(inner.connect(plusOne, gr::PortDefinition{"out"}, head, gr::PortDefinition{"next#0"}).has_value());
         const auto [state, reason] = runRefused(std::move(inner), "case");
         expect(state == lifecycle::State::ERROR) << std::format("the run ends in {}", gr::meta::enumName(state).value_or("?"));
-        expect(reason.contains("`select` is not connected")) << reason;
+        expect(reason.contains("`select` is not connected and active_branch 1 names no branch")) << reason;
     };
 
     "a selector naming no branch stops the region with an error"_test = [] {
@@ -948,7 +948,7 @@ const boost::ut::suite<"Case"> caseTests = [] {
         expect(eq(take(result), 1UZ)) << "branch 1's answer is published";
     };
 
-    "active_branch names the branch of the running invocation, else of the last one, and n_branches before the first, after a change of the branch count and after a reset"_test = [] {
+    "active_branch names the branch of the running invocation, else of the last one, and n_branches before the first; a change of the branch count and a reset keep a branch that still exists"_test = [] {
         Case<float> head({{"n_branches", gr::Size_t{3U}}});
         head.init(head.progress);
         gr::PortOut<float>      value;
@@ -981,10 +981,52 @@ const boost::ut::suite<"Case"> caseTests = [] {
             std::ignore = head.settings().applyStagedParameters();
         };
         setBranchCount(4U);
-        expect(eq(head.active_branch.value, gr::Size_t{4U})) << "after a change of the branch count";
+        expect(eq(head.active_branch.value, gr::Size_t{2U})) << "after a change of the branch count";
         head.active_branch = 0U;
         head.reset();
-        expect(eq(head.active_branch.value, gr::Size_t{4U})) << "after a reset";
+        expect(eq(head.active_branch.value, gr::Size_t{0U})) << "after a reset";
+    };
+
+    "a Case without `select` sends each value down the branch active_branch names, and a new active_branch takes the next value"_test = [] {
+        Case<float> head({{"n_branches", gr::Size_t{2U}}, {"active_branch", gr::Size_t{1U}}});
+        head.init(head.progress);
+        gr::PortOut<float> value;
+        gr::PortIn<float>  branch0;
+        gr::PortIn<float>  branch1;
+        gr::PortOut<float> answer0;
+        gr::PortOut<float> answer1;
+        gr::PortIn<float>  result;
+        expect(value.connect(head.in).has_value()) << fatal;
+        expect(head.out[0UZ].connect(branch0).has_value()) << fatal;
+        expect(head.out[1UZ].connect(branch1).has_value()) << fatal;
+        expect(answer0.connect(head.next[0UZ]).has_value()) << fatal;
+        expect(answer1.connect(head.next[1UZ]).has_value()) << fatal;
+        expect(head.result.connect(result).has_value()) << fatal;
+        expect(head.changeStateTo(lifecycle::State::RUNNING).has_value()) << fatal << "a named branch stands in for `select`";
+        const auto send = [](auto& to, float sample) {
+            auto span = to.template reserve<gr::SpanReleasePolicy::ProcessAll>(1UZ);
+            span[0UZ] = sample;
+            span.publish(1UZ);
+        };
+        const auto take = [](gr::PortIn<float>& from) {
+            auto span = from.get<gr::SpanReleasePolicy::ProcessAll>(from.streamReader().available());
+            return span.size();
+        };
+
+        send(value, 1.f);
+        std::ignore = head.work(1UZ);
+        expect(eq(take(branch1), 1UZ)) << "the value goes down branch 1";
+        expect(eq(take(branch0), 0UZ));
+        send(answer1, 101.f);
+        std::ignore = head.work(1UZ);
+        expect(eq(take(result), 1UZ)) << "branch 1's answer is published";
+
+        expect(head.settings().setStaged({{"active_branch", gr::Size_t{0U}}}).empty());
+        std::ignore = head.settings().applyStagedParameters();
+        send(value, 2.f);
+        std::ignore = head.work(1UZ);
+        expect(eq(take(branch0), 1UZ)) << "the next value goes down the newly named branch 0";
+        expect(eq(take(branch1), 0UZ));
     };
 };
 

@@ -99,7 +99,7 @@ const boost::ut::suite<"GpsSource"> gpsSourceTests = [] {
             return;
 
         Graph testGraph;
-        auto& gps  = testGraph.emplaceBlock<GpsSource>({{"device_path", std::string(pty->slaveName)}});
+        auto& gps  = testGraph.emplaceBlock<GpsSource>({{"device_path", std::string(pty->slaveName)}, {"context", std::string("FAIR.SELECTOR.C=1")}});
         auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_BULK>>({{"verbose_console", true}});
         expect(testGraph.connect<"out", "in">(gps, sink).has_value());
 
@@ -127,6 +127,7 @@ const boost::ut::suite<"GpsSource"> gpsSourceTests = [] {
             if (auto it = tag.map.find(gr::tag::kTriggerTime); it != tag.map.end()) {
                 auto time = (*it).second.value_or(std::uint64_t{0});
                 expect(gt(time, 0ULL)) << "trigger_time > 0";
+                expect(eq(tag.map.template value_or<std::uint64_t>(gr::tag::kContextTime, 0U), time)) << "the context is dated by the trigger time";
             }
             if (auto it = tag.map.find(gr::tag::kTriggerMetaInfo); it != tag.map.end()) {
                 const gr::Value metaEntry = (*it).second;

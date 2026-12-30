@@ -2662,7 +2662,7 @@ protected:
 
 template<ExecutionPolicy execution = ExecutionPolicy::singleThreaded, profiling::ProfilerLike TProfiler = profiling::null::Profiler>
 struct Simple : SchedulerBase<Simple<execution, TProfiler>, execution, TProfiler> {
-    using Description = Doc<R""(Simple loop based Scheduler, which iterates over all blocks in the order they have beein defined and emplaced definition in the graph.)"">;
+    using Description = Doc<R""(@brief a scheduler that runs every block in the order in which it was emplaced in the graph.)"">;
 
     using SchedulerBase<Simple<execution, TProfiler>, execution, TProfiler>::SchedulerBase;
 
@@ -2730,8 +2730,7 @@ inline void printExecutionOrder(const std::vector<std::vector<std::shared_ptr<Bl
 
 template<ExecutionPolicy execution = ExecutionPolicy::singleThreaded, profiling::ProfilerLike TProfiler = profiling::null::Profiler>
 struct BreadthFirst : SchedulerBase<BreadthFirst<execution, TProfiler>, execution, TProfiler> {
-    using Description = Doc<R""(Breadth First Scheduler which traverses the graph starting from the source blocks in a breath first fashion
-detecting cycles and blocks which can be reached from several source blocks.)"">;
+    using Description = Doc<R""(@brief a scheduler that traverses the graph breadth-first from its source blocks, detecting cycles and blocks that several source blocks reach.)"">;
 
     static_assert(execution == ExecutionPolicy::singleThreaded || usesThreadPool(execution), "Unsupported execution policy");
 
@@ -2809,7 +2808,7 @@ detecting cycles and blocks which can be reached from several source blocks.)"">
 
 template<ExecutionPolicy execution = ExecutionPolicy::singleThreaded, profiling::ProfilerLike TProfiler = profiling::null::Profiler>
 struct DepthFirst : SchedulerBase<DepthFirst<execution, TProfiler>, execution, TProfiler> {
-    using Description = Doc<R""(Depth First Scheduler which traverses the graph starting from the source blocks in a depth-first manner.)"">;
+    using Description = Doc<R""(@brief a scheduler that traverses the graph depth-first from its source blocks.)"">;
     static_assert(execution == ExecutionPolicy::singleThreaded || usesThreadPool(execution), "Unsupported execution policy");
 
     using SchedulerBase<DepthFirst<execution, TProfiler>, execution, TProfiler>::SchedulerBase;

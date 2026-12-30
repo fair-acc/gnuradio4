@@ -43,12 +43,13 @@ the floor follows `n_taps / n_phases`.
     Annotated<gr::Size_t, "n_taps", Doc<"prototype taps per arm">, Limits<1U, 1024U>>                                                              n_taps            = 16U;
     Annotated<gr::Size_t, "outputs_per_frame", Doc<"output samples produced per work call">, Limits<1U, 65536U>>                                   outputs_per_frame = 256U;
     Annotated<Tensor<Real>, "taps", Doc<"custom prototype, split into phases as given (no per-phase normalisation); empty: designed from n_taps">> taps{};
-    Annotated<Real, "gain", Doc<"scales the prototype, designed or given">>                                                                        gain = Real{1};
+    Annotated<Real, "gain", Doc<"scales the prototype, designed or given">>                                                                        gain        = Real{1};
+    Annotated<float, "sample_rate", Doc<"input rate; forwarded as resample_ratio × sample_rate">, Unit<"Hz">>                                      sample_rate = 1.f;
 
     double                 _positionOffset = 0.0; // fractional input position the next frame starts at
     std::pmr::vector<Real> phases{};              // phase-major bank, re-seated onto device memory when the block runs there
 
-    GR_MAKE_REFLECTABLE(PolyphaseArbitraryResampler, in, out, resample_ratio, n_phases, n_taps, outputs_per_frame, taps, gain, phases);
+    GR_MAKE_REFLECTABLE(PolyphaseArbitraryResampler, in, out, resample_ratio, n_phases, n_taps, outputs_per_frame, taps, gain, sample_rate, phases);
 
     [[nodiscard]] constexpr std::size_t phaseLength() const noexcept { return phases.size() / std::max(std::size_t{1}, static_cast<std::size_t>(n_phases)); }
 

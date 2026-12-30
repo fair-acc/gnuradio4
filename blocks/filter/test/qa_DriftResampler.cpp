@@ -215,6 +215,22 @@ void hostCases() {
         }
     };
 
+    "the forwarded sample rate follows the ratio"_test = [] {
+        constexpr float kInputRate = 48000.f;
+        constexpr float kRatio     = 1.5f;
+        gr::Graph       flow;
+        auto&           source = flow.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(4096)}, {"sample_rate", kInputRate}, {"mark_tag", false}});
+        auto&           dut    = flow.emplaceBlock<gr::filter::DriftResampler<float>>({{"ratio", kRatio}});
+        auto&           sink   = flow.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"log_samples", false}});
+        expect(flow.connect<"out", "in">(source, dut).has_value()) << fatal;
+        expect(flow.connect<"out", "in">(dut, sink).has_value()) << fatal;
+
+        gr::scheduler::Simple<> scheduler;
+        expect(scheduler.exchange(std::move(flow)).has_value()) << fatal;
+        expect(scheduler.runAndWait().has_value());
+        expect(std::abs(sink.sample_rate - kRatio * kInputRate) < 1e-2f) << std::format("sink saw {} Hz, {} × {} Hz expected", sink.sample_rate.value, kRatio, kInputRate);
+    };
+
     "an unchanged rate is a pass-through"_test = [] {
         const std::vector<float> got = runDrift(1.f, 4096U);
         expect(gt(got.size(), 1024UZ));

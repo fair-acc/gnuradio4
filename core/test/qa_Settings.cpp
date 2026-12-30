@@ -132,6 +132,19 @@ struct Sink : public Block<Sink<T>> {
 
     [[nodiscard]] constexpr auto processOne(T) noexcept { _nSamplesConsumed++; }
 };
+
+struct ForwardsDoubledGain : public Block<ForwardsDoubledGain> {
+    PortIn<float>  in;
+    PortOut<float> out;
+
+    Annotated<float, "gain"> gain = 1.f;
+
+    GR_MAKE_REFLECTABLE(ForwardsDoubledGain, in, out, gain);
+
+    [[nodiscard]] constexpr float processOne(float value) const noexcept { return value; }
+
+    void settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/, property_map& forwardSettings) { forwardSettings.insert_or_assign("doubled_gain", 2.f * gain.value); }
+};
 } // namespace gr::setting_test
 
 const boost::ut::suite SettingsTests = [] {
@@ -513,6 +526,25 @@ const boost::ut::suite SettingsTests = [] {
 
         expect(le(decimate.settingsEpoch(), 2UZ)) << "forwarded settings were re-applied on every work() call that produced no output";
         expect(std::ranges::any_of(sink._tags, [](const auto& tag) { return tag.map.contains(gr::tag::kSampleRate.key()); })) << "the forwarded sample_rate never reached the sink";
+    };
+
+    "what settingsChanged() forwards rides in the input tag that changed the setting, one tag on that sample as at the input"_test = [] {
+        Graph testGraph;
+        auto& src   = testGraph.emplaceBlock<gr::testing::TagSource<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t{1024U}}, {"mark_tag", false}});
+        src._tags   = {{512UZ, {{"gain", 3.f}}}};
+        auto& block = testGraph.emplaceBlock<ForwardsDoubledGain>();
+        auto& sink  = testGraph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
+        expect(testGraph.connect<"out", "in">(src, block).has_value()) << fatal;
+        expect(testGraph.connect<"out", "in">(block, sink).has_value()) << fatal;
+
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreaded> sched;
+        expect(sched.exchange(std::move(testGraph)).has_value()) << fatal;
+        expect(sched.runAndWait().has_value());
+
+        const auto onTaggedSample = sink._tags | std::views::filter([](const auto& tag) { return tag.index == 512UZ; }) | std::ranges::to<std::vector>();
+        expect(fatal(eq(onTaggedSample.size(), 1UZ))) << "a separate tag for the forwarded value splits what the input sent as one";
+        expect(eq(onTaggedSample[0].map.template value_or<float>(std::string_view{"doubled_gain"}, 0.f), 6.f)) << "the value settingsChanged() forwarded for the tag's gain";
+        expect(eq(onTaggedSample[0].map.template value_or<float>(std::string_view{"gain"}, 0.f), 3.f));
     };
 
     "basic decimation test"_test = []() {

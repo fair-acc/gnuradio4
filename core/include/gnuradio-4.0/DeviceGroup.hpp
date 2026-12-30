@@ -120,7 +120,13 @@ struct Boundaries {
  * accepted only if it closes on an input that runs without a sample waiting (a Loop's `next`), whatever that order.
  */
 struct DeviceGroup : gr::Block<DeviceGroup> {
-    using Description = Doc<"a block group whose in-built scheduler runs its members synchronously from work()">;
+    using Description = Doc<R""(@brief a block group whose in-built scheduler runs its members synchronously from `work()`, depth-first from the members that take a group input.
+
+- the members share at most one device `compute_domain`, which becomes the group's;
+- a cycle closes on an asynchronous input, such as Loop's `next`;
+- messages to every block, or naming a member, pass on to all members;
+- an edit message whose `target_graph` names the group changes its body: the body stops, takes the edit and restarts alone, its members keeping their names and settings;
+- a body that an edit leaves incomplete or unable to start reports why and waits for the next edit.)"">;
 
     GR_MAKE_REFLECTABLE(DeviceGroup);
 
