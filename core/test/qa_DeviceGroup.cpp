@@ -227,6 +227,18 @@ const boost::ut::suite<"DeviceGroup"> _deviceGroupTests = [] {
         std::ignore = pipeline->scheduler.changeStateTo(lifecycle::State::STOPPED);
     };
 
+    "a running group reports RUNNING, and STOPPED once its parent stops it, as a nested scheduler does"_test = [] {
+        auto       pipeline = makePipeline(2UZ, false);
+        const auto blocks   = pipeline->scheduler.blocks();
+        const auto group    = std::ranges::find_if(blocks, [](const std::shared_ptr<BlockModel>& block) { return block->asSchedulerModel() != nullptr; });
+        expect(fatal(group != blocks.end()));
+        expect((*group)->state() == lifecycle::State::RUNNING) << "the parent started it through SchedulerModel::start()";
+
+        std::ignore = pipeline->scheduler.changeStateTo(lifecycle::State::REQUESTED_STOP);
+        std::ignore = pipeline->scheduler.changeStateTo(lifecycle::State::STOPPED);
+        expect((*group)->state() == lifecycle::State::STOPPED);
+    };
+
     "a group applies every member's staged settings before any member runs"_test = [] {
         OrderProbe::log.clear();
 
@@ -561,6 +573,38 @@ const boost::ut::suite<"DeviceGroup"> _deviceGroupTests = [] {
         const std::vector<float> delivered(snk._samples.begin(), snk._samples.end());
         expect(delivered == std::vector{101.f, 102.f, 103.f, 104.f, 105.f, 106.f, 107.f, 108.f}) << std::format("the second run delivers its own samples, none left over from the first: {}", delivered);
         expect(copy.out.bufferIdentity() == interiorRing) << "and reuses the interior ring, as a restarted scheduler keeps its edges";
+    };
+
+    "a group made from running blocks keeps the values on its interior edges, which a member may wait for"_test = [] {
+        gr::BlockRegistry registry;
+        expect(registry.insert<gr::DeviceGroup>().has_value()) << fatal;
+        gr::Graph graph;
+        auto&     src  = graph.emplaceBlock<Source>({{"n_samples_max", gr::Size_t{8U}}});
+        auto&     copy = graph.emplaceBlock<Copy>();
+        auto&     gate = graph.emplaceBlock<Gate>();
+        auto&     snk  = graph.emplaceBlock<Sink>();
+        expect(graph.connect(src, "out", copy, "in").has_value());
+        expect(graph.connect(copy, "out", gate, "in").has_value());
+        expect(graph.connect(gate, "out", snk, "in").has_value());
+
+        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::externalStep> scheduler;
+        expect(scheduler.exchange(std::move(graph)).has_value()) << fatal;
+        expect(scheduler.changeStateTo(lifecycle::State::INITIALISED).has_value()) << fatal;
+        expect(scheduler.changeStateTo(lifecycle::State::RUNNING).has_value()) << fatal;
+        for (std::size_t step = 0UZ; step < 10UZ; ++step) {
+            std::ignore = scheduler.step();
+        }
+        expect(fatal(eq(gate.in.streamReader().available(), 8UZ))) << "the closed gate holds every sample on the edge from copy";
+
+        const auto members = gr::graph::findBlocks(scheduler.graph(), std::vector{std::string(copy.unique_name), std::string(gate.unique_name)});
+        expect(fatal(members.has_value()));
+        const auto group = scheduler.graph().groupBlocks(*members, "gr::DeviceGroup", registry);
+        expect(fatal(group.has_value() && (*group)->asSchedulerModel() != nullptr));
+        (*group)->asSchedulerModel()->start();
+        expect(eq(gate.in.streamReader().available(), 8UZ)) << "the group starts with the samples the running members left in flight";
+        (*group)->asSchedulerModel()->stop();
+        expect(scheduler.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value());
+        expect(scheduler.changeStateTo(lifecycle::State::STOPPED).has_value());
     };
 
     "a group created by name takes the settings a save writes, refusing none of them"_test = [] {

@@ -1207,6 +1207,48 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
     const auto maxThreads = gr::thread_pool::Manager::defaultCpuPool()->maxThreads();
     std::println("INFO: std::thread::hardware_concurrency() = {} - CPU thread bounds = [{}, {}]", std::thread::hardware_concurrency(), minThreads, maxThreads);
 
+    "a graph started by its lifecycle state reports STOPPED once its blocks are done, and starts again, as after runAndWait()"_test = []<typename TPolicy> {
+        using namespace gr::testing;
+        using enum lifecycle::State;
+        Graph flow;
+        auto& source = flow.emplaceBlock<ConstantSource<float>>({{"n_samples_max", gr::Size_t{1'000U}}});
+        auto& sink   = flow.emplaceBlock<CountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, sink).has_value());
+        scheduler::Simple<TPolicy::value> sched;
+        expect(sched.exchange(std::move(flow)).has_value()) << fatal;
+
+        for (const std::string_view run : {"first", "restarted"}) {
+            expect(sched.changeStateTo(INITIALISED).has_value()) << run;
+            expect(sched.changeStateTo(RUNNING).has_value()) << run;
+            expect(awaitCondition(4s, [&sched] { return sched.state() == STOPPED; })) << std::format("{} run still {} after its blocks finished", run, magic_enum::enum_name(sched.state()));
+            expect(eq(sink.count.value, 1'000U)) << run;
+        }
+    } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::singleThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
+
+    "a run that ends by itself while a caller exchanges its graph or destroys it ends once, without an error"_test = []<typename TPolicy> {
+        using namespace gr::testing;
+        using enum lifecycle::State;
+        constexpr std::size_t kRuns     = 100UZ;
+        const auto            shortFlow = [] {
+            Graph flow;
+            auto& source = flow.emplaceBlock<ConstantSource<float>>({{"n_samples_max", gr::Size_t{64U}}});
+            auto& sink   = flow.emplaceBlock<NullSink<float>>();
+            std::ignore  = flow.connect<"out", "in">(source, sink);
+            return flow;
+        };
+        for (std::size_t run = 0UZ; run < kRuns; ++run) {
+            scheduler::Simple<TPolicy::value> sched;
+            expect(sched.exchange(shortFlow()).has_value()) << fatal;
+            expect(sched.changeStateTo(INITIALISED).has_value());
+            expect(sched.changeStateTo(RUNNING).has_value());
+            if (run % 2UZ == 0UZ) { // odd runs leave the race to the destructor
+                const auto exchanged = sched.exchange(shortFlow());
+                expect(exchanged.has_value()) << std::format("run {}: {}", run, exchanged.has_value() ? std::string{} : exchanged.error().message);
+                expect(sched.state() != ERROR) << std::format("run {}", run);
+            }
+        }
+    } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
+
     "a restarted graph keeps its edge rings and runs as before"_test = []<typename TPolicy> {
         using namespace gr::testing;
         constexpr gr::Size_t kSamples = 10'000U;
@@ -1330,14 +1372,16 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
         sched.timeout_inactivity_count = static_cast<gr::Size_t>(kInactivityCount);
         sched.watchdog_timeout         = 20U;
 
-        const Sequence&   progress                   = sched.graph().progress();
-        const std::size_t progressAtStart            = progress.value();
-        auto              schedulerHandle            = gr::test::thread_pool::executeScheduler("qa_Sched::idle", sched);
-        const auto        stopAndJoinSchedulerHandle = gr::test::thread_pool::stopAndJoinAtExit(sched, schedulerHandle);
+        const Sequence& progress                   = sched.graph().progress();
+        auto            schedulerHandle            = gr::test::thread_pool::executeScheduler("qa_Sched::idle", sched);
+        const auto      stopAndJoinSchedulerHandle = gr::test::thread_pool::stopAndJoinAtExit(sched, schedulerHandle);
+        expect(awaitCondition(4s, [&source] { return source.pollCount.value() > 0UZ; })) << fatal << "no worker ran the idle graph"; // the watchdog bumps from submission, a worker may start later
+        const std::size_t progressAtStart = progress.value();
+        const std::size_t pollsAtStart    = source.pollCount.value();
         for (std::size_t bump = 0UZ; bump < kWatchdogBumps; ++bump) { // an idle graph only advances through the watchdog
             progress.wait(progress.value());
         }
-        const std::size_t polls   = source.pollCount.value();
+        const std::size_t polls   = source.pollCount.value() - pollsAtStart;
         const std::size_t wakeUps = progress.value() - progressAtStart;
         sched.requestStop();
         expect(schedulerHandle.get().has_value());
@@ -1349,6 +1393,44 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
             expect(gt(polls, blockingPollBound)) << std::format("{} polls for {} progress changes", polls, wakeUps);
         }
     } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreaded>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
+
+    "parked workers still call their blocks every timeout_ms while a quiet graph's progress stays still"_test = []<typename TPolicy> {
+        using namespace gr;
+        using namespace gr::testing;
+        using namespace std::chrono_literals;
+        constexpr gr::Size_t  kTickMs          = 20U;
+        constexpr std::size_t kInactivityCount = 5UZ;
+        constexpr std::size_t kPolls           = 40UZ;
+        Graph                 flow;
+        auto&                 source = flow.emplaceBlock<IdleSource<float>>();
+        auto&                 sink   = flow.emplaceBlock<NullSink<float>>();
+        expect(flow.connect<"out", "in">(source, sink).has_value());
+
+        scheduler::Simple<TPolicy::value> sched({{"timeout_ms", kTickMs}, {"watchdog_timeout", gr::Size_t{3'600'000U}}});
+        expect(sched.exchange(std::move(flow)).has_value()) << fatal;
+        sched.timeout_inactivity_count = static_cast<gr::Size_t>(kInactivityCount);
+        const Sequence& progress       = sched.graph().progress();
+        auto            run            = gr::test::thread_pool::executeScheduler("qa_Sched::tick", sched);
+        const auto      stopAndJoinRun = gr::test::thread_pool::stopAndJoinAtExit(sched, run);
+        expect(awaitCondition(4s, [&source] { return source.pollCount.value() > 0UZ; })) << fatal;
+        expect(awaitCondition(4s, [&sched] { return sched.state() == lifecycle::State::RUNNING; })) << fatal;
+        std::size_t lastProgress = progress.value();
+        std::size_t nStillPolls  = 0UZ;
+        expect(awaitCondition(4s, [&] { // start-up bumps over, several ticks long
+            nStillPolls  = progress.value() == lastProgress ? nStillPolls + 1UZ : 0UZ;
+            lastProgress = progress.value();
+            return nStillPolls >= 5UZ * kTickMs;
+        })) << fatal;
+
+        const auto        start           = std::chrono::steady_clock::now();
+        const std::size_t pollsAtStart    = source.pollCount.value();
+        const std::size_t progressAtStart = progress.value();
+        expect(awaitCondition(5s, [&] { return source.pollCount.value() >= pollsAtStart + kPolls; })) << fatal << "parked workers are not called";
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        expect(eq(progress.value(), progressAtStart)) << "the periodic calls must not count as progress";
+        const std::size_t ticksAtLeast = kPolls / (kInactivityCount + 3UZ) - 1UZ; // a resumed worker polls a few times before it parks again
+        expect(ge(elapsedMs, static_cast<std::int64_t>(ticksAtLeast * kTickMs))) << std::format("{} polls in {} ms: faster than the tick", kPolls, elapsedMs);
+    } | std::tuple<std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::singleThreadedBlocking>, std::integral_constant<scheduler::ExecutionPolicy, scheduler::ExecutionPolicy::multiThreadedBlocking>>{};
 
     "a run ends once its last worker finishes, not one idle time-out after the first worker finished"_test = []<typename TPolicy> {
         using namespace gr;
@@ -2123,13 +2205,14 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
         std::this_thread::sleep_for(200ms); // wait for time-out
         const auto invokeCount1 = estInvokeCount();
 
-        expect(ge(invokeCount0, invokeCount1)) << std::format("info: invoke counts when active: {} sleeping: {}", invokeCount0, invokeCount1);
+        constexpr std::size_t kTickPassesPerWindow = 1UZ; // a parked worker still passes once per timeout_ms (100 ms), so a 20 ms window holds at most one
+        expect(ge(invokeCount0 + kTickPassesPerWindow, invokeCount1)) << std::format("info: invoke counts when active: {} sleeping: {}", invokeCount0, invokeCount1);
         std::println("info: invoke counts when active: {} sleeping: {}", invokeCount0, invokeCount1);
         expect(eq(scheduler.graph().progress().value(), progressAfterInit)) << "after thread started definition (0) - mark2";
 
         monitor._produceCount.setValue(1L);
         const auto invokeCount2 = estInvokeCount();
-        expect(ge(invokeCount2, invokeCount1)) << std::format("info: invoke counts when active: {} sleeping: {}", invokeCount2, invokeCount1);
+        expect(ge(invokeCount2 + kTickPassesPerWindow, invokeCount1)) << std::format("info: invoke counts when active: {} sleeping: {}", invokeCount2, invokeCount1);
         std::println("info: invoke counts when active: {} sleeping: {}", invokeCount2, invokeCount1);
 
         expect(ge(scheduler.graph().progress().value(), progressAfterInit)) << "final progress definition (>0)";

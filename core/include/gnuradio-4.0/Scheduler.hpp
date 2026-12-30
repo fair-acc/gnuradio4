@@ -53,22 +53,15 @@
 #endif // #ifdef ERROR
 #endif // #ifdef _WIN32
 
-template<typename T>
-inline void waitUntilChanged(gr::Sequence& sequence, T oldValue, [[maybe_unused]] unsigned int delay_ms = 1U) {
-    if (sequence.value() != oldValue) {
-        return;
+/// returns once `sequence` moved off oldValue or after its next notify_all(), such as a scheduler's idle tick every timeout_ms
+inline void waitForChangeOrNotify(gr::Sequence& sequence, std::size_t oldValue, [[maybe_unused]] unsigned int delay_ms) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    if (sequence.value() == oldValue) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); // an atomic wait needs a worker thread
     }
-    do {
-#ifdef __EMSCRIPTEN__
-#ifdef __EMSCRIPTEN_PTHREADS__
-        sequence.wait(oldValue); // only works in worker threads with PThreads
 #else
-        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); // fallback spin sleep
+    sequence.waitChangedOrNotified(oldValue);
 #endif
-#else
-        sequence.wait(oldValue); // C++ native
-#endif
-    } while (sequence.value() == oldValue);
 }
 
 namespace gr::module::plugins {
@@ -362,22 +355,41 @@ private:
         static_assert(std::same_as<decltype(&Derived::reset), decltype(&Base::reset)>, "Derived defines 'reset()' (reserved). Use 'customReset()' instead.");
     }
 
-    gr::Graph* findTargetSubGraph(const ValueMapView& data) {
+    struct EditTarget {
+        gr::Graph*      graph = nullptr;
+        SchedulerModel* group = nullptr; // a DeviceGroup's body: only the group runs its members, so an edit neither adopts nor zombifies them
+        std::string     name;            // target_graph in the reply
+    };
+
+    EditTarget findEditTarget(const ValueMapView& data) {
+        const EditTarget root{std::addressof(*_graph), nullptr, std::string{_graph->unique_name.value()}};
         if (!data.contains(message::key::kTargetGraph)) {
-            return std::addressof(*_graph);
+            return root;
         }
         const std::string_view targetGraphName = data.get_if(message::key::kTargetGraph).value_or(std::string_view{});
         if (targetGraphName == std::string_view(_graph->unique_name.value()) || targetGraphName == std::string_view(this->unique_name.value())) {
-            return std::addressof(*_graph);
+            return root;
         }
         if (targetGraphName.empty()) {
-            return nullptr;
+            return {};
         }
-        auto result = graph::findBlock(*_graph, targetGraphName);
-        if (!result || result.value()->typeName() != "gr::Graph") {
-            return nullptr;
+        std::shared_ptr<BlockModel> target;
+        graph::forEachBlock<block::Category::TransparentBlockGroup>(*_graph, [&target, targetGraphName](const std::shared_ptr<BlockModel>& block) {
+            if (block->uniqueName() == targetGraphName) {
+                target = block;
+            }
+        });
+        if (target == nullptr) {
+            return {};
         }
-        return static_cast<gr::Graph*>(result.value()->raw());
+        if (target->typeName() == "gr::Graph") {
+            auto* subGraph = static_cast<gr::Graph*>(target->raw());
+            return {subGraph, nullptr, std::string{subGraph->unique_name.value()}};
+        }
+        if (target->typeName() == "gr::DeviceGroup") {
+            return {target->graph(), target->asSchedulerModel(), std::string{targetGraphName}};
+        }
+        return {};
     }
 
 protected:
@@ -399,6 +411,7 @@ protected:
     std::shared_ptr<JobLists>     _executionOrder = std::allocate_shared<JobLists>(std::pmr::polymorphic_allocator<JobLists>(this->_resources.mechanicsResource()));
 
     std::uint64_t _watchdogId{0U};
+    std::uint64_t _idleTickId{0U};
 
     struct HandedBackWorker {
         std::size_t                              runnerID;
@@ -437,6 +450,7 @@ protected:
     void (SchedulerBase::*_answerGraphRequests)(std::span<const gr::Message>) = nullptr; // set with the block-registry handlers, so a scheduler without a registry links none of them
 
     std::atomic_flag _processingScheduledMessages;
+    bool             _heldByParent = false; // written only by the parent that holds _processingScheduledMessages
     bool             _workQuiescenceRequested{false};
     bool             _stateStartPostGraphEdgesReconnected{false};
     std::size_t      _nWorkersInWork{0};
@@ -581,7 +595,10 @@ public:
         }
     }
 
-    void releaseWorkQuiescence() { gr::atomic_ref(_workQuiescenceRequested).store_release(false); }
+    void releaseWorkQuiescence() {
+        gr::atomic_ref(_workQuiescenceRequested).store_release(false);
+        wakeParkedWorkers(); // an edit made under quiescence may unblock any block
+    }
 
     /// Invokes blockUntilWorking(), do not call when scheduler is not running or being started
     /// as it may block until a child scheduler's start() has finished modifying the graph
@@ -606,6 +623,24 @@ public:
             }
         });
         releaseWorkQuiescence();
+    }
+
+    /// a parent's edit holds this nested scheduler's message pass as well, since the pass reads the graph the edit changes;
+    /// the scheduler's own edits run inside that pass, so the two never overlap
+    void requestQuiescenceForParentEdit() {
+        while (std::atomic_flag_test_and_set_explicit(&_processingScheduledMessages, std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        _heldByParent = true;
+        requestWorkQuiescenceAll();
+    }
+
+    void releaseQuiescenceForParentEdit() {
+        releaseWorkQuiescenceAll(); // also when not held: a held scheduler may have moved into a group this edit made
+        if (std::exchange(_heldByParent, false)) {
+            std::atomic_flag_clear_explicit(&_processingScheduledMessages, std::memory_order_release);
+            wakeParkedWorkers(); // the messages that waited for the edit
+        }
     }
 
     /// If this scheduler is INITIALISED or RUNNING, this function will block the calling thread until the scheduler's
@@ -633,9 +668,20 @@ public:
 
     template<typename SchedulerType>
     struct WorkQuiescenceGuard {
-        SchedulerType* _scheduler;
-        explicit WorkQuiescenceGuard(SchedulerType* s) : _scheduler(s) { _scheduler->requestWorkQuiescenceAll(); }
-        ~WorkQuiescenceGuard() { _scheduler->releaseWorkQuiescenceAll(); }
+        SchedulerType*  _scheduler;
+        SchedulerModel* _restartedGroup; // a running DeviceGroup whose body is edited: stopped for the edit and restarted alone
+        explicit WorkQuiescenceGuard(SchedulerType* s, SchedulerModel* editedGroup = nullptr) : _scheduler(s), _restartedGroup(lifecycle::isActive(s->state()) ? editedGroup : nullptr) {
+            _scheduler->requestWorkQuiescenceAll();
+            if (_restartedGroup != nullptr) {
+                _restartedGroup->stop();
+            }
+        }
+        ~WorkQuiescenceGuard() {
+            if (_restartedGroup != nullptr) {
+                _restartedGroup->start();
+            }
+            _scheduler->releaseWorkQuiescenceAll();
+        }
         WorkQuiescenceGuard(const WorkQuiescenceGuard&)            = delete;
         WorkQuiescenceGuard& operator=(const WorkQuiescenceGuard&) = delete;
     };
@@ -664,9 +710,13 @@ public:
         constexpr explicit operator bool() const { return _isWorking; }
     };
 
-    SchedulerBase() : base_t(gr::property_map()) { registerPropertyCallbacks(); }
+    SchedulerBase() : base_t(gr::property_map()) {
+        this->progress = _currentProgress; // the scheduler's own transitions bump what its workers wait on; start() then rewrites nothing
+        registerPropertyCallbacks();
+    }
 
     SchedulerBase(std::initializer_list<std::pair<std::string_view, Value>> initParameter) noexcept(false) : base_t(initParameter) {
+        this->progress = _currentProgress;
         registerPropertyCallbacks();
         std::ignore = this->settings().set(property_map{initParameter});
         std::ignore = this->settings().activateContext();
@@ -674,6 +724,7 @@ public:
     }
 
     explicit SchedulerBase(property_map initParameters) noexcept(false) : base_t(initParameters) {
+        this->progress = _currentProgress;
         registerPropertyCallbacks();
         std::ignore = this->settings().set(initParameters);
         std::ignore = this->settings().activateContext();
@@ -749,6 +800,7 @@ public:
         {
             std::lock_guard progressLock(_currentProgressMutex);
             _currentProgress = _graph->progressHandle();
+            this->progress   = _currentProgress;
         }
 
         if ((option != profiling::Options{})) { // need to update profiler
@@ -804,6 +856,15 @@ public:
         return _currentProgress;
     }
 
+    void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) {
+        std::lock_guard progressLock(_currentProgressMutex);
+        _graph->shareProgress(schedulerProgress);
+        if (this->progress != schedulerProgress) {
+            this->progress = schedulerProgress;
+        }
+        _currentProgress = schedulerProgress;
+    }
+
     std::expected<void, Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) noexcept {
         if (!newSettings.contains("poolName")) {
             return {};
@@ -823,8 +884,9 @@ public:
     void stateChanged(lifecycle::State newState) { this->notifyListeners(block::property::kLifeCycleState, {{message::key::kState, std::string(gr::meta::enumName(newState).value_or(""))}}); }
 
     void wakeParkedWorkers() {
-        _graph->_progress->incrementAndGet();
-        _graph->_progress->notify_all();
+        const std::shared_ptr<gr::Sequence> progress = _graph->progressHandle();
+        progress->incrementAndGet();
+        progress->notify_all();
     }
 
     // never blocks: the child that would drain a full port may be waiting for this very runner to resume it
@@ -1249,26 +1311,10 @@ protected:
         graph::forEachBlock<TransparentBlockGroup>(
             *_graph,
             [this](auto& block) {
-                const auto reportIfUnconnected = [this, &block](gr::DynamicPort& port, std::string_view portName) {
-                    const gr::port::BitMask mask = port.portMaskInfo();
-                    if (gr::port::decodePortType(mask) == gr::PortType::STREAM && !port.isOptional() && !port.isConnected() && port.typeName() != gr::meta::type_name<gr::property_map_view>()) {
-                        const std::string_view direction = gr::port::decodeDirection(mask) == gr::PortDirection::INPUT ? "input" : "output";
-                        this->emitMessage("start()", property_map{{message::key::kWarning, std::format("block '{}': mandatory {} port '{}' is not connected", block->uniqueName(), direction, portName)}});
-                    }
-                };
-                for (BlockModel::DynamicPorts* ports : {&block->dynamicInputPorts(), &block->dynamicOutputPorts()}) {
-                    for (auto& portOrCollection : *ports) {
-                        std::visit(
-                            [&reportIfUnconnected]<typename TEntry>(TEntry& entry) {
-                                if constexpr (std::is_same_v<TEntry, gr::DynamicPort>) {
-                                    reportIfUnconnected(entry, entry.metaInfo.name.value);
-                                } else {
-                                    for (std::size_t portIndex = 0UZ; portIndex < entry.ports.size(); portIndex++) {
-                                        reportIfUnconnected(entry.ports[portIndex], std::format("{}#{}", entry.name, portIndex));
-                                    }
-                                }
-                            },
-                            portOrCollection);
+                for (const graph::MandatoryPort& port : graph::mandatoryStreamPorts(*block)) {
+                    if (!port.connected) {
+                        const std::string_view direction = port.direction == gr::PortDirection::INPUT ? "input" : "output";
+                        this->emitMessage("start()", property_map{{message::key::kWarning, std::format("block '{}': mandatory {} port '{}' is not connected", block->uniqueName(), direction, port.name)}});
                     }
                 }
             },
@@ -1282,7 +1328,8 @@ protected:
 
         disconnectAllEdges();
         resolveComputeBackends();
-        if (!connectPendingEdges()) { // a block waiting on an edge that never connects would keep the graph running forever
+        shareProgress(_graph->progressHandle()); // a block inside a sub-graph, region or nested scheduler must wake the workers that wait on this one
+        if (!connectPendingEdges()) {            // a block waiting on an edge that never connects would keep the graph running forever
             gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(true);
             const gr::Graph flatGraph   = gr::graph::flatten(*_graph);
             const auto      isConnected = [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; };
@@ -1329,8 +1376,6 @@ protected:
             return {};
         }
 
-        startWatchdog();
-
         assert(!_executionOrder->empty());
         if constexpr (executionPolicy() == ExecutionPolicy::singleThreaded || executionPolicy() == ExecutionPolicy::singleThreadedBlocking) {
             // in multithreaded mode, poolWorkers operate while _executionOrderMutex is not held. let's do that same behavior here
@@ -1339,6 +1384,7 @@ protected:
             on_scope_exit exit = [&lock] { lock.lock(); };
 
             _nRunningJobs->incrementAndGet();
+            startWatchdog(); // after the count: a watch that sees no running job ends itself
             static_cast<Derived*>(this)->poolWorker(0UZ, _executionOrder, gr::atomic_ref(_runGeneration).load_acquire());
         } else { // run on processing thread pool
             [[maybe_unused]] const auto pe            = _profilerHandler->startCompleteEvent("scheduler_base.runOnPool");
@@ -1352,6 +1398,7 @@ protected:
             gr::atomic_ref(_runnerZeroResumes).store_release(true);
             std::ignore = _nRunningJobs->addAndGet(_executionOrder->size()); // counted at submission, while still queued
             _nRunningJobs->notify_all();
+            startWatchdog();
             for (std::size_t runnerID = 0UZ; runnerID < _executionOrder->size(); runnerID++) {
                 _pool->execute([this, runnerID, jobListsCopy, runGeneration]() { static_cast<Derived*>(this)->poolWorker(runnerID, jobListsCopy, runGeneration); });
             }
@@ -1364,23 +1411,30 @@ protected:
 
     void poolWorker(const std::size_t runnerID, std::shared_ptr<std::vector<std::vector<std::shared_ptr<BlockModel>>>> jobList, const std::size_t runGeneration, std::vector<std::shared_ptr<BlockModel>> resumedBlocks = {}) {
         using enum lifecycle::State;
-        std::shared_ptr<gr::Sequence> progress       = _graph->_progress; // life-time guaranteed
-        std::shared_ptr<gr::Sequence> nRunningJobs   = _nRunningJobs;
-        bool                          handedBack     = false;
-        const auto                    sleepWhileIdle = [this] {
+        std::shared_ptr<gr::Sequence> progress           = _graph->progressHandle(); // life-time guaranteed
+        std::shared_ptr<gr::Sequence> nRunningJobs       = _nRunningJobs;
+        bool                          handedBack         = false;
+        const auto                    sleepUntilAdoption = [this] {
             constexpr gr::Size_t kMaxIdleSleepMs = 10U; // a sleeping worker sees no stop, resume, adoption, hand-back or last worker's exit
             std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeout_ms.value, kMaxIdleSleepMs)));
+        };
+        const auto sleepWhileIdle = [&] {
+            if constexpr (!blocksWhenIdle(executionPolicy())) { // a blocking policy parks on the progress counter below instead
+                sleepUntilAdoption();
+            }
         };
 
         const void* const outerScheduler     = std::exchange(detail::tSchedulerOfThisWorker, this);
         on_scope_exit     restoreScheduler   = [outerScheduler] { detail::tSchedulerOfThisWorker = outerScheduler; };
         on_scope_exit     announceWorkerExit = [nRunningJobs, progress, &handedBack] {
-            if (blocksWhenIdle(executionPolicy()) && !handedBack) { // wake peers parked on progress so they re-check for DONE
-                progress->incrementAndGet();
+            std::ignore = nRunningJobs->subAndGet(1UZ); // before the bump: a peer woken by it must already see this worker gone
+            nRunningJobs->notify_all();
+            if (blocksWhenIdle(executionPolicy())) { // wake peers parked on progress so they re-check for DONE
+                if (!handedBack) {
+                    progress->incrementAndGet();
+                }
                 progress->notify_all();
             }
-            std::ignore = nRunningJobs->subAndGet(1UZ);
-            nRunningJobs->notify_all();
         };
 
         gr::thread_pool::thread::setThreadName(std::format("pW{}-{}", runnerID, gr::meta::shorten_type_name(this->unique_name)));
@@ -1396,15 +1450,21 @@ protected:
             std::ranges::copy(blocks, std::back_inserter(localBlockList));
         }
 
-        if (localBlockList.empty()) {
+        if (localBlockList.empty() && runnerID != 0UZ) { // a grouping may have taken this worker's blocks before it started; the first worker serves the messages and adopts what the others leave, also in an empty graph
+            std::scoped_lock guard(_adoptionBlocksMutex, _executionOrderMutex);
+            _exitedRunners[runnerID] = true;
+            std::ranges::move(_adoptionBlocks[runnerID], std::back_inserter(_adoptionBlocks[0UZ]));
+            _adoptionBlocks[runnerID].clear();
+            gr::atomic_ref(_mayHaveAdoptions).store_release(true);
             return;
         }
 
-        [[maybe_unused]] auto currentProgress    = this->_graph->progress().value();
+        [[maybe_unused]] auto currentProgress    = progress->value();
         std::size_t           inactiveCycleCount = 0UZ;
         std::size_t           msgToCount         = 0UZ;
         [[maybe_unused]] bool progressSincePass  = false;
         auto                  activeState        = this->state();
+        bool                  endedTheRun        = false;
         do {
             [[maybe_unused]] auto pe = profiler_handler->startCompleteEvent("scheduler_base.work");
             if constexpr (blocksWhenIdle(executionPolicy())) {
@@ -1415,7 +1475,10 @@ protected:
             // Process messages either when the ratio gate opens, or immediately when any entry-point port has
             // pending traffic. This keeps the ratio's amortisation of empty-queue checks while giving arriving
             // messages single-iteration latency (important for multi-hop sub-scheduler message paths).
-            const bool hasPortTraffic        = this->msgIn.available() > 0UZ || _fromChildMessagePort.available() > 0UZ;
+            const bool hasPortTraffic = runnerID == 0UZ && [this] {
+                const WorkGuard isWorking(this); // a parent's edit rewires these ports while it holds this scheduler's workers out
+                return isWorking && (this->msgIn.available() > 0UZ || _fromChildMessagePort.available() > 0UZ);
+            }();
             const bool hasBacklogForChildren = gr::atomic_ref(_nPendingMessagesToChildren).load_acquire() > 0UZ;
             const bool hasMessagesToProcess  = msgToCount == 0UZ || (runnerID == 0UZ && (hasPortTraffic || hasBacklogForChildren));
             if (hasMessagesToProcess) {
@@ -1470,14 +1533,29 @@ protected:
                     cleanupRemovedBlocks(runnerID, localBlockList);
                     idleUntilAdoption = localBlockList.empty();
                     if (!idleUntilAdoption) {
-                        gr::work::Result result       = traverseBlockListOnce(localBlockList);
-                        const bool       isLastWorker = _nRunningJobs->value() <= 1UZ;
+                        gr::work::Result  result       = traverseBlockListOnce(localBlockList);
+                        const std::size_t nRunning     = nRunningJobs->value();                                         // read before the parked count: a worker parks before it stops counting as running
+                        const bool        isLastWorker = nRunning + gr::atomic_ref(_nHandedBack).load_acquire() <= 1UZ; // a parked worker still has blocks to run
                         if (result.status == work::Status::DONE && (runnerID != 0UZ || isLastWorker)) {
-                            std::lock_guard guard(_adoptionBlocksMutex); // blocks still waiting for this worker go to the first one, which outlives every other
+                            // the first worker ends the run under the hold every adoption takes, kept until it has stopped, so no block is adopted into a run that ended
+                            if (runnerID == 0UZ && std::atomic_flag_test_and_set_explicit(&_processingScheduledMessages, std::memory_order_acquire)) {
+                                msgToCount = 0UZ;
+                                continue;
+                            }
+                            std::scoped_lock guard(_adoptionBlocksMutex, _executionOrderMutex); // this worker's blocks, and those still waiting for it, go to the first one, which outlives every other: a block removed later is freed only by a worker that lists it
+                            if (runnerID == 0UZ && !_adoptionBlocks[0UZ].empty()) {
+                                std::atomic_flag_clear_explicit(&_processingScheduledMessages, std::memory_order_release);
+                                msgToCount = 0UZ;
+                                continue;
+                            }
                             _exitedRunners[runnerID] = true;
+                            endedTheRun              = runnerID == 0UZ; // the first worker leaves last, once every block is done
                             if (runnerID != 0UZ) {
                                 std::ranges::move(_adoptionBlocks[runnerID], std::back_inserter(_adoptionBlocks[0UZ]));
                                 _adoptionBlocks[runnerID].clear();
+                                std::ranges::move(localBlockList, std::back_inserter(_adoptionBlocks[0UZ]));
+                                (*_executionOrder)[runnerID].clear();
+                                gr::atomic_ref(_mayHaveAdoptions).store_release(true);
                             }
                             break; // nothing happened -> shutdown this worker; the first one answers the scheduler's messages until the last ends
                         } else if (result.status == work::Status::DONE) {
@@ -1489,7 +1567,7 @@ protected:
                     }
                 }
                 if (idleUntilAdoption) {
-                    sleepWhileIdle();
+                    sleepUntilAdoption(); // also under a blocking policy: the other workers' progress never lets this one park
                     msgToCount = 0UZ;
                 }
             } else if (activeState == PAUSED) {
@@ -1521,7 +1599,7 @@ protected:
                     // allow a scheduler process to wait on progress before retrying (N.B. intended to save CPU/battery power)
                     // N.B. a watchdog will periodically update the progress to check for non-responsive blocks.
                     bool messagesPending = false;
-                    if (runnerID == 0UZ) {
+                    if (const WorkGuard isWorking(this); runnerID == 0UZ && isWorking) {
                         setMessageWakeUp(progress); // arm, then re-check: a message published before arming bumps nothing
                         messagesPending = this->msgIn.available() > 0UZ || _fromChildMessagePort.available() > 0UZ;
                     }
@@ -1531,7 +1609,7 @@ protected:
                         return;
                     }
                     if (!messagesPending && lifecycle::isActive(activeState)) {
-                        waitUntilChanged(*progress, currentProgress, timeout_ms);
+                        waitForChangeOrNotify(*progress, currentProgress, timeout_ms);
                         resumeHandedBackWorkers(jobList, runGeneration);
                     }
                     msgToCount = 0UZ;
@@ -1543,6 +1621,15 @@ protected:
             if (runnerID == 0UZ) { // the others still have to see the end of their streams
                 gr::atomic_ref(_runnerZeroResumes).store_release(false);
                 resumeHandedBackWorkers(jobList, runGeneration);
+            }
+        }
+        // a run that ended by itself stops while this worker still counts, so waitDone() sees STOPPED, under the hold taken when its end was decided
+        if (endedTheRun) {
+            on_scope_exit    releaseHold = [this] { std::atomic_flag_clear_explicit(&_processingScheduledMessages, std::memory_order_release); };
+            lifecycle::State running     = RUNNING;
+            if (gr::atomic_ref(_runGeneration).load_acquire() == runGeneration && this->claimTransition(running, REQUESTED_STOP)) { // a pause, an error, a stop or a restart that came first keeps its state
+                this->notifyStateChanged(REQUESTED_STOP);
+                this->emitErrorMessageIfAny("poolWorker() -> REQUESTED_STOP", this->invokeLifecycleMethod(&Derived::stop, {}));
             }
         }
     }
@@ -1602,25 +1689,35 @@ protected:
         stopWatchdog();
         auto state          = std::make_shared<WatchdogProgress>();
         auto messageBuffers = this->msgOut.buffer();
-        state->lastProgress = _graph->_progress->value();
+        state->lastProgress = _graph->progress().value();
         state->msgOut.setBuffer(messageBuffers.streamBuffer, messageBuffers.tagBuffer);
         const std::size_t periodMs = watchdog_timeout.value;
         const std::size_t nPeriods = timeout_inactivity_count.value;
         _watchdogId                = detail::WatchdogService::instance().watch(std::chrono::milliseconds(periodMs), [this, state, periodMs, nPeriods] { return checkProgress(*state, periodMs, nPeriods); });
+        if constexpr (blocksWhenIdle(executionPolicy())) { // parked workers still pass every timeout_ms, without progress too
+            const auto tickPeriod = std::chrono::milliseconds(std::max(timeout_ms.value, gr::Size_t{1U}));
+            _idleTickId           = detail::WatchdogService::instance().watch(tickPeriod, [this, progress = _graph->progressHandle()] {
+                progress->notify_all();
+                return _nRunningJobs->value() > 0UZ;
+            });
+        }
     }
 
     void stopWatchdog() {
-        if (const std::uint64_t id = std::exchange(_watchdogId, 0U); id != 0U) {
-            detail::WatchdogService::instance().unwatch(id);
+        for (std::uint64_t* watchId : {&_watchdogId, &_idleTickId}) {
+            if (const std::uint64_t id = std::exchange(*watchId, 0U); id != 0U) {
+                detail::WatchdogService::instance().unwatch(id);
+            }
         }
     }
 
     [[nodiscard]] bool checkProgress(WatchdogProgress& state, std::size_t periodMs, std::size_t nPeriods) {
-        const std::size_t currentProgress = _graph->_progress->value();
+        const std::shared_ptr<gr::Sequence> progress        = _graph->progressHandle();
+        const std::size_t                   currentProgress = progress->value();
         if (_nRunningJobs->value() > 0UZ && currentProgress == state.lastProgress) {
             ++state.nWarnings;
-            state.lastProgress = _graph->_progress->incrementAndGet();
-            _graph->_progress->notify_all();
+            state.lastProgress = progress->incrementAndGet();
+            progress->notify_all();
             if (state.nWarnings >= nPeriods && !state.escalated) {
                 state.escalated = true;
                 emit(state.msgOut, Error(std::format("no progress for {} watchdog periods of {} ms in {}", state.nWarnings, periodMs, gr::meta::shorten_type_name(this->unique_name))), {.endpoint = "runWatchDog()", .serviceName = this->unique_name});
@@ -1698,6 +1795,7 @@ protected:
 
     void adoptBlock(const std::shared_ptr<BlockModel>& newBlock) {
         using enum lifecycle::State;
+        newBlock->shareProgress(_graph->progressHandle());
         std::ignore = newBlock->msgIn->disconnect(); // a block ungrouped from a managed sub-graph still listens to its former scheduler
         if (const auto connectResult = _toChildMessagePort.connect(*newBlock->msgIn); !connectResult.has_value()) {
             this->emitErrorMessage("connectBlockMessagePorts()", std::format("Failed to connect scheduler input message port to child '{}'", newBlock->uniqueName()));
@@ -1719,6 +1817,7 @@ protected:
         const std::size_t hashedRunner = std::hash<BlockModel*>{}(newBlock.get()) % nBatches;
         _adoptionBlocks[_exitedRunners[hashedRunner] ? 0UZ : hashedRunner].push_back(newBlock);
         gr::atomic_ref(_mayHaveAdoptions).store_release(true);
+        wakeParkedWorkers();
 
         // start scheduler via the SchedulerWrapper::start() so it spins up a
         // thread, instead of potentially blocking this scheduler
@@ -1811,9 +1910,13 @@ protected:
         using enum lifecycle::State;
         const ValueMapView messageData = message::data(message).value_or(ValueMapView{});
 
-        auto* targetGraph = findTargetSubGraph(messageData);
-        if (targetGraph == nullptr) {
+        const EditTarget target = findEditTarget(messageData);
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
+        }
+        std::optional<WorkQuiescenceGuard<SchedulerBase>> bodyEdit; // this scheduler's own graph adopts a new block as it runs
+        if (target.group != nullptr) {
+            bodyEdit.emplace(this, target.group);
         }
 
         std::string  blockType;
@@ -1842,12 +1945,12 @@ protected:
                 blocksSeq.push_back(Value(*parsed));
                 graphMap.insert_or_assign(std::string_view{"blocks"}, std::move(blocksSeq));
 
-                const std::size_t blocksBefore = targetGraph->blocks().size();
-                if (auto loadResult = gr::detail::loadGraphFromMap(*targetGraph, graphMap, blockRegistry()); !loadResult) {
+                const std::size_t blocksBefore = target.graph->blocks().size();
+                if (auto loadResult = gr::detail::loadGraphFromMap(*target.graph, graphMap, blockRegistry()); !loadResult) {
                     return toErrorReply(message, std::format("Failed to create subgraph from yaml: {}", loadResult.error().message));
                 }
 
-                const auto& blocks = targetGraph->blocks();
+                const auto& blocks = target.graph->blocks();
                 if (blocks.size() <= blocksBefore) {
                     return toErrorReply(message, "No block was added from yaml");
                 }
@@ -1858,15 +1961,17 @@ protected:
                     }
                     adoptBlock(block);
                 };
-                for (std::size_t i = blocksBefore; i < blocks.size(); ++i) {
-                    adoptWithInterior(blocks[i]);
-                    if (blocks[i]->blockCategory() == TransparentBlockGroup) {
-                        graph::forEachBlock<TransparentBlockGroup>(*blocks[i], adoptWithInterior); // start() schedules a transparent group's blocks, not only the group
+                if (target.group == nullptr) {
+                    for (std::size_t i = blocksBefore; i < blocks.size(); ++i) {
+                        adoptWithInterior(blocks[i]);
+                        if (blocks[i]->blockCategory() == TransparentBlockGroup) {
+                            graph::forEachBlock<TransparentBlockGroup>(*blocks[i], adoptWithInterior); // start() schedules a transparent group's blocks, not only the group
+                        }
                     }
                 }
 
                 auto replyData = serializeBlock(blocks[blocksBefore], BlockSerializationFlags::All, blockRegistry());
-                replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+                replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
                 this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
                 return {};
             }
@@ -1888,7 +1993,7 @@ protected:
         // the YAML path applies the serialised block's settings after emplacement, via loadParametersFromPropertyMap
         property_map yamlSettings = isYamlPath ? std::exchange(blockProperties, {}) : property_map{};
 
-        auto emplaceResult = targetGraph->emplaceBlock(blockType, blockProperties, blockRegistry());
+        auto emplaceResult = target.graph->emplaceBlock(blockType, blockProperties, blockRegistry());
         if (!emplaceResult) {
             return toErrorReply(message, emplaceResult.error());
         }
@@ -1896,15 +2001,17 @@ protected:
 
         if (isYamlPath && !yamlSettings.empty()) {
             if (auto loaded = newBlock->settings().loadParametersFromPropertyMap(yamlSettings); !loaded) {
-                std::ignore = targetGraph->removeBlockByName(newBlock->uniqueName());
+                std::ignore = target.graph->removeBlockByName(newBlock->uniqueName());
                 return toErrorReply(message, loaded.error());
             }
         }
 
-        adoptBlock(newBlock);
+        if (target.group == nullptr) {
+            adoptBlock(newBlock);
+        }
 
         auto replyData = serializeBlock(newBlock, BlockSerializationFlags::All, blockRegistry());
-        replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        replyData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
         this->emitMessage(scheduler::property::kBlockEmplaced, std::move(replyData));
 
         // Message is sent as a reaction to emplaceBlock, no need for a separate one
@@ -1920,22 +2027,24 @@ protected:
 
         message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kBlockRemoved));
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         {
-            WorkQuiescenceGuard quiescence(this);
-            if (auto removedBlock = targetGraph->removeBlockByName(uniqueName); removedBlock.has_value()) {
-                makeZombie(std::move(*removedBlock));
-            } else {
+            WorkQuiescenceGuard quiescence(this, target.group);
+            auto                removedBlock = target.graph->removeBlockByName(uniqueName);
+            if (!removedBlock.has_value()) {
                 return toErrorReply(message, removedBlock.error());
+            }
+            if (target.group == nullptr) {
+                makeZombie(std::move(*removedBlock));
             }
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name); // last: the reads above alias messageData
         return toReply(message, std::move(messageData));
     }
 
@@ -1958,38 +2067,40 @@ protected:
             return toErrorReply(message, std::format("No uniqueNames specified for the message {}", message));
         }
 
-        auto* targetGraph = findTargetSubGraph(messageData);
-        if (targetGraph == nullptr) {
+        const EditTarget target = findEditTarget(messageData);
+        if (target.graph == nullptr) {
             return toErrorReply(message, "No target graph specified");
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
         std::expected<std::shared_ptr<BlockModel>, Error> grouped;
         bool                                              edgesConnected = false;
         {
-            WorkQuiescenceGuard quiescence(this);
-            const auto          blocksToGroup = graph::findBlocks(*targetGraph, uniqueNames);
+            WorkQuiescenceGuard quiescence(this, target.group);
+            const auto          blocksToGroup = graph::findBlocks(*target.graph, uniqueNames);
             if (!blocksToGroup) {
                 return toErrorReply(message, blocksToGroup.error());
             }
 
             // create the subgraph and move blocks into it
             const property_map parameters(messageData.get_if(message::key::kProperties).value_or(ValueMapView{}));
-            grouped = targetGraph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry(), parameters);
+            grouped = target.graph->groupBlocks(*blocksToGroup, typeCopy, blockRegistry(), parameters);
 
             // if the blocks have been grouped into a new scheduler, we must
             // stop referencing these blocks forever as they are now
             // potentially being worked on by this subscheduler
-            if (grouped.has_value() && grouped.value()->blockCategory() == block::Category::ScheduledBlockGroup) {
+            if (target.group == nullptr && grouped.has_value() && grouped.value()->blockCategory() == block::Category::ScheduledBlockGroup) {
                 removeBlocks(*blocksToGroup);
             }
             edgesConnected = grouped.has_value() && connectPendingEdges();
+            if (grouped.has_value() && target.group == nullptr) {
+                adoptBlock(grouped.value()); // within the hold: starting a scheduler group rewires the ports of the running scheduler groups it took
+            }
         }
 
         if (!grouped.has_value()) {
             return toErrorReply(message, grouped.error());
         }
-        adoptBlock(grouped.value());
         if (!edgesConnected) {
             return toErrorReply(message, std::format("failed to connect the edges of the group '{}'", grouped.value()->uniqueName()));
         }
@@ -2008,13 +2119,13 @@ protected:
             return toErrorReply(message, "No uniqueName specified");
         }
 
-        auto* targetGraph = findTargetSubGraph(messageData);
-        if (targetGraph == nullptr) {
+        const EditTarget target = findEditTarget(messageData);
+        if (target.graph == nullptr) {
             return toErrorReply(message, "No target graph specified");
         }
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
 
-        std::expected<std::shared_ptr<BlockModel>, Error> subGraphBlock = graph::findBlock(*targetGraph, std::string_view(uniqueName));
+        std::expected<std::shared_ptr<BlockModel>, Error> subGraphBlock = graph::findBlock(*target.graph, std::string_view(uniqueName));
         if (!subGraphBlock.has_value()) {
             return toErrorReply(message, subGraphBlock.error());
         }
@@ -2027,8 +2138,8 @@ protected:
         // if the subgraph is unmanaged, then we were already managing these blocks, this is relatively simple, just change the graph structure
         if (category == block::Category::TransparentBlockGroup) {
             {
-                WorkQuiescenceGuard quiescence(this);
-                if (auto result = targetGraph->ungroupBlocks(std::shared_ptr<BlockModel>(*subGraphBlock)); !result.has_value()) {
+                WorkQuiescenceGuard quiescence(this, target.group);
+                if (auto result = target.graph->ungroupBlocks(std::shared_ptr<BlockModel>(*subGraphBlock)); !result.has_value()) {
                     return toErrorReply(message, result.error());
                 }
                 if (!connectPendingEdges()) {
@@ -2044,7 +2155,9 @@ protected:
                     this->emitErrorMessageIfAny("ungroupBlocks -> STOPPED", (*subGraphBlock)->changeStateTo(lifecycle::State::STOPPED));
                 }
             }
-            makeZombie(std::move((*subGraphBlock)));
+            if (target.group == nullptr) {
+                makeZombie(std::move((*subGraphBlock)));
+            }
             return pendingEdgesError.has_value() ? toErrorReply(message, *pendingEdgesError) : toReply(message, std::move(messageData));
         }
 
@@ -2063,13 +2176,13 @@ protected:
         auto ungroupedBlocks = graphAboutToBeUngrouped->blocks() | std::ranges::to<std::vector>();
 
         {
-            WorkQuiescenceGuard thisQuiescence(this);
+            WorkQuiescenceGuard thisQuiescence(this, target.group);
             // although we have requested work quiescence which prevents worker threads from modifying the graph, there is also the
             // SchedulerModel's runner thread that could potentially read/write to the graph/ports during start(). If that thread
             // has not been started then this function will not block at all.
             schedulerModel->blockUntilWorking();
 
-            if (auto result = targetGraph->ungroupBlocks(*subGraphBlock); !result.has_value()) {
+            if (auto result = target.graph->ungroupBlocks(*subGraphBlock); !result.has_value()) {
                 return toErrorReply(message, result.error());
             }
             // some new edges had to be created, connecting ports directly instead of via exported ports.
@@ -2082,12 +2195,14 @@ protected:
             // while the child is still not running, we tell it to remove all its blocks. when workers
             // come back online, they will not touch these blocks again
             schedulerModel->removeBlocks(ungroupedBlocks);
+            if (target.group == nullptr) { // within the hold: adoption rewires the message ports of a running scheduler group among them
+                for (const std::shared_ptr<BlockModel>& block : ungroupedBlocks) {
+                    adoptBlock(block);
+                }
+            }
         }
-        makeZombie(std::move(*subGraphBlock));
-
-        // we must now run these blocks which have been extracted from the child graph while still running
-        for (const std::shared_ptr<BlockModel>& block : ungroupedBlocks) {
-            adoptBlock(block);
+        if (target.group == nullptr) {
+            makeZombie(std::move(*subGraphBlock));
         }
 
         return pendingEdgesError.has_value() ? toErrorReply(message, *pendingEdgesError) : toReply(message, std::move(messageData));
@@ -2108,15 +2223,15 @@ protected:
 
         message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kEdgeRemoved));
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         {
-            WorkQuiescenceGuard quiescence(this);
-            const auto          result = [targetGraph, hasSource, hasDestination, sourceBlock, sourcePort, destinationBlock, destinationPort] {
+            WorkQuiescenceGuard quiescence(this, target.group);
+            const auto          result = [targetGraph = target.graph, hasSource, hasDestination, sourceBlock, sourcePort, destinationBlock, destinationPort] {
                 if (hasSource && hasDestination) {
                     return targetGraph->removeEdgeBySourceAndDestinationPorts(sourceBlock, sourcePort, destinationBlock, destinationPort);
                 }
@@ -2130,7 +2245,7 @@ protected:
             }
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name); // last: the reads above alias messageData
         return toReply(message, std::move(messageData));
     }
 
@@ -2150,20 +2265,20 @@ protected:
 
         message.insert_or_assign(std::string_view(message::key::kEndpoint), std::string_view(scheduler::property::kEdgeEmplaced));
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
         {
-            WorkQuiescenceGuard quiescence(this);
+            WorkQuiescenceGuard quiescence(this, target.group);
             const std::size_t   effectiveMinBufferSize = (*minBufferSize == gr::undefined_Size) ? gr::undefined_size : static_cast<std::size_t>(*minBufferSize);
-            if (auto result = targetGraph->emplaceEdge(sourceBlock, std::string(sourcePort), destinationBlock, std::string(destinationPort), effectiveMinBufferSize, *weight, edgeName); !result.has_value()) {
+            if (auto result = target.graph->emplaceEdge(sourceBlock, std::string(sourcePort), destinationBlock, std::string(destinationPort), effectiveMinBufferSize, *weight, edgeName); !result.has_value()) {
                 return toErrorReply(message, result.error());
             }
-            if (lifecycle::isActive(this->state())) {
-                const Edge                               newEdge                   = targetGraph->edges().back();
+            if (target.group == nullptr && lifecycle::isActive(this->state())) {
+                const Edge                               newEdge                   = target.graph->edges().back();
                 const gr::Graph                          flatGraph                 = gr::graph::flatten(*_graph);
                 const auto                               isStoppedForLackOfReaders = [](const std::shared_ptr<BlockModel>& block) { return block->state() == lifecycle::State::STOPPED && block->stoppedForLackOfReaders(); };
                 std::vector<std::shared_ptr<BlockModel>> stoppedUpstream;
@@ -2189,7 +2304,7 @@ protected:
             }
         }
 
-        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()}); // last: the reads above alias messageData
+        messageData.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name); // last: the reads above alias messageData
         return toReply(message, std::move(messageData));
     }
 
@@ -2325,6 +2440,9 @@ protected:
     */
     void makeZombie(std::shared_ptr<BlockModel> block) {
         using enum lifecycle::State;
+        if (auto* removedScheduler = detail::asSchedulerModel(*block)) {
+            removedScheduler->releaseWorkQuiescenceAll(); // the edit's release walks the graph, which no longer holds it
+        }
         if (block->state() == PAUSED || block->state() == RUNNING) {
             this->emitErrorMessageIfAny("makeZombie", block->changeStateTo(REQUESTED_STOP));
         }
@@ -2519,22 +2637,24 @@ protected:
         const std::optional<ValueMapView> givenProperties = messageData.get_if(message::key::kProperties);
         const property_map                properties      = givenProperties.has_value() ? property_map(*givenProperties) : property_map{};
 
-        auto* targetGraph = findTargetSubGraph(messageData);
+        const EditTarget target = findEditTarget(messageData);
 
-        if (targetGraph == nullptr) {
+        if (target.graph == nullptr) {
             return toErrorReply(message, std::format("No target graph for the message {}", message));
         }
 
-        WorkQuiescenceGuard quiescence(this);
-        auto                replaceResult = targetGraph->replaceBlock(uniqueName, type, properties, blockRegistry());
+        WorkQuiescenceGuard quiescence(this, target.group);
+        auto                replaceResult = target.graph->replaceBlock(uniqueName, type, properties, blockRegistry());
         if (!replaceResult) {
             return toErrorReply(message, replaceResult.error());
         }
         auto& [oldBlock, newBlockRaw] = *replaceResult;
-        makeZombie(std::move(oldBlock));
+        if (target.group == nullptr) {
+            makeZombie(std::move(oldBlock));
+        }
 
         property_map replaced = serializeBlock(newBlockRaw, BlockSerializationFlags::All, blockRegistry());
-        replaced.insert_or_assign(std::string_view(message::key::kTargetGraph), std::string{targetGraph->unique_name.value()});
+        replaced.insert_or_assign(std::string_view(message::key::kTargetGraph), target.name);
         replaced.insert_or_assign(std::string_view(message::key::kReplacedBlockUniqueName), std::string{uniqueName});
         return message::make(message::Command::Notify, {.endpoint = scheduler::property::kBlockReplaced}, std::move(replaced));
     }
@@ -2559,7 +2679,7 @@ struct Simple : SchedulerBase<Simple<execution, TProfiler>, execution, TProfiler
         case ExecutionPolicy::singleThreadedBlocking:
         case ExecutionPolicy::externalStep: break; // single job list; the application drives step()
         case ExecutionPolicy::multiThreaded:
-        case ExecutionPolicy::multiThreadedBlocking: n_batches = std::min(this->availableThreadCount(), nBlocks); break;
+        case ExecutionPolicy::multiThreadedBlocking: n_batches = std::max(std::min(this->availableThreadCount(), nBlocks), 1UZ); break; // an empty graph keeps one worker for messages and its first block
         default:;
         }
 
@@ -2673,7 +2793,7 @@ detecting cycles and blocks which can be reached from several source blocks.)"">
             }
         }
 
-        const std::size_t n_batches = usesThreadPool(execution) ? std::min(this->availableThreadCount(), blockList.size()) : 1UZ;
+        const std::size_t n_batches = usesThreadPool(execution) ? std::max(std::min(this->availableThreadCount(), blockList.size()), 1UZ) : 1UZ;
 
         std::lock_guard lock(this->_executionOrderMutex);
         std::lock_guard guard(this->_adoptionBlocksMutex);
@@ -2742,7 +2862,7 @@ struct DepthFirst : SchedulerBase<DepthFirst<execution, TProfiler>, execution, T
             dfs(src);
         }
 
-        const std::size_t n_batches = usesThreadPool(execution) ? std::min(this->availableThreadCount(), blockList.size()) : 1UZ;
+        const std::size_t n_batches = usesThreadPool(execution) ? std::max(std::min(this->availableThreadCount(), blockList.size()), 1UZ) : 1UZ;
 
         std::lock_guard lock(this->_executionOrderMutex);
         std::lock_guard guard(this->_adoptionBlocksMutex);

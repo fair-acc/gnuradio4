@@ -405,6 +405,38 @@ const boost::ut::suite<"nested scheduler lifecycle"> NestedLifecycleTests_ = [] 
             expect(!ran.has_value() || scheduler.state() == lifecycle::State::ERROR) << std::format("the {} run reports its failure, the parent is in {}", run, gr::meta::enumName(scheduler.state()).value_or("?"));
         }
     };
+
+    "a nested scheduler whose blocks finish first reports STOPPED, and stays STOPPED once its parent stops"_test = [] {
+        using enum lifecycle::State;
+        gr::Graph members;
+        auto&     copy   = members.emplaceBlock<gr::testing::Copy<float>>();
+        auto      nested = std::make_shared<SchedulerWrapper<scheduler::Simple<scheduler::ExecutionPolicy::multiThreaded>>>();
+        nested->setGraph(std::move(members));
+
+        gr::Graph parent;
+        auto&     source  = parent.emplaceBlock<CountingSource<float>>({{"n_samples_max", gr::Size_t{1000U}}});
+        auto&     sink    = parent.emplaceBlock<AtomicCountingSink<float>>();
+        auto&     endless = parent.emplaceBlock<NullSource<float>>();
+        auto&     drain   = parent.emplaceBlock<NullSink<float>>();
+        expect(parent.connect<"out", "in">(endless, drain).has_value()) << fatal;
+        const std::shared_ptr<BlockModel> nestedBlock = parent.addBlock(std::static_pointer_cast<BlockModel>(nested));
+        expect(nested->exportPort(true, copy.unique_name, PortDirection::INPUT, "in", "inExp").has_value()) << fatal;
+        expect(nested->exportPort(true, copy.unique_name, PortDirection::OUTPUT, "out", "outExp").has_value()) << fatal;
+        expect(parent.connect(graph::findBlock(parent, source).value(), PortDefinition("out"), nestedBlock, PortDefinition("inExp")).has_value()) << fatal;
+        expect(parent.connect(nestedBlock, PortDefinition("outExp"), graph::findBlock(parent, sink).value(), PortDefinition("in")).has_value()) << fatal;
+
+        scheduler::Simple<scheduler::ExecutionPolicy::singleThreaded> scheduler;
+        expect(scheduler.exchange(std::move(parent)).has_value()) << fatal;
+        auto runner = std::async(std::launch::async, [&scheduler] { return scheduler.runAndWait(); });
+        expect(awaitCondition(4s, [&nested] { return nested->state() == STOPPED; })) << std::format("the nested run is still {} after its blocks finished", gr::meta::enumName(nested->state()).value_or("?"));
+        expect(awaitCondition(4s, [&sink] { return sink.loadCount() == 1000U; })) << std::format("{} of 1000 samples crossed the nested scheduler", sink.loadCount());
+        expect(scheduler.state() == RUNNING) << "the parent keeps running";
+
+        scheduler.requestStop();
+        expect(runner.wait_for(10s) == std::future_status::ready) << fatal << "the parent does not stop";
+        expect(runner.get().has_value());
+        expect(nested->state() == STOPPED) << std::format("the nested scheduler is {} after its parent stopped", gr::meta::enumName(nested->state()).value_or("?"));
+    };
 };
 
 const boost::ut::suite ExportPortsTests_ = [] {

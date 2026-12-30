@@ -132,6 +132,7 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
     device::DeviceContext*                   _groupContext = nullptr; // the group's single device domain, latched at start; NOT Block::_deviceContext, which is this group block's own residency
     MsgPortOutForChildren                    toMembers;               // no scheduler reaches a member, so the group passes on what is not its own
     std::string                              _refusal;                // why startDispatch() refused, sent to the flow graph by the next work()
+    bool                                     _awaitsNextEdit = false; // an edit left the body incomplete or refused: idles instead of ending the parent's run
 
     [[nodiscard]] const gr::Graph& graph() const noexcept { return *_graph; }
     [[nodiscard]] gr::Graph&       graph() noexcept { return *_graph; }
@@ -143,11 +144,19 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
 
     void setGraph(gr::Graph&& newGraph) { _graph = meta::indirect<gr::Graph>(std::move(newGraph)); } // gr::Graph move-assignment is deleted
 
+    void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) noexcept {
+        _graph->shareProgress(schedulerProgress); // a member emplaced into the body later gets this one too
+        if (this->progress != schedulerProgress) {
+            this->progress = schedulerProgress;
+        }
+    }
+
     // not only in makeDeviceGroup(): setGraph() replaces the graph wholesale, so the invariant belongs to a RUNNING group
     void startDispatch() {
         _order        = sweepOrder();
         _groupContext = nullptr; // cleared before the refusal below can return, or a restart keeps the last one
         _refusal.clear();
+        _awaitsNextEdit = false;
         if (auto singleDomain = gr::refuseTwoDeviceDomains(*_graph); !singleDomain) {
             failGroup(singleDomain.error().message);
             return;
@@ -169,7 +178,10 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
                 std::ignore = member->changeStateTo(lifecycle::State::INITIALISED);
             }
         }
-        _graph->disconnectAllEdges();                // as a scheduler's start(): a restart must not see what a stopped run left in flight
+        const bool isGroupedWhileRunning = std::ranges::any_of(_order, [](const std::shared_ptr<BlockModel>& member) { return member->state() == lifecycle::State::RUNNING; });
+        if (!isGroupedWhileRunning) {
+            _graph->disconnectAllEdges(); // as a scheduler's start(): a restart must not see what a stopped run left in flight
+        }
         std::ignore = _graph->connectPendingEdges(); // interior edges only; the boundary ones belong to the parent
 
         const auto groupOut = this->msgOut.buffer();
@@ -180,6 +192,22 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
                 return;
             }
             member->msgOut->setBuffer(groupOut.streamBuffer, groupOut.tagBuffer);
+        }
+
+        if (_quiescent) { // restarted after an edit: a member without input or without any reader would end, and disconnect the blocks around the group
+            for (const auto& member : _order) {
+                const std::vector<graph::MandatoryPort> ports            = graph::mandatoryStreamPorts(*member);
+                const auto                              isOutput         = [](const graph::MandatoryPort& port) { return port.direction == gr::PortDirection::OUTPUT; };
+                const auto                              unconnectedInput = std::ranges::find_if(ports, [](const graph::MandatoryPort& port) { return port.direction == gr::PortDirection::INPUT && !port.connected; });
+                const bool                              hasNoReader      = std::ranges::any_of(ports, isOutput) && std::ranges::none_of(ports, [&isOutput](const graph::MandatoryPort& port) { return isOutput(port) && port.connected; });
+                if (unconnectedInput == ports.end() && !hasNoReader) {
+                    continue;
+                }
+                const std::string missing = unconnectedInput != ports.end() ? std::format("its mandatory input port '{}' not connected", unconnectedInput->name) : std::string("none of its mandatory output ports connected");
+                _refusal                  = std::format("device group '{}' waits for an edit that completes its body: member '{}' has {}", this->name.value, member->name(), missing);
+                _awaitsNextEdit           = true;
+                return;
+            }
         }
 
         // at most one device domain across the members is already an invariant, so the first one found is the
@@ -258,7 +286,8 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
 
     /// a member's refusal is the group's: it names the member, because the parent only ever sees the group
     void failGroup(std::string reason) {
-        _refusal = std::move(reason);
+        _refusal        = std::move(reason);
+        _awaitsNextEdit = _quiescent; // the parent holds the group quiescent only while it edits the body
         for (auto& member : _order) {
             std::ignore = member->changeStateTo(lifecycle::State::ERROR);
         }
@@ -298,6 +327,12 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
         for (auto& member : _order) {
             member->processScheduledMessages();
         }
+        if (_awaitsNextEdit) [[unlikely]] {
+            if (!_refusal.empty()) {
+                this->emitErrorMessage("start()", std::exchange(_refusal, {}));
+            }
+            return {requestedWork, 0UZ, work::Status::OK};
+        }
         // one cut for the chain: every member commits what is staged before any member runs, so a settings change
         // lands on the same chunk throughout instead of one chunk later at each hop
         for (auto& member : _order) {
@@ -331,9 +366,6 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
                 this->emitErrorMessage("work()", std::format("device group '{}': device fault in a member's kernel: {}", this->name.value, *deviceErr));
                 return {requestedWork, performed, work::Status::ERROR};
             }
-        }
-        if (performed > 0UZ) { // the members' hops bump the group's own counter; the parent's workers wait on this one
-            this->notifyProgress();
         }
         return {requestedWork, performed, unfinished ? work::Status::OK : work::Status::DONE};
     }
@@ -420,8 +452,21 @@ public:
     BlockModel*     asBlockModel() noexcept final { return static_cast<BlockModel*>(this); }
     SchedulerModel* asSchedulerModel() noexcept override { return this; }
 
-    void start() noexcept override { this->blockRef().startDispatch(); }
-    void stop() noexcept override { this->blockRef().stopDispatch(); }
+    // a parent starts and stops a group through these, not through changeStateTo: the group's own state follows, as a scheduler's thread sets its own
+    void start() noexcept override {
+        DeviceGroup& group = this->blockRef();
+        if (group.state() == lifecycle::State::IDLE || group.state() == lifecycle::State::STOPPED) {
+            std::ignore = group.changeStateTo(lifecycle::State::INITIALISED);
+        }
+        group.startDispatch();
+        std::ignore = group.changeStateTo(lifecycle::State::RUNNING);
+    }
+    void stop() noexcept override {
+        DeviceGroup& group = this->blockRef();
+        group.stopDispatch();
+        std::ignore = group.changeStateTo(lifecycle::State::REQUESTED_STOP);
+        std::ignore = group.changeStateTo(lifecycle::State::STOPPED);
+    }
 
     // members run on whichever thread calls work(), so quiescence is a flag rather than a wait
     void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestWorkQuiescence(); }

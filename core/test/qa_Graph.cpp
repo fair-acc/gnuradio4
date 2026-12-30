@@ -229,7 +229,7 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
         gr::Size_t         nMaxSamples      = static_cast<gr::Size_t>(nIterations * customBufferSize);
         Tensor<gr::Size_t> activeIndices    = {gr::data_from, {0}};
         auto&              src              = graph.emplaceBlock<MultiPortTestSource<float, 3>>({{"n_samples_max", nMaxSamples}, {"active_indices", activeIndices}});
-        auto&              sink1            = graph.emplaceBlock<NullSink<float>>();
+        auto&              sink1            = graph.emplaceBlock<NullSink<float>>({{"disconnect_on_done", false}}); // keeps the edge's ring to be measured once it is done
 
         // only the first port is connected
         expect(graph.connect(src, "out#0", sink1, "in", {.minBufferSize = customBufferSize}).has_value());

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
+#include <gnuradio-4.0/DeviceGroup.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
@@ -158,6 +159,8 @@ struct EventRelay : gr::Block<EventRelay> {
         return gr::work::Status::OK;
     }
 };
+
+enum class Nesting { flat, subGraph, nestedScheduler, deviceGroup }; // where the emitting blocks sit below the root scheduler
 
 struct IdleEmitter : gr::Block<IdleEmitter> {
     gr::EventPortOut evtOut;
@@ -559,29 +562,76 @@ int main() {
         expect(!gr::emit(out, gr::pmt::ValueMap::makeView(std::span<const std::byte>{scratch})).has_value());
     };
 
-    "an off-thread emit wakes a parked scheduler"_test = [] {
-        constexpr gr::Size_t kHourMs = 3'600'000U;
+    "a quiet graph stops calling its blocks and an off-thread emit wakes it, at every nesting"_test = [] {
+        using enum gr::scheduler::ExecutionPolicy;
         using namespace std::chrono_literals;
-        gr::Graph graph;
-        auto&     emitter  = graph.emplaceBlock<IdleEmitter>();
-        auto&     receiver = graph.emplaceBlock<EventReceiver>({{"n_events_max", gr::Size_t{1U}}});
-        expect(graph.connect<"evtOut", "evtIn">(emitter, receiver).has_value()) << fatal;
+        static constexpr gr::Size_t kHourMs        = 3'600'000U; // neither the idle tick nor the watchdog may stand in for a missing wake-up
+        const auto                  quietThenWoken = []<gr::scheduler::ExecutionPolicy policy>(Nesting nesting) {
+            const std::string_view nestingName = gr::meta::enumName(nesting).value_or("");
+            gr::Graph              members;
+            auto&                  emitter  = members.emplaceBlock<IdleEmitter>();
+            auto&                  receiver = members.emplaceBlock<EventReceiver>({{"n_events_max", gr::Size_t{1U}}});
+            expect(members.connect<"evtOut", "evtIn">(emitter, receiver).has_value()) << fatal;
 
-        gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::singleThreadedBlocking> scheduler({{"timeout_ms", kHourMs}, {"watchdog_timeout", kHourMs}});
-        expect(scheduler.exchange(std::move(graph)).has_value()) << fatal;
-        auto run = gr::test::thread_pool::executeScheduler("qa_emit_wake", scheduler);
-        expect(gr::testing::awaitCondition(10s, [&emitter] { return gr::atomic_ref(emitter._calls).load_acquire() >= 3UZ; })) << fatal << "the graph runs and goes idle";
+            gr::Graph parent;
+            switch (nesting) {
+            case Nesting::flat: break;
+            case Nesting::subGraph: std::ignore = parent.addBlock(std::make_shared<gr::GraphWrapper<gr::Graph>>(std::move(members))); break;
+            case Nesting::nestedScheduler: {
+                const gr::property_map hourLong{{"timeout_ms", kHourMs}, {"watchdog_timeout", kHourMs}};
+                auto                   nested = std::make_shared<gr::SchedulerWrapper<gr::scheduler::Simple<policy>>>(hourLong);
+                nested->setGraph(std::move(members));
+                std::ignore = parent.addBlock(std::static_pointer_cast<gr::BlockModel>(nested));
+            } break;
+            case Nesting::deviceGroup: {
+                auto group = gr::makeDeviceGroup(std::move(members));
+                expect(group.has_value()) << fatal;
+                std::ignore = parent.addBlock(std::move(group->block));
+            } break;
+            }
 
-        std::thread([&emitter] {
-            alignas(gr::pmt::kBlobAlignment) std::array<std::byte, kSlotBytes> scratch{};
-            std::ignore = writeEvent(scratch, 9);
-            expect(gr::emit(emitter.evtOut, gr::pmt::ValueMap::makeView(std::span<const std::byte>{scratch})).has_value());
-            emitter.notifyProgress();
-        }).join();
+            gr::scheduler::Simple<policy> scheduler({{"timeout_ms", kHourMs}, {"watchdog_timeout", kHourMs}});
+            expect(scheduler.exchange(nesting == Nesting::flat ? std::move(members) : std::move(parent)).has_value()) << fatal;
+            const gr::Sequence& progress = scheduler.graph().progress();
+            auto                run      = gr::test::thread_pool::executeScheduler("qa_emit_wake", scheduler);
 
-        expect(run.wait_for(10s) == std::future_status::ready) << fatal << "the receiver saw the event long before the idle timeout";
-        expect(run.get().has_value());
-        expect(eq(receiver._received.size(), 1UZ));
+            std::size_t lastCalls    = 0UZ;
+            std::size_t lastProgress = 0UZ;
+            std::size_t nQuietPolls  = 0UZ;
+            expect(gr::testing::awaitCondition(10s,
+                                 [&] {
+                    const std::size_t calls = gr::atomic_ref(emitter._calls).load_acquire();
+                    const std::size_t now   = progress.value();
+                    nQuietPolls             = calls > 0UZ && calls == lastCalls && now == lastProgress ? nQuietPolls + 1UZ : 0UZ;
+                    lastCalls               = calls;
+                    lastProgress            = now;
+                    return nQuietPolls >= 50UZ;
+                }))
+                << fatal << std::format("nesting {}: the graph never settles, {} calls", nestingName, lastCalls);
+
+            std::thread([&emitter] {
+                alignas(gr::pmt::kBlobAlignment) std::array<std::byte, kSlotBytes> scratch{};
+                std::ignore = writeEvent(scratch, 9);
+                expect(gr::emit(emitter.evtOut, gr::pmt::ValueMap::makeView(std::span<const std::byte>{scratch})).has_value());
+                emitter.notifyProgress();
+            }).join();
+
+            const auto receiverFinished = [&receiver] { return !gr::lifecycle::isActive(receiver.state()); };
+            expect(gr::testing::awaitCondition(10s, receiverFinished)) << std::format("nesting {}: the receiver did not see the event long before the idle timeout", nestingName);
+            const bool ended = run.wait_for(10s) == std::future_status::ready;
+            if (nesting != Nesting::subGraph) { // a transparent sub-graph's own block never reports DONE, so its run ends only on a stop
+                expect(ended) << std::format("nesting {}: the run did not end once its receiver finished", nestingName);
+            }
+            if (!ended) {
+                scheduler.requestStop();
+            }
+            expect(run.get().has_value());
+            expect(eq(receiver._received.size(), 1UZ));
+        };
+        for (const Nesting nesting : {Nesting::flat, Nesting::subGraph, Nesting::nestedScheduler, Nesting::deviceGroup}) {
+            quietThenWoken.template operator()<singleThreadedBlocking>(nesting);
+            quietThenWoken.template operator()<multiThreadedBlocking>(nesting);
+        }
     };
 
     "an input fed by off-thread emits still ends once its source disconnects"_test = [] {

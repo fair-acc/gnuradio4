@@ -2707,7 +2707,8 @@ public:
         SampleLimits limits = computeSampleLimits(requestedWork);
 
         if (limits.inputSkipBefore > 0) {
-            auto skipSpans = prepareStreams(inputPorts<PortType::STREAM>(&self()), limits.inputSkipBefore);
+            on_scope_exit notifySkipped = [this] { notifyProgress(); }; // after the spans released what a stride skipped: dropped samples free space upstream
+            auto          skipSpans     = prepareStreams(inputPorts<PortType::STREAM>(&self()), limits.inputSkipBefore);
             applyInputTagsFromPorts(skipSpans, limits.inputSkipBefore);
             if constexpr (StrideControl::kEnabled && !noTagPropagation) {
                 for_each_reader_span(
@@ -2756,6 +2757,7 @@ public:
                 disconnectFromUpStreamParents();
             }
             releaseSharedDownstreamRings();
+            notifyProgress(); // as at the end of a DONE call: a parked upstream that lost its last reader runs once more to stop
             return {requestedWork, 0UZ, DONE};
         }
 
@@ -2767,7 +2769,10 @@ public:
         std::size_t                processedOut = limits.resampledOut;
         work::Status               userReturnStatus;
         std::optional<std::size_t> movedByBody; // set when no synchronous port bounds the call, so the counts above are unbounded
-        {                                       // reservations must be destroyed before releasing a finished producer's writer
+        constexpr bool             kIsSourceBlock = TInputTypes::size.value == 0;
+        std::size_t                performedWork  = 0UZ;
+        bool                       movedData      = false; // consumed or published, dropped samples included, whatever the body returned
+        {                                                  // reservations must be destroyed before releasing a finished producer's writer
             auto inputSpans  = prepareStreams(inputPorts<PortType::STREAM>(&self()), processedIn);
             auto outputSpans = prepareStreams(outputPorts<PortType::STREAM>(&self()), processedOut);
 
@@ -2798,6 +2803,14 @@ public:
                 movedByBody = nMoved;
             }
             finaliseIO(inputSpans, outputSpans, userReturnStatus, processedIn, processedOut, limits.resampledIn);
+            performedWork = movedByBody ? (userReturnStatus == OK ? *movedByBody : 0UZ) : work::computePerformedWork(userReturnStatus, processedIn, processedOut, kIsSourceBlock);
+            movedData     = performedWork > 0UZ;
+            if (!movedData) { // what the spans release now, so a dropping or non-OK body still wakes its neighbours
+                const auto consumes  = [](auto& in) { return in.isConsumeRequested() && in.nRequestedSamplesToConsume() > 0UZ; };
+                const auto publishes = [](auto& out) { return out.isPublishRequested() && out.nRequestedSamplesToPublish() > 0UZ; };
+                for_each_reader_span([&](auto& in) { movedData = movedData || consumes(in); }, inputSpans);
+                for_each_writer_span([&](auto& out) { movedData = movedData || publishes(out); }, outputSpans);
+            }
         }
         if (userReturnStatus == DONE) [[unlikely]] {
             disconnectFromUpStreamParents(); // now, not at the next call: a worker whose blocks are all done never calls again
@@ -2805,9 +2818,7 @@ public:
             notifyProgress(); // a parked upstream that lost its last reader runs once more to stop
         }
 
-        constexpr bool kIsSourceBlock = TInputTypes::size.value == 0;
-        std::size_t    performedWork  = movedByBody ? (userReturnStatus == OK ? *movedByBody : 0UZ) : work::computePerformedWork(userReturnStatus, processedIn, processedOut, kIsSourceBlock);
-        if (performedWork > 0UZ) {
+        if (movedData) {
             notifyProgress();
         }
         return {requestedWork, performedWork, userReturnStatus};
