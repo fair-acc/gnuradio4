@@ -1092,7 +1092,10 @@ protected:
             }
         }
 #ifdef __EMSCRIPTEN__
-        std::this_thread::sleep_for(std::chrono::microseconds(10u)); // workaround for incomplete std::atomic implementation (at least it seems for nodejs)
+        // pthreads proxy their output and file access to the main thread, which runs them only while it sleeps or yields
+        if (performedWorkAllBlocks == 0UZ || emscripten_is_main_runtime_thread()) {
+            std::this_thread::sleep_for(std::chrono::microseconds(10u)); // workaround for incomplete std::atomic implementation (at least it seems for nodejs)
+        }
 #endif
         return {max_work_items, performedWorkAllBlocks, unfinishedBlocksExist ? work::Status::OK : work::Status::DONE};
     }

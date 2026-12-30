@@ -15,6 +15,10 @@
 #include "Sequence.hpp"
 #include <gnuradio-4.0/meta/InlineHints.hpp>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/threading.h>
+#endif
+
 namespace gr {
 // clang-format off
 /**
@@ -161,17 +165,16 @@ class SpinWait {
     std::int32_t _count = 0;
     static void  spinWaitInternal(std::int32_t iterationCount) noexcept {
         for (auto i = 0; i < iterationCount; i++) {
-            yieldProcessor();
+#ifdef __EMSCRIPTEN__
+            // pthreads proxy their output and file access to the main thread, and a caller polling there after a hand-off relies on these sleeps to run them
+            if (emscripten_is_main_runtime_thread()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+#endif
+            relaxCpu();
         }
     }
-
-static inline void yieldProcessor() noexcept {
-#if defined(__EMSCRIPTEN__) || defined(__APPLE__)
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-#else
-    relaxCpu();
-#endif
-}
 
 public:
     SpinWait() = default;
