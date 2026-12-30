@@ -215,23 +215,17 @@ struct ReduceIcon<Minimum<T>> {
 template<typename T, typename op>
 requires gr::arithmetic_or_complex_like<gr::meta::fundamental_base_value_type_t<T>>
 struct ReduceOp : Block<ReduceOp<T, op>> {
-    using Description = Doc<R""(@brief folds the `n_inputs` inputs sample by sample with `op`: out = op(op(in#0, in#1), in#2) …
+    using Description = Doc<R""(@brief folds its inputs sample by sample with `op`: out = op(op(in#0, in#1), in#2) …; `in` holds two inputs unless set, or grown by an edge to a port past its end.
 
 Add, Subtract, Multiply, Divide, And, Or, Xor, Max (GR3: Max) and Min (GR3: Min) are its registered forms.)"">;
     using Icon        = typename ReduceIcon<op>::type;
 
-    std::vector<PortIn<T>> in;
+    std::vector<PortIn<T>> in = std::vector<PortIn<T>>(2UZ);
     PortOut<T>             out;
 
-    Annotated<gr::Size_t, "n_inputs", Visible, Doc<"Number of inputs">, Limits<1U, 32U>> n_inputs = 0U;
+    GR_MAKE_REFLECTABLE(ReduceOp, in, out);
 
-    GR_MAKE_REFLECTABLE(ReduceOp, in, out, n_inputs);
-
-    void settingsChanged(const gr::property_map& old_settings, const gr::property_map& new_settings) {
-        if (new_settings.contains("n_inputs") && old_settings.find_value("n_inputs") != new_settings.find_value("n_inputs")) {
-            in.resize(n_inputs);
-        }
-    }
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) { return in.empty() ? std::unexpected(gr::Error("needs at least one input")) : std::expected<void, gr::Error>{}; }
 
     template<gr::InputSpanLike TInSpan>
     gr::work::Status processBulk(const std::span<TInSpan>& ins, gr::OutputSpanLike auto& sout) const {

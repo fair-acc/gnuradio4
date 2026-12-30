@@ -155,7 +155,7 @@ def process_bulk(ins, outs):
     print('Stop Python processing - time: {} seconds'.format(time.time() - start))
 )";
 
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 2U}, {"n_outputs", 2U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 2U}, {"outputs", 2U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress); // needed for unit-test only when executed outside a Scheduler/Graph
 
         int                                        count = 0;
@@ -216,7 +216,7 @@ def process_bulk(ins, outs):
         outs[i][:] = ins[i] * 2
 )";
 
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 2U}, {"n_outputs", 2U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 2U}, {"outputs", 2U}, {"python_script", python_script}});
 
         bool throws = false;
         try {
@@ -238,7 +238,7 @@ def process_bulk(ins, outs):
         outs[i][:] = ins[i] * 2/0 # <- (N.B. division by zero)
 )";
 
-        PythonBlock<float> myBlock({{"n_inputs", 2U}, {"n_outputs", 2U}, {"python_script", python_script}});
+        PythonBlock<float> myBlock({{"inputs", 2U}, {"outputs", 2U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress); // needed for unit-test only when executed outside a Scheduler/Graph
 
         std::vector<float>                  data1 = {1, 2, 3};
@@ -476,11 +476,9 @@ def process_bulk(ins, outs):
     "a block configured with no port counts defaults to one in and one out"_test = [] {
         std::string python_script = "def process_bulk(ins, outs):\n    for i in range(len(ins)):\n        outs[i][:] = ins[i] * 3\n";
 
-        PythonBlock<std::int32_t> myBlock({{"python_script", python_script}}); // no n_inputs / n_outputs
+        PythonBlock<std::int32_t> myBlock({{"python_script", python_script}});
         myBlock.init(myBlock.progress);
 
-        expect(eq(myBlock.n_inputs, gr::Size_t{1})) << "n_inputs must default to its lower limit, not 0";
-        expect(eq(myBlock.n_outputs, gr::Size_t{1})) << "n_outputs must default to its lower limit, not 0";
         expect(eq(myBlock.inputs.size(), 1UZ)) << "the default port count must actually be applied";
         expect(eq(myBlock.outputs.size(), 1UZ)) << "the default port count must actually be applied";
 
@@ -495,7 +493,7 @@ def process_bulk(ins, outs):
     "a script without process_bulk is rejected"_test = [] {
         std::string python_script = "def some_other_name(ins, outs):\n    pass\n";
 
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress);
 
         std::vector<std::int32_t>                  data = {1, 2, 3};
@@ -535,7 +533,7 @@ def resume():
 def stop():
     record("stop")
 )";
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress);
 
         myBlock.start();
@@ -550,7 +548,7 @@ def stop():
     "an absent lifecycle callback is optional, not an error"_test = [] {
         std::string python_script = "def process_bulk(ins, outs):\n    for i in range(len(ins)):\n        outs[i][:] = ins[i]\n"; // defines no start/stop/...
 
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress);
 
         bool throws = false;
@@ -572,9 +570,9 @@ def stop():
         std::string doubleIt = "def process_bulk(ins, outs):\n    for i in range(len(ins)):\n        outs[i][:] = ins[i] * 2\n";
         std::string tenTimes = "def process_bulk(ins, outs):\n    for i in range(len(ins)):\n        outs[i][:] = ins[i] * 10\n";
 
-        PythonBlock<std::int32_t> doublingBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", doubleIt}});
+        PythonBlock<std::int32_t> doublingBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", doubleIt}});
         doublingBlock.init(doublingBlock.progress);
-        PythonBlock<std::int32_t> scalingBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", tenTimes}});
+        PythonBlock<std::int32_t> scalingBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", tenTimes}});
         scalingBlock.init(scalingBlock.progress);
 
         std::vector<std::int32_t>                  data = {1, 2, 3};
@@ -596,7 +594,7 @@ def stop():
         std::string               python_script = R"(def process_bulk(ins, outs):
     this_block.setSettings({"answer": 42})  # <- int value, not a string
 )";
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress);
 
         std::vector<std::int32_t>                  data = {1, 2, 3};
@@ -620,7 +618,7 @@ def process_bulk(ins, outs):
     this_block.getTag.__self__.capsule = ctypes.pythonapi.PyCapsule_New(ctypes.c_void_p(1), b"bogus", None)
     this_block.getTag()  # <- capsule name no longer matches this block type
 )";
-        PythonBlock<std::int32_t> myBlock({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        PythonBlock<std::int32_t> myBlock({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         myBlock.init(myBlock.progress);
 
         std::vector<std::int32_t>                  data = {1, 2, 3};
@@ -804,7 +802,7 @@ def process_bulk(ins, outs):
         Graph graph;
         auto& srcOne = graph.emplaceBlock<TagSource<std::int32_t>>({{"n_samples_max", 4U}, {"mark_tag", false}});
         auto& srcTwo = graph.emplaceBlock<TagSource<std::int32_t>>({{"n_samples_max", 4U}, {"mark_tag", false}});
-        auto& block  = graph.emplaceBlock<PythonBlock<std::int32_t>>({{"n_inputs", 2U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        auto& block  = graph.emplaceBlock<PythonBlock<std::int32_t>>({{"inputs", 2U}, {"outputs", 1U}, {"python_script", python_script}});
         auto& sink   = graph.emplaceBlock<TagSink<std::int32_t, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_expected", 4U}});
         srcOne._tags = {{0UZ, {{"marker", "shared"}}}}; // the identical tag arrives on both inputs
         srcTwo._tags = {{0UZ, {{"marker", "shared"}}}};
@@ -984,7 +982,7 @@ def process_bulk(ins, outs):
         using namespace gr::testing;
         Graph graph;
         auto& src   = graph.emplaceBlock<TagSource<int32_t>>({{"n_samples_max", 5U}, {"mark_tag", false}});
-        auto& block = graph.emplaceBlock<PythonBlock<int32_t>>({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        auto& block = graph.emplaceBlock<PythonBlock<int32_t>>({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         auto& sink  = graph.emplaceBlock<TagSink<int32_t, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_expected", 5U}, {"verbose_console", true}});
 
         expect(graph.connect(src, "out", block, "inputs#0").has_value());
@@ -1049,7 +1047,7 @@ def process_bulk(ins, outs):
         using namespace gr::testing;
         Graph graph;
         auto& src   = graph.emplaceBlock<TagSource<float>>({{"n_samples_max", 5U}, {"mark_tag", false}});
-        auto& block = graph.emplaceBlock<PythonBlock<float>>({{"n_inputs", 1U}, {"n_outputs", 1U}, {"python_script", python_script}});
+        auto& block = graph.emplaceBlock<PythonBlock<float>>({{"inputs", 1U}, {"outputs", 1U}, {"python_script", python_script}});
         auto& sink  = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_expected", 5U}, {"verbose_console", true}});
 
         expect(graph.connect(src, "out", block, "inputs#0").has_value());

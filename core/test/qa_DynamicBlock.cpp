@@ -16,13 +16,12 @@ const boost::ut::suite DynamicBlocktests = [] {
     using namespace gr::test;
 
     "Change number of ports dynamically"_test = [] {
-        const gr::Size_t nInputs = 5;
-        // const gr::Size_t nAdditionalInputs = 10; // total inputs = nInputs + nAdditionalInputs
+        const gr::Size_t nInputs  = 5;
         const gr::Size_t nSamples = 5;
 
         gr::Graph graph;
 
-        auto& adder = graph.emplaceBlock<gr::blocks::math::Add<double>>({{"n_inputs", nInputs}});
+        auto& adder = graph.emplaceBlock<gr::blocks::math::Add<double>>({{"in", nInputs}});
         auto& sink  = graph.emplaceBlock<TagSink<double, ProcessFunction::USE_PROCESS_ONE>>({});
 
         std::vector<TagSource<double>*> sources;
@@ -40,13 +39,6 @@ const boost::ut::suite DynamicBlocktests = [] {
         expect(sched.runAndWait().has_value());
 
         expect(eq(sink._samples, std::vector<double>{0., 5., 10., 15., 20})) << "sinks samples does not match to expected values";
-
-        // TODO: for the moment it s not allowed to change number of ports after they are connected
-        // TODO: Emscripten does not like this test
-        // expect(aborts([&adder] {
-        //    std::ignore = adder.settings().set({ { "n_inputs", nInputs + nAdditionalInputs } });
-        //    expect(adder.settings().applyStagedParameters().forwardParameters.empty());
-        //}));
     };
 };
 

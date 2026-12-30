@@ -43,11 +43,11 @@ struct Recorded {
 /** one channel, its decisions, and whatever the recorder makes of them */
 [[nodiscard]] Recorded record(const std::string& script, const gr::property_map& values, std::vector<gr::property_map> decisions, gr::property_map settings, bool rateFromTags = false, std::size_t maxSamples = 0UZ) {
     gr::testing::GraphFixture fixture;
-    auto&                     source  = fixture.emplace<MarbleSource<float>>({{"script", script}, {"sample_values", values}, {"sample_tags", tagsFor()}});
-    auto&                     events  = fixture.emplace<EventScript>();
-    events._events                    = std::move(decisions);
-    events._stopWhenDone              = false;
-    settings[std::string("n_inputs")] = 1U;
+    auto&                     source = fixture.emplace<MarbleSource<float>>({{"script", script}, {"sample_values", values}, {"sample_tags", tagsFor()}});
+    auto&                     events = fixture.emplace<EventScript>();
+    events._events                   = std::move(decisions);
+    events._stopWhenDone             = false;
+    settings[std::string("in")]      = 1U;
     if (!rateFromTags) {
         settings[std::string("sample_rate")] = kSampleRate;
     }
@@ -172,7 +172,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         auto&                     script = fixture.emplace<EventScript>();
         script._events                   = {eventNamed("coincidence", kStreamStart)};
         script._stopWhenDone             = false;
-        auto& recorder                   = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 2U}, {"n_pre", 2U}, {"n_post", 2U}, {"sample_rate", kSampleRate}});
+        auto& recorder                   = fixture.emplace<MultiChannelRecorder<float>>({{"in", 2U}, {"n_pre", 2U}, {"n_post", 2U}, {"sample_rate", kSampleRate}});
         auto& sets                       = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
 
         expect(fixture.graph.connect(low, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
@@ -226,7 +226,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         inModeB[std::string(gr::tag::kContextTime.key())] = kStreamStart - 5U;
         script._events                                    = {inModeB};
         script._stopWhenDone                              = false;
-        auto& recorder                                    = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"n_pre", 2U}, {"n_post", 2U}, {"sample_rate", kSampleRate}});
+        auto& recorder                                    = fixture.emplace<MultiChannelRecorder<float>>({{"in", 1U}, {"n_pre", 2U}, {"n_post", 2U}, {"sample_rate", kSampleRate}});
         auto& sets                                        = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
 
         expect(fixture.graph.connect(low, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
@@ -246,7 +246,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         auto&                     script = fixture.emplace<EventScript>();
         script._events                   = {gr::property_map{{std::string(gr::tag::kTriggerName.key()), std::string("coincidence")}}};
         script._stopWhenDone             = false;
-        auto& recorder                   = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"n_pre", 1U}, {"n_post", 1U}, {"sample_rate", kSampleRate}});
+        auto& recorder                   = fixture.emplace<MultiChannelRecorder<float>>({{"in", 1U}, {"n_pre", 1U}, {"n_post", 1U}, {"sample_rate", kSampleRate}});
         auto& sets                       = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
 
         expect(fixture.graph.connect(low, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
@@ -386,7 +386,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
         auto&                     script = fixture.emplace<EventScript>();
         script._events                   = {eventNamed("coincidence", kStreamStart), eventNamed("coincidence", kStreamStart + 1'000'000U)};
         script._stopWhenDone             = false;
-        auto& recorder                   = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"n_pre", 1U}, {"n_post", 1U}, {"sample_rate", kSampleRate}, {"n_segments", 1U}});
+        auto& recorder                   = fixture.emplace<MultiChannelRecorder<float>>({{"in", 1U}, {"n_pre", 1U}, {"n_post", 1U}, {"sample_rate", kSampleRate}, {"n_segments", 1U}});
         auto& sets                       = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
 
         expect(fixture.graph.connect(low, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
@@ -611,7 +611,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
     };
 
     "an unknown rearm or reference is refused and the previous kept"_test = [&] {
-        MultiChannelRecorder<float> recorder({{"n_inputs", 1U}, {"rearm", std::string("manual")}, {"reference", std::string("start")}});
+        MultiChannelRecorder<float> recorder({{"in", 1U}, {"rearm", std::string("manual")}, {"reference", std::string("start")}});
         recorder.settings().init();
         std::ignore = recorder.settings().applyStagedParameters();
         expect(recorder.rearm.value == Rearm::manual) << fatal;
@@ -623,7 +623,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
     };
 
     "the automatic mode and the awaitingSamples stage load by name and are saved by name"_test = [] {
-        MultiChannelRecorder<float> recorder({{"n_inputs", 1U}, {"mode", std::string("automatic")}});
+        MultiChannelRecorder<float> recorder({{"in", 1U}, {"mode", std::string("automatic")}});
         expect(recorder.settings().init().empty());
         std::ignore = recorder.settings().applyStagedParameters();
         expect(gr::testing::applySettings(recorder, {{"stage", std::string("awaitingSamples")}}).empty()) << "the first apply resets the stage, so it is set after";
@@ -635,7 +635,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
     };
 
     "the stage walks priming, armed, awaiting samples and holdoff as the stream passes"_test = [&] {
-        StepRig rig({{"n_inputs", 1U}, {"sample_rate", kSampleRate}, {"n_pre", 2U}, {"n_post", 2U}, {"holdoff_count", 1U}});
+        StepRig rig({{"in", 1U}, {"sample_rate", kSampleRate}, {"n_pre", 2U}, {"n_post", 2U}, {"holdoff_count", 1U}});
         rig.publishEvent(eventNamed("decision", kStreamStart + 3'000'000U));
         const std::vector<std::string> expected{"priming", "armed", "awaitingSamples", "holdoff"};
         expect(rig.walk(9UZ) == expected);
@@ -644,7 +644,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
 
     "the stage of a single recorder with an arming filter walks unarmed, armed, awaiting samples, stopped"_test = [&] {
         StepRig rig({
-            {"n_inputs", 1U},
+            {"in", 1U},
             {"sample_rate", kSampleRate},
             {"n_pre", 0U},
             {"n_post", 2U},
@@ -689,7 +689,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
             events._events.push_back(eventNamed("d", kStreamStart + ms * 1'000'000U));
         }
         events._stopWhenDone = false;
-        auto& recorder       = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"n_pre", 0U}, {"n_post", 1U}, {"sample_rate", kSampleRate}});
+        auto& recorder       = fixture.emplace<MultiChannelRecorder<float>>({{"in", 1U}, {"n_pre", 0U}, {"n_post", 1U}, {"sample_rate", kSampleRate}});
         auto& sets           = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         expect(fixture.graph.connect(source, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
         expect(fixture.graph.connect(events, gr::PortDefinition{std::string("evtOut")}, recorder, gr::PortDefinition{std::string("evtIn")}).has_value());
@@ -700,7 +700,7 @@ const boost::ut::suite<"MultiChannelRecorder"> _multiChannelRecorder = [] {
     };
 
     "a consumer that stops reading makes windows wait in the recorder, and none is lost"_test = [&] {
-        StepRig                rig({{"n_inputs", 1U}, {"sample_rate", kSampleRate}, {"n_pre", 0U}, {"n_post", 1U}, {"max_open", 1U}});
+        StepRig                rig({{"in", 1U}, {"sample_rate", kSampleRate}, {"n_pre", 0U}, {"n_post", 1U}, {"max_open", 1U}});
         const gr::property_map anchor{
             {std::string(gr::tag::kTriggerName.key()), std::string("start")},
             {std::string(gr::tag::kTriggerTime.key()), kStreamStart},

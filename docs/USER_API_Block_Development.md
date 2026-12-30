@@ -95,19 +95,31 @@ gr::PortOut<float> out;      // single output
 
 ### Dynamic ports
 
-Resize in `settingsChanged` when the count setting changes.
-`settingsChanged` sees only the settings that were set, so the vectors start at the default count:
+A reflected `std::vector` of ports is a port list: its size is set like a setting, under the list's own name, and an edge to a port past its end grows it.
+The vector's initialiser is the default count.
+Neither a context, a tag nor `resetDefaults()` changes it, a running block keeps it, and a client or an edge asks for at most `gr::port::kMaxPorts` ports;
+a list shrinks only over ports without a connection.
 
 ```cpp
 std::vector<gr::PortIn<T, gr::Async>>  inputs = std::vector<gr::PortIn<T, gr::Async>>(2UZ);
 std::vector<gr::PortOut<T, gr::Async>> outputs{};
 
-gr::Annotated<gr::Size_t, "n_inputs", gr::Visible, gr::Limits<1U, 32U>> n_inputs = 2U;
+GR_MAKE_REFLECTABLE(MyBlock, inputs, outputs);
+```
 
-void settingsChanged(const gr::property_map& /*old*/, const gr::property_map& newSettings) {
-    if (newSettings.contains("n_inputs")) {
-        inputs.resize(n_inputs);
+```cpp
+auto& block = graph.emplaceBlock<MyBlock<float>>({{"inputs", gr::Size_t{4U}}});
+const std::expected<void, gr::Error> connected = graph.connect(source, "out", block, "inputs#5"); // grows inputs to six ports
+```
+
+`settingsChanged` sees the list's name among the new settings when its size changed, and may refuse it, or size a partner list with `gr::resizePorts`:
+
+```cpp
+std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*old*/, const gr::property_map& newSettings) {
+    if (newSettings.contains("inputs")) {
+        return gr::resizePorts(outputs, inputs.size());
     }
+    return {};
 }
 ```
 
@@ -170,7 +182,7 @@ Blocks with many settings often define a local alias:
 template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
 using A = gr::Annotated<U, description, Arguments...>;
 
-A<gr::Size_t, "n_inputs", gr::Visible, gr::Limits<1U, 32U>> n_inputs = 0U;
+A<gr::Size_t, "n_pre", gr::Visible, gr::Limits<0U, 4096U>> n_pre = 0U;
 ```
 
 ### Supported types
@@ -527,11 +539,10 @@ void settingsChanged(const gr::property_map& oldSettings,
 
 ### Common patterns
 
-**Dynamic port resize:**
+**Paired port lists, sized together:**
 
 ```cpp
-if (newSettings.contains("n_inputs"))  { inputs.resize(n_inputs); }
-if (newSettings.contains("n_outputs")) { outputs.resize(n_outputs); }
+return gr::resizePairedPorts(inputs, "inputs", outputs, "outputs", newSettings);
 ```
 
 **XOR constraint (mutually exclusive settings):**
@@ -544,7 +555,7 @@ if (newSettings.contains("frequency_shift") && !newSettings.contains("phase_incr
 }
 ```
 
-Reference: [`Rotator.hpp`](../blocks/math/include/gnuradio-4.0/math/Rotator.hpp) (XOR), [`Selector.hpp`](../blocks/basic/include/gnuradio-4.0/basic/Selector.hpp) (port resize + validation)
+Reference: [`Rotator.hpp`](../blocks/math/include/gnuradio-4.0/math/Rotator.hpp) (XOR), [`SyncBlock.hpp`](../blocks/basic/include/gnuradio-4.0/basic/SyncBlock.hpp) (paired port lists)
 
 ## Tags & streaming metadata
 

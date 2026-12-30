@@ -14,20 +14,19 @@ namespace gr::basic {
 GR_REGISTER_BLOCK(gr::basic::TagDispatch, [T], [ uint8_t, int16_t, int32_t, float, double, std::complex<float>, std::complex<double> ])
 
 template<typename T, std::size_t nPorts = 0UZ>
-requires(nPorts <= detail::kMaxPorts)
+requires(nPorts <= port::kMaxPorts)
 struct TagDispatch : Block<TagDispatch<T, nPorts>, NoTagPropagation> {
-    using Description = Doc<"Copies each input to its output; the selected input's tags reach every output, kAllInputs: all; canonical tags (gr: or short key) stay on their stream.">;
+    using Description = Doc<"Copies each input to its output; the selected input's tags reach every output, kAllInputs: all; canonical tags (gr: or short key) stay on their stream. `in` and `out` hold one port per stream, one unless set or nPorts, and are sized together.">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
     static constexpr gr::Size_t kAllInputs = std::numeric_limits<gr::Size_t>::max();
 
-    detail::PortsOf<PortIn<T>, nPorts>  in;
-    detail::PortsOf<PortOut<T>, nPorts> out;
+    detail::PortsOf<PortIn<T>, nPorts>  in  = detail::makePorts<PortIn<T>, nPorts>(1UZ);
+    detail::PortsOf<PortOut<T>, nPorts> out = detail::makePorts<PortOut<T>, nPorts>(1UZ);
 
-    Annotated<gr::Size_t, "n_ports", Doc<"inputs and outputs; nPorts when that is not 0">, Limits<1U, static_cast<gr::Size_t>(detail::kMaxPorts)>> n_ports        = nPorts == 0UZ ? 1U : static_cast<gr::Size_t>(nPorts);
-    Annotated<gr::Size_t, "input_selector", Doc<"input whose tags reach every output; kAllInputs: every input's">>                                 input_selector = kAllInputs;
+    Annotated<gr::Size_t, "input_selector", Doc<"input whose tags reach every output; kAllInputs: every input's">> input_selector = kAllInputs;
 
-    GR_MAKE_REFLECTABLE(TagDispatch, in, out, n_ports, input_selector);
+    GR_MAKE_REFLECTABLE(TagDispatch, in, out, input_selector);
 
     struct PendingTag {
         std::size_t  index;
@@ -38,18 +37,16 @@ struct TagDispatch : Block<TagDispatch<T, nPorts>, NoTagPropagation> {
     std::vector<PendingTag> _pending; // reused across calls
 
     std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<nPorts>(*this, newSettings, in); !fixed) {
-            return fixed;
-        }
-        const std::size_t nInputs = nPorts == 0UZ ? std::size_t{n_ports.value} : in.size();
-        if (input_selector != kAllInputs && input_selector >= nInputs) {
-            return std::unexpected(gr::Error(std::format("input_selector {} names no input of {}", input_selector.value, nInputs)));
-        }
         if constexpr (nPorts == 0UZ) {
-            if (newSettings.contains("n_ports") || in.size() != n_ports.value) {
-                in.resize(n_ports.value);
-                out.resize(n_ports.value);
+            if (std::expected<void, gr::Error> paired = resizePairedPorts(in, "in", out, "out", newSettings); !paired) {
+                return paired;
             }
+        }
+        if (in.size() == 0UZ) {
+            return std::unexpected(gr::Error("needs at least one stream"));
+        }
+        if (input_selector != kAllInputs && input_selector >= in.size()) {
+            return std::unexpected(gr::Error(std::format("input_selector {} names no input of {}", input_selector.value, in.size())));
         }
         return {};
     }

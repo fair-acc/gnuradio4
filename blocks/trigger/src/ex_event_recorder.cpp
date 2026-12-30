@@ -59,7 +59,7 @@ int main() {
     auto& second        = graph.emplaceBlock<Source>({{"n_samples_max", static_cast<gr::Size_t>(kSamples)}, {"values", gr::Tensor<float>(gr::data_from, secondValues)}, {"mark_tag", false}});
     second._tags        = {{0UZ, streamStart()}};
     auto& bridge        = graph.emplaceBlock<gr::blocks::trigger::TagToEvent<float>>({{"filter", std::string("interlock")}});
-    auto& recorder      = graph.emplaceBlock<gr::blocks::trigger::MultiChannelRecorder<float>>({{"n_inputs", gr::Size_t{2U}}, {"n_pre", kPre}, {"n_post", kPost}, {"sample_rate", kSampleRate}});
+    auto& recorder      = graph.emplaceBlock<gr::blocks::trigger::MultiChannelRecorder<float>>({{"in", gr::Size_t{2U}}, {"n_pre", kPre}, {"n_post", kPost}, {"sample_rate", kSampleRate}});
     auto& recordings    = graph.emplaceBlock<gr::testing::TagSink<gr::DataSet<float>, gr::testing::ProcessFunction::USE_PROCESS_BULK>>({{"log_samples", true}});
     std::ignore         = graph.connect<"out", "in">(monitored, bridge);
     std::ignore         = graph.connect(bridge, gr::PortDefinition{"out"}, recorder, gr::PortDefinition{"in#0"});

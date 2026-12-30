@@ -34,7 +34,7 @@ template<typename TBlock, typename T>
 std::vector<T> foldedBy(const std::vector<std::vector<T>>& inputs, std::vector<std::string> inputPorts = {}) {
     gr::property_map settings;
     if (inputPorts.empty()) {
-        settings.insert_or_assign("n_inputs", static_cast<gr::Size_t>(inputs.size()));
+        settings.insert_or_assign("in", static_cast<gr::Size_t>(inputs.size()));
         inputPorts = gr::testing::indexedPorts("in", inputs.size());
     }
     return gr::testing::ProbedPorts<TBlock, T>(inputs, std::move(settings), inputPorts).run()[0];

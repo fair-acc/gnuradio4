@@ -482,6 +482,7 @@ const boost::ut::suite<"Demux"> _demux = [] {
         expect(movedTags == std::vector<std::string>{"RAMP@0"}) << std::format("opened by its context tag: {}", movedTags);
         expect(eq(split.n_switches.value, gr::Size_t{1U})) << "a change of contexts is not a context switch";
 
+        expect(split.out[1].disconnect().has_value()) << fatal << "a list keeps a connected port";
         changeContexts({"FLATTOP"});
         play(std::nullopt, 2UZ);
         std::ignore                           = split.work(2UZ);

@@ -65,7 +65,7 @@ void forEachWindowTag(auto& input, std::size_t nWindows, std::size_t nConsumed, 
 GR_REGISTER_BLOCK(gr::basic::StreamsToTensor, [T], [ uint8_t, int16_t, int32_t, float, double, std::complex<float>, std::complex<double> ])
 
 template<typename T, std::size_t nPorts = 0UZ>
-requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (nPorts <= detail::kMaxPorts)
+requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (nPorts <= port::kMaxPorts)
 struct StreamsToTensor : Block<StreamsToTensor<T, nPorts>, NoTagPropagation, Resampling<1U, 1U, false>, Stride<0U, false>, Framing> {
     using Description = Doc<R""(@brief one tensor per frame of the M inputs, input m in row m (GR3: Streams to Vector):
 a frame is `size` samples of every input, one every `stride` samples -- of shape [M] for `size` 1, [M,N] channel-major for `size` N;
@@ -75,7 +75,7 @@ The frames arrive at the inputs' rate divided by the stride, their `gr:frame_rat
 emitted where its storage is device memory.
 A tag on any input goes to the first frame holding its sample, or the next one when the sample is skipped; the same tag on several inputs goes once.
 A frame carries the time of its first sample: a forwarded `gr:trigger_time` moves by its sample's distance from the frame's first sample at the inputs' `gr:sample_rate`, and stays while that rate is unknown.
-`nPorts = 0` has `n_ports` inputs, fixed once connected; a skip reads the whole stride, so `max(size, stride)` must fit the input buffers.
+`in` holds two inputs unless set or nPorts; a skip reads the whole stride, so `max(size, stride)` must fit the input buffers.
 
 Gated, with `evtIn` connected at start (host only): each event passing `filter`, dated on input 0's time base,
 opens one frame of `size` samples from `n_pre` before its sample, tagged with the event dated at the frame's first sample and the `sample_rate`.
@@ -87,18 +87,17 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
     static constexpr float       kLateSeconds = 0.5f; /// at a known sample rate: a trigger behind a matched filter lags it by the filter's length
 
     gr::EventPortIn                    evtIn;
-    detail::PortsOf<PortIn<T>, nPorts> in;
+    detail::PortsOf<PortIn<T>, nPorts> in = detail::makePorts<PortIn<T>, nPorts>(2UZ);
     TensorPortOut<T>                   out;
 
-    Annotated<gr::Size_t, "n_ports", Doc<"inputs; nPorts when that is not 0">, Limits<1U, static_cast<gr::Size_t>(detail::kMaxPorts)>> n_ports = nPorts == 0UZ ? 2U : static_cast<gr::Size_t>(nPorts);
-    Annotated<gr::Size_t, "size", Doc<"samples per input in a frame; 1 gives frames of shape [M]">, Limits<1U, detail::kMaxRunLength>> size    = 1U;
+    Annotated<gr::Size_t, "size", Doc<"samples per input in a frame; 1 gives frames of shape [M]">, Limits<1U, detail::kMaxRunLength>> size = 1U;
     Annotated<std::string, "filter", Doc<"gated: the trigger filter an event must pass; empty: every event">>                          filter;
     Annotated<gr::Size_t, "n_pre", Doc<"gated: samples of a frame before its event's sample">, Limits<0U, detail::kMaxRunLength>>      n_pre           = 0U;
     Annotated<gr::Size_t, "holdoff_samples", Doc<"gated: samples after a frame's event in which no further one opens, 0 = none">>      holdoff_samples = 0U;
 
     gr::Size_t _eventsRefused = 0U; /// gated: undated, unplaceable or too late to open a frame
 
-    GR_MAKE_REFLECTABLE(StreamsToTensor, evtIn, in, out, n_ports, size, filter, n_pre, holdoff_samples, _eventsRefused);
+    GR_MAKE_REFLECTABLE(StreamsToTensor, evtIn, in, out, size, filter, n_pre, holdoff_samples, _eventsRefused);
 
     struct GatedState {
         bool                                             active = false; /// at start(): a finished event source disconnects evtIn
@@ -118,7 +117,6 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
     float                     _sampleRate = 0.f; // [Hz]; 0: not yet known
 
     void start() {
-        resizePorts();
         _tagsForwardedUntilSample = 0UZ;
         _tagsOfSkippedSamples.clear();
         _sampleRate     = 0.f;
@@ -167,7 +165,7 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
         while (nFrames < nFitting && reserveFrame(output, nFrames, ports)) {
             ++nFrames;
         }
-        const std::array<const T*, detail::kMaxPorts> sources = detail::dataOf<const T*>(inputs);
+        const std::array<const T*, port::kMaxPorts> sources = detail::dataOf<const T*>(inputs);
         gr::device::parallelFor(ctx, nFrames * ports, [sources, frames = output.data(), n, hop, ports] GR_DEVICE_LAMBDA(std::size_t i) {
             const std::size_t frame = i / ports;
             const std::size_t port  = i % ports;
@@ -195,13 +193,12 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
     }
 
     std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<nPorts>(*this, newSettings, in); !fixed) {
-            return fixed;
+        if (in.empty()) {
+            return std::unexpected(gr::Error("needs at least one input"));
         }
         if (newSettings.contains("stride") && this->stride.value > detail::kMaxRunLength) {
             return std::unexpected(gr::Error(std::format("stride {} exceeds {}", this->stride.value, detail::kMaxRunLength)));
         }
-        resizePorts();
         if (newSettings.contains("filter")) {
             _gated.filtered = gr::blocks::trigger::detail::compileOptionalFilter(*this, filter.value, std::string_view{}, _gated.opens);
         }
@@ -362,18 +359,12 @@ An event may arrive up to the longer of `kLateSamples` and `kLateSeconds` after 
     [[nodiscard]] static std::size_t shortestInput(const auto& inputs) noexcept {
         return std::ranges::min(inputs | std::views::transform([](const auto& input) { return input.size(); }));
     }
-
-    void resizePorts() {
-        if constexpr (nPorts == 0UZ) {
-            in.resize(n_ports.value);
-        }
-    }
 };
 
 GR_REGISTER_BLOCK(gr::basic::TensorToStreams, [T], [ uint8_t, int16_t, int32_t, float, double, std::complex<float>, std::complex<double> ])
 
 template<typename T, std::size_t nPorts = 0UZ>
-requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (nPorts <= detail::kMaxPorts)
+requires(std::is_arithmetic_v<T> || meta::complex_like<T>) && (nPorts <= port::kMaxPorts)
 struct TensorToStreams : Block<TensorToStreams<T, nPorts>, NoTagPropagation, Resampling<1U, 1U, false>> {
     using Description = Doc<R""(@brief row p of each tensor to output p (GR3: Vector to Streams): a tensor of shape [K] gives one sample per output,
 one of shape [K,N] N samples per output, at the signal's `gr:sample_rate`; N may change from tensor to tensor.
@@ -382,7 +373,7 @@ A tensor of rank other than 1 or 2, with K other than the number of outputs, or 
 after the tensors before it; the output chunk grows to the widest tensor seen.
 A tag on a tensor goes to every output at the tensor's first sample, each output being one channel of the same moment;
 its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams again.
-`nPorts = 0` has `n_ports` outputs, fixed once connected.)"">;
+`out` holds two outputs unless set or nPorts.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kTensorSplit>;
 
     struct Fit {
@@ -392,13 +383,9 @@ its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams agai
     };
 
     TensorPortIn<T>                     in;
-    detail::PortsOf<PortOut<T>, nPorts> out;
+    detail::PortsOf<PortOut<T>, nPorts> out = detail::makePorts<PortOut<T>, nPorts>(2UZ);
 
-    Annotated<gr::Size_t, "n_ports", Doc<"outputs; nPorts when that is not 0">, Limits<1U, static_cast<gr::Size_t>(detail::kMaxPorts)>> n_ports = nPorts == 0UZ ? 2U : static_cast<gr::Size_t>(nPorts);
-
-    GR_MAKE_REFLECTABLE(TensorToStreams, in, out, n_ports);
-
-    void start() { resizePorts(); }
+    GR_MAKE_REFLECTABLE(TensorToStreams, in, out);
 
     template<OutputSpanLike TOut>
     [[nodiscard]] gr::work::Status processBulk(InputSpanLike auto& input, const std::span<TOut>& outputs) {
@@ -416,8 +403,8 @@ its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams agai
 
     template<OutputSpanLike TOut>
     [[nodiscard]] gr::work::Status processBulk(gr::device::DeviceContext& ctx, InputSpanLike auto& input, std::vector<TOut>& outputs) {
-        const Fit                               fit   = fittingTensors(input, outputs);
-        const std::array<T*, detail::kMaxPorts> sinks = detail::dataOf<T*>(outputs);
+        const Fit                             fit   = fittingTensors(input, outputs);
+        const std::array<T*, port::kMaxPorts> sinks = detail::dataOf<T*>(outputs);
         gr::device::parallelFor(ctx, outputs.size(), [sinks, tensors = input.data(), nIn = fit.nIn] GR_DEVICE_LAMBDA(std::size_t port) {
             std::size_t offset = 0UZ;
             for (std::size_t k = 0UZ; k < nIn; ++k) {
@@ -431,11 +418,10 @@ its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams agai
         return consumeAndPublish(input, std::span(outputs), fit);
     }
 
-    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<nPorts>(*this, newSettings, out); !fixed) {
-            return fixed;
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) {
+        if (out.empty()) {
+            return std::unexpected(gr::Error("needs at least one output"));
         }
-        resizePorts();
         return {};
     }
 
@@ -504,12 +490,6 @@ its `frame_rate` and `gr:axis_*` are dropped, since the outputs are streams agai
             return gr::work::Status::OK;
         }
         return input.size() == 0UZ ? gr::work::Status::INSUFFICIENT_INPUT_ITEMS : gr::work::Status::INSUFFICIENT_OUTPUT_ITEMS;
-    }
-
-    void resizePorts() {
-        if constexpr (nPorts == 0UZ) {
-            out.resize(n_ports.value);
-        }
     }
 };
 

@@ -226,11 +226,13 @@ struct AudioSource : gr::Block<AudioSource<T, portMode>> {
                 req_sample_rate = sample_rate.value;
             }
             _logicalChannels = n_outputs.value;
-            if constexpr (portMode == AudioPortMode::multiplexed) {
-                out.resize(_logicalChannels);
-            }
         } else if (gr::settings::changesValue(oldSettings, newSettings, "n_outputs")) {
             return std::unexpected(gr::Error(std::format("n_outputs {} cannot change once an output is connected", n_outputs.value)));
+        }
+        if constexpr (portMode == AudioPortMode::multiplexed) { // one port per channel, whatever a request for `out` said
+            if (std::expected<void, gr::Error> resized = resizePorts(out, _logicalChannels); !resized) {
+                return resized;
+            }
         }
         num_channels = static_cast<gr::Size_t>(_logicalChannels);
         _backendImpl.state().channelPadding.store(channel_padding.value, std::memory_order_release);
@@ -598,11 +600,13 @@ struct AudioSink : gr::Block<AudioSink<T, portMode>> {
                 req_sample_rate = sample_rate.value;
             }
             _logicalChannels = n_inputs.value;
-            if constexpr (portMode == AudioPortMode::multiplexed) {
-                in.resize(_logicalChannels);
-            }
         } else if (gr::settings::changesValue(oldSettings, newSettings, "n_inputs")) {
             return std::unexpected(gr::Error(std::format("n_inputs {} cannot change once an input is connected", n_inputs.value)));
+        }
+        if constexpr (portMode == AudioPortMode::multiplexed) { // one port per channel, whatever a request for `in` said
+            if (std::expected<void, gr::Error> resized = resizePorts(in, _logicalChannels); !resized) {
+                return resized;
+            }
         }
         num_channels    = static_cast<gr::Size_t>(_logicalChannels);
         sample_rate     = static_cast<float>(_activeConfig.sampleRate);

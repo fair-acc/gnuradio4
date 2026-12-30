@@ -55,6 +55,7 @@ struct MultiChannelRecorder : gr::Block<MultiChannelRecorder<T>, gr::NoTagPropag
     out    ────────D────────▶        D = one DataSet, one signal per channel
 
 A window is [anchor - pre, anchor + post).
+`in` holds one port per channel: none until set, or grown by an edge to a port past its end.
 Each signal is named `<signal_name><channel index>`.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kMultiChannelRecorder, gr::BlockShape::cylinder>;
@@ -67,7 +68,6 @@ Each signal is named `<signal_name><channel index>`.
     gr::EventPortOut                       evtOut;
     gr::PortOut<gr::DataSet<T>, gr::Async> out;
 
-    A<gr::Size_t, "n inputs", Doc<"channels recorded together">, gr::Limits<1U, 32U>>                                                                   n_inputs     = 0U;
     A<gr::Size_t, "n pre", Doc<"samples before the anchor, if no event or setting says">>                                                               n_pre        = 0U;
     A<gr::Size_t, "n post", Doc<"samples from the anchor on, if no event or setting says; a carried gr:trigger_stop_time ends the window there">>       n_post       = 0U;
     gr::TriggerPre                                                                                                                                      trigger_pre  = 0U;
@@ -101,7 +101,7 @@ Each signal is named `<signal_name><channel index>`.
     A<gr::Size_t, "n lost", Doc<"windows that could not be completed">>                                                                                 n_lost        = 0U;
     A<gr::Size_t, "n unmatched", Doc<"closes that found no open window">>                                                                               n_unmatched   = 0U;
 
-    GR_MAKE_REFLECTABLE(MultiChannelRecorder, evtIn, in, evtOut, out, n_inputs, n_pre, n_post, trigger_pre, trigger_post, history, emit_partial, open_filter, close_filter, retrigger, max_open, max_duration, align, align_channel, sample_rate, signal_name, n_segments, mode, auto_timeout, force_filter, holdoff, holdoff_count, max_lateness, arm_filter, rearm, reference, stage, n_suppressed, n_recorded, n_undated, n_unplaceable, n_lost, n_unmatched);
+    GR_MAKE_REFLECTABLE(MultiChannelRecorder, evtIn, in, evtOut, out, n_pre, n_post, trigger_pre, trigger_post, history, emit_partial, open_filter, close_filter, retrigger, max_open, max_duration, align, align_channel, sample_rate, signal_name, n_segments, mode, auto_timeout, force_filter, holdoff, holdoff_count, max_lateness, arm_filter, rearm, reference, stage, n_suppressed, n_recorded, n_undated, n_unplaceable, n_lost, n_unmatched);
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
@@ -131,10 +131,7 @@ Each signal is named `<signal_name><channel index>`.
 
     void start() { detail::sendDeferredError(*this); }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (newSettings.contains("n_inputs") && oldSettings.find_value("n_inputs") != newSettings.find_value("n_inputs")) {
-            in.resize(n_inputs);
-        }
+    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
         _openFiltered    = detail::compileOptionalFilter(*this, open_filter.value, std::string_view{}, _opens);
         _closeFiltered   = detail::compileOptionalFilter(*this, close_filter.value, std::string_view{}, _closes);
         _forceFiltered   = detail::compileOptionalFilter(*this, force_filter.value, std::string_view{}, _forces);

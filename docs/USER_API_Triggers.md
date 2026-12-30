@@ -184,7 +184,7 @@ using gr::blocks::measurement::Measure, gr::blocks::measurement::Quantity;
 auto& up       = graph.emplaceBlock<ValueTrigger<float, ValueCondition::level>>({{"threshold", 0.5f}, {"hysteresis", 0.1f}, {"edge", "rising"}, {"trigger_name", "up"}, {"sample_rate", 1e6f}});
 auto& pulse    = graph.emplaceBlock<ValueTrigger<float, ValueCondition::pulseWidth>>({{"threshold", 0.5f}, {"edge", "rising"}, {"duration_condition", "greater"}, {"duration_min", 2e-6}, {"duration_unit", "seconds"}, {"trigger_name", "long"}, {"sample_rate", 1e6f}});
 auto& then     = graph.emplaceBlock<Then>({{"arm_filter", "up"}, {"trigger_filter", "long"}, {"max_delay", 5e-6}, {"trigger_name", "up_then_long"}});
-auto& recorder = graph.emplaceBlock<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"open_filter", "up_then_long"}, {"reference", "start"}, {"n_pre", 100U}, {"n_post", 400U}});
+auto& recorder = graph.emplaceBlock<MultiChannelRecorder<float>>({{"in", 1U}, {"open_filter", "up_then_long"}, {"reference", "start"}, {"n_pre", 100U}, {"n_post", 400U}});
 auto& rise     = graph.emplaceBlock<Measure<float, Quantity::riseTime>>({{"open_filter", "up"}, {"n_pre", 8U}, {"n_post", 32U}, {"sample_rate", 1e6f}});
 ```
 

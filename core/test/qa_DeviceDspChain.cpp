@@ -319,7 +319,7 @@ int main() {
         }
         using namespace gr::testing;
         gr::Graph flow({{"auto_size_edges_to_chunks", true}});
-        auto&     dut  = flow.emplaceBlock<DynamicCombiner<float>>({{"gr:compute_domain", std::string(*deviceDomain) + "!"}, {"n_inputs", gr::Size_t(2)}});
+        auto&     dut  = flow.emplaceBlock<DynamicCombiner<float>>({{"gr:compute_domain", std::string(*deviceDomain) + "!"}, {"in", gr::Size_t(2)}});
         auto&     sink = flow.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"log_samples", false}});
         for (std::size_t channel = 0UZ; channel < 2UZ; ++channel) {
             auto& source = flow.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(64)}, {"mark_tag", false}});
@@ -343,7 +343,7 @@ int main() {
         }
         using namespace gr::testing;
         gr::Graph flow({{"auto_size_edges_to_chunks", true}});
-        auto&     dut  = flow.emplaceBlock<DynamicCombiner<float>>({{"gr:compute_domain", std::string(*deviceDomain)}, {"n_inputs", gr::Size_t(2)}});
+        auto&     dut  = flow.emplaceBlock<DynamicCombiner<float>>({{"gr:compute_domain", std::string(*deviceDomain)}, {"in", gr::Size_t(2)}});
         auto&     sink = flow.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"log_samples", true}});
         for (std::size_t channel = 0UZ; channel < 2UZ; ++channel) {
             auto& source = flow.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(64)}, {"mark_tag", false}});
@@ -367,7 +367,7 @@ int main() {
         }
         using namespace gr::testing;
         gr::Graph flow({{"auto_size_edges_to_chunks", true}});
-        auto&     dut  = flow.emplaceBlock<DynamicCombinerWithHatch<float>>({{"gr:compute_domain", std::string(*deviceDomain) + "!"}, {"n_inputs", gr::Size_t(2)}});
+        auto&     dut  = flow.emplaceBlock<DynamicCombinerWithHatch<float>>({{"gr:compute_domain", std::string(*deviceDomain) + "!"}, {"in", gr::Size_t(2)}});
         auto&     sink = flow.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"log_samples", true}});
         for (std::size_t channel = 0UZ; channel < 2UZ; ++channel) {
             auto& source = flow.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", gr::Size_t(64)}, {"mark_tag", false}});

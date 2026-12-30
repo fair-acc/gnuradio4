@@ -12,7 +12,7 @@ struct Position {
 
 template<typename T>
 Position argmaxOf(const std::vector<std::vector<T>>& inputs, gr::property_map settings, decltype(gr::testing::ProbeSource<T>::_tags) tagsOnFirstInput = {}) {
-    settings.insert_or_assign("n_inputs", static_cast<gr::Size_t>(inputs.size()));
+    settings.insert_or_assign("in", static_cast<gr::Size_t>(inputs.size()));
     gr::testing::ProbedPorts<gr::blocks::math::Argmax<T>, T, gr::Size_t> probed(inputs, std::move(settings), gr::testing::indexedPorts("in", inputs.size()), {"index", "stream"});
     probed.sources[0]->_tags = std::move(tagsOnFirstInput);
     const auto outputs       = probed.run();
@@ -26,7 +26,7 @@ const auto argmaxTests = [] {
 
     "a default Argmax has one input"_test = [] {
         const gr::blocks::math::Argmax<float> argmax;
-        expect(eq(argmax.in.size(), 1UZ) and eq(argmax.n_inputs.value, gr::Size_t{1U}));
+        expect(eq(argmax.in.size(), 1UZ));
     };
 
     "one input of one vector reports where its maximum is"_test = []<typename T>(const T&) {

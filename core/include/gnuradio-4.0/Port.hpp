@@ -9,9 +9,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <variant>
+#include <vector>
 
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
@@ -872,8 +874,6 @@ public:
     }
 
 private:
-    Tag _cachedTag{}; // todo: for now this is only used in the output ports
-
     // default is 0 (allocation-free zero-capacity placeholder); the Graph/Block wiring path materialises a real buffer
     // via resizeBuffer() before connect, and the merge/Port-only path materialises lazily in writerHandlerInternal().
     [[nodiscard]] constexpr auto newIoHandler(std::size_t bufferSize = 0UZ) const noexcept {
@@ -896,7 +896,7 @@ public:
     constexpr Port() noexcept = default;
     explicit constexpr Port(PortConfig config) noexcept //
         : priority(config.priority), min_samples(config.minSamples != 0UZ ? config.minSamples : Required::kMinSamples), max_samples(config.maxSamples != 0UZ ? config.maxSamples : Required::kMaxSamples), _config(config) {}
-    constexpr Port(Port&& other) noexcept : priority{other.priority}, min_samples(other.min_samples), max_samples(other.max_samples), metaInfo(std::move(other.metaInfo)), _config(other._config), _ioHandler(std::move(other._ioHandler)), _tagIoHandler(std::move(other._tagIoHandler)) {}
+    constexpr Port(Port&& other) noexcept : priority{other.priority}, default_value(std::move(other.default_value)), min_samples(other.min_samples), max_samples(other.max_samples), metaInfo(std::move(other.metaInfo)), _endOfStreamScan(other._endOfStreamScan), _config(other._config), _ioHandler(std::move(other._ioHandler)), _tagIoHandler(std::move(other._tagIoHandler)) {}
     Port(const Port&)                                = delete;
     auto            operator=(const Port&)           = delete;
     constexpr Port& operator=(Port&& other) noexcept = delete;
@@ -1289,6 +1289,44 @@ template<typename T, typename... Attributes>
 using PortIn = Port<T, PortType::STREAM, PortDirection::INPUT, Attributes...>;
 template<typename T, typename... Attributes>
 using PortOut = Port<T, PortType::STREAM, PortDirection::OUTPUT, Attributes...>;
+
+namespace port {
+inline constexpr std::size_t kMaxPorts = 64UZ; // per port list, as a client or a connection may size it; a block may size its own lists beyond
+}
+
+/// grows or shrinks a port list, new ports configured by `config`; its ports keep their connections, samples and tags in flight when the list moves,
+/// and a request that would drop a connected port is refused, leaving the list as it was
+template<typename TPort>
+[[nodiscard]] std::expected<void, Error> resizePorts(std::vector<TPort>& ports, std::size_t n, PortConfig config = {}) {
+    const auto dropped   = ports | std::views::drop(n);
+    const auto connected = std::ranges::find_if(dropped, [](const TPort& port) { return port.isConnected(); });
+    if (connected != dropped.end()) {
+        const std::size_t index = n + static_cast<std::size_t>(std::ranges::distance(dropped.begin(), connected));
+        return std::unexpected(Error(std::format("port {}#{} is connected: remove its edge before the list shrinks to {} ports", connected->metaInfo.name, index, n)));
+    }
+    while (ports.size() > n) { // not erase(): a port moves, but cannot be assigned
+        ports.pop_back();
+    }
+    ports.reserve(n);
+    while (ports.size() < n) {
+        ports.emplace_back(config);
+    }
+    return {};
+}
+
+/// sizes two port lists that hold one port each per channel alike, to the one `newSettings` names; a request that names both with different sizes is refused
+template<typename TPortA, typename TPortB>
+[[nodiscard]] std::expected<void, Error> resizePairedPorts(std::vector<TPortA>& a, std::string_view aName, std::vector<TPortB>& b, std::string_view bName, const property_map& newSettings) {
+    const bool aChanged = newSettings.contains(aName);
+    const bool bChanged = newSettings.contains(bName);
+    if (aChanged && bChanged && a.size() != b.size()) {
+        return std::unexpected(Error(std::format("{} ({}) and {} ({}) hold one port each per channel", aName, a.size(), bName, b.size())));
+    }
+    if (aChanged) {
+        return resizePorts(b, a.size());
+    }
+    return bChanged ? resizePorts(a, b.size()) : std::expected<void, Error>{};
+}
 
 using MsgPortIn  = Port<Message, PortType::MESSAGE, PortDirection::INPUT, DefaultMessageBuffer>;
 using MsgPortOut = Port<Message, PortType::MESSAGE, PortDirection::OUTPUT, DefaultMessageBuffer>;

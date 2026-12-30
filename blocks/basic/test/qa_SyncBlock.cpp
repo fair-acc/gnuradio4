@@ -2,7 +2,6 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/SyncBlock.hpp>
-#include <gnuradio-4.0/test/ApplySettings.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <format>
@@ -34,7 +33,7 @@ void runTest(const TestParams& par) {
 
     std::size_t nPorts = par.inValues.size();
 
-    property_map syncBlockParams = {{"n_ports", static_cast<gr::Size_t>(nPorts)}};
+    property_map syncBlockParams = {{"inputs", static_cast<gr::Size_t>(nPorts)}};
     if (par.maxHistorySize != 0) {
         syncBlockParams.insert_or_assign("max_history_size", par.maxHistorySize);
     }
@@ -207,22 +206,27 @@ const boost::ut::suite SyncBlockTests = [] {
             .expectedNSamples = 231'000});
     };
 
-    "a port count change of a connected SyncBlock is refused and keeps its ports"_test = [] {
+    "a SyncBlock's inputs and outputs grow together, and a shrink that would drop a connected input is refused"_test = [] {
         SyncBlock<float>   block;
         gr::PortOut<float> source;
-        gr::MsgPortIn      errors;
-        expect(block.msgOut.connect(errors).has_value());
         block.settings().init();
-        std::ignore = block.settings().applyStagedParameters();
-        expect(gr::testing::applySettings(block, {{"n_ports", gr::Size_t{2U}}}).empty());
-        expect(eq(block.inputs.size(), 2UZ)) << fatal;
-        expect(source.connect(block.inputs[0UZ]).has_value());
+        std::ignore      = block.settings().applyStagedParameters();
+        const auto apply = [&block](const gr::property_map& parameters) {
+            std::ignore = block.settings().set(parameters);
+            std::ignore = block.settings().activateContext();
+            return block.settings().applyStagedParameters().refusedParameters;
+        };
+        expect(apply({{"inputs", gr::Size_t{2U}}}).empty());
+        expect(eq(block.outputs.size(), 2UZ)) << fatal;
+        expect(source.connect(block.inputs[1UZ]).has_value());
 
-        expect(gr::testing::applySettings(block, {{"n_ports", gr::Size_t{3U}}}).empty());
-        expect(eq(block.n_ports.value, gr::Size_t{2U}));
-        expect(eq(block.inputs.size(), 2UZ));
-        expect(eq(block.outputs.size(), 2UZ));
-        expect(eq(errors.streamReader().available(), 1UZ));
+        expect(apply({{"outputs", gr::Size_t{3U}}}).empty());
+        expect(eq(block.inputs.size(), 3UZ));
+        expect(eq(block._nDroppedSamples.size(), 3UZ));
+
+        expect(apply({{"inputs", gr::Size_t{1U}}}).contains("inputs"));
+        expect(eq(block.inputs.size(), 3UZ));
+        expect(eq(block.outputs.size(), 3UZ));
     };
 };
 

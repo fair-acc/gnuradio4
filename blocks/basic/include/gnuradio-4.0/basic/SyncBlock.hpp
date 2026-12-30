@@ -128,12 +128,11 @@ Note: We assume that desynchronization should not exceed the buffer size of the 
     std::vector<gr::PortOut<T>>           outputs;
 
     // settings
-    Annotated<gr::Size_t, "n_ports", gr::Visible, gr::Doc<"variable number of in/out ports">, gr::Limits<1U, 32U>> n_ports          = 0U;
-    Annotated<gr::Size_t, "max_history_size", Doc<"Max size of history">>                                          max_history_size = 32000U; // should be less than actual buffer size (better < 80%)
-    Annotated<std::string, "filter", Doc<"trigger name filter">>                                                   filter           = "";
-    Annotated<std::uint64_t, "tolerance", Doc<"trigger time tolerance [ns]">>                                      tolerance        = 5ULL;
+    Annotated<gr::Size_t, "max_history_size", Doc<"Max size of history">>     max_history_size = 32000U; // should be less than actual buffer size (better < 80%)
+    Annotated<std::string, "filter", Doc<"trigger name filter">>              filter           = "";
+    Annotated<std::uint64_t, "tolerance", Doc<"trigger time tolerance [ns]">> tolerance        = 5ULL;
 
-    GR_MAKE_REFLECTABLE(SyncBlock, inputs, outputs, n_ports, max_history_size, filter, tolerance);
+    GR_MAKE_REFLECTABLE(SyncBlock, inputs, outputs, max_history_size, filter, tolerance);
 
     bool                     _isStreamSynchronized = false;
     std::vector<std::size_t> _nDroppedSamples{}; // number of dropped samples, to be sent with desynchronized tag
@@ -146,21 +145,11 @@ Note: We assume that desynchronization should not exceed the buffer size of the 
         std::size_t nPost; // number of post samples, sample with sync index is not included
     };
 
-    std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (newSettings.contains("n_ports")) {
-            if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<0UZ>(*this, newSettings, inputs); !fixed) {
-                return fixed;
-            }
-            if (std::expected<void, gr::Error> fixed = detail::checkFixedPortCount<0UZ>(*this, newSettings, outputs); !fixed) {
-                return fixed;
-            }
-            if (inputs.size() != n_ports.value) {
-                gr::log::info("{}: configuration changed: n_ports {} -> {}", this->name.value, oldSettings.value_or<gr::Size_t>("n_ports", gr::Size_t{0}), n_ports.value);
-                inputs.resize(n_ports);
-                outputs.resize(n_ports);
-                _nDroppedSamples.resize(n_ports, 0UZ);
-            }
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (std::expected<void, gr::Error> paired = resizePairedPorts(inputs, "inputs", outputs, "outputs", newSettings); !paired) {
+            return paired;
         }
+        _nDroppedSamples.resize(inputs.size(), 0UZ);
 
         if (newSettings.contains("max_history_size")) {
             // should be less than actual buffer size (better < 80%)

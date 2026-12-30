@@ -222,7 +222,7 @@ const boost::ut::suite<"Measure (IEEE 181-2011)"> _measure = [] {
         auto&                     sourceA = fixture.emplace<gr::testing::TagSource<float>>({{"values", low}, {"n_samples_max", gr::Size_t{6U}}, {"mark_tag", false}});
         auto&                     sourceB = fixture.emplace<gr::testing::TagSource<float>>({{"values", high}, {"n_samples_max", gr::Size_t{6U}}, {"mark_tag", false}});
         sourceA._tags.push_back({0UZ, gr::property_map{{std::string(gr::tag::kTriggerTime.key()), kStreamStart}, {std::string(gr::tag::kTriggerOffset.key()), 0.f}}});
-        auto& block = fixture.emplace<Measure<float, Quantity::rms>>({{"n_inputs", 2U}, {"length", 3U}, {"sample_rate", 1000.f}});
+        auto& block = fixture.emplace<Measure<float, Quantity::rms>>({{"in", 2U}, {"length", 3U}, {"sample_rate", 1000.f}});
         auto& sinkA = fixture.emplace<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
         auto& sinkB = fixture.emplace<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
         auto& tap   = fixture.emplace<EventTap>();

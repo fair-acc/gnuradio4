@@ -262,22 +262,21 @@ struct Case : Block<Case<T>, NoTagPropagation> {
 | unconnected | `active_branch`, a setting; a new one takes the next value |
 
 - the head takes the next value only once the selected branch has answered, so results keep the order of their values;
-- a branch outside [0, `n_branches`) stops the block with an error; with `select` unconnected and no branch named, the start is refused;
+- `out` and `next` hold one port per branch, two unless set, and are sized together, by a setting or by an edge to a port past the end of either;
+- a branch outside [0, branches) stops the block with an error; with `select` unconnected and no branch named, the start is refused;
 - the head ends once `in`, or a connected `select`, has ended and the last selected branch has answered;
-- a change of `n_branches` is refused while a branch's answer is awaited;
 - the tags on a value (its context, `ctx_time`) go with it into the branch and with its result.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     PortIn<T, Async, Optional>              in; // Optional: the head, not the framework, ends once its last value is back
     PortIn<gr::Size_t, Async, Optional>     select;
-    std::vector<PortIn<T, Async, Optional>> next;
-    std::vector<PortOut<T, Async>>          out;
+    std::vector<PortIn<T, Async, Optional>> next = std::vector<PortIn<T, Async, Optional>>(2UZ);
+    std::vector<PortOut<T, Async>>          out  = std::vector<PortOut<T, Async>>(2UZ);
     PortOut<T, Async>                       result;
 
-    Annotated<gr::Size_t, "branches", Doc<"number of branches, one `out#k` and one `next#k` each">, Visible>                                                                   n_branches    = 2U;
-    Annotated<gr::Size_t, "active branch", Doc<"branch of the running, else the last invocation, and with `select` unconnected the branch of each value; `n_branches`: none">> active_branch = 2U;
+    Annotated<gr::Size_t, "active branch", Doc<"branch of the running, else the last invocation, and with `select` unconnected the branch of each value; the branch count: none">> active_branch = 2U;
 
-    GR_MAKE_REFLECTABLE(Case, in, select, next, out, result, n_branches, active_branch);
+    GR_MAKE_REFLECTABLE(Case, in, select, next, out, result, active_branch);
 
     std::optional<std::size_t> _waitingOn; // the branch whose answer the head waits for
     property_map               _invocationTags;
@@ -288,25 +287,24 @@ struct Case : Block<Case<T>, NoTagPropagation> {
     }
 
     std::expected<void, gr::Error> start() {
-        if (!select.isConnected() && active_branch.value >= n_branches.value) {
-            return std::unexpected(gr::Error(std::format("`select` is not connected and active_branch {} names no branch of the {}: each value waits for the branch it names", active_branch.value, n_branches.value)));
+        if (!select.isConnected() && active_branch.value >= out.size()) {
+            return std::unexpected(gr::Error(std::format("`select` is not connected and active_branch {} names no branch of the {}: each value waits for the branch it names", active_branch.value, out.size())));
         }
         return {};
     }
 
     std::expected<void, gr::Error> settingsChanged(const property_map& oldSettings, const property_map& newSettings) {
-        if (n_branches.value == next.size()) {
+        if (!newSettings.contains("out") && !newSettings.contains("next")) {
             return {};
         }
-        if (_waitingOn) {
-            return std::unexpected(gr::Error(std::format("n_branches cannot change while the head waits for branch {} to answer", *_waitingOn)));
+        if (std::expected<void, gr::Error> paired = resizePairedPorts(out, "out", next, "next", newSettings); !paired) {
+            return paired;
         }
-        const auto oldBranchCount = oldSettings.value_or<gr::Size_t>("n_branches", static_cast<gr::Size_t>(next.size()));
-        const bool namedNone      = active_branch.value >= oldBranchCount && !gr::settings::changesValue(oldSettings, newSettings, "active_branch");
-        next.resize(n_branches.value);
-        out.resize(n_branches.value);
-        if (namedNone || active_branch.value >= n_branches.value) {
-            active_branch = n_branches.value;
+        const std::size_t branchCount    = out.size();
+        const auto        oldBranchCount = oldSettings.value_or<gr::Size_t>("out", static_cast<gr::Size_t>(branchCount));
+        const bool        namedNone      = active_branch.value >= oldBranchCount && !gr::settings::changesValue(oldSettings, newSettings, "active_branch");
+        if (namedNone || active_branch.value >= branchCount) {
+            active_branch = static_cast<gr::Size_t>(branchCount);
         }
         return {};
     }

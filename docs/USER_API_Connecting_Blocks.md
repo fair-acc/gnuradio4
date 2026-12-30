@@ -48,7 +48,7 @@ type mismatches produce runtime errors.
 
 ```cpp
 graph.connect(source, "out", sink, "in")                                          // block references
-    .and_then([&] { return graph.connect(source, "out#0", sink, "in#2"); })       // port collections
+    .and_then([&] { return graph.connect(source, "out#0", sink, "in#2"); })       // port lists: `in` grows to three ports if shorter
     .and_then([&] { return graph.connect(source, "out", sink, "in",
                                          {.minBufferSize = 4096UZ}); });          // with edge parameters
 
@@ -323,12 +323,12 @@ struct Error {
 
 ### Common failure modes
 
-| Error                   | Cause                                                              |
-| ----------------------- | ------------------------------------------------------------------ |
-| Block not in graph      | Connecting blocks not added via `emplaceBlock`                     |
-| Port name not found     | Typo or wrong port name (runtime only — compile-time catches this) |
-| Port type mismatch      | Source and destination port value types differ                     |
-| Port index out of range | `"out#5"` when only 3 ports exist                                  |
+| Error                   | Cause                                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| Block not in graph      | Connecting blocks not added via `emplaceBlock`                                       |
+| Port name not found     | Typo or wrong port name (runtime only — compile-time catches this)                   |
+| Port type mismatch      | Source and destination port value types differ                                       |
+| Port index out of range | `"out#5"` on a `std::array` of 3 ports, or past `gr::port::kMaxPorts` on a port list |
 
 The compile-time API (`connect<"out", "in">`) catches port name typos and type
 mismatches at compile time — prefer it for C++ code to eliminate an entire class of

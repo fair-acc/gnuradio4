@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
         std::println("{} channels as a {}: beams towards {} deg ({})", M, options.layout, options.directionsDeg, options.beamformer);
         return runGraph([&](std::string_view domain) -> std::expected<gr::Graph, std::string> {
             gr::Graph graph;
-            auto&     frames = graph.emplaceBlock<gr::basic::StreamsToTensor<float>>({{"n_ports", gr::Size_t(M)}, {"size", gr::Size_t(1024)}, {"stride", gr::Size_t(512)}, {"compute_domain", std::string(domain)}});
+            auto&     frames = graph.emplaceBlock<gr::basic::StreamsToTensor<float>>({{"in", gr::Size_t(M)}, {"size", gr::Size_t(1024)}, {"stride", gr::Size_t(512)}, {"compute_domain", std::string(domain)}});
             if (const auto connected = gr::testing::connectMicrophones(graph, frames, options.device, M, kRate); !connected) {
                 return std::unexpected(connected.error());
             }

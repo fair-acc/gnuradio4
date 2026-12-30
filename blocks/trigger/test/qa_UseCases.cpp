@@ -104,10 +104,10 @@ const boost::ut::suite<"use case #1: per-channel triggers, one coincidence, one 
                                  {"window", 0.012},                                                                                               //
                                  {"holdoff", 0.050},                                                                                              //
                                  {"trigger_name", std::string("all channels")}});
-        auto&                     recorder     = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", static_cast<gr::Size_t>(kChannels)}, //
-                                    {"n_pre", kPre},                                                                                             //
-                                    {"n_post", kPost},                                                                                           //
-                                    {"history", 0.3f},                                                                                           //
+        auto&                     recorder     = fixture.emplace<MultiChannelRecorder<float>>({{"in", static_cast<gr::Size_t>(kChannels)}, //
+                                    {"n_pre", kPre},                                                                                       //
+                                    {"n_post", kPost},                                                                                     //
+                                    {"history", 0.3f},                                                                                     //
                                     {"sample_rate", kSampleRate}});
         auto&                     sets         = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         auto&                     triggerLog   = fixture.emplace<EventTap>();
@@ -278,7 +278,7 @@ struct Outcome {
     std::vector<CollectingSink<gr::DataSet<float>>*> sinks;
     for (const Channel& channel : channels) {
         auto& source   = fixture.emplace<MarbleSource<float>>({{"script", channel.script()}, {"sample_values", channel.values()}, {"sample_tags", channel.tags()}});
-        auto& recorder = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"trigger_pre", std::uint64_t{1'000'000U}}, {"trigger_post", std::uint64_t{1'000'000U}}, {"sample_rate", channel.rate}, {"history", 0.02f}});
+        auto& recorder = fixture.emplace<MultiChannelRecorder<float>>({{"in", 1U}, {"trigger_pre", std::uint64_t{1'000'000U}}, {"trigger_post", std::uint64_t{1'000'000U}}, {"sample_rate", channel.rate}, {"history", 0.02f}});
         auto& sink     = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         boost::ut::expect(fixture.graph.connect(source, gr::PortDefinition{std::string("out")}, recorder, gr::PortDefinition{std::string("in#0")}).has_value());
         boost::ut::expect(fixture.graph.connect(script, gr::PortDefinition{std::string("evtOut")}, recorder, gr::PortDefinition{std::string("evtIn")}).has_value());
@@ -366,7 +366,7 @@ const boost::ut::suite<"use case #2: multi-rate acquisition on one clock, replay
             });
             auto&         spent    = fixture.emplace<MarbleSink<float>>({{"sample_values", stepValues}, {"sample_tags", watched.tags()}});
             auto&         stream   = fixture.emplace<MarbleSource<float>>({{"script", recorded.script()}, {"sample_values", recorded.values()}, {"sample_tags", recorded.tags()}});
-            auto&         recorder = fixture.emplace<MultiChannelRecorder<float>>({{"n_inputs", 1U}, {"trigger_pre", std::uint64_t{1'000'000U}}, {"trigger_post", std::uint64_t{1'000'000U}}, {"sample_rate", 2000.f}, {"history", 0.02f}});
+            auto&         recorder = fixture.emplace<MultiChannelRecorder<float>>({{"in", 1U}, {"trigger_pre", std::uint64_t{1'000'000U}}, {"trigger_post", std::uint64_t{1'000'000U}}, {"sample_rate", 2000.f}, {"history", 0.02f}});
             auto&         sets     = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
             boost::ut::expect(fixture.connect<"out", "in">(step, trigger).has_value());
             boost::ut::expect(fixture.connect<"out", "in">(trigger, spent).has_value());
