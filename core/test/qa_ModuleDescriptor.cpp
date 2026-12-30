@@ -129,7 +129,7 @@ const boost::ut::suite<"module ABI fingerprint"> abiTests = [] {
         expect(!magicResult.has_value());
         expect(magicResult.error().message.find("no GR4 module descriptor") != std::string::npos) << magicResult.error().message;
 
-        for (const std::uint32_t wrongVersion : {1U, kDescriptorLayoutVersion + 1U}) {
+        for (const std::uint32_t wrongVersion : {0U, kDescriptorLayoutVersion + 1U}) {
             Descriptor wrongLayout    = descriptorWith(nullptr);
             wrongLayout.layoutVersion = wrongVersion;
             const auto layoutResult   = checkAbi(wrongLayout);

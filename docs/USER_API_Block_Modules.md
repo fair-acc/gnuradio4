@@ -308,6 +308,28 @@ The reader accepts either encoding, but one file uses one: a file that mixes pla
 The cap of `kMaxMetadataSize` holds for the stored bytes and, separately, for the inflated bytes, so a small frame cannot expand beyond it; a frame that does not inflate within the cap is refused.
 Measured for the Trigger plugin: the section shrinks from 211,262 to 62,176 bytes, the plugin file by 0.09 %.
 
+## Graphs attached to a block type
+
+A block header can attach flow-graph files (`.grc`) to its type, so that a registry user, for example a remote GUI, can fetch the examples, tests or benchmarks of a block by its type name.
+
+### TL;DR
+
+```cpp
+GR_REGISTER_BLOCK(gr::basic::Repeat, [T], [ float, double ])
+GR_BLOCK_GRAPH(gr::basic::Repeat, gr::module::GraphRole::Example, "Repeat.grc") // path relative to this header
+
+const gr::BlockRegistry::Snapshot snapshot = gr::globalBlockRegistry().snapshot();
+if (const gr::module::InstanceEntry* entry = snapshot.entry("gr::basic::Repeat<float32>", gr::BlockRegistry::EntryKind::block)) {
+    for (const gr::module::GraphFacts& graph : entry->facts->graphs) {
+        const std::expected<std::string, gr::Error> yaml = gr::module::graphYaml(graph);
+    }
+}
+```
+
+The macro is written once per block template, one line each, with the role `Example`, `Test` or `Benchmark`.
+The registry stores the file gzip-compressed; the `RegistryTypeFacts` reply carries `graphs`, a list of `role`, `name` and `yaml`.
+Only `GR_REGISTER_BLOCK` types carry graphs, and plugin metadata (`.gr4meta`) does not list them.
+
 ## Flow-graph files
 
 A `.grc` file lists the modules it needs in `requires:`.

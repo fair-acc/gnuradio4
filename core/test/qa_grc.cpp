@@ -1276,7 +1276,7 @@ std::expected<BlockModel*, Error> createDetacher(const module::CreateContext& co
     return module::createBlock<Detacher>(context, parameters);
 }
 
-constexpr std::array<module::InstanceEntry, 1>                  kDetacherEntries{module::InstanceEntry{"detacher::Detacher", meta::type_name<Detacher>(), &createDetacher}};
+constexpr std::array<module::InstanceEntry, 1>                  kDetacherEntries{module::InstanceEntry{.name = "detacher::Detacher", .typeName = meta::type_name<Detacher>(), .create = &createDetacher, .facts = &module::kTypeFacts<Detacher>}};
 constexpr std::array<std::span<const module::InstanceEntry>, 1> kDetacherUnits{std::span<const module::InstanceEntry>{kDetacherEntries}};
 constexpr module::Tables                                        kDetacherTables{kDetacherUnits, {}, {}};
 constexpr module::Descriptor                                    kDetacherDescriptor = module::makeDescriptor("detacher", "1.0.0", "LGPL-3.0-or-later", kDetacherTables);

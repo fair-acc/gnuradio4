@@ -40,6 +40,29 @@ inline constexpr std::string_view kOrigin      = "origin";   ///< module map: `b
 inline constexpr std::string_view kVersions    = "versions"; ///< module map: one map per attached version and per available plugin file
 inline constexpr std::string_view kPinned      = "pinned";   ///< `SetModuleEnabled` request: true pins the attached or chosen version; version map: it is visible by a pin
 inline constexpr std::string_view kUri         = "uri";      ///< `SetModuleEnabled` request on Emscripten: the side module to attach, under an allowed origin
+
+// `RegistryTypeFacts` reply, a type's `TypeFacts`: an absent list or text is not stated, as for a YAML bundle, which states no ports or settings
+inline constexpr std::string_view kSettings          = "settings";           ///< the settings the type declares, one map each
+inline constexpr std::string_view kInheritedSettings = "inherited_settings"; ///< the settings every block inherits from gr::Block
+inline constexpr std::string_view kName              = "name";               ///< setting and port map
+inline constexpr std::string_view kValueType         = "type";               ///< setting and port map: the portable value type; `enum` for an enum
+inline constexpr std::string_view kEnumType          = "enum_type";
+inline constexpr std::string_view kEnumValues        = "enum_values";
+inline constexpr std::string_view kDocumentation     = "documentation";
+inline constexpr std::string_view kUnit              = "unit";
+inline constexpr std::string_view kVisible           = "visible";
+inline constexpr std::string_view kMin               = "min"; ///< setting map: in the setting's type, absent: no limit
+inline constexpr std::string_view kMax               = "max";
+inline constexpr std::string_view kStream            = "stream"; ///< port map: false for a message port
+inline constexpr std::string_view kSynchronous       = "synchronous";
+inline constexpr std::string_view kOptional          = "optional";
+inline constexpr std::string_view kSize              = "size"; ///< port map of a port list: its ports, 0 for a list sized at run time
+inline constexpr std::string_view kGlyph             = "glyph";
+inline constexpr std::string_view kOutline           = "outline";
+inline constexpr std::string_view kShape             = "shape";
+inline constexpr std::string_view kDrawable          = "Drawable"; ///< a map of `Category` and `Toolkit`
+inline constexpr std::string_view kGraphs            = "graphs";   ///< the type's flow graphs, one map of `role`, `name` and `yaml` each
+inline constexpr std::string_view kRole              = "role";     ///< graph map: `Example`, `Test` or `Benchmark`
 } // namespace key
 
 struct ModuleVersion {

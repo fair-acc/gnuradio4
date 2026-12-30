@@ -1168,8 +1168,7 @@ const boost::ut::suite<"Annotations"> _drawableAnnotations = [] {
         struct LocalTestBlock : gr::Block<LocalTestBlock> {
             void processOne() {}
         };
-        auto testBlock = gr::BlockWrapper<LocalTestBlock>();
-        expect(!testBlock.metaInformation().contains("Drawable")) << "not drawable";
+        expect(gr::module::kTypeFacts<LocalTestBlock>.drawableCategory == gr::UICategory::None) << "not drawable";
     };
 
     "drawable"_test = [] {
@@ -1177,13 +1176,7 @@ const boost::ut::suite<"Annotations"> _drawableAnnotations = [] {
             gr::work::Status draw() { return gr::work::Status::OK; }
             void             processOne() {}
         };
-        auto testBlock = gr::BlockWrapper<LocalTestBlock>();
-        expect(testBlock.metaInformation().contains("Drawable")) << "drawable";
-        const auto& drawableConfigMap = gr::test::getValueOrFail<gr::property_map>(testBlock.metaInformation().find_value("Drawable").value());
-        expect(drawableConfigMap.contains("Category"));
-        expect(eq(gr::test::getValueOrFail<std::string>(drawableConfigMap.find_value("Category").value()), "Toolbar"s));
-        expect(drawableConfigMap.contains("Toolkit"));
-        expect(eq(gr::test::getValueOrFail<std::string>(drawableConfigMap.find_value("Toolkit").value()), "console"s));
+        expect(gr::module::kTypeFacts<LocalTestBlock>.drawableCategory == gr::UICategory::Toolbar && eq(gr::module::kTypeFacts<LocalTestBlock>.drawableToolkit, std::string_view("console"))) << "its type states the drawable's category and toolkit";
     };
 
     "ui_constraints"_test = [] {

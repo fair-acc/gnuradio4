@@ -17,6 +17,7 @@
 namespace gr::basic {
 
 GR_REGISTER_BLOCK(gr::basic::Repeat, [T], [ uint8_t, int16_t, int32_t, float, double, std::complex<float>, std::complex<double> ])
+GR_BLOCK_GRAPH(gr::basic::Repeat, gr::module::GraphRole::Example, "Repeat.grc")
 
 template<typename T>
 requires std::is_arithmetic_v<T> || meta::complex_like<T>

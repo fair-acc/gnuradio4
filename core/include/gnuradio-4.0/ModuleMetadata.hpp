@@ -67,16 +67,6 @@ namespace detail {
 template<typename T, std::size_t kIdx>
 using SettingType = unwrap_if_wrapped_t<std::remove_cvref_t<refl::data_member_type<T, kIdx>>>;
 
-/// the portable name of a type, with `std::string` and `std::pmr::string` both written `string`
-template<typename T>
-constexpr std::string_view portableName() {
-    if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, std::pmr::string>) {
-        return "string";
-    } else {
-        return meta::type_name<T>();
-    }
-}
-
 constexpr void appendInteger(std::string& out, std::integral auto value) {
     std::array<char, std::numeric_limits<decltype(value)>::digits10 + 2> text{}; // the digits and a sign
     const std::to_chars_result                                           written = std::to_chars(text.data(), text.data() + text.size(), value);
@@ -97,7 +87,7 @@ constexpr void appendIntegralLimit(std::string& out, std::string_view key, TValu
     }
 }
 
-/// the same condition as `settings::publishLimits`: a range that is neither empty nor the whole type
+/// the same condition as `settings::limitsOf`: a range that is neither empty nor the whole type
 template<typename TLimits>
 constexpr void appendLimits(std::string& out) {
     using Value = typename TLimits::ValueType;
@@ -145,7 +135,7 @@ constexpr void appendPortTypes(std::string& out, meta::typelist<TPorts...>) {
         [&] {
             out += first ? "" : ", ";
             first = false;
-            out += portableName<typename TPorts::inner_value_type>();
+            out += settings::portableTypeName<typename TPorts::inner_value_type>();
             appendPortSuffix<TPorts>(out);
         }(),
         ...);
@@ -180,7 +170,7 @@ template<typename TBlock, std::size_t kIdx>
 constexpr void appendSetting(std::string& out) {
     using RawType         = std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>;
     using Type            = SettingType<TBlock, kIdx>;
-    const auto& published = CtxSettings<TBlock>::template kPublished<kIdx>;
+    const auto& published = CtxSettings<TBlock>::template kFacts<kIdx>;
 
     out += "      - name: ";
     appendYamlString(out, published.name);
@@ -203,7 +193,7 @@ constexpr void appendSetting(std::string& out) {
         out += "]\n";
     } else {
         out += "        type: ";
-        appendYamlString(out, portableName<Type>());
+        appendYamlString(out, settings::portableTypeName<Type>());
         out += '\n';
     }
     if constexpr (AnnotatedType<RawType>) {
@@ -239,7 +229,7 @@ constexpr void appendFamilyFacts(std::string& out, std::string_view firstRegiste
     appendYamlString(out, detail::instanceOf(firstRegisteredName));
     out += '\n';
     if constexpr (!SchedulerLike<TFirst> && !SubGraphLike<TFirst>) {
-        if constexpr (requires { typename TFirst::Description; }) {
+        if constexpr (GR_ENABLE_BLOCK_DOCS && requires { typename TFirst::Description; }) {
             out += "    description: ";
             appendYamlString(out, TFirst::Description::value.view());
             out += '\n';
@@ -304,9 +294,9 @@ constexpr void appendInstanceFacts(std::string& out, std::span<const std::string
                     if constexpr (!std::is_same_v<detail::SettingType<TInstances, kI>, detail::SettingType<TFamilyFirst, kI>> && !std::is_enum_v<detail::SettingType<TInstances, kI>>) {
                         out += hasTypes ? ", " : "        types: {";
                         hasTypes = true;
-                        out += CtxSettings<TFamilyFirst>::template kPublished<kI>.name;
+                        out += CtxSettings<TFamilyFirst>::template kFacts<kI>.name;
                         out += ": ";
-                        appendYamlString(out, detail::portableName<detail::SettingType<TInstances, kI>>());
+                        appendYamlString(out, settings::portableTypeName<detail::SettingType<TInstances, kI>>());
                     }
                 });
                 out += hasTypes ? "}\n" : "";

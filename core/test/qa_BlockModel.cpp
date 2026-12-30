@@ -192,12 +192,8 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         expect(!dynBlock.hasAsyncOutputPorts());
     };
 
-    "settings/metaInformation/uiConstraints getters & setters"_test = [] {
+    "settings/uiConstraints getters & setters"_test = [] {
         BlockWrapper<SimpleBlock> dynBlock;
-
-        expect(!dynBlock.metaInformation().contains("answer"));
-        dynBlock.metaInformation()["answer"] = 42;
-        expect(eq(gr::test::getValueOrFail<int>(dynBlock.metaInformation().find_value("answer").value()), 42));
 
         expect(dynBlock.uiConstraints().empty());
         dynBlock.uiConstraints()["x-position"] = 3.0f;

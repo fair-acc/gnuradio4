@@ -73,7 +73,7 @@ const boost::ut::suite TagTests = [] {
         auto& sink = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "SampleGeneratorSink"}});
 
         auto& uiSink = testGraph.emplaceBlock<testing::ImChartMonitor<float>>({{"name", "BasicImChartSink"}});
-        expect(uiSink.meta_information.value.contains("Drawable")) << "drawable";
+        expect(gr::module::kTypeFacts<testing::ImChartMonitor<float>>.drawableCategory != UICategory::None) << "drawable";
 
         expect(testGraph.connect<"out", "clk">(clockSrc, funcGen).has_value());
         expect(testGraph.connect<"out", "in">(funcGen, sink).has_value());

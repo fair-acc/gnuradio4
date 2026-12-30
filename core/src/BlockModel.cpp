@@ -88,38 +88,9 @@ property_map serializeBlockImpl(const std::shared_ptr<BlockModel>& block, int fl
     result.emplace(serialization_fields::kBlockId, std::string(snapshot.registeredName(block->typeName())));
     result.emplace(serialization_fields::kBlockUniqueName, std::string(block->uniqueName()));
     result.emplace(serialization_fields::kBlockName, std::string(block->name()));
-    result.emplace(serialization_fields::kBlockCategory, std::string(gr::meta::enumName(block->blockCategory()).value_or("")));
-
-    if (!block->metaInformation().empty()) {
-        result.emplace(serialization_fields::kBlockMetaInformation, block->metaInformation());
-    }
 
     if (flags & BlockSerializationFlags::Settings) {
         serializeBlockSettings(result, *block, flags);
-    }
-
-    if (flags & BlockSerializationFlags::Icon) {
-        const auto isOwnType = [typeName = block->typeName()](const module::InstanceEntry& entry) { return entry.typeName == typeName; };
-        auto       entries   = snapshot.blocks();
-        const auto it        = std::ranges::find_if(entries, isOwnType);
-        const bool isFound   = it != std::ranges::end(entries);
-        if (isFound && !(isInertSvg((*it).glyph) && isSquareGlyph((*it).glyph) && isInertSvg((*it).outline))) [[unlikely]] { // an entry not made by gr::BlockIcon, as a plugin may hand-build one
-            log::warning("block type '{}': its icon SVG fails gr::isInertSvg or gr::isSquareGlyph and is left out of its serialised data", block->typeName());
-        } else if (isFound) {
-            const module::InstanceEntry& entry = *it;
-            property_map                 icon;
-            if (!entry.glyph.empty()) {
-                icon.emplace("glyph", std::string(entry.glyph));
-            }
-            if (!entry.outline.empty()) {
-                icon.emplace("outline", std::string(entry.outline));
-            } else if (entry.shape != BlockShape::rectangle) {
-                icon.emplace("shape", std::string(gr::meta::enumName(entry.shape).value_or("")));
-            }
-            if (!icon.empty()) {
-                result.emplace("icon", std::move(icon));
-            }
-        }
     }
 
     if (flags & BlockSerializationFlags::Ports) {
@@ -176,6 +147,10 @@ property_map serializeBlock(const std::shared_ptr<BlockModel>& block, int flags,
 
             subgraphMap.insert_or_assign(std::string_view{"exported_ports"}, std::move(exportedPortsData));
             map.insert_or_assign(std::string_view{"graph"}, std::move(subgraphMap));
+        }
+        if (flags & BlockSerializationFlags::Ports) { // `exported_ports` names a member by its name, which two members may share
+            map.insert_or_assign(std::string_view{"exportedInputPorts"}, block->exportedInputPorts());
+            map.insert_or_assign(std::string_view{"exportedOutputPorts"}, block->exportedOutputPorts());
         }
 
         if (const auto* schedulerModel = gr::scheduler::detail::asSchedulerModel(*block); schedulerModel != nullptr) {

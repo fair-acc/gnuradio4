@@ -681,27 +681,14 @@ const boost::ut::suite MessagesTests = [] {
             expectSingleErrorReply("Get on ResetDefaults");
         };
 
-        "meta-information and UI constraints can be read"_test = [&] {
-            emit<Get>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
-            process();
-            expect(eq(fromBlock.streamReader().available(), 1UZ)) << "no reply to MetaInformation";
-            expect(gr::message::data(consumeFirstReply(fromBlock)).has_value());
-
+        "UI constraints can be read"_test = [&] {
             emit<Get>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
             process();
             expect(eq(fromBlock.streamReader().available(), 1UZ)) << "no reply to UiConstraints";
             expect(gr::message::data(consumeFirstReply(fromBlock)).has_value());
         };
 
-        "meta-information is read-only and unknown commands are rejected"_test = [&] {
-            emit<Set>(toBlock, {{"key", "value"}}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
-            process();
-            expectSingleErrorReply("Set on MetaInformation");
-
-            emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
-            process();
-            expectSingleErrorReply("Disconnect on MetaInformation");
-
+        "a read-only property refuses Set, and unknown commands are rejected"_test = [&] {
             emit<Disconnect>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
             process();
             expectSingleErrorReply("Disconnect on UiConstraints");
@@ -739,7 +726,7 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "subscribing to any registered property registers the client and the last unsubscribe removes the property's entry"_test = [&] {
-            for (const char* endpoint : {block::property::kLifeCycleState, block::property::kSetting, block::property::kStagedSetting, block::property::kMetaInformation, block::property::kUiConstraints, block::property::kEcho, block::property::kSettingsCtx}) {
+            for (const char* endpoint : {block::property::kLifeCycleState, block::property::kSetting, block::property::kStagedSetting, block::property::kUiConstraints, block::property::kEcho, block::property::kSettingsCtx}) {
                 emit<Subscribe>(toBlock, {}, {.endpoint = endpoint, .serviceName = "", .clientRequestID = "client#1"});
                 process();
                 expect(eq(fromBlock.streamReader().available(), 0UZ)) << std::format("subscribing to {} does not reply", endpoint);
@@ -755,10 +742,10 @@ const boost::ut::suite MessagesTests = [] {
         };
 
         "subscribing without a client id registers nobody"_test = [&] {
-            emit<Subscribe>(toBlock, {}, {.endpoint = block::property::kMetaInformation, .serviceName = ""});
+            emit<Subscribe>(toBlock, {}, {.endpoint = block::property::kUiConstraints, .serviceName = ""});
             process();
             expect(eq(fromBlock.streamReader().available(), 0UZ));
-            const auto it = unitTestBlock.propertySubscriptions.find(block::property::kMetaInformation);
+            const auto it = unitTestBlock.propertySubscriptions.find(block::property::kUiConstraints);
             expect(it == unitTestBlock.propertySubscriptions.end() || it->second.empty());
         };
     };

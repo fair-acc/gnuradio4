@@ -295,6 +295,8 @@ if(GR_EMBEDDED_BUILD AND (GR_USE_ADAPTIVE_CPP OR EMSCRIPTEN))
   )
 endif()
 option(GR_ENABLE_RTTI "Compile with run-time type information, which consumers inherit" ON)
+option(GR_ENABLE_BLOCK_DOCS
+       "Keep the descriptions, setting documentation and icon SVGs of block types in their registry facts" ON)
 option(GR_ENABLE_EXCEPTIONS
        "Compile with exceptions, which consumers inherit; OFF leaves out the modules and tests that report by throwing"
        ON)

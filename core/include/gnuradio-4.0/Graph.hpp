@@ -51,6 +51,7 @@ inline const char* const kGraphInspected = "GraphInspected";
 
 inline const char* const kRegistryBlockTypes     = "RegistryBlockTypes";
 inline const char* const kRegistrySchedulerTypes = "RegistrySchedulerTypes";
+inline const char* const kRegistryTypeFacts      = "RegistryTypeFacts";
 
 inline const char* const kSubgraphExportPort   = "SubgraphExportPort";
 inline const char* const kSubgraphExportedPort = "SubgraphExportedPort";
@@ -305,7 +306,6 @@ public:
             }
         }
 
-        updateMetaInformation();
         return {};
     }
 
@@ -351,12 +351,6 @@ private:
         }
 
         return portDirection == PortDirection::INPUT ? block.value()->dynamicInputPort(portName) : block.value()->dynamicOutputPort(portName);
-    }
-
-    void updateMetaInformation() {
-        auto& info = this->metaInformation();
-        info.insert_or_assign(std::string_view{"exportedInputPorts"}, exportedInputPorts());
-        info.insert_or_assign(std::string_view{"exportedOutputPorts"}, exportedOutputPorts());
     }
 };
 
@@ -1184,6 +1178,8 @@ property_map           blockTypes(const BlockRegistry& registry);
 property_map           schedulerTypes(const BlockRegistry& registry);
 std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message request);
 std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request);
+/// the `TypeFacts` of the block or scheduler type the request's `type` names, as the payload of `RegistryTypeFacts`, keys `gr::module::key`
+std::optional<Message> describeType(const BlockRegistry& registry, Message request);
 } // namespace graph
 
 /*******************************************************************************************************/

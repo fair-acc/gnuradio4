@@ -89,7 +89,6 @@ void BlockBase::initStandardPropertyCallbacks() noexcept {
     add(block::property::kActiveContext, &BlockBase::propertyCallbackActiveContext);
     add(block::property::kSettingsCtx, &BlockBase::propertyCallbackSettingsCtx);
     add(block::property::kSettingsContexts, &BlockBase::propertyCallbackSettingsContexts);
-    add(block::property::kMetaInformation, &BlockBase::propertyCallbackMetaInformation);
     add(block::property::kUiConstraints, &BlockBase::propertyCallbackUiConstraints);
 }
 
@@ -383,15 +382,6 @@ std::optional<Message> BlockBase::propertyCallbackSettingsContexts(Message messa
         }
 
         return toReply(message, property_map{{message::key::kContexts, std::move(contexts)}, {message::key::kTimes, std::move(times)}});
-    }
-
-    return unsupportedCommand(*this, message);
-}
-
-std::optional<Message> BlockBase::propertyCallbackMetaInformation(Message message) {
-    using enum gr::message::Command;
-    if (message::cmd(message) == Get) {
-        return toReply(message, cbMetaInformation());
     }
 
     return unsupportedCommand(*this, message);

@@ -205,7 +205,7 @@ const boost::ut::suite SettingsTests = [] {
         expect(eq(block1.settings().getNStoredParameters(), 1UZ));
         auto ret1 = block1.settings().set({{"unknown", "random value"}});
         expect(eq(ret1.size(), 1U)) << "setting one unknown parameter";
-        expect(eq(static_cast<property_map>(block1.meta_information).value_or<std::string>("unknown", std::string{}), "random value"sv)) << "setting one unknown parameter";
+        expect(!block1.settings().get("unknown").has_value()) << "an unknown parameter is refused, not stored";
         expect(eq(block1.settings().getNStoredParameters(), 1UZ));
 
         expect(not block1.settings().changed());
@@ -344,8 +344,6 @@ const boost::ut::suite SettingsTests = [] {
             expect(eq(block.settings().get().size(), 18UL));
             expect(eq(block.scaling_factor, 1.f));
             expect(eq(gr::test::getValueOrFail<float>(*block.settings().get("scaling_factor")), 1.f));
-            expect(eq(gr::test::getValueOrFail<std::vector<std::string>>(block.meta_information.value.find_value("test_enum_setting::enum_values").value()), std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"}));
-            expect(eq(gr::test::getValueOrFail<std::vector<std::string>>(block.meta_information.value.find_value("annotated_test_enum_setting::enum_values").value()), std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"}));
         };
 
         "with init parameter via graph"_test = [] {
@@ -483,8 +481,6 @@ const boost::ut::suite SettingsTests = [] {
         expect(not wrapped1.uniqueName().empty()) << "unique name";
         expect(wrapped1.settings().set({{gr::tag::kContext.shortKey(), "a string"}}).empty()) << "successful set returns empty map";
         expect(eq(wrapped1.settings().getNStoredParameters(), 1UZ)); // new parameters added, but old parameters removed
-        wrapped1.metaInformation().insert_or_assign("key", "value");
-        expect(eq(wrapped1.metaInformation().find_value("key").value().value_or(std::string_view()), "value"sv)) << "BlockModel meta-information";
 
         // via constructor
         auto wrapped2 = BlockWrapper<SettingsChangeRecorder<float>>({{"name", "test_name"}});
@@ -496,8 +492,6 @@ const boost::ut::suite SettingsTests = [] {
         expect(not wrapped2.uniqueName().empty()) << "unique name";
         expect(wrapped2.settings().set({{gr::tag::kContext.shortKey(), "a string"}}).empty()) << "successful set returns empty map";
         expect(eq(wrapped2.settings().getNStoredParameters(), 1UZ)); // new parameters added, but old parameters removed
-        wrapped2.metaInformation().insert_or_assign("key", "value");
-        expect(eq(wrapped2.metaInformation().find_value("key").value().value_or(std::string_view()), "value"sv)) << "BlockModel meta-information";
     };
 
     "basic ui constraints test"_test = []() {
@@ -750,7 +744,7 @@ const boost::ut::suite AnnotationTests = [] {
         const SettingsChangeRecorder<float>& block     = testGraph.emplaceBlock<SettingsChangeRecorder<float>>({{"scaling_factor", std::string("not a number")}, {"not_a_setting_here", 1.0}});
 
         expect(eq(block.scaling_factor.value, reference.scaling_factor.value));
-        expect(eq(block.meta_information.value.value_or<double>("not_a_setting_here", 0.0), 1.0)) << "an unknown key is kept as meta-information";
+        expect(!block.settings().get("not_a_setting_here").has_value()) << "an unknown key is refused, not stored";
     };
 
     "loading settings from a property_map reports the values it could not apply"_test = [] {
@@ -762,42 +756,37 @@ const boost::ut::suite AnnotationTests = [] {
         expect(loaded.error().message.contains("scaling_factor")) << loaded.error().message;
     };
 
-    "settings::metaInformation reads back what a block publishes of each kind of setting"_test = [] {
-        Graph                                testGraph;
-        const SettingsChangeRecorder<float>& block     = testGraph.emplaceBlock<SettingsChangeRecorder<float>>();
-        const property_map&                  published = block.meta_information.value;
+    "a type's facts state each kind of its own settings: documentation, unit, visibility, limits in the setting's type and enum values"_test = [] {
+        const std::span<const settings::SettingFacts> facts  = CtxSettings<SettingsChangeRecorder<float>>::kSettingFacts<false>;
+        const auto                                    factOf = [&facts](std::string_view name) {
+            const auto it = std::ranges::find(facts, name, &settings::SettingFacts::name);
+            expect(fatal(it != facts.end())) << name;
+            return *it;
+        };
 
-        const settings::SettingMetaInformation scaling = settings::metaInformation(published, "scaling_factor");
-        expect(eq(scaling.description, "scaling factor"sv) && eq(scaling.documentation, "y = a * x"sv) && eq(scaling.unit, "As"sv));
-        expect(scaling.visible == std::optional{false}) << "expert setting hidden by default";
-        expect(scaling.min.is_monostate() && scaling.max.is_monostate()) << "no limits, none read";
+        const settings::SettingFacts scaling = factOf("scaling_factor");
+        expect(eq(scaling.valueType, "float32"sv) && eq(scaling.unit, "As"sv) && !scaling.visible) << "an expert setting, hidden by default";
+        expect(!GR_ENABLE_BLOCK_DOCS || (eq(scaling.description, "scaling factor"sv) && eq(scaling.documentation, "y = a * x"sv)));
+        expect(std::holds_alternative<std::monostate>(scaling.min) && std::holds_alternative<std::monostate>(scaling.max)) << "no limits";
 
-        const settings::SettingMetaInformation rate = settings::metaInformation(published, "sample_rate");
-        expect(eq(gr::test::getValueOrFail<float>(rate.min), 0.f)) << "a limit in the setting's own type";
-        expect(eq(gr::test::getValueOrFail<float>(rate.max), static_cast<float>(std::numeric_limits<int64_t>::max())));
+        const settings::SettingFacts rate = factOf("sample_rate");
+        expect(rate.min == settings::SettingFacts::Limit{0.0}) << "a limit in the setting's own type";
+        expect(rate.max == settings::SettingFacts::Limit{static_cast<double>(static_cast<float>(std::numeric_limits<int64_t>::max()))}) << "an int64_t limit rounded to float, the setting's type";
 
-        const settings::SettingMetaInformation plainEnum = settings::metaInformation(published, "test_enum_setting");
-        expect(plainEnum.enumValues == std::vector<std::string>{"TEST_STATE1", "TEST_STATE2", "TEST_STATE3"});
-        expect(!plainEnum.enumType.empty());
-        expect(plainEnum.description.empty() && !plainEnum.visible.has_value()) << "a plain enum publishes its values only";
+        for (const std::string_view enumSetting : {"test_enum_setting"sv, "annotated_test_enum_setting"sv}) {
+            const settings::SettingFacts named = factOf(enumSetting);
+            expect(std::ranges::equal(named.enumValues, std::array{"TEST_STATE1"sv, "TEST_STATE2"sv, "TEST_STATE3"sv}) && !named.enumType.empty()) << enumSetting;
+        }
+        expect(factOf("test_enum_setting").description.empty() && factOf("test_enum_setting").unit.empty()) << "a plain enum states its values only";
 
-        const settings::SettingMetaInformation unknown = settings::metaInformation(published, "no_such_setting");
-        expect(unknown.description.empty() && !unknown.visible.has_value() && unknown.min.is_monostate() && unknown.enumValues.empty());
+        const auto isCommon = [](const settings::SettingFacts& fact) { return fact.name == "compute_domain"; };
+        expect(std::ranges::none_of(facts, isCommon) && std::ranges::any_of(gr::module::inheritedSettingFacts(), isCommon)) << "the settings of gr::Block are stated once, not per type";
     };
 
     "basic node annotations"_test = [] {
         Graph                          testGraph;
         SettingsChangeRecorder<float>& block = testGraph.emplaceBlock<SettingsChangeRecorder<float>>();
         expect(gr::blockDescription<SettingsChangeRecorder<float>>().find(std::string_view(SettingsChangeRecorder<float>::Description::value)) != std::string_view::npos);
-        expect(eq(block.meta_information.value.value_or<std::string>("description", std::string()), std::string(SettingsChangeRecorder<float>::Description::value))) << "type-erased block description";
-        expect(eq(block.meta_information.value.value_or<std::string>("scaling_factor::description", std::string()), "scaling factor"sv));
-        expect(eq(block.meta_information.value.value_or<std::string>("scaling_factor::documentation", std::string()), "y = a * x"sv));
-        expect(eq(block.meta_information.value.value_or<std::string>("scaling_factor::unit", std::string()), "As"sv));
-        expect(!gr::test::getValueOrFail<bool>(block.meta_information.value.find_value("scaling_factor::visible").value())) << "expert setting hidden by default";
-        expect(!block.meta_information.value.contains("scaling_factor::min")) << "no limits, no min published";
-        expect(!block.meta_information.value.contains("scaling_factor::max")) << "no limits, no max published";
-        expect(eq(gr::test::getValueOrFail<float>(block.meta_information.value.find_value("sample_rate::min").value()), 0.f)) << "int64_t limit published as field type float";
-        expect(eq(gr::test::getValueOrFail<float>(block.meta_information.value.find_value("sample_rate::max").value()), static_cast<float>(std::numeric_limits<int64_t>::max())));
         expect(!block.scaling_factor.visible());
         expect(eq(block.scaling_factor.description(), "scaling factor"sv));
         expect(eq(block.scaling_factor.unit(), "As"sv));

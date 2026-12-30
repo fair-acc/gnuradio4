@@ -30,9 +30,41 @@ namespace gr::module {
 struct CreateContext;
 
 constexpr std::uint32_t kDescriptorMagic         = 0x4d345247U; // "GR4M"
-constexpr std::uint32_t kDescriptorLayoutVersion = 3U;
+constexpr std::uint32_t kDescriptorLayoutVersion = 1U;
 
 using CreateBlockFn = std::expected<BlockModel*, Error> (*)(const CreateContext&, const property_map&) noexcept;
+
+/// one port, or one port list, of a type
+struct PortFacts {
+    std::string_view name;
+    std::string_view valueType; // portable type name of one port's value
+    port::BitMask    mask;      // direction, stream or message, synchronous, optional; never `Connected`
+    std::size_t      count;     // 1: a single port, N: a fixed array of N, 0: a list sized at run time
+};
+
+enum class GraphRole { Example, Test, Benchmark };
+
+/// one flow graph a block's header attaches with `GR_BLOCK_GRAPH`
+struct GraphFacts {
+    GraphRole                  role;
+    std::string_view           name;    // the file's stem
+    std::span<const std::byte> gzipped; // the file's bytes as one gzip member
+};
+
+[[nodiscard]] std::expected<std::string, Error> graphYaml(const GraphFacts& graph) noexcept;
+
+/// what a type states about itself: constant, so a client reads it once per type from its registry entry, never from a block's data
+struct TypeFacts {
+    std::string_view                        description; // empty without `GR_ENABLE_BLOCK_DOCS`
+    UICategory                              drawableCategory = UICategory::None;
+    std::string_view                        drawableToolkit;
+    std::span<const settings::SettingFacts> settings; // those the type declares itself; those of `gr::Block` are `inheritedSettingFacts()`
+    std::span<const PortFacts>              ports;
+    std::span<const GraphFacts>             graphs{};
+};
+
+/// the facts of the public settings every block inherits from `gr::Block`, stated once rather than per type
+[[nodiscard]] std::span<const settings::SettingFacts> inheritedSettingFacts() noexcept;
 
 struct InstanceEntry {
     std::string_view name;     // the registered (alias) name: portable form, or an override name
@@ -40,7 +72,8 @@ struct InstanceEntry {
     CreateBlockFn    create;
     std::string_view glyph{}; // SVG, empty: none
     BlockShape       shape = BlockShape::rectangle;
-    std::string_view outline{}; // SVG replacing `shape`, empty: none
+    std::string_view outline{};       // SVG replacing `shape`, empty: none
+    const TypeFacts* facts = nullptr; // null only in an entry made by hand, which `BlockRegistry::attach` refuses
 };
 
 struct Tables {
@@ -128,25 +161,48 @@ constexpr InstanceEntry iconEntry() noexcept {
     InstanceEntry entry{};
     if constexpr (requires { typename TBlock::Icon; }) {
         using TIcon = typename TBlock::Icon;
-        entry.glyph = TIcon::kGlyph.view();
+        if constexpr (GR_ENABLE_BLOCK_DOCS) {
+            entry.glyph = TIcon::kGlyph.view();
+        }
         if constexpr (std::same_as<std::remove_cvref_t<decltype(TIcon::kOutline)>, BlockShape>) {
             entry.shape = TIcon::kOutline;
-        } else {
+        } else if constexpr (GR_ENABLE_BLOCK_DOCS) {
             entry.outline = TIcon::kOutline.view();
         }
     }
     return entry;
 }
 
+template<typename TBlock>
+inline constexpr auto kPortFacts = [] {
+    if constexpr (PortReflectable<TBlock>) {
+        return []<typename... TPorts>(meta::typelist<TPorts...>) { return std::array<PortFacts, sizeof...(TPorts)>{PortFacts{.name = TPorts::NameT::value.view(), .valueType = settings::portableTypeName<typename TPorts::inner_value_type>(), .mask = port::encodeMask(TPorts::kDirection, TPorts::kPortType, TPorts::kIsSynch, TPorts::kIsOptional, false), .count = TPorts::kPortCount}...}; }(traits::block::all_port_descriptors<TBlock>{});
+    } else {
+        return std::array<PortFacts, 0UZ>{};
+    }
+}();
+
+inline constexpr std::array<GraphFacts, 0UZ> kNoGraphs{};
+
+template<typename TBlock, const auto& kGraphs = kNoGraphs>
+inline constexpr TypeFacts kTypeFacts{
+    .description      = GR_ENABLE_BLOCK_DOCS ? std::string_view(TBlock::description) : std::string_view{},
+    .drawableCategory = TBlock::DrawableControl::kCategory,
+    .drawableToolkit  = TBlock::DrawableControl::kToolkit.view(),
+    .settings         = CtxSettings<TBlock>::template kSettingFacts<false>,
+    .ports            = kPortFacts<TBlock>,
+    .graphs           = kGraphs,
+};
+
 template<typename TBlock, gr::meta::fixed_string OverrideName = "">
-constexpr InstanceEntry instanceEntry() noexcept {
+constexpr InstanceEntry instanceEntry(const TypeFacts& facts = kTypeFacts<TBlock>) noexcept {
     if constexpr (SchedulerLike<TBlock>) {
-        return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createScheduler<TBlock>};
+        return InstanceEntry{.name = instanceName<TBlock, OverrideName>(), .typeName = meta::type_name<TBlock>(), .create = &createScheduler<TBlock>, .facts = &facts};
     } else if constexpr (SubGraphLike<TBlock>) {
-        return InstanceEntry{instanceName<TBlock, OverrideName>(), meta::type_name<TBlock>(), &createGraph<TBlock>};
+        return InstanceEntry{.name = instanceName<TBlock, OverrideName>(), .typeName = meta::type_name<TBlock>(), .create = &createGraph<TBlock>, .facts = &facts};
     } else {
         constexpr InstanceEntry kIcon = iconEntry<TBlock>();
-        return InstanceEntry{.name = instanceName<TBlock, OverrideName>(), .typeName = meta::type_name<TBlock>(), .create = &createBlock<TBlock>, .glyph = kIcon.glyph, .shape = kIcon.shape, .outline = kIcon.outline};
+        return InstanceEntry{.name = instanceName<TBlock, OverrideName>(), .typeName = meta::type_name<TBlock>(), .create = &createBlock<TBlock>, .glyph = kIcon.glyph, .shape = kIcon.shape, .outline = kIcon.outline, .facts = &facts};
     }
 }
 

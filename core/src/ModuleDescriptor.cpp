@@ -1,6 +1,7 @@
 #include <gnuradio-4.0/ModuleDescriptor.hpp>
 
 #include <gnuradio-4.0/AbiHeadersHash.hpp>
+#include <gnuradio-4.0/Compression.hpp>
 
 #include <algorithm>
 #include <array>
@@ -233,5 +234,26 @@ std::expected<void, Error> checkAbiFingerprint(std::string_view name, std::strin
     }
     return refuse("module '{}' was built for {}={}, this host has {}={}", name, moduleField->key, moduleField->value, hostField->key, hostField->value);
 }
+
+namespace {
+struct InheritedSettingsProbe : Block<InheritedSettingsProbe> {
+    using Description = Doc<"stands for every block type: only the settings of its `gr::Block` base are read">;
+    PortIn<float>  in;
+    PortOut<float> out;
+    GR_MAKE_REFLECTABLE(InheritedSettingsProbe, in, out);
+
+    [[nodiscard]] constexpr float processOne(float x) const noexcept { return x; }
+};
+} // namespace
+
+std::expected<std::string, Error> graphYaml(const GraphFacts& graph) noexcept {
+    const auto text = gr::compression::decompress(graph.gzipped, gr::compression::Format::gzip);
+    if (!text.has_value()) {
+        return std::unexpected(Error(std::format("graph '{}' does not decompress: {}", graph.name, gr::meta::enumName(text.error()).value_or("unknown"))));
+    }
+    return std::string(reinterpret_cast<const char*>(text->data()), text->size());
+}
+
+std::span<const settings::SettingFacts> inheritedSettingFacts() noexcept { return CtxSettings<InheritedSettingsProbe>::kSettingFacts<true>; }
 
 } // namespace gr::module

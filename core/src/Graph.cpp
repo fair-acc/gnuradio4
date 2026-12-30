@@ -1,6 +1,7 @@
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Graph_yaml_importer.hpp>
+#include <gnuradio-4.0/ModuleSources.hpp>
 #include <gnuradio-4.0/YamlPmt.hpp>
 #include <gnuradio-4.0/meta/Format.hpp>
 
@@ -321,6 +322,88 @@ std::optional<Message> listBlockTypes(const BlockRegistry& registry, Message req
 
 std::optional<Message> listSchedulerTypes(const BlockRegistry& registry, Message request) { return toReply(request, schedulerTypes(registry)); }
 
+std::optional<Message> describeType(const BlockRegistry& registry, Message request) {
+    namespace key                                 = module::key;
+    const std::expected<ValueMapView, Error> data = message::data(request);
+    const std::string_view                   type = data.has_value() ? data->get_if(message::key::kType).value_or(std::string_view{}) : std::string_view{};
+    if (type.empty()) {
+        return toErrorReply(request, "RegistryTypeFacts needs the 'type' to describe");
+    }
+    const BlockRegistry::Snapshot snapshot = registry.snapshot(); // the facts are views into a module: it stays attached until the reply is built
+    const module::InstanceEntry*  entry    = snapshot.entry(type, BlockRegistry::EntryKind::block);
+    entry                                  = entry != nullptr ? entry : snapshot.entry(type, BlockRegistry::EntryKind::scheduler);
+    if (entry == nullptr) {
+        return toErrorReply(request, std::format("no block or scheduler type '{}' is registered", type));
+    }
+    const auto insertText = [](property_map& map, std::string_view textKey, std::string_view text) {
+        if (!text.empty()) {
+            map.insert_or_assign(std::string(textKey), std::string(text));
+        }
+    };
+    const auto insertSettings = [&](property_map& map, std::string_view listKey, std::span<const settings::SettingFacts> settings) {
+        if (settings.empty()) {
+            return;
+        }
+        Tensor<Value> list(settings | std::views::transform([&](const settings::SettingFacts& setting) {
+            property_map facts{{std::string(key::kName), std::string(setting.name)}, {std::string(key::kValueType), std::string(setting.enumType.empty() ? setting.valueType : "enum")}, {std::string(key::kVisible), setting.visible}};
+            insertText(facts, key::kEnumType, setting.enumType);
+            if (!setting.enumValues.empty()) {
+                facts.insert_or_assign(std::string(key::kEnumValues), Tensor<Value>(setting.enumValues | std::views::transform([](std::string_view name) { return Value(std::string(name)); })));
+            }
+            insertText(facts, key::kDescription, setting.description);
+            insertText(facts, key::kDocumentation, setting.documentation);
+            insertText(facts, key::kUnit, setting.unit);
+            for (const auto& [limitKey, limit] : {std::pair{key::kMin, setting.min}, std::pair{key::kMax, setting.max}}) {
+                std::visit(meta::overloaded{[](std::monostate) {}, [&](auto bound) { facts.insert_or_assign(std::string(limitKey), bound); }}, limit);
+            }
+            return Value(std::move(facts));
+        }));
+        map.insert_or_assign(std::string(listKey), std::move(list));
+    };
+
+    const module::TypeFacts& facts = *entry->facts;
+    property_map             reply{{message::key::kType, std::string(type)}};
+    insertText(reply, key::kDescription, facts.description);
+    insertText(reply, key::kGlyph, entry->glyph);
+    insertText(reply, key::kOutline, entry->outline);
+    if (entry->outline.empty() && entry->shape != BlockShape::rectangle) {
+        reply.insert_or_assign(std::string(key::kShape), std::string(meta::enumName(entry->shape).value_or("")));
+    }
+    if (facts.drawableCategory != UICategory::None) {
+        reply.insert_or_assign(std::string(key::kDrawable), property_map{{"Category", std::string(meta::enumName(facts.drawableCategory).value_or(""))}, {"Toolkit", std::string(facts.drawableToolkit)}});
+    }
+    property_map inputs;
+    property_map outputs;
+    for (const module::PortFacts& port : facts.ports) {
+        property_map portFacts{{std::string(key::kName), std::string(port.name)}, {std::string(key::kValueType), std::string(port.valueType)}, //
+            {std::string(key::kStream), any(port.mask, port::BitMask::Stream)}, {std::string(key::kSynchronous), any(port.mask, port::BitMask::Synchronous)}, {std::string(key::kOptional), any(port.mask, port::BitMask::Optional)}};
+        if (port.count != 1UZ) {
+            portFacts.insert_or_assign(std::string(key::kSize), static_cast<gr::Size_t>(port.count));
+        }
+        (any(port.mask, port::BitMask::Input) ? inputs : outputs).insert_or_assign(std::string(port.name), std::move(portFacts));
+    }
+    if (!inputs.empty()) {
+        reply.insert_or_assign(std::string(serialization_fields::kBlockInputPorts), std::move(inputs));
+    }
+    if (!outputs.empty()) {
+        reply.insert_or_assign(std::string(serialization_fields::kBlockOutputPorts), std::move(outputs));
+    }
+    insertSettings(reply, key::kSettings, facts.settings);
+    insertSettings(reply, key::kInheritedSettings, module::inheritedSettingFacts());
+    std::vector<Value> graphs;
+    for (const module::GraphFacts& graph : facts.graphs) {
+        std::expected<std::string, Error> yaml = module::graphYaml(graph);
+        if (!yaml.has_value()) {
+            return toErrorReply(request, yaml.error().message);
+        }
+        graphs.emplace_back(property_map{{std::string(key::kRole), std::string(meta::enumName(graph.role).value_or(""))}, {std::string(key::kName), std::string(graph.name)}, {std::string(message::key::kYaml), std::move(*yaml)}});
+    }
+    if (!graphs.empty()) {
+        reply.insert_or_assign(std::string(key::kGraphs), Tensor<Value>(graphs));
+    }
+    return toReply(request, std::move(reply));
+}
+
 std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& graph, const Message& request) {
     Message                                  reply = message::make(message::Command::Notify, {.endpoint = graph::property::kBlockInspected});
     const std::expected<ValueMapView, Error> data  = message::data(request);
@@ -339,7 +422,7 @@ std::optional<Message> inspectBlock(const BlockRegistry& registry, const Graph& 
     }
 
     if (data->get_if(message::key::kSerializationFormat).value_or(std::string_view{}) == "yaml") {
-        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::All & ~BlockSerializationFlags::TagDrivenSettings, registry))}});
+        return toReply(reply, property_map{{message::key::kYaml, pmt::yaml::serialize(serializeBlock(*it, BlockSerializationFlags::SavedGraph, registry))}});
     }
     return toReply(reply, serializeBlock(*it, BlockSerializationFlags::All, registry));
 }
@@ -355,7 +438,6 @@ std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& 
 
             result[std::pmr::string(serialization_fields::kBlockName)]       = std::string(graph.name);
             result[std::pmr::string(serialization_fields::kBlockUniqueName)] = std::string(graph.unique_name);
-            result[std::pmr::string(serialization_fields::kBlockCategory)]   = std::string(gr::meta::enumName(Graph::blockCategory).value_or(""));
 
             property_map serializedChildren;
             for (const auto& child : graph.blocks()) {

@@ -490,13 +490,6 @@ public:
     virtual void setName(std::string name) noexcept = 0;
 
     /**
-     * @brief used to store static non-graph-processing information like Annotated<> info etc.
-     */
-    [[nodiscard]] virtual property_map& metaInformation() noexcept = 0;
-
-    [[nodiscard]] virtual const property_map& metaInformation() const noexcept = 0;
-
-    /**
      * @brief used to store non-graph-processing information like UI block position etc.
      */
     [[nodiscard]] virtual property_map& uiConstraints() noexcept = 0;
@@ -633,12 +626,10 @@ namespace serialization_fields {
 using namespace std::string_view_literals;
 using namespace std::string_literals;
 
-constexpr auto kBlockId              = "id"sv;
-constexpr auto kBlockName            = "name"sv;
-constexpr auto kBlockUniqueName      = "unique_name"sv;
-constexpr auto kBlockMetaInformation = "meta_information"sv;
-constexpr auto kBlockParameters      = "parameters"sv;
-constexpr auto kBlockCategory        = "block_category"sv;
+constexpr auto kBlockId         = "id"sv;
+constexpr auto kBlockName       = "name"sv;
+constexpr auto kBlockUniqueName = "unique_name"sv;
+constexpr auto kBlockParameters = "parameters"sv;
 
 constexpr auto kBlockInputPorts  = "input_ports"sv;
 constexpr auto kBlockOutputPorts = "output_ports"sv;
@@ -723,9 +714,9 @@ enum Flags : int {
     Ports             = 4,  //
     Settings          = 8,  //
     Children          = 16, //
-    Icon              = 32, // left out of saved graphs
     TagDrivenSettings = 64,
-    All               = 0xFF
+    All               = 0xFF,
+    SavedGraph        = All & ~(TagDrivenSettings | Ports) // what a graph file holds: the ports follow from the block's type and settings
 };
 }
 
@@ -944,8 +935,6 @@ public:
     [[nodiscard]] std::string_view           name() const noexcept override { return blockRef().name; }
     void                                     setName(std::string name) noexcept override { blockRef().name = std::move(name); }
     [[nodiscard]] std::string_view           typeName() const noexcept override { return _type_name; }
-    [[nodiscard]] property_map&              metaInformation() noexcept override { return blockRef().meta_information; } // TODO: to be removed (read-only)
-    [[nodiscard]] const property_map&        metaInformation() const noexcept override { return blockRef().meta_information; }
     [[nodiscard]] property_map&              uiConstraints() noexcept override { return blockRef().ui_constraints; }
     [[nodiscard]] const property_map&        uiConstraints() const noexcept override { return blockRef().ui_constraints; }
     [[nodiscard]] std::string_view           uniqueName() const noexcept override { return blockRef().unique_name; }

@@ -339,7 +339,7 @@ gr::property_map saveGraphToMap(const gr::Graph& rootGraph, const BlockRegistry&
         const std::size_t nBlocks = gr::graph::countBlocks<gr::block::Category::NormalBlock>(rootGraph);
         Tensor<Value>     serializedBlocks;
         serializedBlocks.reserve(nBlocks);
-        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(rootGraph, [&serializedBlocks, &registry, serializationFlags](const std::shared_ptr<BlockModel>& block) { serializedBlocks.emplace_back(serializeBlock(block, serializationFlags & ~BlockSerializationFlags::Icon, registry)); });
+        gr::graph::forEachBlock<gr::block::Category::NormalBlock>(rootGraph, [&serializedBlocks, &registry, serializationFlags](const std::shared_ptr<BlockModel>& block) { serializedBlocks.emplace_back(serializeBlock(block, serializationFlags, registry)); });
         result.insert_or_assign(std::string_view{"blocks"}, std::move(serializedBlocks));
     }
 
@@ -539,7 +539,7 @@ std::expected<gr::meta::indirect<gr::Graph>, gr::Error> loadGrc(std::string_view
 }
 
 std::string saveGrc(const gr::Graph& rootGraph, const BlockRegistry& registry) {
-    property_map saved = detail::saveGraphToMap(rootGraph, registry, BlockSerializationFlags::All & ~BlockSerializationFlags::TagDrivenSettings);
+    property_map saved = detail::saveGraphToMap(rootGraph, registry, BlockSerializationFlags::SavedGraph);
 
     struct Entry {
         RequirementKind kind;

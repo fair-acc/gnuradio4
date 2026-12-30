@@ -274,6 +274,9 @@ if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
 
   add_ut_test(qa_GraphMessages)
   target_link_libraries(qa_GraphMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
+  target_compile_definitions(
+    qa_GraphMessages
+    PRIVATE GR4_REPEAT_GRAPH="${PROJECT_SOURCE_DIR}/blocks/basic/include/gnuradio-4.0/basic/Repeat.grc")
 
   add_ut_test(qa_SchedulerMessages)
   target_link_libraries(qa_SchedulerMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
