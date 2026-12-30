@@ -195,9 +195,6 @@ One line per stream, each nameable with `@`, and `row` picks the line this sourc
 of a combination operator.
 )">;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;
 
@@ -312,9 +309,6 @@ struct MarbleSink : gr::Block<MarbleSink<T>> {
 
 What makes a test a comparison rather than a count: the recorded script is compared against the one that was played.
 )">;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn evtIn;
     gr::PortIn<T>   in;

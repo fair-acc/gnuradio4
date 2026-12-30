@@ -41,9 +41,6 @@ struct Coincidence : gr::Block<Coincidence> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kAnd>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 

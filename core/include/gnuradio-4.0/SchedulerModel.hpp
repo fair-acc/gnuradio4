@@ -116,7 +116,7 @@ public:
     }
 
     /// the nested graph runs on its own thread; its parent sees how that run ended: DONE, ERROR, or OK while it runs
-    [[nodiscard]] work::Result work(std::size_t requestedWork, device::DeviceContext& /*computeBackend*/) noexcept override {
+    [[nodiscard]] work::Result work(std::size_t requestedWork) noexcept override {
         if (!_ranToEnd.load(std::memory_order_acquire)) { // the run's error message reaches the parent before its ERROR
             return {requestedWork, 0UZ, work::Status::OK};
         }

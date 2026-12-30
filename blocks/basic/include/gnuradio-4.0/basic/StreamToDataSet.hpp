@@ -40,8 +40,6 @@ A dated start on `evtIn` that arrives after its sample still opens on that sampl
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch>;
 
     constexpr static std::size_t MIN_BUFFER_SIZE = 1024U;
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = Annotated<U, description, Arguments...>;
 
     using OutType = std::conditional_t<streamOut, T, DataSet<T>>;
     EventPortIn             evtIn;

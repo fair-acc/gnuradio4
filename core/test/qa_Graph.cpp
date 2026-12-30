@@ -1319,8 +1319,8 @@ void testGroupSingleMiddleBlock(std::string_view subGraphType) {
     expect(eq(subGraph->edges().size(), 0UZ));
     expect(subGraph->blocks()[0UZ].get() == originalCopyModel) << "grouped block is the same block, just moved";
 
-    expect(eq(subGraph->dynamicInputPortsSize(), 1UZ)) << "subgraph has exactly one exported input port";
-    expect(eq(subGraph->dynamicOutputPortsSize(), 1UZ)) << "subgraph has exactly one exported output port";
+    expect(eq(subGraph->dynamicPortsSize(PortDirection::INPUT), 1UZ)) << "subgraph has exactly one exported input port";
+    expect(eq(subGraph->dynamicPortsSize(PortDirection::OUTPUT), 1UZ)) << "subgraph has exactly one exported output port";
 
     const std::string exportedIn  = exportedPortName(subGraph->exportedInputPorts(), copy.unique_name.value(), "in");
     const std::string exportedOut = exportedPortName(subGraph->exportedOutputPorts(), copy.unique_name.value(), "out");
@@ -1375,8 +1375,8 @@ void testGroupNonAdjacentBlocks(std::string_view subGraphType) {
     expect(std::ranges::any_of(subGraph->blocks(), [&](const auto& block) { return block.get() == originalCopy4Model; })) << "grouped block 4 is moved, not copied";
     expect(eq(subGraph->edges().size(), 0UZ)) << "non-adjacent blocks are/were not connected";
 
-    expect(eq(subGraph->dynamicInputPortsSize(), 2UZ)) << "subgraph has two exported input ports";
-    expect(eq(subGraph->dynamicOutputPortsSize(), 2UZ)) << "subgraph has two exported output ports";
+    expect(eq(subGraph->dynamicPortsSize(PortDirection::INPUT), 2UZ)) << "subgraph has two exported input ports";
+    expect(eq(subGraph->dynamicPortsSize(PortDirection::OUTPUT), 2UZ)) << "subgraph has two exported output ports";
 
     const std::string exportedIn2  = exportedPortName(subGraph->exportedInputPorts(), copy2.unique_name.value(), "in");
     const std::string exportedOut2 = exportedPortName(subGraph->exportedOutputPorts(), copy2.unique_name.value(), "out");
@@ -1430,8 +1430,8 @@ void testGroupAdjacentBlocks(std::string_view subGraphType) {
     expect(subGraph->edges()[0UZ].sourceBlock().get() == originalCopy2Model);
     expect(subGraph->edges()[0UZ].destinationBlock().get() == originalCopy3Model);
 
-    expect(eq(subGraph->dynamicInputPortsSize(), 1UZ)) << "only the boundary-crossing input is exported";
-    expect(eq(subGraph->dynamicOutputPortsSize(), 1UZ)) << "only the boundary-crossing output is exported";
+    expect(eq(subGraph->dynamicPortsSize(PortDirection::INPUT), 1UZ)) << "only the boundary-crossing input is exported";
+    expect(eq(subGraph->dynamicPortsSize(PortDirection::OUTPUT), 1UZ)) << "only the boundary-crossing output is exported";
 
     expect(graph.connectPendingEdges());
     expect(std::ranges::all_of(graph.edges(), [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; }));
@@ -1590,7 +1590,7 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
             const std::string                  in       = exportedPortName(subGraph->exportedInputPorts(), copy.unique_name.value(), "in");
             const std::string                  out      = exportedPortName(subGraph->exportedOutputPorts(), copy.unique_name.value(), "out");
             expect(subGraph->graph() != nullptr && subGraph->asSchedulerModel() == nullptr && subGraph->typeName() == "gr::Graph");
-            return Grouping{subGraph->asSchedulerModel() != nullptr, graph.blocks().size(), graph.edges().size(), subGraph->blocks().size(), subGraph->edges().size(), subGraph->dynamicInputPortsSize(), subGraph->dynamicOutputPortsSize(), in.substr(in.rfind('.') + 1UZ), out.substr(out.rfind('.') + 1UZ), hasEdge(graph, srcModel.get(), anyPortName, subGraph.get(), in), hasEdge(graph, subGraph.get(), out, sinkModel.get(), anyPortName)};
+            return Grouping{subGraph->asSchedulerModel() != nullptr, graph.blocks().size(), graph.edges().size(), subGraph->blocks().size(), subGraph->edges().size(), subGraph->dynamicPortsSize(PortDirection::INPUT), subGraph->dynamicPortsSize(PortDirection::OUTPUT), in.substr(in.rfind('.') + 1UZ), out.substr(out.rfind('.') + 1UZ), hasEdge(graph, srcModel.get(), anyPortName, subGraph.get(), in), hasEdge(graph, subGraph.get(), out, sinkModel.get(), anyPortName)};
         };
 
         gr::BlockRegistry registry;

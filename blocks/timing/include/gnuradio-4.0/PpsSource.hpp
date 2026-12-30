@@ -183,7 +183,7 @@ At each UTC second it emits one sample (`emit_mode` `ppsOnly`) or `sample_rate` 
         _ppsFd = {};
     }
 
-    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), [[maybe_unused]] gr::device::DeviceContext& computeBackend = gr::device::hostBackend()) noexcept {
+    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         if (auto done = this->ioTaskDone(requestedWork, _ioTask)) {
             return *done;
         }

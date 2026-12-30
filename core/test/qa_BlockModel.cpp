@@ -95,7 +95,7 @@ struct PortListBlock : Block<PortListBlock> {
 static_assert(BlockLike<PortListBlock>);
 
 struct DrawableBlock : Block<DrawableBlock, Drawable<UICategory::Toolbar, "console">> {
-    using Description = Doc<R""(@brief Drawable block to exercise draw()/uiCategory()/blockCategory())"">;
+    using Description = Doc<R""(@brief Drawable block to exercise draw()/blockCategory())"">;
 
     PortOut<float> out{};
 
@@ -118,7 +118,7 @@ struct ThrowingBlock : Block<ThrowingBlock, Drawable<UICategory::Toolbar, "conso
     GR_MAKE_REFLECTABLE(ThrowingBlock, out);
 
     void         init(std::shared_ptr<gr::Sequence> /*progress*/, std::string_view /*ioThreadPool*/) { throw std::runtime_error("init failed"); }
-    work::Result work(std::size_t /*requestedWork*/ = std::numeric_limits<std::size_t>::max(), device::DeviceContext& /*computeBackend*/ = device::hostBackend()) { throw std::runtime_error("work failed"); }
+    work::Result work(std::size_t /*requestedWork*/ = std::numeric_limits<std::size_t>::max()) { throw std::runtime_error("work failed"); }
     work::Status draw(const property_map& /*config*/ = {}) { throw std::runtime_error("draw failed"); }
     void         processMessages(MsgPortInBuiltin& /*port*/, std::span<const Message> /*messages*/) { throw std::runtime_error("handler failed"); }
 };
@@ -162,10 +162,10 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         expect(eq(inputCollections.size(), 1UZ));
         expect(eq(outputCollections.size(), 1UZ));
 
-        expect(eq(dynBlock.dynamicInputPortsSize(), 1UZ));
-        expect(eq(dynBlock.dynamicOutputPortsSize(), 1UZ));
-        expect(eq(dynBlock.dynamicInputPortsSize(0), rawBlockRef->vin.size()));
-        expect(eq(dynBlock.dynamicOutputPortsSize(0), rawBlockRef->vout.size()));
+        expect(eq(dynBlock.dynamicPortsSize(PortDirection::INPUT), 1UZ));
+        expect(eq(dynBlock.dynamicPortsSize(PortDirection::OUTPUT), 1UZ));
+        expect(eq(dynBlock.dynamicPortsSize(PortDirection::INPUT, 0), rawBlockRef->vin.size()));
+        expect(eq(dynBlock.dynamicPortsSize(PortDirection::OUTPUT, 0), rawBlockRef->vout.size()));
 
         auto inputPort1Result = dynBlock.dynamicInputPort("vin#1");
         expect(inputPort1Result.has_value()) << "vin#1 lookup";
@@ -182,10 +182,10 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         expect(outByIdxResult.has_value() && eq(outByIdxResult.value()->metaInfo.name, "vout"s)); // user would probably expect 'vout#0'
         expect(outByStrResult.has_value() && eq(outByStrResult.value()->metaInfo.name, "vout"s)); // user would probably expect 'vout#0'
 
-        auto outIndexResult = dynBlock.dynamicOutputPortIndex("vout");
+        auto outIndexResult = dynBlock.dynamicPortIndex(PortDirection::OUTPUT, "vout");
         expect(outIndexResult.has_value() && eq(outIndexResult.value(), 0UZ));
 
-        auto inIndexResult = dynBlock.dynamicInputPortIndex("vin");
+        auto inIndexResult = dynBlock.dynamicPortIndex(PortDirection::INPUT, "vin");
         expect(inIndexResult.has_value() && eq(inIndexResult.value(), 0UZ));
 
         expect(eq(BlockModel::portName(outputCollections[0]), "vout"s)) << "portName utility";
@@ -213,9 +213,6 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         auto outputMasks = dynBlock.blockOutputTypes();
         expect(eq(inputMasks.size(), 1UZ));
         expect(eq(outputMasks.size(), 1UZ));
-
-        expect(!dynBlock.hasAsyncInputPorts());
-        expect(!dynBlock.hasAsyncOutputPorts());
     };
 
     "settings/uiConstraints getters & setters"_test = [] {
@@ -234,11 +231,10 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         expect(eq(dynBlock.resamplingRatio().den(), 1));
     };
 
-    "state machine, name/type/uniqueName, categories, uiCategory, draw(), processScheduledMessages()"_test = [] { // NOSONAR (N.B. lambda size)
+    "state machine, name/type/uniqueName, categories, draw(), processScheduledMessages()"_test = [] { // NOSONAR (N.B. lambda size)
         BlockWrapper<DrawableBlock> dynBlock;
 
         expect(dynBlock.blockCategory() == block::Category::NormalBlock);
-        expect(dynBlock.uiCategory() == UICategory::Toolbar);
         expect(!dynBlock.isBlocking());
 
         auto initialName = dynBlock.name();
@@ -274,7 +270,7 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
         expect(fatal(toBlock.connect(wrapper.blockRef().msgIn).has_value()));
         expect(fatal(wrapper.blockRef().msgOut.connect(fromBlock).has_value()));
 
-        expect(wrapper.work(1UZ, device::hostBackend()).status == work::Status::ERROR);
+        expect(wrapper.work(1UZ).status == work::Status::ERROR);
         expect(wrapper.draw() == work::Status::ERROR);
         gr::emit<message::Command::Set>(toBlock, property_map{}, {.endpoint = "any"});
         wrapper.processScheduledMessages();
@@ -316,17 +312,17 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
             expect(!primeResult.has_value()) << [&primeResult] { return std::format("primeInputPort() did not fail returned: {}", primeResult.value()); };
         };
 
-        "test primeInputPort() with unconnected port"_test = [&processingGraph, &middleBlockPtr] {
+        "test primeInputPort() with unconnected port"_test = [&processingGraph, &middleBlockPtr, &middleBlock] {
             processingGraph.connectPendingEdges(); // needed
             std::expected<std::size_t, Error> primeResult = middleBlockPtr->primeInputPort(0, kPrimeCount);
             expect(primeResult.has_value()) << [&primeResult] { return std::format("primeInputPort() failed: {}", primeResult.error()); };
             expect(eq(primeResult.value(), kPrimeCount));
 
-            auto middleAvailAfterPrime = middleBlockPtr->availableInputSamples(true);
+            auto middleAvailAfterPrime = middleBlock.inputStreamCache.availableSamples(true);
             expect(eq(middleAvailAfterPrime[0UZ], kPrimeCount));
         };
 
-        auto sinkAvailBeforeWork = sinkBlockPtr->availableInputSamples(true);
+        auto sinkAvailBeforeWork = sinkBlock.inputStreamCache.availableSamples(true);
         expect(eq(sinkAvailBeforeWork[0UZ], 0UZ)) << "downstream block (sink) should see zero samples (no processing done)";
     };
 
@@ -610,7 +606,7 @@ const suite<"port lists"> _portLists = [] {
         expect(fatal(graph.connectPendingEdges()));
         expect(eq(sink.in.size(), 6UZ));
         expect(sink.in[3].isConnected() && sink.in[5].isConnected());
-        expect(eq(sinkModel->dynamicInputPortsSize(0UZ), 6UZ)) << "the block model's port table follows the list";
+        expect(eq(sinkModel->dynamicPortsSize(PortDirection::INPUT, 0UZ), 6UZ)) << "the block model's port table follows the list";
         expect(eq(sizeOf(sinkModel, "in"), gr::Size_t{6U})) << "and so does the setting";
         expect(!sinkModel->settings().defaultParameters().contains("in")) << "a port list is no default";
     };

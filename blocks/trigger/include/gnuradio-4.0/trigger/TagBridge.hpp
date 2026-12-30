@@ -44,9 +44,6 @@ struct EventToTag : gr::Block<EventToTag<T>> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn evtIn;
     gr::PortIn<T>   in;
     gr::PortOut<T>  out;
@@ -185,9 +182,6 @@ A value is read from the event's trigger_meta_info, else from the event itself; 
 The scheduler forwards a block's messages to its own clients only, so `target` receives it through whoever routes them.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kTag>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn evtIn;
 

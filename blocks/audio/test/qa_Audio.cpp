@@ -1361,10 +1361,10 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
         const auto& multiplexedSource = graph.addBlock(std::move(*registry.create("gr::audio::AudioSourceMultiplexed<float32>", {{"n_outputs", gr::Size_t{8U}}})));
         const auto& multiplexedSink   = graph.addBlock(std::move(*registry.create("gr::audio::AudioSinkMultiplexed<float32>", {{"n_inputs", gr::Size_t{8U}}})));
         expect(source != nullptr && sink != nullptr && multiplexedSource != nullptr && multiplexedSink != nullptr) << fatal;
-        expect(eq(source->dynamicOutputPortsSize(), 1UZ));
-        expect(eq(sink->dynamicInputPortsSize(), 1UZ));
-        expect(eq(multiplexedSource->dynamicOutputPortsSize(0UZ), 8UZ));
-        expect(eq(multiplexedSink->dynamicInputPortsSize(0UZ), 8UZ));
+        expect(eq(source->dynamicPortsSize(gr::PortDirection::OUTPUT), 1UZ));
+        expect(eq(sink->dynamicPortsSize(gr::PortDirection::INPUT), 1UZ));
+        expect(eq(multiplexedSource->dynamicPortsSize(gr::PortDirection::OUTPUT, 0UZ), 8UZ));
+        expect(eq(multiplexedSink->dynamicPortsSize(gr::PortDirection::INPUT, 0UZ), 8UZ));
     };
 
     "a saved multiplexed graph reloads with its port collections and connections"_test = [] {
@@ -1387,9 +1387,9 @@ connections:
         const auto                 expectStereoPorts = [](const gr::Graph& graph) {
             for (const auto& block : graph.blocks()) {
                 if (block->name() == "source") {
-                    expect(eq(block->dynamicOutputPortsSize(0UZ), 2UZ));
+                    expect(eq(block->dynamicPortsSize(gr::PortDirection::OUTPUT, 0UZ), 2UZ));
                 } else if (block->name() == "sink") {
-                    expect(eq(block->dynamicInputPortsSize(0UZ), 2UZ));
+                    expect(eq(block->dynamicPortsSize(gr::PortDirection::INPUT, 0UZ), 2UZ));
                 }
             }
             expect(eq(graph.edges().size(), 2UZ));

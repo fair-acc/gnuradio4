@@ -74,9 +74,6 @@ A `dead_time` after a reported trigger holds off the decisions dated within it, 
 )">;
     using Icon        = typename ValueTriggerIcon<condition>::type;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     constexpr static std::size_t   kHistory        = 32UZ;
     constexpr static std::size_t   kMaxSlewSamples = 64UZ;
     constexpr static std::uint32_t kEventKeys      = kDatedTriggerKeys + 1U; /// + trigger_meta_info

@@ -215,6 +215,23 @@ struct hash<gr::Edge> {
 
 namespace gr {
 
+namespace detail {
+struct PortNameIndexPair {
+    std::string_view portName;
+    std::size_t      portIndex = 0;
+};
+
+/// splits `name#index`; without digits after '#' the whole string stays the name, so that it matches no port
+constexpr PortNameIndexPair parsePort(std::string_view portString) {
+    const std::size_t pos   = portString.find('#');
+    std::size_t       index = meta::invalid_index;
+    if (pos == std::string_view::npos || std::from_chars(portString.data() + pos + 1UZ, portString.data() + portString.size(), index).ec != std::errc{}) {
+        return {portString, meta::invalid_index};
+    }
+    return {portString.substr(0UZ, pos), index};
+}
+} // namespace detail
+
 class BlockModel {
 public:
     struct NamedPortCollection {
@@ -267,15 +284,12 @@ protected:
         if (it != what.end()) {
             return &std::get<gr::DynamicPort>(*it);
         }
-        if (auto separatorIt = std::ranges::find(name, '#'); separatorIt == name.end()) {
+        if (!name.contains('#')) {
             return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Port {} not found in {}", what.size(), name, uniqueName()), location));
         } else {
-            const std::string_view base(name.begin(), separatorIt);
-            const std::string_view indexString(separatorIt + 1, name.end());
-            std::size_t            index = -1UZ;
-            auto [_, ec]                 = std::from_chars(indexString.data(), indexString.data() + indexString.size(), index);
-            if (ec != std::errc()) {
-                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Invalid index {} specified, needs to be an integer", what.size(), indexString), location));
+            const auto [base, index] = detail::parsePort(name);
+            if (index == meta::invalid_index) {
+                return std::unexpected(Error(gr::format("dynamicPortFromName([{}]) - Invalid index in '{}' specified, needs to be an integer", what.size(), name), location));
             }
 
             auto collectionIt = std::ranges::find_if(what, [&base](const DynamicPortOrCollection& portOrCollection) {
@@ -386,57 +400,25 @@ public:
         }
     }
 
-    [[nodiscard]] std::size_t dynamicInputPortsSize(std::size_t parentIndex = meta::invalid_index) const {
+    [[nodiscard]] std::size_t dynamicPortsSize(PortDirection direction, std::size_t parentIndex = meta::invalid_index) const {
         initDynamicPorts();
+        const DynamicPorts& ports = direction == PortDirection::INPUT ? _dynamicInputPorts : _dynamicOutputPorts;
         if (parentIndex == meta::invalid_index) {
-            return _dynamicInputPorts.size();
-        } else {
-            if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicInputPorts.at(parentIndex))) {
-                return portCollection->ports.size();
-            } else {
-                return meta::invalid_index;
-            }
+            return ports.size();
         }
+        const auto* portCollection = std::get_if<NamedPortCollection>(&ports.at(parentIndex));
+        return portCollection ? portCollection->ports.size() : meta::invalid_index;
     }
 
-    [[nodiscard]] std::size_t dynamicOutputPortsSize(std::size_t parentIndex = meta::invalid_index) const {
+    std::expected<std::size_t, Error> dynamicPortIndex(PortDirection direction, const std::string& name, log::CallSite location = {}) const {
         initDynamicPorts();
-        if (parentIndex == meta::invalid_index) {
-            return _dynamicOutputPorts.size();
-        } else {
-            if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicOutputPorts.at(parentIndex))) {
-                return portCollection->ports.size();
-            } else {
-                return meta::invalid_index;
-            }
-        }
-    }
-
-    std::expected<std::size_t, Error> dynamicInputPortIndex(const std::string& name, log::CallSite location = {}) const {
-        initDynamicPorts();
-        for (std::size_t i = 0UZ; i < _dynamicInputPorts.size(); ++i) {
-            if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicInputPorts.at(i))) {
+        const DynamicPorts& ports = direction == PortDirection::INPUT ? _dynamicInputPorts : _dynamicOutputPorts;
+        for (std::size_t i = 0UZ; i < ports.size(); ++i) {
+            if (auto* portCollection = std::get_if<NamedPortCollection>(&ports.at(i))) {
                 if (portCollection->name == name) {
                     return i;
                 }
-            } else if (auto* port = std::get_if<gr::DynamicPort>(&_dynamicInputPorts.at(i))) {
-                if (port->metaInfo.name == name) {
-                    return i;
-                }
-            }
-        }
-
-        return std::unexpected(Error(gr::format("Port {} does not exist", name), location));
-    }
-
-    std::expected<std::size_t, Error> dynamicOutputPortIndex(const std::string& name, log::CallSite location = {}) const {
-        initDynamicPorts();
-        for (std::size_t i = 0UZ; i < _dynamicOutputPorts.size(); ++i) {
-            if (auto* portCollection = std::get_if<NamedPortCollection>(&_dynamicOutputPorts.at(i))) {
-                if (portCollection->name == name) {
-                    return i;
-                }
-            } else if (auto* port = std::get_if<gr::DynamicPort>(&_dynamicOutputPorts.at(i))) {
+            } else if (auto* port = std::get_if<gr::DynamicPort>(&ports.at(i))) {
                 if (port->metaInfo.name == name) {
                     return i;
                 }
@@ -503,18 +485,7 @@ public:
 
     [[nodiscard]] virtual const SettingsBase& settings() const noexcept = 0;
 
-    /// Where the scheduler parks the context it resolved for this block, so that handing it to every `work()` call
-    /// costs a pointer read rather than a registry lookup. It stands for the whole run, and defaults to the host so
-    /// that a block driven directly -- by a test or a benchmark -- is callable with no scheduler at all.
-    device::DeviceContext* _computeBackend = std::addressof(device::hostBackend());
-
-    [[nodiscard]] device::DeviceContext& computeBackend() const noexcept { return *_computeBackend; }
-
-    /// The backend is the caller's to keep alive for the call, and carries whatever specialisation, chunking and
-    /// device state the scheduler decided for this block. It is passed rather than defaulted here on purpose: a
-    /// default argument on a virtual is taken from the static type of the call, so a default here and a different
-    /// one on the concrete block would let the same call select different backends through different references.
-    [[nodiscard]] virtual work::Result work(std::size_t requestedWork, device::DeviceContext& computeBackend) noexcept = 0;
+    [[nodiscard]] virtual work::Result work(std::size_t requestedWork) noexcept = 0;
 
     [[nodiscard]] virtual work::Status draw(const property_map& config = {}) noexcept = 0;
 
@@ -523,8 +494,6 @@ public:
     virtual void processScheduledMessages() noexcept = 0;
 
     virtual void houseKeeping(HouseKeepPolicy /*policy*/ = HouseKeepPolicy::Normal, HouseKeepDepth /*depth*/ = HouseKeepDepth::Deep) noexcept {}
-
-    [[nodiscard]] virtual UICategory uiCategory() const noexcept { return UICategory::None; }
 
     // port and sample information
     /**
@@ -549,26 +518,7 @@ public:
      */
     [[nodiscard]] virtual std::span<const gr::port::BitMask> blockOutputTypes() noexcept = 0;
 
-    /**
-     * @brief currently available/readable samples per input port.
-     * @param reset  if true, forces a fresh read from the ports.
-     */
-    [[nodiscard]] virtual std::span<const std::size_t> availableInputSamples(bool reset = false) noexcept = 0;
-
-    /**
-     * @brief currently available/writeable samples per output port.
-     * @param reset  if true, forces a fresh read from the ports.
-     */
-    [[nodiscard]] virtual std::span<const std::size_t> availableOutputSamples(bool reset = false) noexcept = 0;
-
-    [[nodiscard]] virtual std::span<const std::size_t> minInputRequirements() noexcept  = 0;
-    [[nodiscard]] virtual std::span<const std::size_t> maxInputRequirements() noexcept  = 0;
-    [[nodiscard]] virtual std::span<const std::size_t> minOutputRequirements() noexcept = 0;
-    [[nodiscard]] virtual std::span<const std::size_t> maxOutputRequirements() noexcept = 0;
-
-    [[nodiscard]] virtual bool hasAsyncInputPorts() noexcept  = 0;
-    [[nodiscard]] virtual bool hasAsyncOutputPorts() noexcept = 0;
-
+    [[nodiscard]] virtual std::span<const std::size_t>  minInputRequirements() noexcept             = 0;
     [[nodiscard]] virtual std::vector<gr::PortMetaInfo> inputMetaInfos(bool reset = true) noexcept  = 0;
     [[nodiscard]] virtual std::vector<gr::PortMetaInfo> outputMetaInfos(bool reset = true) noexcept = 0;
 
@@ -603,10 +553,9 @@ public:
     /// runs; a block applying its own at the top of its own `work()` puts the change on a different chunk per member.
     /// Appended after `explicitResources()` for the same vtable-ABI reason.
     virtual void applyStagedSettings() noexcept = 0;
-    /// Virtual because the block itself needs this before it starts, not merely before its first `work()`: starting
-    /// is when residency is decided, so the wrapper records the choice for the call and passes it down as well.
+    /// Called before the block starts, since starting is when residency is decided; the wrapper passes it to the block.
     /// Appended last, per the vtable-ABI note above.
-    virtual void setComputeBackend(device::DeviceContext& backend) noexcept { _computeBackend = std::addressof(backend); }
+    virtual void setComputeBackend(device::DeviceContext& /*backend*/) noexcept {}
     /// Whether the wrapped block type could reach a device at all, asked while the edges are still being sized --
     /// before any block has decided its residency. Appended last, per the vtable-ABI note above.
     [[nodiscard]] virtual bool offersDevicePath() const noexcept { return true; }
@@ -858,18 +807,17 @@ public:
     }
 
     void setComputeBackend(device::DeviceContext& backend) noexcept override {
-        BlockModel::setComputeBackend(backend);
         if constexpr (requires { blockRef().setComputeBackend(backend); }) {
             blockRef().setComputeBackend(backend);
         }
     }
 
-    [[nodiscard]] constexpr work::Result work(std::size_t requestedWork, device::DeviceContext& computeBackend) noexcept override {
-        if constexpr (noexcept(blockRef().work(requestedWork, computeBackend))) {
-            return blockRef().work(requestedWork, computeBackend);
+    [[nodiscard]] constexpr work::Result work(std::size_t requestedWork) noexcept override {
+        if constexpr (noexcept(blockRef().work(requestedWork))) {
+            return blockRef().work(requestedWork);
         } else {
             work::Result result{.requested_work = requestedWork, .performed_work = 0UZ, .status = work::Status::ERROR};
-            blockRef().invokeUserProvidedFunction("work()", [&] { result = blockRef().work(requestedWork, computeBackend); });
+            blockRef().invokeUserProvidedFunction("work()", [&] { result = blockRef().work(requestedWork); });
             return result;
         }
     }
@@ -885,21 +833,12 @@ public:
 
     [[nodiscard]] block::Category blockCategory() const noexcept override { return T::blockCategory; }
 
-    [[nodiscard]] UICategory uiCategory() const noexcept override { return T::DrawableControl::kCategory; }
-
     [[nodiscard]] gr::Ratio  resamplingRatio() const noexcept override { return {static_cast<std::int32_t>(blockRef().input_chunk_size), static_cast<std::int32_t>(blockRef().output_chunk_size)}; }
     [[nodiscard]] gr::Size_t stride() const noexcept override { return blockRef().stride; }
 
     [[nodiscard]] std::span<const port::BitMask> blockInputTypes() noexcept override { return blockRef().inputStreamCache.types(); }
     [[nodiscard]] std::span<const port::BitMask> blockOutputTypes() noexcept override { return blockRef().outputStreamCache.types(); }
-    [[nodiscard]] std::span<const std::size_t>   availableInputSamples(bool reset = false) noexcept override { return blockRef().inputStreamCache.availableSamples(reset); }
-    [[nodiscard]] std::span<const std::size_t>   availableOutputSamples(bool reset = false) noexcept override { return blockRef().outputStreamCache.availableSamples(reset); }
     [[nodiscard]] std::span<const std::size_t>   minInputRequirements() noexcept override { return blockRef().inputStreamCache.minSamples(); }
-    [[nodiscard]] std::span<const std::size_t>   maxInputRequirements() noexcept override { return blockRef().inputStreamCache.maxSamples(); }
-    [[nodiscard]] std::span<const std::size_t>   minOutputRequirements() noexcept override { return blockRef().outputStreamCache.minSamples(); }
-    [[nodiscard]] std::span<const std::size_t>   maxOutputRequirements() noexcept override { return blockRef().outputStreamCache.maxSamples(); }
-    [[nodiscard]] bool                           hasAsyncInputPorts() noexcept override { return blockRef().inputStreamCache.hasASyncAvailable(); }
-    [[nodiscard]] bool                           hasAsyncOutputPorts() noexcept override { return blockRef().outputStreamCache.hasASyncAvailable(); }
     [[nodiscard]] std::vector<gr::PortMetaInfo>  inputMetaInfos(bool reset = true) noexcept override { return blockRef().inputStreamCache.metaInfos(reset); }
     [[nodiscard]] std::vector<gr::PortMetaInfo>  outputMetaInfos(bool reset = true) noexcept override { return blockRef().outputStreamCache.metaInfos(reset); }
 
@@ -1041,27 +980,16 @@ namespace detail {
 template<gr::PortDirection direction>
 [[nodiscard]] std::expected<std::size_t, gr::Error> absolutePortIndex(const std::shared_ptr<gr::BlockModel>& block, const gr::PortDefinition& portDefinition, log::CallSite loc = {}) {
     constexpr bool        isInput            = direction == gr::PortDirection::INPUT;
-    constexpr static auto portCollectionSize = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx = gr::meta::invalid_index) -> std::size_t {
-        if constexpr (isInput) {
-            return b->dynamicInputPortsSize(idx);
-        } else {
-            return b->dynamicOutputPortsSize(idx);
-        }
-    };
-    constexpr static auto countPortsPrior = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx) -> std::expected<std::size_t, gr::Error> {
+    constexpr static auto portCollectionSize = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx = gr::meta::invalid_index) -> std::size_t { return b->dynamicPortsSize(direction, idx); };
+    constexpr static auto countPortsPrior    = [](const std::shared_ptr<gr::BlockModel>& b, std::size_t idx) -> std::expected<std::size_t, gr::Error> {
         const std::size_t nTopLevel = portCollectionSize(b);
         if (idx >= nTopLevel) {
             return std::unexpected(gr::Error(gr::format("Block '{}'({}) has no input port at index {} [0, {}]", b->name(), b->uniqueName(), idx, nTopLevel)));
         }
         std::size_t nPortsPrior = 0UZ;
         for (std::size_t i = 0UZ; i < idx; ++i) {
-            std::size_t nPortsInCollection = 0UZ;
-            if constexpr (isInput) {
-                nPortsInCollection = b->dynamicInputPortsSize(i);
-            } else {
-                nPortsInCollection = b->dynamicOutputPortsSize(i);
-            }
-            const bool isNonCollectionPort = nPortsInCollection == gr::meta::invalid_index;
+            const std::size_t nPortsInCollection  = portCollectionSize(b, i);
+            const bool        isNonCollectionPort = nPortsInCollection == gr::meta::invalid_index;
             nPortsPrior += isNonCollectionPort ? 1UZ : nPortsInCollection;
         }
         return nPortsPrior;
@@ -1090,7 +1018,7 @@ template<gr::PortDirection direction>
             return std::unexpected(portResult.error());
         }
         const auto [baseName, portOffset] = detail::portBaseNameAndOffset(portResult.value()->metaInfo.name, portDefinition);
-        auto baseIdxResult                = isInput ? block->dynamicInputPortIndex(std::string(baseName), loc) : block->dynamicOutputPortIndex(std::string(baseName), loc);
+        auto baseIdxResult                = block->dynamicPortIndex(direction, std::string(baseName), loc);
         if (!baseIdxResult) {
             return std::unexpected(baseIdxResult.error());
         }

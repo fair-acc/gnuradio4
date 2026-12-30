@@ -146,35 +146,6 @@ template<auto... MatchPortEnums, std::ranges::range Range, typename T = std::ran
     return max_element(filtered);
 }
 
-template<typename T, std::size_t simd_width = stdx::simd_abi::max_fixed_size<T>>
-[[nodiscard]] constexpr bool compareSpans(const std::span<T>& a, const std::span<T>& b) noexcept {
-    const std::size_t size = std::min(a.size(), b.size());
-    if (size == 0UZ) {
-        return false;
-    }
-
-    // SIMD loop
-    std::size_t i = 0UZ;
-    for (; i + simd_width <= size; i += simd_width) {
-        using TSimd = stdx::fixed_size_simd<T, simd_width>;
-        TSimd a_chunk(&a[i], stdx::vector_aligned);
-        TSimd b_chunk(&b[i], stdx::vector_aligned);
-
-        if (stdx::any_of(a_chunk >= b_chunk)) { // true: any element of a[i] >= b[i]
-            return true;
-        }
-    }
-
-    // SIMD epilogue
-    for (; i < size; ++i) {
-        if (a[i] >= b[i]) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 template<auto... MatchPortEnums, std::ranges::input_range RangeA, std::ranges::input_range RangeB, std::ranges::input_range MaskRange>
 [[nodiscard]] constexpr bool compareRangesMasked(RangeA&& a, RangeB&& b, MaskRange&& mask) {
     auto zipped = std::ranges::views::zip(a, b, mask) | std::views::filter([](const auto& tup) { return port::pattern<MatchPortEnums...>().matches(std::get<2>(tup)); });
@@ -473,11 +444,6 @@ namespace gr {
 template<typename TBlock, typename TDecayedBlock = std::remove_cvref_t<TBlock>>
 inline void checkBlockContracts();
 
-template<typename T>
-struct isBlockDependent {
-    static constexpr bool value = PortLike<T> || BlockLike<T>;
-};
-
 namespace block::property {
 // [[maybe_unused]]: names referenced only from Block.cpp (initStandardPropertyCallbacks) and user code — silences -Werror=unused-variable on TUs that include only the header.
 [[maybe_unused]] inline static const char* const kHeartbeat      = "Heartbeat";      ///< heartbeat property - the canary in the coal mine (supports block-specific subscribe/unsubscribe)
@@ -624,7 +590,7 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  *
  * The 'Block<Derived>' implementation provides simple defaults for users who want to focus on generic signal-processing
  * algorithms and don't need full flexibility (and complexity) of using the generic `work_return_t work() {...}`.
- * The following defaults are defined for one of the two 'UserDefinedBlock' block definitions (WIP):
+ * The following defaults are defined for one of the two 'UserDefinedBlock' block definitions:
  * <ul>
  * <li> <b>case 1a</b> - non-decimating N-in->N-out mechanic and automatic handling of streaming tags and settings changes:
  * @code
@@ -654,9 +620,9 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  * └────────────────┘   └────────────────┘      └─────────────────┘   └─────────────────┘
  *    n_inputs = k * input_chunk_size              n_outputs = k * output_chunk_size
  *
- * <li> <b>case 2b</b>: N-in->M-out -> processBulk(<{ins,tag-IO}...>, <{outs,tag-IO}...>) user-level tag handling (to-be-done)
- * <li> <b>case 4</b>:  Python -> map to cases 1-3 and/or dedicated callback (to-be-implemented)
- * <li> <b>special cases<b>: (to-be-implemented)
+ * <li> <b>case 2b</b>: N-in->M-out -> processBulk(<{ins,tag-IO}...>, <{outs,tag-IO}...>) user-level tag handling
+ * <li> <b>case 4</b>:  Python -> map to cases 1-3 and/or dedicated callback
+ * <li> <b>special cases<b>:
  *     * case sources: HW triggered vs. generating data per invocation (generators via Port::MIN)
  *     * case sinks: HW triggered vs. fixed-size consumer (may block/never finish for insufficient input data and fixed Port::MIN>0)
  * <ul>
@@ -721,9 +687,6 @@ using DelayedTags = std::vector<std::pair<std::size_t, property_map>>;
  */
 template<typename Derived, typename... Arguments>
 class Block : public lifecycle::StateMachine<Derived>, public BlockBase {
-    template<typename T, gr::meta::fixed_string description = "", typename... Args>
-    using A = Annotated<T, description, Args...>;
-
 public:
     using base_t                     = Block<Derived, Arguments...>;
     using derived_t                  = Derived;
@@ -742,16 +705,6 @@ public:
     constexpr static bool reshaping              = std::disjunction_v<std::is_same<Reshaping, Arguments>...>;
 
     constexpr static block::Category blockCategory = block::Category::NormalBlock;
-
-    template<typename T>
-    auto& getArgument() {
-        return std::get<T>(*this);
-    }
-
-    template<typename T>
-    const auto& getArgument() const {
-        return std::get<T>(*this);
-    }
 
     // captured at construction from Graph::emplaceBlock's ResourceProfileScope; empty default = std::pmr::get_default_resource().
     ResourceProfile _resources = ResourceProfile::currentTls();
@@ -1482,9 +1435,7 @@ public:
         // nothing else orders that store against queued work, as the wait in `deviceMirror` comes only in the dispatch that follows
         _deviceShadow.awaitWorkInFlight();
         assert(!_deviceShadow.workInFlight);
-        invokeUserProvidedFunction("applyChangedSettings()", [this, publishForwardTags, capturedForwardParams] noexcept(false) {
-            std::ignore                         = publishForwardTags;
-            std::ignore                         = capturedForwardParams;
+        invokeUserProvidedFunction("applyChangedSettings()", [&] noexcept(false) {
             const std::string domainBeforeApply = compute_domain.value;
             auto              applyResult       = settings().applyStagedParameters();
             reportRefusedSettings(applyResult.refusedParameters);
@@ -1509,9 +1460,6 @@ public:
                         publishTag(toOutputTags(applyResult.forwardParameters), 0);
                     }
                 }
-            } else {
-                std::ignore = publishForwardTags;
-                std::ignore = capturedForwardParams;
             }
 
             settings().setChanged(false);
@@ -1553,6 +1501,7 @@ public:
                 } else {
                     using value_span = decltype(processSinglePort(std::declval<typename PortOrCollection::value_type>()));
                     std::vector<value_span> result{};
+                    result.reserve(outputPortOrCollection.size());
                     std::transform(outputPortOrCollection.begin(), outputPortOrCollection.end(), std::back_inserter(result), processSinglePort);
                     return result;
                 }
@@ -1823,19 +1772,7 @@ public:
             work::Status status = work::Status::OK;
         };
 
-        if constexpr (!ResamplingControl::kEnabled) { // no resampling
-            const std::size_t maxSync = std::min(maxSyncIn, maxSyncOut);
-            if (maxSync < minSyncIn) {
-                return ResamplingResult{.resampledIn = 0UZ, .resampledOut = 0UZ, .status = work::Status::INSUFFICIENT_INPUT_ITEMS};
-            }
-            if (maxSync < minSyncOut) {
-                return ResamplingResult{.resampledIn = 0UZ, .resampledOut = 0UZ, .status = work::Status::INSUFFICIENT_OUTPUT_ITEMS};
-            }
-            const auto minSync   = std::max(minSyncIn, minSyncOut);
-            const auto resampled = std::clamp(requestedWork, minSync, maxSync);
-            return ResamplingResult{.resampledIn = resampled, .resampledOut = resampled};
-        }
-        if (input_chunk_size == 1UL && output_chunk_size == 1UL) { // no resampling
+        if (!ResamplingControl::kEnabled || (input_chunk_size == 1UL && output_chunk_size == 1UL)) { // no resampling
             const std::size_t maxSync = std::min(maxSyncIn, maxSyncOut);
             if (maxSync < minSyncIn) {
                 return ResamplingResult{.resampledIn = 0UZ, .resampledOut = 0UZ, .status = work::Status::INSUFFICIENT_INPUT_ITEMS};
@@ -2175,38 +2112,6 @@ public:
         progress->incrementAndGet();
         progress->notify_all();
     }
-
-    /**
-     * Central function managing the dispatch of work to the block implementation provided work implementation
-     * @brief
-     * This function performs a series of steps to handle common block mechanics and determine the amount of work to be
-     * dispatched to the block-provided work implementation. It can be sub-structured into the following steps:
-     * - input validation and processing
-     *   - apply settings
-     *   - stream tags
-     *     - settings
-     *     - chunk by tags or realign tags to chunks
-     *       - DEFAULT: chunk s.th. that tags are always on the first sample of a chunk
-     *       - MOVE_FW/MOVE_BW: move the tags to the first sample of the current/next chunk
-     *       - special case EOS tag: send incomplete chunk even if it violates work/block constraints -> implementations choose to drop/pad/...
-     *     - propagate tags:
-     *       - in the generic case the only tag in the current chunk is on the first sample
-     *       - different strategies, see TagPropagation
-     *   - settings
-     *      - apply and reset cached/merged tag
-     *   - get available samples count
-     *     - syncIn: min/max/available samples to consume on SYNC ports
-     *     - syncOut: min/max/available samples to produce on SYNC ports
-     *     - check whether there are available samples for any ASYNC port
-     *     - limit to requestedWork
-     *     - correctly consider Resampling and Stride
-     * - perform work: processBulk/One/SIMD
-     * - publishing
-     *   - publish tags (done first so tags are guaranteed to be fully published for all available samples)
-     *   - publish out samples
-     *   - consume in samples (has to be last to correctly propagate back-pressure)
-     * @return struct { std::size_t produced_work, work_return_t}
-     */
 
     [[nodiscard]] std::expected<void, Error> refuseChunksLargerThanTheirEdge(log::CallSite location) {
         std::string unfillable;
@@ -2655,21 +2560,16 @@ public:
     }
 
     /// `requestedWork` is usually a sample count, but any metric does as long as it stays affine to the
-    /// `performed_work` that comes back. The backend is the scheduler's choice for this block and must outlive the
-    /// call; being handed one is not by itself a reason to dispatch -- see `hostBackend()`.
-    /// `requestedWork` is usually a sample count, but any metric does as long as it stays affine to the
-    /// `performed_work` that comes back. The backend is the scheduler's choice for this block and must outlive the
-    /// call; being handed one is not by itself a reason to dispatch -- see `hostBackend()`.
+    /// `performed_work` that comes back.
     template<typename = void>
-    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), device::DeviceContext& computeBackend = device::hostBackend()) noexcept
+    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept
     requires(Derived::blockCategory != block::Category::NormalBlock)
     {
-        std::ignore = computeBackend;
         return {requestedWork, 0UZ, gr::work::Status::OK};
     }
 
     template<typename = void>
-    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), [[maybe_unused]] device::DeviceContext& computeBackend = device::hostBackend()) noexcept
+    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept
     requires(Derived::blockCategory == block::Category::NormalBlock)
     {
         using enum gr::work::Status;

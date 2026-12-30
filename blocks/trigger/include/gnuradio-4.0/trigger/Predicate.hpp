@@ -40,9 +40,6 @@ struct WhileHolds : gr::Block<WhileHolds<T, takes>> {
 )">>;
     using Icon        = gr::BlockIcon<gr::glyph::kPulse, gr::BlockShape::diamond>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn           evtIn;
     gr::PortIn<T>             in;
     gr::PortOut<T, gr::Async> out;
@@ -147,9 +144,6 @@ struct SampleFilter : gr::Block<SampleFilter<T>, gr::NoTagPropagation> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/filter.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kCompare, gr::BlockShape::diamond>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::PortIn<T>  in;
     gr::PortOut<T> out;

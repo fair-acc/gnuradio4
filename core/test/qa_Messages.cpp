@@ -77,7 +77,7 @@ struct IoThreadSettingsSource : public gr::Block<IoThreadSettingsSource<T>> {
 
     void stop() { std::ignore = _ioTask.stopAndJoin(); }
 
-    gr::work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), [[maybe_unused]] gr::device::DeviceContext& computeBackend = gr::device::hostBackend()) noexcept {
+    gr::work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         if (!gr::lifecycle::isActive(this->state())) {
             return {requestedWork, 0UZ, gr::work::Status::DONE};
         }

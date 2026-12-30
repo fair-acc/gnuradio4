@@ -143,9 +143,6 @@ Times are in seconds where `sample_rate` is known, else in samples.
 )">;
     using Icon        = typename MeasureIcon<quantity>::type;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     struct Gate {
         std::uint64_t    startNs = 0U;
         std::pmr::string opener;           /// the trigger_name of the event that opened it

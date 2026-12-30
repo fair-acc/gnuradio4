@@ -58,32 +58,6 @@ inline const char* const kSubgraphExportedPort = "SubgraphExportedPort";
 } // namespace graph::property
 
 namespace detail {
-struct PortNameIndexPair {
-    std::string_view portName;
-    std::size_t      portIndex = 0;
-};
-
-constexpr PortNameIndexPair parsePort(std::string_view portString) {
-    std::size_t pos = portString.find("#");
-    if (pos == std::string_view::npos) {
-        return {portString, meta::invalid_index};
-    }
-
-    std::string_view name = portString.substr(0, pos);
-    std::string_view tail = portString.substr(pos + 1);
-
-    std::size_t num = 0UZ;
-
-    for (char c : tail) {
-        if (c >= '0' && c <= '9') {
-            num = num * 10 + static_cast<std::size_t>(c - '0');
-        } else {
-            break;
-        }
-    }
-    return {name, num};
-}
-
 template<fixed_string Name>
 struct for_name {
     static constexpr std::size_t endPos = Name.find_char('#');
@@ -135,7 +109,7 @@ std::expected<std::shared_ptr<BlockModel>, Error> findBlock(const GraphLike auto
             return block;
         }
     }
-    return std::unexpected(Error(gr::format("Block '{}' not found in:\n{}", uniqueBlockName, format(graph)), location));
+    return std::unexpected(Error(gr::format("Block '{}' not found", uniqueBlockName), location)); // a name from a client: the reply stays short
 }
 
 template<std::convertible_to<std::string_view> SVConvertible>
@@ -514,21 +488,18 @@ public:
     }
 
     std::expected<std::shared_ptr<BlockModel>, Error> removeBlockByName(std::string_view uniqueName) {
-        auto it = std::ranges::find_if(_blocks, [&uniqueName](const auto& block) { return block->uniqueName() == uniqueName; });
-
-        if (it == _blocks.end()) {
-            return std::unexpected(Error(gr::format("Block {} was not found in {}", uniqueName, this->unique_name)));
+        const auto removedBlock = graph::findBlock(*this, uniqueName);
+        if (!removedBlock) {
+            return std::unexpected(removedBlock.error());
         }
         if (auto unexported = expectNoExportedPort(uniqueName); !unexported.has_value()) {
             return std::unexpected(unexported.error());
         }
 
-        eraseEdgesOf(*it);
+        eraseEdgesOf(*removedBlock);
+        std::erase(_blocks, *removedBlock);
 
-        std::shared_ptr<BlockModel> removedBlock = *it;
-        _blocks.erase(it);
-
-        return removedBlock;
+        return *removedBlock;
     }
 
     [[nodiscard]] std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>>, Error> replaceBlock(std::string_view uniqueName, std::string_view type, const property_map& properties, const BlockRegistry& registry = globalBlockRegistry());
@@ -542,18 +513,18 @@ public:
 
     [[nodiscard]] std::expected<void, Error> emplaceEdge(std::string_view sourceBlock, std::string sourcePort, std::string_view destinationBlock, //
         std::string destinationPort, [[maybe_unused]] const std::size_t minBufferSize, [[maybe_unused]] const std::int32_t weight, std::string_view edgeName) {
-        auto sourceBlockIt = std::ranges::find_if(_blocks, [&sourceBlock](const auto& block) { return block->uniqueName() == sourceBlock; });
-        if (sourceBlockIt == _blocks.end()) {
-            return std::unexpected(Error(gr::format("Block {} was not found in {}", sourceBlock, this->unique_name)));
+        const auto sourceBlockModel = graph::findBlock(*this, sourceBlock);
+        if (!sourceBlockModel) {
+            return std::unexpected(sourceBlockModel.error());
         }
 
-        auto destinationBlockIt = std::ranges::find_if(_blocks, [&destinationBlock](const auto& block) { return block->uniqueName() == destinationBlock; });
-        if (destinationBlockIt == _blocks.end()) {
-            return std::unexpected(Error(gr::format("Block {} was not found in {}", destinationBlock, this->unique_name)));
+        const auto destinationBlockModel = graph::findBlock(*this, destinationBlock);
+        if (!destinationBlockModel) {
+            return std::unexpected(destinationBlockModel.error());
         }
 
-        const PortListGrowthOrError sourceGrowth      = growPortListFor(*sourceBlockIt, PortDirection::OUTPUT, PortDefinition(sourcePort)); // both ends before either port is resolved: a self-loop shares one block's port table
-        const PortListGrowthOrError destinationGrowth = growPortListFor(*destinationBlockIt, PortDirection::INPUT, PortDefinition(destinationPort));
+        const PortListGrowthOrError sourceGrowth      = growPortListFor(*sourceBlockModel, PortDirection::OUTPUT, PortDefinition(sourcePort)); // both ends before either port is resolved: a self-loop shares one block's port table
+        const PortListGrowthOrError destinationGrowth = growPortListFor(*destinationBlockModel, PortDirection::INPUT, PortDefinition(destinationPort));
         bool                        connected         = false;
         const gr::on_scope_exit     undoGrowthUnlessConnected{[&] {
             if (!connected) {
@@ -565,11 +536,11 @@ public:
             return std::unexpected(!sourceGrowth ? sourceGrowth.error() : destinationGrowth.error());
         }
 
-        auto srcPortResult = (*sourceBlockIt)->dynamicOutputPort(std::string_view(sourcePort));
+        auto srcPortResult = sourceBlockModel.value()->dynamicOutputPort(std::string_view(sourcePort));
         if (!srcPortResult) {
             return std::unexpected(srcPortResult.error());
         }
-        auto dstPortResult = (*destinationBlockIt)->dynamicInputPort(std::string_view(destinationPort));
+        auto dstPortResult = destinationBlockModel.value()->dynamicInputPort(std::string_view(destinationPort));
         if (!dstPortResult) {
             return std::unexpected(dstPortResult.error());
         }
@@ -582,7 +553,7 @@ public:
 
         const bool        isArithmeticLike       = sourcePortRef.isArithmeticLikeValueType();
         const std::size_t sanitizedMinBufferSize = minBufferSize == undefined_size ? graph::defaultMinBufferSize(isArithmeticLike) : minBufferSize;
-        Edge&             edge                   = _edges.emplace_back(*sourceBlockIt, sourcePort, *destinationBlockIt, destinationPort, sanitizedMinBufferSize, weight, std::string(edgeName));
+        Edge&             edge                   = _edges.emplace_back(*sourceBlockModel, sourcePort, *destinationBlockModel, destinationPort, sanitizedMinBufferSize, weight, std::string(edgeName));
         if (applyEdgeConnection(edge) != Edge::EdgeState::Connected) {
             // wiring may already have displaced a source or merged two buses, so the edge stays listed with why it failed
             gr::log::warning("emplaceEdge({}.{} -> {}.{}): {}", sourceBlock, sourcePort, destinationBlock, destinationPort, gr::meta::enumName(edge.state()).value_or(std::string_view{"unknown"}));
@@ -600,52 +571,52 @@ public:
     }
 
     std::expected<void, Error> removeEdgesBySourcePort(std::string_view sourceBlock, std::string_view sourcePort) {
-        auto sourceBlockIt = std::ranges::find_if(_blocks, [&sourceBlock](const auto& block) { return block->uniqueName() == sourceBlock; });
-        if (sourceBlockIt == _blocks.end()) {
-            return std::unexpected(Error(gr::format("Block {} was not found in {}", sourceBlock, this->unique_name)));
+        const auto sourceBlockModel = graph::findBlock(*this, sourceBlock);
+        if (!sourceBlockModel) {
+            return std::unexpected(sourceBlockModel.error());
         }
 
-        auto srcPortResult = (*sourceBlockIt)->dynamicOutputPort(sourcePort);
+        auto srcPortResult = sourceBlockModel.value()->dynamicOutputPort(sourcePort);
         if (!srcPortResult) {
             return std::unexpected(srcPortResult.error());
         }
         const DynamicPort* sourcePortRef = srcPortResult.value();
-        eraseEdgesWhere([&](const Edge& edge) { return edge.sourceBlock() == *sourceBlockIt && edge.sourcePort() == sourcePortRef; });
+        eraseEdgesWhere([&](const Edge& edge) { return edge.sourceBlock() == *sourceBlockModel && edge.sourcePort() == sourcePortRef; });
         return {};
     }
 
     std::expected<void, Error> removeEdgesByDestinationPort(std::string_view destinationBlock, std::string_view destinationPort) {
-        auto destinationBlockIt = std::ranges::find_if(_blocks, [&destinationBlock](const auto& block) { return block->uniqueName() == destinationBlock; });
-        if (destinationBlockIt == _blocks.end()) {
-            return std::unexpected(Error(std::format("Block {} was not found in {}", destinationBlock, this->unique_name)));
+        const auto destinationBlockModel = graph::findBlock(*this, destinationBlock);
+        if (!destinationBlockModel) {
+            return std::unexpected(destinationBlockModel.error());
         }
 
-        auto dstPortResult = (*destinationBlockIt)->dynamicInputPort(destinationPort);
+        auto dstPortResult = destinationBlockModel.value()->dynamicInputPort(destinationPort);
         if (!dstPortResult.has_value()) {
             return std::unexpected(dstPortResult.error());
         }
         const DynamicPort* destinationPortRef = dstPortResult.value();
-        eraseEdgesWhere([&](const Edge& edge) { return edge.destinationBlock() == *destinationBlockIt && edge.destinationPort() == destinationPortRef; });
+        eraseEdgesWhere([&](const Edge& edge) { return edge.destinationBlock() == *destinationBlockModel && edge.destinationPort() == destinationPortRef; });
         return {};
     }
 
     /// Removes a specific edge given both its source and destination ports. In the event that the input (destination) port is a multi-consumer,
     /// that port is cleared and then sibling edges have to be reconnected, potentially causing some dropped samples
     std::expected<void, Error> removeEdgeBySourceAndDestinationPorts(std::string_view sourceBlock, std::string_view sourcePort, std::string_view destinationBlock, std::string_view destinationPort) {
-        auto sourceBlockIt = std::ranges::find_if(_blocks, [&sourceBlock](const auto& block) { return block->uniqueName() == sourceBlock; });
-        if (sourceBlockIt == _blocks.end()) {
-            return std::unexpected(Error(std::format("Block {} was not found in {}", sourceBlock, this->unique_name)));
+        const auto sourceBlockModel = graph::findBlock(*this, sourceBlock);
+        if (!sourceBlockModel) {
+            return std::unexpected(sourceBlockModel.error());
         }
-        auto destinationBlockIt = std::ranges::find_if(_blocks, [&destinationBlock](const auto& block) { return block->uniqueName() == destinationBlock; });
-        if (destinationBlockIt == _blocks.end()) {
-            return std::unexpected(Error(std::format("Block {} was not found in {}", destinationBlock, this->unique_name)));
+        const auto destinationBlockModel = graph::findBlock(*this, destinationBlock);
+        if (!destinationBlockModel) {
+            return std::unexpected(destinationBlockModel.error());
         }
 
-        auto srcPortResult = (*sourceBlockIt)->dynamicOutputPort(sourcePort);
+        auto srcPortResult = sourceBlockModel.value()->dynamicOutputPort(sourcePort);
         if (!srcPortResult.has_value()) {
             return std::unexpected(srcPortResult.error());
         }
-        auto dstPortResult = (*destinationBlockIt)->dynamicInputPort(destinationPort);
+        auto dstPortResult = destinationBlockModel.value()->dynamicInputPort(destinationPort);
         if (!dstPortResult.has_value()) {
             return std::unexpected(dstPortResult.error());
         }
@@ -1591,7 +1562,7 @@ std::vector<FeedbackLoop> detectFeedbackLoops(const GraphLike auto& graph) {
         } else {
             auto& str    = std::get<PortDefinition::StringBased>(destPortDef.definition);
             auto  parsed = gr::detail::parsePort(str.name);
-            destPortIdx  = destBlock->dynamicInputPortIndex(std::string(parsed.portName)).value_or(meta::invalid_index);
+            destPortIdx  = destBlock->dynamicPortIndex(PortDirection::INPUT, std::string(parsed.portName)).value_or(meta::invalid_index);
         }
 
         // known invariant at this stage: loop is rate-stable

@@ -66,7 +66,7 @@ struct PassthroughDispatchScheduler : gr::Block<PassthroughDispatchScheduler> {
     void requestWorkQuiescence() { _quiescent = true; }
     void releaseWorkQuiescence() { _quiescent = false; }
 
-    [[nodiscard]] work::Result work(std::size_t requestedWork, gr::device::DeviceContext& computeBackend = gr::device::hostBackend()) noexcept {
+    [[nodiscard]] work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         if (_quiescent) {
             return {requestedWork, 0UZ, work::Status::OK};
         }
@@ -76,7 +76,7 @@ struct PassthroughDispatchScheduler : gr::Block<PassthroughDispatchScheduler> {
 
         std::size_t performed = 0UZ;
         for (auto& member : _graph->blocks()) {
-            performed += member->work(requestedWork, computeBackend).performed_work;
+            performed += member->work(requestedWork).performed_work;
             ++_memberCalls;
         }
         return {requestedWork, performed, work::Status::OK};

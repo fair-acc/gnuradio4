@@ -38,9 +38,6 @@ struct TimeInterval : gr::Block<TimeInterval<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kPeriod>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn evtIn;
     gr::PortOut<T>  out;
 

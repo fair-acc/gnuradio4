@@ -16,8 +16,6 @@
 
 namespace gr::basic {
 
-template<typename T, gr::meta::fixed_string description = "", typename... Arguments>
-using A = gr::Annotated<T, description, Arguments...>;
 using namespace gr;
 
 GR_REGISTER_BLOCK("gr::basic::ClockSource", gr::basic::DefaultClockSource)

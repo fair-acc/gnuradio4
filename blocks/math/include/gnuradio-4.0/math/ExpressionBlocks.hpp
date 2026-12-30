@@ -32,8 +32,6 @@ For full syntax, conditionals, loops, and advanced features:
 @see https://github.com/ArashPartow/exprtk
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
-    template<typename U, fixed_string description = "", typename... Arguments>
-    using A = Annotated<U, description, Arguments...>;
 
     PortIn<T>  in;
     PortOut<T> out;
@@ -103,8 +101,6 @@ For full syntax, conditionals, loops, and advanced features:
 @see https://github.com/ArashPartow/exprtk
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
-    template<typename U, fixed_string description = "", typename... Arguments>
-    using A = Annotated<U, description, Arguments...>;
 
     PortIn<T>  in0;
     PortIn<T>  in1;
@@ -178,8 +174,6 @@ For full syntax, conditionals, loops, and advanced features:
 @see https://github.com/ArashPartow/exprtk
 )"">;
     using Icon        = gr::BlockIcon<gr::glyph::kFunction>;
-    template<typename U, fixed_string description = "", typename... Arguments>
-    using A = Annotated<U, description, Arguments...>;
 
     PortIn<T>  in;
     PortOut<T> out;

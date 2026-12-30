@@ -27,9 +27,6 @@ struct PredicateSwitch : gr::Block<PredicateSwitch<T>, gr::NoTagPropagation> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kSwitch, gr::BlockShape::splitting>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>                          in;
     std::vector<gr::PortOut<T, gr::Async>> out;
 

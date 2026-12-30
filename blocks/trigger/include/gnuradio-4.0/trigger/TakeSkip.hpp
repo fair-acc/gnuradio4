@@ -35,9 +35,6 @@ struct Run : gr::Block<Run<T, forwardsTheRun>, gr::NoTagPropagation> {
     out  ─a──b──────────e─▶        n = 2
 )">>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>    in;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<T>   out;
@@ -171,9 +168,6 @@ struct ElementAt : gr::Block<ElementAt<T>> {
  [2] detailed documentation: https://reactivex.io/documentation/operators/elementat.html
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kDownsample>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::EventPortIn           evtIn;
     gr::PortIn<T>             in;

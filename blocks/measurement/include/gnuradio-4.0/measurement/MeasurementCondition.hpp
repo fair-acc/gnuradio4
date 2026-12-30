@@ -29,9 +29,6 @@ The passed event keeps the result's times, so it refers to the gate that was mea
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kCompare>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::EventPortIn  evtIn;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
 

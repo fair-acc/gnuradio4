@@ -176,13 +176,10 @@ gr::Annotated<T, "snake_case_name", Doc<"...">, Unit<"[V]">, Visible, Limits<min
 
 ### Shorthand alias
 
-Blocks with many settings often define a local alias:
+`gr::A` is the short name of `gr::Annotated`:
 
 ```cpp
-template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-using A = gr::Annotated<U, description, Arguments...>;
-
-A<gr::Size_t, "n_pre", gr::Visible, gr::Limits<0U, 4096U>> n_pre = 0U;
+gr::A<gr::Size_t, "n_pre", gr::Visible, gr::Limits<0U, 4096U>> n_pre = 0U;
 ```
 
 ### Supported types

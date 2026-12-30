@@ -324,9 +324,7 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
     void requestWorkQuiescence() { _quiescent = true; }
     void releaseWorkQuiescence() { _quiescent = false; }
 
-    // the group's own backend is not used to run its members: each member carries the one the group resolved for it
-    // before it started, and passing anything else would contradict the residency it already committed to
-    [[nodiscard]] work::Result work(std::size_t requestedWork, [[maybe_unused]] device::DeviceContext& computeBackend = device::hostBackend()) noexcept {
+    [[nodiscard]] work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         if (_quiescent) {
             return {requestedWork, 0UZ, work::Status::OK};
         }
@@ -357,7 +355,7 @@ struct DeviceGroup : gr::Block<DeviceGroup> {
                 }
                 return {requestedWork, performed, work::Status::ERROR};
             }
-            const work::Result result = member->work(requestedWork, member->computeBackend());
+            const work::Result result = member->work(requestedWork);
             performed += result.performed_work;
             if (result.status == work::Status::ERROR) [[unlikely]] { // the member reports its own reason, as under a scheduler
                 return {requestedWork, performed, work::Status::ERROR};

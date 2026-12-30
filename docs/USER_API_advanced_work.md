@@ -161,9 +161,8 @@ template<typename T>
 struct MyDeviceBlock : gr::Block<MyDeviceBlock<T>> {
     // ... ports, settings ...
 
-    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), gr::device::DeviceContext& computeBackend = gr::device::hostBackend()) noexcept {
+    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         using enum gr::work::Status;
-        std::ignore = computeBackend;
 
         // read the state once: a RUNNING block skips the whole lifecycle branch. An override owns this
         // itself -- `Block<T>` keeps it as a local lambda rather than a reusable member.

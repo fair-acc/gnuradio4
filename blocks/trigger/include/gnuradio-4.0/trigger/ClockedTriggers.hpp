@@ -80,9 +80,6 @@ struct SerialPatternTrigger : gr::Block<SerialPatternTrigger<T>> {
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kPattern>;
 
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
-
     gr::PortIn<T>    in;
     gr::PortIn<T>    clk;
     gr::EventPortOut evtOut{{.streamSlotsPerPublish = 8UZ}};
@@ -206,9 +203,6 @@ struct SetupHoldTrigger : gr::Block<SetupHoldTrigger<T>> {
     evtOut  ───────────T─────▶     the change at 4 sits inside the window of the edge at 3
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kRisingEdge>;
-
-    template<typename U, gr::meta::fixed_string description = "", typename... Arguments>
-    using A = gr::Annotated<U, description, Arguments...>;
 
     gr::PortIn<T>    in;
     gr::PortIn<T>    clk;

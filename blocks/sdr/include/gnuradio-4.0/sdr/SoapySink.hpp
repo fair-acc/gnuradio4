@@ -120,11 +120,11 @@ the same driver string, enabling full-duplex TX/RX operation.)">;
         _device.reset();
     }
 
-    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max(), [[maybe_unused]] gr::device::DeviceContext& computeBackend = gr::device::hostBackend()) noexcept {
+    work::Result work(std::size_t requestedWork = std::numeric_limits<std::size_t>::max()) noexcept {
         if (auto done = this->ioTaskDone(requestedWork, _ioTask)) {
             return *done;
         }
-        return Block<SoapySink<T, nPorts>>::work(requestedWork, computeBackend);
+        return Block<SoapySink<T, nPorts>>::work(requestedWork);
     }
 
     [[nodiscard]] gr::work::Status processBulk(InputSpanLike auto& input) noexcept
