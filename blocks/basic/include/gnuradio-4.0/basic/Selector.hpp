@@ -20,8 +20,8 @@ See https://wiki.gnuradio.org/index.php/Selector
 
 The selector block allows arbitrary mapping between the input and output ports.
 
-Selector has an arbitrary number of input and output ports, defined by
-the `n_inputs` and `n_outputs` properties.
+Selector has an arbitrary number of input and output ports, the port lists `inputs` and `outputs`:
+none until set, or grown by an edge to a port past their end.
 
 The mapping is defined by a pair of vectors `map_in` and `map_out`, the
 corresponding indices from these two vectors define the
@@ -87,27 +87,25 @@ you can set the `back_pressure` property to false.
 
     PortIn<gr::Size_t, Async, Optional> select{};  // optional select input
     PortOut<T, Async, Optional>         monitor{}; // optional monitor output (for diagnostics and debugging purposes)
-    std::vector<PortIn<T, Async>>       inputs{};  // TODO: need to add exception to pmt_t that this isn't interpreted as a settings type
+    std::vector<PortIn<T, Async>>       inputs{};
     std::vector<PortOut<T, Async>>      outputs{};
 
     // settings
-    A<gr::Size_t, "n_inputs", Visible, Doc<"variable number of inputs">, Limits<1U, 32U>>                                                        n_inputs  = 0U;
-    A<gr::Size_t, "n_outputs", Visible, Doc<"variable number of inputs">, Limits<1U, 32U>>                                                       n_outputs = 0U;
     A<Tensor<gr::Size_t>, "map_in", Visible, Doc<"input port index to route from">>                                                              map_in{}; // N.B. need two vectors since pmt_t doesn't support pairs (yet!?!)
     A<Tensor<gr::Size_t>, "map_out", Visible, Doc<"output port index to route to">>                                                              map_out{};
     A<bool, "back_pressure", Doc<"true: do not consume samples from un-routed ports">>                                                           back_pressure       = false;
     A<bool, "sync combined port", Doc<"true: input ports connected to the same output port are synchronised">>                                   sync_combined_ports = true;
     A<bool, "sync all inputs", Doc<"true: every input advances by the same count, so outputs stay sample-aligned when inputs are routed again">> sync_all_inputs     = false;
 
-    GR_MAKE_REFLECTABLE(Selector, select, inputs, monitor, outputs, n_inputs, n_outputs, map_in, map_out, back_pressure, sync_combined_ports, sync_all_inputs);
+    GR_MAKE_REFLECTABLE(Selector, select, inputs, monitor, outputs, map_in, map_out, back_pressure, sync_combined_ports, sync_all_inputs);
 
     std::map<std::size_t, std::vector<std::size_t>> _internalMappingInOut{};
     std::map<std::size_t, std::vector<std::size_t>> _internalMappingOutIn{};
 
     std::size_t _selectedSrc = 0UZ;
 
-    std::expected<void, gr::Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        const bool portCountChanged = newSettings.contains("n_inputs") || newSettings.contains("n_outputs");
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
+        const bool portCountChanged = newSettings.contains("inputs") || newSettings.contains("outputs");
         if (!portCountChanged && !newSettings.contains("map_in") && !newSettings.contains("map_out")) {
             return {};
         }
@@ -125,21 +123,16 @@ you can set the `back_pressure` property to false.
             if (!duplicateSet.insert({inIdx, outIdx}).second) {
                 return std::unexpected(gr::Error(std::format("duplicate pair (in:{}, out:{}) at i={}", inIdx, outIdx, i)));
             }
-            if (inIdx >= n_inputs) {
-                return std::unexpected(gr::Error(std::format("map_in[{}] = {} is >= n_inputs ({})", i, inIdx, n_inputs)));
+            if (inIdx >= inputs.size()) {
+                return std::unexpected(gr::Error(std::format("map_in[{}] = {} names no input of {}", i, inIdx, inputs.size())));
             }
-            if (outIdx >= n_outputs) {
-                return std::unexpected(gr::Error(std::format("map_out[{}] = {} is >= n_outputs ({})", i, outIdx, n_outputs)));
+            if (outIdx >= outputs.size()) {
+                return std::unexpected(gr::Error(std::format("map_out[{}] = {} names no output of {}", i, outIdx, outputs.size())));
             }
             mappingInOut[inIdx].push_back(outIdx);
             mappingOutIn[outIdx].push_back(inIdx);
         }
 
-        if (portCountChanged) {
-            gr::log::info("{}: configuration changed: n_inputs {} -> {}, n_outputs {} -> {}", this->name.value, oldSettings.value_or<gr::Size_t>("n_inputs", gr::Size_t{0}), n_inputs, oldSettings.value_or<gr::Size_t>("n_outputs", gr::Size_t{0}), n_outputs);
-            inputs.resize(n_inputs);
-            outputs.resize(n_outputs);
-        }
         _internalMappingInOut = std::move(mappingInOut);
         _internalMappingOutIn = std::move(mappingOutIn);
         return {};

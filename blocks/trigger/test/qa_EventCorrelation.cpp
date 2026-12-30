@@ -762,7 +762,7 @@ struct Outcome {
 };
 
 [[nodiscard]] Outcome build(std::vector<gr::DataSet<float>> left, std::vector<gr::DataSet<float>> right, gr::property_map settings) {
-    settings[std::string("n_inputs")] = gr::Size_t(2);
+    settings[std::string("in")] = gr::Size_t(2);
     gr::testing::GraphFixture fixture;
     auto&                     a = fixture.emplace<FragmentSource>();
     a._fragments                = std::move(left);
@@ -826,7 +826,7 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
     };
 
     "eventId and emitPartial load by name and are saved by name"_test = [] {
-        EventBuilder<float> builder({{"n_inputs", 2U}, {"key", std::string("eventId")}, {"on_incomplete", std::string("emitPartial")}});
+        EventBuilder<float> builder({{"in", 2U}, {"key", std::string("eventId")}, {"on_incomplete", std::string("emitPartial")}});
         expect(builder.settings().init().empty());
         std::ignore = builder.settings().applyStagedParameters();
         expect(builder.key.value == BuilderKey::eventId);
@@ -857,7 +857,7 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
         a._fragments                = {fragmentOf(0, "ch0", 4UZ)};
         auto& b                     = fixture.emplace<FragmentSource>();
         b._fragments                = {fragmentOf(kAt, "ch1", 4UZ)};
-        auto& builder               = fixture.emplace<EventBuilder<float>>({{"n_inputs", 2U}});
+        auto& builder               = fixture.emplace<EventBuilder<float>>({{"in", 2U}});
         auto& sink                  = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         expect(fixture.graph.connect(a, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#0")}).has_value());
         expect(fixture.graph.connect(b, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#1")}).has_value());
@@ -878,7 +878,7 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
         };
         auto& ch0     = channel("ch0");
         auto& ch1     = channel("ch1");
-        auto& builder = fixture.emplace<EventBuilder<float>>({{"n_inputs", 2U}, {"tolerance", 1.}, {"timeout", 1.}});
+        auto& builder = fixture.emplace<EventBuilder<float>>({{"in", 2U}, {"tolerance", 1.}, {"timeout", 1.}});
         auto& sink    = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         expect(fixture.graph.connect(ch0, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#0")}).has_value());
         expect(fixture.graph.connect(ch1, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#1")}).has_value());
@@ -895,7 +895,7 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
         a._fragments                = {fragmentOf(kAt, "ch0", 4UZ), fragmentOf(kAt + 1'000'000, "ch0", 4UZ)};
         auto& b                     = fixture.emplace<FragmentSource>();
         b._fragments                = {fragmentOf(kAt + 20, "ch1", 4UZ), fragmentOf(kAt + 1'000'020, "ch1", 4UZ)};
-        auto& builder               = fixture.emplace<EventBuilder<float>>({{"n_inputs", 2U}, {"tolerance", 50e-9}, {"timeout", 1e-4}});
+        auto& builder               = fixture.emplace<EventBuilder<float>>({{"in", 2U}, {"tolerance", 50e-9}, {"timeout", 1e-4}});
         auto& sink                  = fixture.emplace<CollectingSink<gr::DataSet<float>>>();
         expect(fixture.graph.connect(a, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#0")}).has_value());
         expect(fixture.graph.connect(b, gr::PortDefinition{std::string("out")}, builder, gr::PortDefinition{std::string("in#1")}).has_value());
@@ -905,7 +905,7 @@ const boost::ut::suite<"EventBuilder"> _eventBuilder = [] {
         gr::testing::MarbleDiagram diagram{"EventBuilder: two front-ends, two events, matched within 50 ns"};
         diagram.row("in#0").at(static_cast<std::uint64_t>(kAt), "ch0").at(static_cast<std::uint64_t>(kAt) + 1'000'000U, "ch0").completes();
         diagram.row("in#1").at(static_cast<std::uint64_t>(kAt) + 20U, "ch1").at(static_cast<std::uint64_t>(kAt) + 1'000'020U, "ch1").completes();
-        diagram.condition("EventBuilder(n_inputs = 2, tolerance = 50 ns)");
+        diagram.condition("EventBuilder(in: 2 ports, tolerance = 50 ns)");
         auto& out = diagram.row("out");
         for (const gr::DataSet<float>& event : sink._collected) {
             out.at(static_cast<std::uint64_t>(event.timestamp), std::format("{} signals", event.signal_names.size()));

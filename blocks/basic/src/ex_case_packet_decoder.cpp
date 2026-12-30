@@ -117,7 +117,7 @@ int main() {
     }
 
     gr::Graph         decoders;
-    auto&             head       = decoders.emplaceBlock<gr::basic::Case<Frame>>({{"name", std::string("decoder")}, {"n_branches", gr::Size_t{2U}}});
+    auto&             head       = decoders.emplaceBlock<gr::basic::Case<Frame>>({{"name", std::string("decoder")}});
     auto&             accept     = decoders.emplaceBlock<Accept>({{"name", std::string("accept")}});
     const std::string repairName = std::string(decoders.addBlock(std::move(repairRegion->block))->uniqueName());
     std::ignore                  = decoders.connect(head, gr::PortDefinition{"out#0"}, accept, gr::PortDefinition{"in"});

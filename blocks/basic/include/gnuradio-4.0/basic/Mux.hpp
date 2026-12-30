@@ -46,24 +46,6 @@ using MuxOut = std::conditional_t<kIsEvent<T>, EventPortOut, PortOut<T>>;
 /** an event output claims this many slots per work call, so it is the largest turn of events */
 inline constexpr PortConfig kEventPortConfig{.streamSlotsPerPublish = 64UZ};
 
-template<typename TPort, std::size_t nPorts>
-[[nodiscard]] PortsOf<TPort, nPorts> configuredPorts() {
-    if constexpr (nPorts == 0UZ) {
-        return {};
-    } else {
-        return [&]<std::size_t... index>(std::index_sequence<index...>) { return PortsOf<TPort, nPorts>{((void)index, TPort(kEventPortConfig))...}; }(std::make_index_sequence<nPorts>());
-    }
-}
-
-void resizePorts(auto& ports, std::size_t nPorts) {
-    while (ports.size() > nPorts) {
-        ports.pop_back();
-    }
-    while (ports.size() < nPorts) {
-        ports.emplace_back(kEventPortConfig);
-    }
-}
-
 /** an empty event is padding: a writer of a shared event ring committed slots it claimed and did not fill; a turn counts only the others */
 inline constexpr auto isEvent = [](const property_map_view& event) { return !event.empty(); };
 
@@ -112,7 +94,7 @@ inline constexpr bool kHoldsEvents = std::same_as<typename std::remove_cvref_t<T
 }
 
 [[nodiscard]] inline bool validLengths(const Tensor<gr::Size_t>& lengths, std::size_t nPorts) {
-    const bool sized = nPorts == 0UZ ? !lengths.empty() && lengths.size() <= kMaxPorts : lengths.size() == nPorts;
+    const bool sized = nPorts == 0UZ ? !lengths.empty() && lengths.size() <= port::kMaxPorts : lengths.size() == nPorts;
     return sized && std::ranges::all_of(lengths, [](gr::Size_t length) { return length >= 1U && length <= kMaxRunLength; });
 }
 
@@ -174,8 +156,8 @@ void publishWithRate(auto& outSpan, const auto& forwarded, std::size_t offset, f
 
 /** one turn of a mux: run p, of port p, starts at runStart[p]; runStart[nRuns] is the turn's length */
 struct TurnLayout {
-    std::array<std::size_t, detail::kMaxPorts + 1UZ> runStart{};
-    std::size_t                                      nRuns = 0UZ;
+    std::array<std::size_t, port::kMaxPorts + 1UZ> runStart{};
+    std::size_t                                    nRuns = 0UZ;
 
     [[nodiscard]] constexpr std::size_t length(std::size_t port) const noexcept { return runStart[port + 1UZ] - runStart[port]; }
     [[nodiscard]] constexpr std::size_t turn() const noexcept { return runStart[nRuns]; }
@@ -218,7 +200,7 @@ GR_REGISTER_BLOCK(gr::basic::Mux, [T], [ uint8_t, int16_t, int32_t, float, doubl
 GR_REGISTER_BLOCK(gr::basic::Mux, ([T], 0UZ, gr::basic::Routing::context), [ uint8_t, int16_t, int32_t, float, double, std::complex<float>, std::complex<double> ])
 
 template<typename T, std::size_t nPorts = 0UZ, Routing routing = Routing::turns>
-requires(std::is_arithmetic_v<T> || meta::complex_like<T> || detail::kIsEvent<T>) && (nPorts <= detail::kMaxPorts) && (routing == Routing::turns || nPorts == 0UZ)
+requires(std::is_arithmetic_v<T> || meta::complex_like<T> || detail::kIsEvent<T>) && (nPorts <= port::kMaxPorts) && (routing == Routing::turns || nPorts == 0UZ)
 struct Mux : Block<Mux<T, nPorts, routing>, NoTagPropagation> {
     using Description = Doc<R""(@brief takes turns of `lengths[p]` samples from each input p (GR3: Interleave, Stream Mux);
 equal lengths interleave, unequal ones put, for example, a header before each payload.
@@ -231,7 +213,7 @@ Only whole turns go out: the stream ends when an ended input cannot fill its nex
 For `property_map` (or `property_map_view`) the ports are event ports and a turn counts events; host only.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kMerge, gr::BlockShape::merging>;
 
-    detail::PortsOf<detail::MuxIn<T>, nPorts> in;
+    detail::PortsOf<detail::MuxIn<T>, nPorts> in = detail::makePorts<detail::MuxIn<T>, nPorts>(2UZ);
     detail::MuxOut<T>                         out{detail::kEventPortConfig};
 
     Annotated<Tensor<gr::Size_t>, "lengths", Doc<"samples per run of each input, 1..2^24; sets the inputs when nPorts is 0">> lengths = detail::unitRuns(nPorts);
@@ -285,9 +267,9 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     template<InputSpanLike TIn>
     requires(!detail::kIsEvent<T>)
     [[nodiscard]] gr::work::Status processBulk(gr::device::DeviceContext& ctx, std::vector<TIn>& inputs, OutputSpanLike auto& output) {
-        const std::array<const T*, detail::kMaxPorts> sources = detail::dataOf<const T*>(inputs);
-        const TurnLayout                              layout  = turnLayoutOf(lengths.value);
-        const std::size_t                             nTurns  = wholeTurns(inputs, output, layout);
+        const std::array<const T*, port::kMaxPorts> sources = detail::dataOf<const T*>(inputs);
+        const TurnLayout                            layout  = turnLayoutOf(lengths.value);
+        const std::size_t                           nTurns  = wholeTurns(inputs, output, layout);
         gr::device::parallelFor(ctx, nTurns * layout.turn(), [sources, muxed = output.data(), layout] GR_DEVICE_LAMBDA(std::size_t i) {
             const std::size_t port = layout.portOf(i);
             muxed[i]               = sources[port][layout.indexInPort(i, port)];
@@ -296,9 +278,14 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     }
 
     std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("lengths")) {
+        if (newSettings.contains("lengths") || newSettings.contains("in")) { // one input per run, whatever a request for `in` said
             if (std::expected<void, gr::Error> checked = detail::checkLengths<T, nPorts>(*this, in, "input"); !checked) {
                 return checked;
+            }
+            if constexpr (nPorts == 0UZ) {
+                if (std::expected<void, gr::Error> resized = resizePorts(in, lengths.value.size()); !resized) {
+                    return resized;
+                }
             }
             const std::size_t turn = turnLayoutOf(lengths.value).turn();
             if (detail::chunkFitsBuffer(*this, out, turn, std::format("a turn of {} samples", turn))) {
@@ -324,7 +311,7 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
             output.publishTag(detail::sampleRateTag(outputRate(_inputSampleRate)), 0UZ);
             _announceRate = false;
         }
-        std::array<std::size_t, detail::kMaxPorts> tagCursor{};
+        std::array<std::size_t, port::kMaxPorts> tagCursor{};
         while (true) { // the inputs' tags merged in output order
             std::size_t next      = inputs.size();
             std::size_t nextIndex = std::numeric_limits<std::size_t>::max();
@@ -382,12 +369,7 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
         return nTurns == 0UZ ? gr::work::Status::INSUFFICIENT_INPUT_ITEMS : gr::work::Status::OK;
     }
 
-    void applyLengths() {
-        if constexpr (nPorts == 0UZ) {
-            in.resize(lengths.value.size());
-        }
-        out.min_samples = turnLayoutOf(lengths.value).turn();
-    }
+    void applyLengths() { out.min_samples = turnLayoutOf(lengths.value).turn(); }
 };
 
 template<typename T>
@@ -431,12 +413,15 @@ Without back_pressure every connected input moves on by the same count, so input
     void start() { _selected = kNothingSelected; }
 
     std::expected<void, gr::Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (newSettings.contains("contexts") && oldSettings.find_value("contexts") != newSettings.find_value("contexts")) {
+        const bool contextsChanged = gr::settings::changesValue(oldSettings, newSettings, "contexts");
+        if (contextsChanged) {
             if (std::expected<void, gr::Error> checked = detail::checkContexts(contexts.value); !checked) {
                 return checked;
             }
-            in.resize(contexts.value.size());
             _selected = kNothingSelected;
+        }
+        if (contextsChanged || newSettings.contains("in")) { // one input per context, whatever a request for `in` said
+            return resizePorts(in, contexts.value.size());
         }
         return {};
     }
@@ -510,7 +495,7 @@ GR_REGISTER_BLOCK(gr::basic::Demux, [T], [ uint8_t, int16_t, int32_t, float, dou
 GR_REGISTER_BLOCK(gr::basic::Demux, ([T], 0UZ, gr::basic::Routing::context), [ uint8_t, int16_t, int32_t, float, double, std::complex<float>, std::complex<double> ])
 
 template<typename T, std::size_t nPorts = 0UZ, Routing routing = Routing::turns>
-requires(std::is_arithmetic_v<T> || meta::complex_like<T> || detail::kIsEvent<T>) && (nPorts <= detail::kMaxPorts) && (routing == Routing::turns || nPorts == 0UZ)
+requires(std::is_arithmetic_v<T> || meta::complex_like<T> || detail::kIsEvent<T>) && (nPorts <= port::kMaxPorts) && (routing == Routing::turns || nPorts == 0UZ)
 struct Demux : Block<Demux<T, nPorts, routing>, NoTagPropagation> {
     using Description = Doc<R""(@brief deals turns of `lengths[p]` samples to each output p (GR3: Deinterleave, Stream Demux);
 equal lengths deinterleave, unequal ones split, for example, a header from each payload.
@@ -525,7 +510,7 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     using Icon        = gr::BlockIcon<gr::glyph::kSplit, gr::BlockShape::splitting>;
 
     detail::DemuxIn<T>                         in;
-    detail::PortsOf<detail::MuxOut<T>, nPorts> out = detail::configuredPorts<detail::MuxOut<T>, nPorts>();
+    detail::PortsOf<detail::MuxOut<T>, nPorts> out = detail::makePorts<detail::MuxOut<T>, nPorts>(2UZ, detail::kEventPortConfig);
 
     Annotated<Tensor<gr::Size_t>, "lengths", Doc<"samples per run to each output, 1..2^24; sets the outputs when nPorts is 0">> lengths = detail::unitRuns(nPorts);
 
@@ -565,9 +550,9 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     template<OutputSpanLike TOut>
     requires(!detail::kIsEvent<T>)
     [[nodiscard]] gr::work::Status processBulk(gr::device::DeviceContext& ctx, InputSpanLike auto& input, std::vector<TOut>& outputs) {
-        const std::array<T*, detail::kMaxPorts> sinks  = detail::dataOf<T*>(outputs);
-        const TurnLayout                        layout = turnLayoutOf(lengths.value);
-        const std::size_t                       nTurns = wholeTurns(input, outputs, layout);
+        const std::array<T*, port::kMaxPorts> sinks  = detail::dataOf<T*>(outputs);
+        const TurnLayout                      layout = turnLayoutOf(lengths.value);
+        const std::size_t                     nTurns = wholeTurns(input, outputs, layout);
         gr::device::parallelFor(ctx, nTurns * layout.turn(), [sinks, muxed = input.data(), layout] GR_DEVICE_LAMBDA(std::size_t i) {
             const std::size_t port                   = layout.portOf(i);
             sinks[port][layout.indexInPort(i, port)] = muxed[i];
@@ -576,9 +561,14 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     }
 
     std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("lengths")) {
+        if (newSettings.contains("lengths") || newSettings.contains("out")) { // one output per run, whatever a request for `out` said
             if (std::expected<void, gr::Error> checked = detail::checkLengths<T, nPorts>(*this, out, "output"); !checked) {
                 return checked;
+            }
+            if constexpr (nPorts == 0UZ) {
+                if (std::expected<void, gr::Error> resized = resizePorts(out, lengths.value.size(), detail::kEventPortConfig); !resized) {
+                    return resized;
+                }
             }
             const std::size_t turn = turnLayoutOf(lengths.value).turn();
             if (detail::chunkFitsBuffer(*this, in, turn, std::format("a turn of {} samples", turn))) {
@@ -641,9 +631,6 @@ For `property_map` (or `property_map_view`) the ports are event ports and a turn
     }
 
     void applyLengths() {
-        if constexpr (nPorts == 0UZ) {
-            detail::resizePorts(out, lengths.value.size());
-        }
         in.min_samples = turnLayoutOf(lengths.value).turn(); // else the framework cuts the input at a tag short of a turn
     }
 };
@@ -749,7 +736,9 @@ A tag carrying the select key or a trigger travels with its run; any other tag d
             }
             const std::size_t previousFixed = out.size() - std::min(out.size(), _spares.size());
             const std::size_t previousSize  = out.size();
-            out.resize(contexts.value.size() + n_spare_outputs.value);
+            if (std::expected<void, gr::Error> resized = resizePorts(out, contexts.value.size() + n_spare_outputs.value); !resized) {
+                return resized;
+            }
             _spares.resize(n_spare_outputs.value);
             for (Spare& spare : _spares) {
                 if (context_selector::bestMatch(contexts.value, spare.context) != contexts.value.end()) {
@@ -767,6 +756,8 @@ A tag carrying the select key or a trigger travels with its run; any other tag d
                     openRun(route);
                 }
             }
+        } else if (newSettings.contains("out")) { // one output per context and spare, whatever a request for `out` said
+            return resizePorts(out, contexts.value.size() + n_spare_outputs.value);
         }
         return {};
     }
@@ -1137,9 +1128,11 @@ The stream ends when the passed group's ends; every input needs a connection.)">
         if (group >= n_groups) {
             return std::unexpected(gr::Error(std::format("group {} refused: there are {} groups", group.value, n_groups.value)));
         }
-        if (newSettings.contains("n_groups") || newSettings.contains("n_channels")) {
-            in.resize(static_cast<std::size_t>(n_groups.value) * n_channels.value);
-            out.resize(n_channels.value);
+        if (newSettings.contains("n_groups") || newSettings.contains("n_channels") || newSettings.contains("in") || newSettings.contains("out")) { // whatever a request for `in` or `out` said
+            if (std::expected<void, gr::Error> resized = resizePorts(in, static_cast<std::size_t>(n_groups.value) * n_channels.value); !resized) {
+                return resized;
+            }
+            return resizePorts(out, n_channels.value);
         }
         return {};
     }

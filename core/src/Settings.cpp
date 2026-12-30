@@ -505,6 +505,16 @@ void stageDefaultsControl(std::string_view name, const ValueView& value, propert
         staged.insert_or_assign(name, pmt::Value(true));
     }
 }
+
+// a block that refuses may already have sized a partner list, so every list returns to the size it had, not only the one that was set
+void restorePortLists(std::span<const CtxSettingsBase::PortListRow> lists, void* block, const property_map& oldSettings) {
+    for (const CtxSettingsBase::PortListRow& list : lists) {
+        const auto                      previous     = oldSettings.find(list.name);
+        const std::optional<gr::Size_t> previousSize = previous != oldSettings.end() ? detail::stagedAs<gr::Size_t>(list.name, (*previous).second) : std::nullopt;
+        [[maybe_unused]] const bool     restored     = previousSize.has_value() && (list.size(block) == *previousSize || list.resize(block, *previousSize).has_value());
+        assert(restored && "a port list returns to the size it had");
+    }
+}
 } // namespace
 
 const CtxSettingsBase::SettingRow* CtxSettingsBase::findRow(std::string_view name) const noexcept {
@@ -513,12 +523,23 @@ const CtxSettingsBase::SettingRow* CtxSettingsBase::findRow(std::string_view nam
     return it != rows.end() && it->name == name ? std::to_address(it) : nullptr;
 }
 
+const CtxSettingsBase::PortListRow* CtxSettingsBase::findPortList(std::string_view name) const noexcept {
+    const std::span<const PortListRow> lists = _layout->portLists;
+    const auto                         it    = std::ranges::lower_bound(lists, name, {}, &PortListRow::name);
+    return it != lists.end() && it->name == name ? std::to_address(it) : nullptr;
+}
+
 property_map CtxSettingsBase::stage(const property_map& parameters) {
     property_map ret;
     for (const auto& [key, value] : parameters) {
         const auto fieldKey = gr::tag::settingsKey(key);
         if (const SettingRow* row = findRow(fieldKey)) {
             if (auto error = row->set(fieldKey, value, _stagedParameters)) {
+                gr::log::warning(*error);
+                ret.insert_or_assign(fieldKey, value);
+            }
+        } else if (findPortList(fieldKey) != nullptr) {
+            if (auto error = detail::setParameterImpl<gr::Size_t>(fieldKey, value, _stagedParameters)) {
                 gr::log::warning(*error);
                 ret.insert_or_assign(fieldKey, value);
             }
@@ -591,6 +612,12 @@ property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ct
                 continue;
             }
             currentAutoUpdateParameters[rowIndex(*row)] = false;
+        } else if (findPortList(fieldKey) != nullptr && ctx.context.empty()) { // staged rather than stored: a port list does not vary by context
+            property_map portList;
+            portList.insert_or_assign(fieldKey, value);
+            for (const auto& [notStaged, notStagedValue] : stage(portList)) {
+                refused.insert_or_assign(notStaged, notStagedValue);
+            }
         } else {
             refused.insert_or_assign(fieldKey, value);
         }
@@ -601,7 +628,12 @@ property_map CtxSettingsBase::set(const property_map& parameters, SettingsCtx ct
     return refused;
 }
 
-void CtxSettingsBase::storeDefaults() { storeCurrentParameters(_defaultParameters); }
+void CtxSettingsBase::storeDefaults() {
+    storeCurrentParameters(_defaultParameters);
+    for (const PortListRow& list : _layout->portLists) {
+        _defaultParameters.erase(list.name);
+    }
+}
 
 void CtxSettingsBase::resetDefaults() {
     // add default parameters to stored and apply the parameters
@@ -764,9 +796,33 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
         storeCurrentParameters(oldSettings);
     }
 
+    const auto resizeTo = [this](const PortListRow& list, std::string_view key, const ValueView& stagedValue) -> std::expected<void, Error> {
+        const std::optional<gr::Size_t> size = detail::stagedAs<gr::Size_t>(key, stagedValue);
+        if (!size.has_value()) {
+            return std::unexpected(Error(gr::format("port list '{}' needs a port count", key)));
+        }
+        if (*size == list.size(_block)) { // a client writing back what it read
+            return {};
+        }
+        if (_layout->isRunning != nullptr && _layout->isRunning(_block)) {
+            return std::unexpected(Error(gr::format("port list '{}' keeps its {} ports while the block runs", key, list.size(_block))));
+        }
+        return list.resize(_block, std::min<std::size_t>(*size, port::kMaxPorts));
+    };
+
     property_map staged;
     for (const auto& [key, stagedValue] : _stagedParameters) {
-        if (const SettingRow* row = findRow(key)) {
+        if (const PortListRow* list = findPortList(key)) {
+            if (const std::expected<void, Error> resized = resizeTo(*list, key, stagedValue); !resized) {
+                gr::log::warning("block '{}': {}", _layout->blockName(_block), resized.error().message);
+                result.refusedParameters.insert_or_assign(key, stagedValue);
+            } else {
+                result.appliedParameters.insert_or_assign(key, stagedValue);
+                if (hasSettingsChanged) {
+                    staged.insert_or_assign(key, stagedValue);
+                }
+            }
+        } else if (const SettingRow* row = findRow(key)) {
             if (!row->applyStaged(_block, key, stagedValue)) {
                 result.refusedParameters.insert_or_assign(key, stagedValue);
             } else {
@@ -786,9 +842,13 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
 
     if (!staged.empty() && !_layout->acceptsSettings(_block, oldSettings, staged, result.forwardParameters)) {
         const auto autoUpdateBefore = _autoUpdateRestoredOnRefusal.find(_activeCtx);
+        restorePortLists(_layout->portLists, _block, oldSettings);
         for (const auto& applied : result.appliedParameters) {
-            const SettingRow&           row      = *findRow(applied.first);
+            if (findPortList(applied.first) != nullptr) {
+                continue;
+            }
             const auto                  previous = oldSettings.find(applied.first);
+            const SettingRow&           row      = *findRow(applied.first);
             [[maybe_unused]] const bool restored = previous != oldSettings.end() && row.restoreUnvalidated(_block, applied.first, (*previous).second);
             assert(restored && "a value the block held converts back");
             if (autoUpdateBefore != _autoUpdateRestoredOnRefusal.end()) {
@@ -806,6 +866,9 @@ ApplyStagedParametersResult CtxSettingsBase::applyStagedParameters() {
     for (const auto& [key, stagedValue] : _stagedParameters) {
         if (const auto active = _activeParameters.find(key); active != _activeParameters.end() && !((*active).second == stagedValue)) {
             kept.insert_or_assign(key, (*active).second);
+            if (findPortList(key) != nullptr) { // the cap, or the block itself, set another size
+                result.refusedParameters.insert_or_assign(key, stagedValue);
+            }
         }
     }
     amendStoredParameters(_stagedParameters, kept);
@@ -828,7 +891,7 @@ std::expected<void, Error> CtxSettingsBase::loadParametersFromPropertyMap(const 
     storeCurrentParameters(reported);
     property_map newProperties;
     for (const auto& [key, value] : parameters) {
-        if (findRow(key) != nullptr) {
+        if (findRow(key) != nullptr || findPortList(key) != nullptr) {
             newProperties.insert_or_assign(key, value);
             continue;
         }
@@ -849,6 +912,41 @@ void CtxSettingsBase::storeCurrentParameters(property_map& parameters) const {
     for (const ParameterReader reader : _layout->readers) {
         reader(_block, parameters);
     }
+    for (const PortListRow& list : _layout->portLists) {
+        parameters.insert_or_assign(list.name, static_cast<gr::Size_t>(list.size(_block)));
+    }
+}
+
+std::expected<void, Error> CtxSettingsBase::resizePortList(std::string_view name, std::size_t n) {
+    const PortListRow* list = findPortList(name);
+    if (list == nullptr) {
+        return std::unexpected(Error(gr::format("block '{}' has no port list '{}'", _layout->blockName(_block), name)));
+    }
+    if (n > port::kMaxPorts) {
+        return std::unexpected(Error(gr::format("port list '{}' of block '{}' holds at most {} ports, not {}", name, _layout->blockName(_block), port::kMaxPorts, n)));
+    }
+    std::lock_guard   lg(_mutex);
+    const std::size_t previousSize = list->size(_block);
+    if (n == previousSize) {
+        return {};
+    }
+    property_map oldSettings;
+    storeCurrentParameters(oldSettings);
+    if (std::expected<void, Error> resized = list->resize(_block, n); !resized) {
+        return resized;
+    }
+    property_map newSettings;
+    newSettings.insert_or_assign(name, static_cast<gr::Size_t>(n));
+    property_map forwardSettings;
+    if (_layout->acceptsSettings != nullptr && !_layout->acceptsSettings(_block, oldSettings, newSettings, forwardSettings)) {
+        restorePortLists(_layout->portLists, _block, oldSettings);
+        return std::unexpected(Error(gr::format("block '{}' refused {} ports on '{}'", _layout->blockName(_block), n, name)));
+    }
+    updateActiveParametersUnlocked();
+    if (const std::size_t kept = list->size(_block); kept != n) {
+        return std::unexpected(Error(gr::format("block '{}' keeps {} ports on '{}', not {}", _layout->blockName(_block), kept, name, n)));
+    }
+    return {};
 }
 
 } // namespace gr

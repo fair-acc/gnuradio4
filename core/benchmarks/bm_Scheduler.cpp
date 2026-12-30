@@ -262,7 +262,7 @@ gr::Graph createInstrumentalisedGraph(GraphTopology topology = GraphTopology::LI
         auto& simBlock3 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim3"}});
         expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
         // merge branch #1 & #2
-        auto& adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "adder"}, {"n_inputs", 2U}});
+        auto& adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "adder"}, {"in", 2U}});
         expect(graph.connect(simBlock1, "out"s, adder, "in#0"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
         expect(graph.connect(simBlock3, "out"s, adder, "in#1"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
 
@@ -295,7 +295,7 @@ gr::Graph createInstrumentalisedGraph(GraphTopology topology = GraphTopology::LI
         auto&           simBlock1        = graph.emplaceBlock<SimCompute<T>>({{"name", "sim1"}, {"target_throughput", targetThroughput}});
         expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
         gr::property_map prop_auto{{"layout_pref", "auto"}};
-        auto&            adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "Σ"}, {"n_inputs", 2U}, {"ui_constraints", prop_auto}});
+        auto&            adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "Σ"}, {"in", 2U}, {"ui_constraints", prop_auto}});
         expect(graph.connect(simBlock1, "out"s, adder, "in#0"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
         auto& simBlock2 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim2"}, {"target_throughput", targetThroughput}});
         expect(graph.connect(adder, "out"s, simBlock2, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());

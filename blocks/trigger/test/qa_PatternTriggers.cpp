@@ -31,7 +31,7 @@ struct Outcome {
 /** runs one pattern over two channels, a sample at a time so each report has a work call of its own */
 [[nodiscard]] Outcome judge(std::vector<float> channelA, std::vector<float> channelB, gr::property_map settings) {
     gr::testing::GraphFixture fixture;
-    settings[std::string("n_inputs")]    = 2U;
+    settings[std::string("in")]          = 2U;
     settings[std::string("sample_rate")] = 1000.f;
     auto& sourceA                        = fixture.emplace<gr::testing::TagSource<float>>({{"values", channelA}, {"n_samples_max", static_cast<gr::Size_t>(channelA.size())}});
     auto& sourceB                        = fixture.emplace<gr::testing::TagSource<float>>({{"values", channelB}, {"n_samples_max", static_cast<gr::Size_t>(channelB.size())}});
@@ -129,7 +129,7 @@ const boost::ut::suite<"PatternTrigger"> _patternTrigger = [] {
             auto&                     sourceA = fixture.emplace<MarbleSource<float>>({{"script", std::move(scriptA)}, {"sample_values", values}, {"sample_tags", gap}});
             auto&                     sourceB = fixture.emplace<MarbleSource<float>>({{"script", std::string("z z z z z z z |")}, {"sample_values", values}});
             auto&                     trigger = fixture.emplace<PatternTrigger<float>>({
-                {"n_inputs", 2U},
+                {"in", 2U},
                 {"pattern", std::string("10")},
                 {"thresholds", std::vector<float>{2.5f}},
                 {"hysteresis", 0.5f},
@@ -180,7 +180,7 @@ const boost::ut::suite<"PatternTrigger"> _patternTrigger = [] {
             // pattern "10": A high and B low, true at samples 1 and 2
             auto& sourceA   = fixture.emplace<MarbleSource<float>>({{"script", std::string("T:z h h z z |")}, {"sample_values", values}, {"sample_tags", tags}});
             auto& sourceB   = fixture.emplace<MarbleSource<float>>({{"script", std::string("T:z z z z z |")}, {"sample_values", values}, {"sample_tags", tags}});
-            auto& trigger   = fixture.emplace<PatternTrigger<float>>({{"n_inputs", 2U}, {"pattern", std::string("10")}, {"thresholds", std::vector<float>{2.5f}}, {"hysteresis", 0.5f}, {"sample_rate", 1000.f}, //
+            auto& trigger   = fixture.emplace<PatternTrigger<float>>({{"in", 2U}, {"pattern", std::string("10")}, {"thresholds", std::vector<float>{2.5f}}, {"hysteresis", 0.5f}, {"sample_rate", 1000.f}, //
                   {"when", std::move(when)}, {"duration_min_samples", setup}, {"trigger_name", std::string("held")}});
             auto& collector = fixture.emplace<EventTap>();
             expect(fixture.graph.connect(sourceA, gr::PortDefinition{std::string("out")}, trigger, gr::PortDefinition{std::string("in#0")}).has_value());
@@ -226,13 +226,13 @@ const boost::ut::suite<"PatternTrigger"> _patternTrigger = [] {
             gr::testing::GraphFixture fixture;
             auto&                     sourceA   = fixture.emplace<MarbleSource<float>>({{"script", scriptA}, {"sample_values", values}, {"sample_tags", tags}});
             auto&                     sourceB   = fixture.emplace<MarbleSource<float>>({{"script", scriptB}, {"sample_values", values}, {"sample_tags", tags}});
-            auto&                     trigger   = fixture.emplace<PatternTrigger<float>>({{"n_inputs", 2U}, //
-                                      {"pattern", std::string("10")},                                       //
-                                      {"thresholds", std::vector<float>{2.5f}},                             //
-                                      {"hysteresis", 0.5f},                                                 //
-                                      {"sample_rate", 1000.f},                                              //
-                                      {"when", std::move(when)},                                            //
-                                      {"duration_min_samples", setup},                                      //
+            auto&                     trigger   = fixture.emplace<PatternTrigger<float>>({{"in", 2U}, //
+                                      {"pattern", std::string("10")},                                 //
+                                      {"thresholds", std::vector<float>{2.5f}},                       //
+                                      {"hysteresis", 0.5f},                                           //
+                                      {"sample_rate", 1000.f},                                        //
+                                      {"when", std::move(when)},                                      //
+                                      {"duration_min_samples", setup},                                //
                                       {"trigger_name", std::string(setup == 0U ? "enters" : "holds 3")}});
             auto&                     collector = fixture.emplace<EventTap>();
             expect(fixture.graph.connect(sourceA, gr::PortDefinition{std::string("out")}, trigger, gr::PortDefinition{std::string("in#0")}).has_value());

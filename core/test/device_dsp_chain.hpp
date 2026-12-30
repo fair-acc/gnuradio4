@@ -117,18 +117,10 @@ struct FrameRms : Block<FrameRms<T>, Resampling<>, Stride<>> {
 /// the same run-time channel count, but owning a hatch: the gate must let this one through
 template<typename T>
 struct DynamicCombinerWithHatch : Block<DynamicCombinerWithHatch<T>> {
-    std::vector<PortIn<T>> in;
+    std::vector<PortIn<T>> in = std::vector<PortIn<T>>(2UZ);
     PortOut<T>             out;
 
-    Annotated<gr::Size_t, "n_inputs", Doc<"number of input channels">> n_inputs = 2U;
-
-    GR_MAKE_REFLECTABLE(DynamicCombinerWithHatch, in, out, n_inputs);
-
-    void settingsChanged(const gr::property_map& /*old*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("n_inputs")) {
-            in.resize(n_inputs);
-        }
-    }
+    GR_MAKE_REFLECTABLE(DynamicCombinerWithHatch, in, out);
 
     template<gr::InputSpanLike TInSpan>
     [[nodiscard]] gr::work::Status processBulk(const std::span<TInSpan>& ins, OutputSpanLike auto& output) const {
@@ -158,18 +150,10 @@ struct DynamicCombinerWithHatch : Block<DynamicCombinerWithHatch<T>> {
 /// a channel count only known at run time: the device gate must refuse this by name
 template<typename T>
 struct DynamicCombiner : Block<DynamicCombiner<T>> {
-    std::vector<PortIn<T>> in;
+    std::vector<PortIn<T>> in = std::vector<PortIn<T>>(2UZ);
     PortOut<T>             out;
 
-    Annotated<gr::Size_t, "n_inputs", Doc<"number of input channels">> n_inputs = 2U;
-
-    GR_MAKE_REFLECTABLE(DynamicCombiner, in, out, n_inputs);
-
-    void settingsChanged(const gr::property_map& /*old*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("n_inputs")) {
-            in.resize(n_inputs);
-        }
-    }
+    GR_MAKE_REFLECTABLE(DynamicCombiner, in, out);
 
     [[nodiscard]] constexpr T processOne(std::vector<T> perChannel) const noexcept {
         T sum{};

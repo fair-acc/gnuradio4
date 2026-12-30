@@ -96,15 +96,13 @@ myBlock.processBulk(ins, outs);
         StringPropertyMap map{};
     };
 
-    std::vector<PortIn<T>>                                                                                                                                                                                                                inputs{};
-    std::vector<PortOut<T>>                                                                                                                                                                                                               outputs{};
-    A<gr::Size_t, "n_inputs", Visible, Doc<"number of inputs">, Limits<1U, 32U>>                                                                                                                                                          n_inputs      = 1U;
-    A<gr::Size_t, "n_outputs", Visible, Doc<"number of outputs">, Limits<1U, 32U>>                                                                                                                                                        n_outputs     = 1U;
+    std::vector<PortIn<T>>                                                                                                                                                                                                                inputs        = std::vector<PortIn<T>>(1UZ);
+    std::vector<PortOut<T>>                                                                                                                                                                                                               outputs       = std::vector<PortOut<T>>(1UZ);
     A<bool, "forward_tags", Doc<"forward the input tags to the outputs">>                                                                                                                                                                 forward_tags  = true;
     A<std::string, "python_script", Visible, Doc<"the script itself, or where to fetch it from: a value starting with 'http(s)://', 'file:/', '/', './' or '../' is loaded ('.gz' decoded on the fly), anything else is taken verbatim">> python_script = "";
     A<std::vector<std::string>, "python_path", Doc<"directories prepended to sys.path, so a script can import its own modules">>                                                                                                          python_path   = {};
 
-    GR_MAKE_REFLECTABLE(PythonBlock, inputs, outputs, n_inputs, n_outputs, forward_tags, python_script, python_path);
+    GR_MAKE_REFLECTABLE(PythonBlock, inputs, outputs, forward_tags, python_script, python_path);
 
     PyModuleDef*        _moduleDefinitions = myBlockPythonDefinitions<T>();
     python::Interpreter _interpreter{this, _moduleDefinitions};
@@ -179,18 +177,6 @@ def print(*args, sep=' ', end='\n', file=None, flush=False): ## shadows the buil
     }
 
     void settingsChanged(const gr::property_map& /*old_settings*/, const gr::property_map& new_settings) {
-        if (inputs.size() != n_inputs || outputs.size() != n_outputs) { // drive off the actual port count, so the defaults are applied too
-            gr::log::debug("{}: port configuration changed: n_inputs {} -> {}, n_outputs {} -> {}", this->name, inputs.size(), n_inputs, outputs.size(), n_outputs);
-            if (std::any_of(inputs.begin(), inputs.end(), [](const auto& port) { return port.isConnected(); })) {
-                throw gr::exception("Number of input ports cannot be changed after Graph initialization.");
-            }
-            if (std::any_of(outputs.begin(), outputs.end(), [](const auto& port) { return port.isConnected(); })) {
-                throw gr::exception("Number of output ports cannot be changed after Graph initialization.");
-            }
-            inputs.resize(n_inputs);
-            outputs.resize(n_outputs);
-        }
-
         if (new_settings.contains("python_script") || new_settings.contains("python_path")) {
             _scriptLoadError = std::format("{}: script configuration did not complete", this->name); // replaced by the actual reason, cleared once valid
             _activeScript    = loadScript();

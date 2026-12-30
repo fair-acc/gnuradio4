@@ -135,6 +135,8 @@ struct Measure : gr::Block<Measure<T, quantity>, gr::NoTagPropagation> {
     evtIn   ───O──────────────C───▶   open_filter, close_filter
     evtOut  ──────────────────R───▶   value and unit, or a reason; the gate it covers
 
+`in` and `out` hold one port per channel and are sized together: one unless set, two for a delay or phase, which compares channel 1 against channel 0
+at their first rising mid-level crossings, phase in degrees in (-180, 180].
 Times are in seconds where `sample_rate` is known, else in samples.
 
  [1] specification: IEEE Std 181-2011, transition and pulse parameters
@@ -155,29 +157,28 @@ Times are in seconds where `sample_rate` is known, else in samples.
     constexpr static bool kPair = quantity == Quantity::delay || quantity == Quantity::phase;
 
     gr::EventPortIn                           evtIn;
-    std::vector<gr::PortIn<T>>                in;
+    std::vector<gr::PortIn<T>>                in = std::vector<gr::PortIn<T>>(kPair ? 2UZ : 1UZ);
     gr::EventPortOut                          evtOut{{.streamSlotsPerPublish = 32UZ}}; /// one result per channel and gate
-    std::vector<gr::PortOut<T, gr::Optional>> out;
+    std::vector<gr::PortOut<T, gr::Optional>> out = std::vector<gr::PortOut<T, gr::Optional>>(kPair ? 2UZ : 1UZ);
 
-    A<gr::Size_t, "n inputs", Doc<"channels measured together; a delay or phase compares channel 1 against channel 0 at their first rising mid-level crossings, phase in degrees in (-180, 180]">, gr::Limits<kPair ? 2U : 1U, kPair ? 2U : 32U>> n_inputs = kPair ? 2U : 1U;
-    A<std::pmr::string, "open filter", Doc<"trigger filter of the events that open a gate; empty = back-to-back gates">>                                                                                                                          open_filter;
-    A<std::pmr::string, "close filter", Doc<"trigger filter of the events that close one; empty = n_post after the opening event">>                                                                                                               close_filter;
-    A<gr::Size_t, "n pre", Doc<"samples a gate starts before its opening event">>                                                                                                                                                                 n_pre          = 0U;
-    A<gr::Size_t, "n post", Doc<"samples a gate ends after its opening event, end exclusive">>                                                                                                                                                    n_post         = 0U;
-    A<gr::Size_t, "length", Doc<"samples of a back-to-back gate">>                                                                                                                                                                                length         = 1024U;
-    A<gr::Size_t, "max length", Doc<"longest gate, and how far back one may reach">>                                                                                                                                                              max_length     = 1U << 16U;
-    A<double, "max lateness", Doc<"s, how long after its trigger_time an event may arrive; earlier ones wait as long">>                                                                                                                           max_lateness   = 0.;
-    A<double, "reference low", Doc<"fraction of the amplitude a transition starts at">>                                                                                                                                                           reference_low  = 0.1;
-    A<double, "reference mid", Doc<"fraction of the amplitude widths are measured at; period and frequency use its first two rising crossings">>                                                                                                  reference_mid  = 0.5;
-    A<double, "reference high", Doc<"fraction of the amplitude a transition ends at">>                                                                                                                                                            reference_high = 0.9;
-    gr::SampleRate                                                                                                                                                                                                                                sample_rate    = 0.f;
-    gr::TriggerName                                                                                                                                                                                                                               trigger_name;
-    A<gr::Size_t, "n measured", Doc<"valid results reported">>                                                                                                                                                                                    n_measured    = 0U;
-    A<gr::Size_t, "n invalid", Doc<"results reported as invalid, with their reason">>                                                                                                                                                             n_invalid     = 0U;
-    A<gr::Size_t, "n unplaceable", Doc<"opening or closing events the stream could not date">>                                                                                                                                                    n_unplaceable = 0U;
-    A<gr::Size_t, "n gaps", Doc<"n_dropped_samples tags seen; a gate holding one is invalid, reason censored, never interpolated across">>                                                                                                        n_gaps        = 0U;
+    A<std::pmr::string, "open filter", Doc<"trigger filter of the events that open a gate; empty = back-to-back gates">>                         open_filter;
+    A<std::pmr::string, "close filter", Doc<"trigger filter of the events that close one; empty = n_post after the opening event">>              close_filter;
+    A<gr::Size_t, "n pre", Doc<"samples a gate starts before its opening event">>                                                                n_pre          = 0U;
+    A<gr::Size_t, "n post", Doc<"samples a gate ends after its opening event, end exclusive">>                                                   n_post         = 0U;
+    A<gr::Size_t, "length", Doc<"samples of a back-to-back gate">>                                                                               length         = 1024U;
+    A<gr::Size_t, "max length", Doc<"longest gate, and how far back one may reach">>                                                             max_length     = 1U << 16U;
+    A<double, "max lateness", Doc<"s, how long after its trigger_time an event may arrive; earlier ones wait as long">>                          max_lateness   = 0.;
+    A<double, "reference low", Doc<"fraction of the amplitude a transition starts at">>                                                          reference_low  = 0.1;
+    A<double, "reference mid", Doc<"fraction of the amplitude widths are measured at; period and frequency use its first two rising crossings">> reference_mid  = 0.5;
+    A<double, "reference high", Doc<"fraction of the amplitude a transition ends at">>                                                           reference_high = 0.9;
+    gr::SampleRate                                                                                                                               sample_rate    = 0.f;
+    gr::TriggerName                                                                                                                              trigger_name;
+    A<gr::Size_t, "n measured", Doc<"valid results reported">>                                                                                   n_measured    = 0U;
+    A<gr::Size_t, "n invalid", Doc<"results reported as invalid, with their reason">>                                                            n_invalid     = 0U;
+    A<gr::Size_t, "n unplaceable", Doc<"opening or closing events the stream could not date">>                                                   n_unplaceable = 0U;
+    A<gr::Size_t, "n gaps", Doc<"n_dropped_samples tags seen; a gate holding one is invalid, reason censored, never interpolated across">>       n_gaps        = 0U;
 
-    GR_MAKE_REFLECTABLE(Measure, evtIn, in, evtOut, out, n_inputs, open_filter, close_filter, n_pre, n_post, length, max_length, max_lateness, reference_low, reference_mid, reference_high, sample_rate, trigger_name, n_measured, n_invalid, n_unplaceable, n_gaps);
+    GR_MAKE_REFLECTABLE(Measure, evtIn, in, evtOut, out, open_filter, close_filter, n_pre, n_post, length, max_length, max_lateness, reference_low, reference_mid, reference_high, sample_rate, trigger_name, n_measured, n_invalid, n_unplaceable, n_gaps);
 
     using MatchState = gr::trigger::BasicTriggerNameCtxMatcher::MatchState;
 
@@ -220,10 +221,12 @@ Times are in seconds where `sample_rate` is known, else in samples.
         n_gaps        = 0U;
     }
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
-        if (in.size() != n_inputs) {
-            in.resize(n_inputs);
-            out.resize(n_inputs);
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
+        if (std::expected<void, gr::Error> paired = gr::resizePairedPorts(in, "in", out, "out", newSettings); !paired) {
+            return paired;
+        }
+        if (kPair ? in.size() != 2UZ : in.size() == 0UZ) {
+            return std::unexpected(gr::Error(std::format("{} channels: a {} needs {}", in.size(), gr::meta::enumName(quantity).value_or("quantity"), kPair ? "two" : "at least one")));
         }
         _gated         = gr::blocks::trigger::detail::compileOptionalFilter(*this, open_filter.value, std::string_view{}, _opens);
         _closeFiltered = gr::blocks::trigger::detail::compileOptionalFilter(*this, close_filter.value, std::string_view{}, _closes);
@@ -236,6 +239,7 @@ Times are in seconds where `sample_rate` is known, else in samples.
             _streamIndex = 0UZ;
             _nextUngated = 0UZ;
         }
+        return {};
     }
 
     template<gr::InputSpanLike TInput, gr::OutputSpanLike TOutput>

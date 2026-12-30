@@ -32,7 +32,7 @@ const boost::ut::suite<"TagDispatch"> tagDispatchTests = [] {
             auto&                     second = fixture.emplace<gr::testing::TagSource<float>>({{"n_samples_max", gr::Size_t{4U}}, {"values", gr::Tensor<float>(gr::data_from, {2.f})}});
             first._tags                      = {{0U, {{"source", 0}}}, {2U, {{"source", 10}}}};
             second._tags                     = {{0U, {{"source", 1}}}, {1U, {{"source", 11}}}, {2U, {{std::string(gr::tag::kTriggerName.shortKey()), std::string("short")}}}, {3U, {{std::string(gr::tag::kTriggerName.key()), std::string("second")}, {"source", 13}}}};
-            auto& router                     = fixture.emplace<Dispatch>({{"n_ports", gr::Size_t{2U}}, {"input_selector", selected}});
+            auto& router                     = fixture.emplace<Dispatch>({{"in", gr::Size_t{2U}}, {"input_selector", selected}});
             auto& firstSink                  = fixture.emplace<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
             auto& secondSink                 = fixture.emplace<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
             expect(fixture.graph.connect(first, "out", router, "in#0").has_value());
@@ -57,7 +57,7 @@ const boost::ut::suite<"TagDispatch"> tagDispatchTests = [] {
         gr::testing::GraphFixture fixture;
         auto&                     source = fixture.emplace<gr::testing::TagSource<float>>({{"n_samples_max", gr::Size_t{3U}}, {"values", gr::Tensor<float>(gr::data_from, {5.f})}});
         source._tags                     = {{1U, {{"source", 7}}}};
-        auto& router                     = fixture.emplace<Dispatch>({{"n_ports", gr::Size_t{1U}}, {"input_selector", gr::Size_t{0U}}});
+        auto& router                     = fixture.emplace<Dispatch>({{"in", gr::Size_t{1U}}, {"input_selector", gr::Size_t{0U}}});
         auto& sink                       = fixture.emplace<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
         expect(fixture.graph.connect(source, "out", router, "in#0").has_value());
         expect(fixture.graph.connect(router, "out#0", sink, "in").has_value());
@@ -72,11 +72,26 @@ const boost::ut::suite<"TagDispatch"> tagDispatchTests = [] {
         expect(router.msgOut.connect(errors).has_value());
         router.settings().init();
         std::ignore = router.settings().applyStagedParameters();
-        expect(gr::testing::applySettings(router, {{"n_ports", gr::Size_t{2U}}, {"input_selector", gr::Size_t{1U}}}).empty());
+        expect(gr::testing::applySettings(router, {{"in", gr::Size_t{2U}}, {"input_selector", gr::Size_t{1U}}}).empty());
         expect(eq(router.in.size(), 2UZ));
         expect(gr::testing::applySettings(router, {{"input_selector", gr::Size_t{2U}}}).empty());
         expect(eq(router.input_selector.value, gr::Size_t{1U}));
         expect(eq(errors.streamReader().available(), 1UZ));
+    };
+
+    "an output list shrunk past the selected input is refused, and the input list it moved returns to its size too"_test = [] {
+        Dispatch router;
+        router.settings().init();
+        std::ignore = router.settings().applyStagedParameters();
+        expect(gr::testing::applySettings(router, {{"in", gr::Size_t{3U}}, {"input_selector", gr::Size_t{2U}}}).empty());
+        expect(eq(router.out.size(), 3UZ)) << fatal;
+
+        std::ignore = router.settings().set({{"out", gr::Size_t{2U}}});
+        std::ignore = router.settings().activateContext();
+        expect(router.settings().applyStagedParameters().refusedParameters.contains("out"));
+        expect(eq(router.out.size(), 3UZ));
+        expect(eq(router.in.size(), 3UZ));
+        expect(eq(router.input_selector.value, gr::Size_t{2U}));
     };
 };
 

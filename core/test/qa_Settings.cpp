@@ -147,7 +147,7 @@ struct ForwardsDoubledGain : public Block<ForwardsDoubledGain> {
 };
 } // namespace gr::setting_test
 
-const boost::ut::suite SettingsTests = [] {
+const auto SettingsTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -701,7 +701,7 @@ const boost::ut::suite SettingsTests = [] {
     };
 };
 
-const boost::ut::suite AnnotationTests = [] {
+const auto AnnotationTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -866,7 +866,7 @@ const boost::ut::suite AnnotationTests = [] {
     };
 };
 
-const boost::ut::suite SettingsCtxTests = [] {
+const auto SettingsCtxTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -882,7 +882,7 @@ const boost::ut::suite SettingsCtxTests = [] {
     };
 };
 
-const boost::ut::suite CtxSettingsTests = [] {
+const auto CtxSettingsTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -1502,7 +1502,7 @@ struct TensorSettingsBlock : gr::Block<TensorSettingsBlock<T>> {
 
 } // namespace gr::pmr_test
 
-const boost::ut::suite<"PMR settings"> _pmrSettings = [] {
+const auto _pmrSettings = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::testing;
@@ -1695,7 +1695,7 @@ struct BlockWithPrivateMirroredState : public gr::Block<BlockWithPrivateMirrored
 };
 } // namespace
 
-const boost::ut::suite<"an underscored reflected member is private"> _underscoredMembersArePrivate = [] {
+const auto _underscoredMembersArePrivate = [] {
     using namespace boost::ut;
 
     "it is not offered as a settable parameter"_test = [] {
@@ -1722,7 +1722,7 @@ const boost::ut::suite<"an underscored reflected member is private"> _underscore
     };
 };
 
-const boost::ut::suite<"a setting named like a canonical tag key"> _canonicalSettingTypes = [] {
+const auto _canonicalSettingTypes = [] {
     using namespace boost::ut;
     using gr::tag::hasCanonicalSettingType;
     "holds the tag's value type or a std::vector of it"_test = [] {
@@ -1799,7 +1799,7 @@ struct BlockCountingItself : gr::Block<BlockCountingItself> {
 };
 } // namespace
 
-const boost::ut::suite<"settingsChanged refusal"> _settingsChangedRefusal = [] {
+const auto _settingsChangedRefusal = [] {
     using namespace boost::ut;
     using namespace gr;
 
@@ -2007,7 +2007,7 @@ struct GainRememberingReset : gr::Block<GainRememberingReset> {
     void reset() { _gainAtReset.push_back(gain.value); }
 };
 
-const boost::ut::suite<"context expiry and state reset"> _contextExpiry = [] {
+const auto _contextExpiry = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::testing;
@@ -2168,4 +2168,16 @@ const boost::ut::suite<"context expiry and state reset"> _contextExpiry = [] {
     };
 };
 
-int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }
+int main() {
+    using boost::ut::operator""_test;
+    "Settings"_test                                   = SettingsTests;
+    "Annotations"_test                                = AnnotationTests;
+    "SettingsCtx"_test                                = SettingsCtxTests;
+    "CtxSettings"_test                                = CtxSettingsTests;
+    "PMR settings"_test                               = _pmrSettings;
+    "an underscored reflected member is private"_test = _underscoredMembersArePrivate;
+    "a setting named like a canonical tag key"_test   = _canonicalSettingTypes;
+    "settingsChanged refusal"_test                    = _settingsChangedRefusal;
+    "context expiry and state reset"_test             = _contextExpiry;
+    return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0;
+}

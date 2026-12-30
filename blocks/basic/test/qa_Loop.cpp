@@ -821,7 +821,7 @@ struct CaseRun {
 
 CaseRun runCase(std::vector<float> values, std::vector<gr::Size_t> selectors, std::size_t nRuns = 1UZ) {
     gr::Graph inner;
-    auto&     head        = inner.emplaceBlock<Case<float>>({{"name", std::string("case")}, {"n_branches", gr::Size_t{2U}}});
+    auto&     head        = inner.emplaceBlock<Case<float>>({{"name", std::string("case")}});
     auto&     plusOne     = inner.emplaceBlock<Add>({{"name", std::string("branch0")}});
     auto&     plusHundred = inner.emplaceBlock<Add>({{"name", std::string("branch1")}, {"addend", 100.f}});
     expect(inner.connect(head, gr::PortDefinition{"out#0"}, plusOne, gr::PortDefinition{"in"}).has_value());
@@ -883,7 +883,7 @@ const boost::ut::suite<"Case"> caseTests = [] {
 
     "a Case without `select` is refused at start, not left waiting for a branch"_test = [] {
         gr::Graph inner;
-        auto&     head    = inner.emplaceBlock<Case<float>>({{"name", std::string("case")}, {"n_branches", gr::Size_t{1U}}});
+        auto&     head    = inner.emplaceBlock<Case<float>>({{"name", std::string("case")}, {"out", gr::Size_t{1U}}});
         auto&     plusOne = inner.emplaceBlock<Add>({{"name", std::string("branch0")}});
         expect(inner.connect(head, gr::PortDefinition{"out#0"}, plusOne, gr::PortDefinition{"in"}).has_value());
         expect(inner.connect(plusOne, gr::PortDefinition{"out"}, head, gr::PortDefinition{"next#0"}).has_value());
@@ -910,8 +910,8 @@ const boost::ut::suite<"Case"> caseTests = [] {
         expect(run.graphState == lifecycle::State::STOPPED);
     };
 
-    "a change of n_branches is refused while the head waits for a branch's answer, and that answer still reaches `result`"_test = [] {
-        Case<float> head({{"n_branches", gr::Size_t{2U}}});
+    "a running head keeps its branch count, and the answer it waits for still reaches `result`"_test = [] {
+        Case<float> head;
         head.init(head.progress);
         gr::PortOut<float>      value;
         gr::PortOut<gr::Size_t> selector;
@@ -939,17 +939,17 @@ const boost::ut::suite<"Case"> caseTests = [] {
         send(selector, gr::Size_t{1U});
         std::ignore = head.work(1UZ);
         expect(fatal(eq(take(branch), 1UZ))) << "the value goes down branch 1";
-        std::ignore = head.settings().setStaged({{"n_branches", gr::Size_t{1U}}});
+        std::ignore = head.settings().setStaged({{"out", gr::Size_t{1U}}});
         std::ignore = head.settings().applyStagedParameters();
-        expect(fatal(eq(head.n_branches.value, gr::Size_t{2U}))) << "removing the branch whose answer is awaited is refused";
+        expect(fatal(eq(head.out.size(), 2UZ))) << "a running head keeps its branches";
         expect(fatal(eq(head.next.size(), 2UZ)));
         send(answer, 101.f);
         std::ignore = head.work(1UZ);
         expect(eq(take(result), 1UZ)) << "branch 1's answer is published";
     };
 
-    "active_branch names the branch of the running invocation, else of the last one, and n_branches before the first; a change of the branch count and a reset keep a branch that still exists"_test = [] {
-        Case<float> head({{"n_branches", gr::Size_t{3U}}});
+    "active_branch names the branch of the running invocation, else of the last one, and the branch count before the first; an added branch and a reset keep a branch that still exists"_test = [] {
+        Case<float> head({{"out", gr::Size_t{3U}}});
         head.init(head.progress);
         gr::PortOut<float>      value;
         gr::PortOut<gr::Size_t> selector;
@@ -976,19 +976,16 @@ const boost::ut::suite<"Case"> caseTests = [] {
         send(answer, 101.f);
         std::ignore = head.work(1UZ);
         expect(eq(head.active_branch.value, gr::Size_t{2U})) << "after branch 2 answered";
-        const auto setBranchCount = [&head](gr::Size_t nBranches) {
-            expect(head.settings().setStaged({{"n_branches", nBranches}}).empty());
-            std::ignore = head.settings().applyStagedParameters();
-        };
-        setBranchCount(4U);
-        expect(eq(head.active_branch.value, gr::Size_t{2U})) << "after a change of the branch count";
+        expect(head.settings().resizePortList("out", 4UZ).has_value()) << "as an edge to out#3 does on a running graph";
+        expect(eq(head.next.size(), 4UZ)) << "next follows out";
+        expect(eq(head.active_branch.value, gr::Size_t{2U})) << "after a branch was added";
         head.active_branch = 0U;
         head.reset();
         expect(eq(head.active_branch.value, gr::Size_t{0U})) << "after a reset";
     };
 
     "a Case without `select` sends each value down the branch active_branch names, and a new active_branch takes the next value"_test = [] {
-        Case<float> head({{"n_branches", gr::Size_t{2U}}, {"active_branch", gr::Size_t{1U}}});
+        Case<float> head({{"active_branch", gr::Size_t{1U}}});
         head.init(head.progress);
         gr::PortOut<float> value;
         gr::PortIn<float>  branch0;
@@ -1078,7 +1075,7 @@ std::pair<std::vector<float>, lifecycle::State> runThreadedBody(std::size_t nRun
 const boost::ut::suite<"region composition"> compositionTests = [] {
     "a Case nested in a While body sends each pass down the branch its value selects"_test = [] {
         gr::Graph caseMembers;
-        auto&     head = caseMembers.emplaceBlock<Case<float>>({{"name", std::string("case")}, {"n_branches", gr::Size_t{2U}}});
+        auto&     head = caseMembers.emplaceBlock<Case<float>>({{"name", std::string("case")}});
         auto&     even = caseMembers.emplaceBlock<Add>({{"name", std::string("even")}});
         auto&     odd  = caseMembers.emplaceBlock<Add>({{"name", std::string("odd")}, {"addend", 3.f}});
         expect(caseMembers.connect(head, gr::PortDefinition{"out#0"}, even, gr::PortDefinition{"in"}).has_value());
@@ -1168,7 +1165,7 @@ const boost::ut::suite<"region use cases"> useCaseTests = [] {
 
     "a Case region sends a value's context into the branch and keeps it on the result"_test = [] {
         gr::Graph inner;
-        auto&     head    = inner.emplaceBlock<Case<float>>({{"name", std::string("case")}, {"n_branches", gr::Size_t{2U}}});
+        auto&     head    = inner.emplaceBlock<Case<float>>({{"name", std::string("case")}});
         auto&     branch0 = inner.emplaceBlock<Add>({{"name", std::string("branch0")}});
         auto&     branch1 = inner.emplaceBlock<Add>({{"name", std::string("branch1")}, {"addend", 100.f}});
         expect(branch0.settings().set({{"addend", 5.f}}, gr::SettingsCtx{.time = 1U, .context = "B"}).empty());
@@ -1209,7 +1206,7 @@ const boost::ut::suite<"region use cases"> useCaseTests = [] {
         expect(controlDecoder.has_value()) << fatal;
 
         gr::Graph         dispatchMembers;
-        auto&             dispatch = dispatchMembers.emplaceBlock<Case<float>>({{"name", std::string("dispatch")}, {"n_branches", gr::Size_t{2U}}});
+        auto&             dispatch = dispatchMembers.emplaceBlock<Case<float>>({{"name", std::string("dispatch")}});
         auto&             header   = dispatchMembers.emplaceBlock<HeaderType>({{"name", std::string("header")}});
         auto&             data     = dispatchMembers.emplaceBlock<Add>({{"name", std::string("data")}});
         const std::string controlName(dispatchMembers.addBlock(std::move(controlDecoder->block))->uniqueName());
@@ -1408,7 +1405,7 @@ const boost::ut::suite<"region on a device domain"> deviceTests = [] {
             return settings;
         };
         gr::Graph inner;
-        auto&     head        = inner.emplaceBlock<Case<float>>(placed("case", {{"n_branches", gr::Size_t{2U}}}));
+        auto&     head        = inner.emplaceBlock<Case<float>>(placed("case", {}));
         auto&     plusOne     = inner.emplaceBlock<AddConst>(placed("branch0"));
         auto&     plusHundred = inner.emplaceBlock<AddConst>(placed("branch1", {{"addend", 100.f}}));
         expect(inner.connect(head, gr::PortDefinition{"out#0"}, plusOne, gr::PortDefinition{"in"}).has_value());
@@ -1578,7 +1575,6 @@ blocks:
         - id: gr::basic::Case<float32>
           parameters:
             name: case
-            n_branches: !!uint32 2
         - id: qa::Add
           parameters:
             name: branch0

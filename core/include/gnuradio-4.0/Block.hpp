@@ -1045,6 +1045,15 @@ public:
 
     [[nodiscard]] constexpr SettingsBase& settings() noexcept { return _settings; }
 
+    /// `SettingsBase::resizePortList`, applied like any settings change: after the block's device work and refreshing its device copy
+    [[nodiscard]] std::expected<void, Error> resizePortList(std::string_view listName, std::size_t n) {
+        _deviceShadow.awaitWorkInFlight();
+        std::expected<void, Error> resized = settings().resizePortList(listName, n);
+        ++_settingsEpoch;
+        migrateFieldsToDeviceResource();
+        return resized;
+    }
+
     void setSettings(const CtxSettings<Derived>& settings) { _settings.assignFrom(settings); }
     void setSettings(CtxSettings<Derived>&& settings) { _settings.assignFrom(std::move(settings)); }
 

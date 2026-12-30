@@ -56,7 +56,7 @@ struct AlignedSelectorRig {
     std::optional<gr::Size_t>   selectedInput;
 
     AlignedSelectorRig(gr::Size_t nInputs, gr::Size_t nOutputs, std::vector<gr::Size_t> mapIn, std::vector<gr::Size_t> mapOut, bool backPressure) //
-        : selector({{"n_inputs", nInputs}, {"n_outputs", nOutputs}, {"map_in", std::move(mapIn)}, {"map_out", std::move(mapOut)}, {"back_pressure", backPressure}, {"sync_all_inputs", true}}), sources(nInputs), sinks(nOutputs), published(nInputs, 0UZ), received(nOutputs) {
+        : selector({{"inputs", nInputs}, {"outputs", nOutputs}, {"map_in", std::move(mapIn)}, {"map_out", std::move(mapOut)}, {"back_pressure", backPressure}, {"sync_all_inputs", true}}), sources(nInputs), sinks(nOutputs), published(nInputs, 0UZ), received(nOutputs) {
         using namespace boost::ut;
         selector.init(selector.progress);
         for (std::size_t i = 0UZ; i < nInputs; ++i) {
@@ -159,7 +159,7 @@ void execute_selector_test(TestParams params, std::source_location location = st
     std::ranges::transform(params.mapping, mapIn.begin(), [](auto& p) { return p.first; });
     std::ranges::transform(params.mapping, mapOut.begin(), [](auto& p) { return p.second; });
 
-    selector = std::addressof(graph.emplaceBlock<gr::basic::Selector<double>>({{"n_inputs", nSources}, {"n_outputs", nSinks}, {"map_in", mapIn}, {"map_out", mapOut}, {"back_pressure", params.backPressure}, {"sync_combined_ports", params.syncCombinedPorts}, {"disconnect_on_done", false}}));
+    selector = std::addressof(graph.emplaceBlock<gr::basic::Selector<double>>({{"inputs", nSources}, {"outputs", nSinks}, {"map_in", mapIn}, {"map_out", mapOut}, {"back_pressure", params.backPressure}, {"sync_combined_ports", params.syncCombinedPorts}, {"disconnect_on_done", false}}));
 
     for (gr::Size_t i = 0; i < nSources; ++i) {
         sources.push_back(std::addressof(graph.emplaceBlock<TagSource<double>>({{"n_samples_max", params.nSamples}, {"values", params.inValues[i]}, {"disconnect_on_done", false}})));
@@ -266,16 +266,12 @@ const boost::ut::suite SelectorTest = [] {
     "Selector<T> constructor"_test = [] {
         Selector<double> block_nop({{"name", "block_nop"}});
         block_nop.init(block_nop.progress);
-        expect(eq(block_nop.n_inputs, 0U));
-        expect(eq(block_nop.n_outputs, 0U));
         expect(eq(block_nop.inputs.size(), 0U));
         expect(eq(block_nop.outputs.size(), 0U));
         expect(eq(block_nop._internalMappingInOut.size(), 0U));
 
-        Selector<double> block({{"name", "block"}, {"n_inputs", 4U}, {"n_outputs", 3U}});
+        Selector<double> block({{"name", "block"}, {"inputs", 4U}, {"outputs", 3U}});
         block.init(block.progress);
-        expect(eq(block.n_inputs, 4U));
-        expect(eq(block.n_outputs, 3U));
         expect(eq(block.inputs.size(), 4U));
         expect(eq(block.outputs.size(), 3U));
         expect(eq(block._internalMappingInOut.size(), 0U));
@@ -284,7 +280,7 @@ const boost::ut::suite SelectorTest = [] {
     "basic Selector<T>"_test = [] {
         using T = double;
         const Tensor<uint32_t> outputMap{data_from, {1U, 0U}};
-        Selector<T>            block({{"n_inputs", 3U}, {"n_outputs", 2U}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", outputMap}}); // N.B. 3rd input is unconnected
+        Selector<T>            block({{"inputs", 3U}, {"outputs", 2U}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", outputMap}}); // N.B. 3rd input is unconnected
         block.init(block.progress);
         expect(eq(block._internalMappingInOut.size(), 2U));
 
@@ -519,7 +515,7 @@ const boost::ut::suite SelectorTest = [] {
         expect(block.msgOut.connect(errors).has_value());
         block.settings().init();
         std::ignore = block.settings().applyStagedParameters();
-        expect(gr::testing::applySettings(block, {{"n_inputs", gr::Size_t{2U}}, {"n_outputs", gr::Size_t{2U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{1U, 0U}}}).empty());
+        expect(gr::testing::applySettings(block, {{"inputs", gr::Size_t{2U}}, {"outputs", gr::Size_t{2U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{1U, 0U}}}).empty());
         expect(eq(block._internalMappingInOut.size(), 2UZ)) << fatal;
 
         expect(gr::testing::applySettings(block, {{"map_in", invalidMap.first}, {"map_out", invalidMap.second}}).empty());
@@ -536,22 +532,21 @@ const boost::ut::suite SelectorTest = [] {
         expect(block.msgOut.connect(errors).has_value());
         block.settings().init();
         std::ignore = block.settings().applyStagedParameters();
-        expect(gr::testing::applySettings(block, {{"n_inputs", gr::Size_t{2U}}, {"n_outputs", gr::Size_t{2U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{1U, 0U}}}).empty());
+        expect(gr::testing::applySettings(block, {{"inputs", gr::Size_t{2U}}, {"outputs", gr::Size_t{2U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{1U, 0U}}}).empty());
         expect(eq(block.inputs.size(), 2UZ)) << fatal;
 
         expect(gr::testing::applySettings(block, shrink).empty());
-        expect(eq(block.n_inputs.value, gr::Size_t{2U}));
         expect(eq(block.inputs.size(), 2UZ)) << "no input port was removed";
         expect(std::ranges::equal(block.map_in.value, std::vector<gr::Size_t>{0U, 1U}));
         expect(block._internalMappingInOut.at(1UZ) == std::vector<std::size_t>{0UZ}) << "input 1 still routes to output 0";
         expect(eq(errors.streamReader().available(), 1UZ));
 
-        expect(gr::testing::applySettings(block, {{"n_inputs", gr::Size_t{1U}}, {"map_in", std::vector<gr::Size_t>{0U}}, {"map_out", std::vector<gr::Size_t>{1U}}}).empty());
+        expect(gr::testing::applySettings(block, {{"inputs", gr::Size_t{1U}}, {"map_in", std::vector<gr::Size_t>{0U}}, {"map_out", std::vector<gr::Size_t>{1U}}}).empty());
         expect(eq(block.inputs.size(), 1UZ));
         expect(eq(block._internalMappingInOut.size(), 1UZ));
         expect(block._internalMappingInOut.at(0UZ) == std::vector<std::size_t>{1UZ});
         expect(eq(errors.streamReader().available(), 1UZ)) << "the fitting map raised no error";
-    } | std::vector<gr::property_map>{{{"n_inputs", gr::Size_t{1U}}}, {{"n_inputs", gr::Size_t{1U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{0U, 0U}}}};
+    } | std::vector<gr::property_map>{{{"inputs", gr::Size_t{1U}}}, {{"inputs", gr::Size_t{1U}}, {"map_in", std::vector<gr::Size_t>{0U, 1U}}, {"map_out", std::vector<gr::Size_t>{0U, 0U}}}};
 };
 
 int main() { return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0; }

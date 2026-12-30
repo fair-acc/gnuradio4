@@ -1570,6 +1570,65 @@ connections: []
     };
 };
 
+namespace port_list_test {
+
+struct Channels : Block<Channels> {
+    using Description = Doc<"consumes its inputs, and sizes its outputs to `n_channels` itself">;
+
+    std::vector<PortIn<float>>            in = std::vector<PortIn<float>>(2UZ);
+    std::vector<PortOut<float, Optional>> out;
+    gr::Size_t                            n_channels = 1U;
+
+    GR_MAKE_REFLECTABLE(Channels, in, out, n_channels);
+
+    std::expected<void, Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& /*newSettings*/) { return resizePorts(out, n_channels); }
+
+    template<InputSpanLike TIn, OutputSpanLike TOut>
+    work::Status processBulk(std::span<TIn>& ins, std::span<TOut>& /*outs*/) {
+        std::ranges::for_each(ins, [](TIn& input) { std::ignore = input.consume(input.size()); });
+        return work::Status::OK;
+    }
+};
+
+const boost::ut::suite<"port lists in a flow-graph file"> portListTests = [] {
+    "a saved graph keeps the size of a list an edge grew and of one its block sized past kMaxPorts"_test = [] {
+        BlockRegistry registry;
+        std::ignore = gr::blocklib::initGrTestingBlocks(registry);
+        expect(registry.insert<Channels, "=port_list_test::Channels">().has_value());
+        constexpr auto    kManyChannels = static_cast<gr::Size_t>(port::kMaxPorts + 8UZ);
+        const std::string yaml          = std::format("blocks:\n  - id: gr::testing::NullSource<float32>\n    parameters:\n      name: src\n"
+                                                               "  - id: port_list_test::Channels\n    parameters:\n      name: channels\n      n_channels: {}\n"
+                                                               "connections:\n  - [src, 0, channels, [0, 3]]\n",
+                     kManyChannels);
+        const auto        sizesOf       = [](const gr::Graph& graph) {
+            std::pair<std::size_t, std::size_t> sizes;
+            gr::graph::forEachBlock<gr::block::Category::NormalBlock>(graph, [&sizes](const auto& block) {
+                if (block->name() == "channels") {
+                    sizes = {block->dynamicInputPortsSize(0UZ), block->dynamicOutputPortsSize(0UZ)};
+                }
+            });
+            return sizes;
+        };
+
+        auto written = loadGrc(yaml, registry);
+        expect(written.has_value()) << fatal;
+        expect((*written)->reconnectAllEdges());
+        const auto [writtenInputs, writtenOutputs] = sizesOf(**written);
+        expect(eq(writtenInputs, 4UZ)) << "the edge to in#3 grew the list";
+        expect(eq(writtenOutputs, std::size_t{kManyChannels}));
+
+        auto reloaded = loadGrc(saveGrc(**written, registry), registry);
+        expect(reloaded.has_value()) << fatal;
+        const auto [reloadedInputs, reloadedOutputs] = sizesOf(**reloaded);
+        expect(eq(reloadedInputs, 4UZ)) << "both sizes are read back before the edges connect";
+        expect(eq(reloadedOutputs, std::size_t{kManyChannels}));
+        expect((*reloaded)->reconnectAllEdges());
+        expect(eq(collectEdges(**written), collectEdges(**reloaded)));
+    };
+};
+
+} // namespace port_list_test
+
 } // namespace gr::qa_grc_test
 
 int main() { return boost::ut::cfg<boost::ut::override>.run(); }

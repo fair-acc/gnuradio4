@@ -18,7 +18,7 @@ std::vector<std::vector<T>> asVectors(const std::vector<gr::Tensor<T>>& tensors)
 template<typename T, typename BlockUnderTest>
 void expectOutput(const TestParameters<T>& p) {
     const auto                                  nInputs = p.inputs.size();
-    gr::testing::ProbedPorts<BlockUnderTest, T> probed(asVectors(p.inputs), {{"n_inputs", static_cast<gr::Size_t>(nInputs)}}, gr::testing::indexedPorts("in", nInputs));
+    gr::testing::ProbedPorts<BlockUnderTest, T> probed(asVectors(p.inputs), {{"in", static_cast<gr::Size_t>(nInputs)}}, gr::testing::indexedPorts("in", nInputs));
     boost::ut::expect(std::ranges::equal(probed.run()[0], p.output)) << std::format("expected {} for inputs {}", p.output, p.inputs);
 }
 

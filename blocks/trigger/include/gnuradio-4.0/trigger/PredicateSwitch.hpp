@@ -48,11 +48,14 @@ struct PredicateSwitch : gr::Block<PredicateSwitch<T>, gr::NoTagPropagation> {
     std::vector<Route>       _routes;
     std::vector<std::size_t> _published;
 
-    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
-        if (newSettings.contains("predicates")) {
-            out.resize(predicates.value.size());
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
+        if (newSettings.contains("predicates") || newSettings.contains("out")) { // one output per predicate, whatever a request for `out` said
+            if (std::expected<void, gr::Error> resized = resizePorts(out, predicates.value.size()); !resized) {
+                return resized;
+            }
             compileRoutes();
         }
+        return {};
     }
 
     /** exprtk holds references into this block, so a block moved after its settings rebinds here */

@@ -8,28 +8,42 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gnuradio-4.0/Logger.hpp>
+#include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 #include <gnuradio-4.0/meta/utils.hpp>
 
 namespace gr::basic::detail {
 
-/** `nPorts` 0: a port vector sized by a setting at run time; N: N ports fixed at compile time */
+/** `nPorts` 0: a port list, sized at run time; N: N ports fixed at compile time */
 template<typename TPort, std::size_t nPorts>
 using PortsOf = std::conditional_t<nPorts == 0UZ, std::vector<TPort>, std::array<TPort, nPorts>>;
 
-inline constexpr std::size_t kMaxPorts     = 32UZ;
-inline constexpr gr::Size_t  kMaxRunLength = 1U << 24U;
+/** the ports a block starts with, each configured by `config`: `listDefault` of them in a list, else nPorts */
+template<typename TPort, std::size_t nPorts>
+[[nodiscard]] PortsOf<TPort, nPorts> makePorts(std::size_t listDefault, PortConfig config = {}) {
+    if constexpr (nPorts == 0UZ) {
+        std::vector<TPort> ports;
+        std::ignore = resizePorts(ports, listDefault, config); // an empty list holds no connected port to refuse
+        return ports;
+    } else {
+        return [&]<std::size_t... index>(std::index_sequence<index...>) { return PortsOf<TPort, nPorts>{((void)index, TPort(config))...}; }(std::make_index_sequence<nPorts>());
+    }
+}
+
+inline constexpr gr::Size_t kMaxRunLength = 1U << 24U;
 
 [[nodiscard]] inline property_map sampleRateTag(float rate) { return property_map{{std::string(gr::tag::kSampleRate.key()), rate}}; }
 
 /** the data pointers of a port set, for a kernel that indexes ports by number */
 template<typename TPointer>
-[[nodiscard]] std::array<TPointer, kMaxPorts> dataOf(auto& spans) noexcept {
-    std::array<TPointer, kMaxPorts> pointers{};
+[[nodiscard]] std::array<TPointer, gr::port::kMaxPorts> dataOf(auto& spans) noexcept {
+    std::array<TPointer, gr::port::kMaxPorts> pointers{};
     for (std::size_t port = 0UZ; port < spans.size(); ++port) {
         pointers[port] = spans[port].data();
     }
@@ -44,16 +58,6 @@ template<typename TPointer>
         return false;
     }
     return true;
-}
-
-/** a changed `n_ports` of a block whose ports are fixed, at compile time or once one is connected, refuses the change */
-template<std::size_t nPorts>
-[[nodiscard]] std::expected<void, gr::Error> checkFixedPortCount(const auto& block, const property_map& newSettings, const auto& ports) {
-    const bool connected = std::ranges::any_of(ports, [](const auto& port) { return port.isConnected(); });
-    if (newSettings.contains("n_ports") && (nPorts != 0UZ || connected) && block.n_ports.value != ports.size()) {
-        return std::unexpected(gr::Error(std::format("n_ports is fixed at compile time or once connected at {}", ports.size())));
-    }
-    return {};
 }
 
 } // namespace gr::basic::detail

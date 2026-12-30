@@ -220,6 +220,7 @@ public:
     struct NamedPortCollection {
         std::string_view             name;
         std::vector<gr::DynamicPort> ports;
+        const void*                  source = nullptr; // the block's port storage these refer to; a list that moved since is reloaded
 
         [[nodiscard]] std::expected<void, Error> disconnect() {
             for (auto& port : ports) {
@@ -236,7 +237,7 @@ public:
     using DynamicPorts            = std::vector<DynamicPortOrCollection>;
 
 protected:
-    struct DynamicPortsLoader {
+    struct DynamicPortsLoader { // runs on every access to the port table: loads it, or reloads it after a port list moved
         using LoaderFn = void (*)(BlockModel*);
 
         LoaderFn    fn       = nullptr;
@@ -250,7 +251,6 @@ protected:
     };
 
     mutable gr::AtomicMutex<> _dynamicPortsInitLock;
-    mutable bool              _dynamicPortsInitialised = false;
     DynamicPortsLoader        _dynamicPortsLoader;
     DynamicPorts              _dynamicInputPorts;
     DynamicPorts              _dynamicOutputPorts;
@@ -337,10 +337,7 @@ public:
 
     void initDynamicPorts() const {
         std::lock_guard lock(_dynamicPortsInitLock);
-        if (!_dynamicPortsInitialised) {
-            _dynamicPortsLoader();
-            _dynamicPortsInitialised = true;
-        }
+        _dynamicPortsLoader();
     }
 
     MsgPortInBuiltin*  msgIn;
@@ -620,6 +617,8 @@ public:
     /// Points this block, every block nested in it and every nested scheduler at the one counter the root scheduler's workers wait on;
     /// writes nothing already pointing there, so a running block's own threads never see the pointer change. Appended last, per the vtable-ABI note above.
     virtual void shareProgress(const std::shared_ptr<gr::Sequence>& schedulerProgress) noexcept = 0;
+    /// sizes the port list `name` to `n` ports, as connecting an edge past its end does; the caller holds the block still. Appended last, per the vtable-ABI note above.
+    [[nodiscard]] virtual std::expected<void, Error> resizePortList(std::string_view name, std::size_t n) = 0;
 };
 
 namespace serialization_fields {
@@ -756,12 +755,30 @@ protected:
 
         using TBlock = std::remove_cvref_t<decltype(blockRef())>;
         if constexpr (TBlock::blockCategory == block::Category::NormalBlock) {
+            if (!_dynamicInputPorts.empty() || !_dynamicOutputPorts.empty()) {
+                bool listMoved      = false;
+                auto checkListMoved = [this, &listMoved]<gr::detail::PortDescription CurrentPortType>(const DynamicPorts& loaded, auto index, CurrentPortType*) noexcept {
+                    if constexpr (CurrentPortType::kIsDynamicCollection) {
+                        const auto&                live       = CurrentPortType::getPortObject(blockRef());
+                        const NamedPortCollection& collection = std::get<NamedPortCollection>(loaded[index]);
+                        listMoved                             = listMoved || collection.source != live.data() || collection.ports.size() != live.size();
+                    }
+                };
+                traits::block::all_input_ports<TBlock>::for_each(checkListMoved, _dynamicInputPorts);
+                traits::block::all_output_ports<TBlock>::for_each(checkListMoved, _dynamicOutputPorts);
+                if (!listMoved) {
+                    return;
+                }
+                _dynamicInputPorts.clear();
+                _dynamicOutputPorts.clear();
+            }
             auto registerPort = [this, processPort]<gr::detail::PortDescription CurrentPortType>(DynamicPorts& where, auto, CurrentPortType*) noexcept {
                 constexpr std::string_view portName = CurrentPortType::Name.view(); // NamedPortCollection::name is a view: it must outlive this scope
                 if constexpr (CurrentPortType::kIsDynamicCollection || CurrentPortType::kIsStaticCollection) {
                     auto&               collection = CurrentPortType::getPortObject(blockRef());
                     NamedPortCollection result;
-                    result.name = portName;
+                    result.name   = portName;
+                    result.source = std::ranges::data(collection);
                     for (auto& port : collection) {
                         port.metaInfo.name = portName;
                         processPort(result.ports, port);
@@ -968,6 +985,8 @@ public:
             blockRef().progress = schedulerProgress;
         }
     }
+
+    [[nodiscard]] std::expected<void, Error> resizePortList(std::string_view name, std::size_t n) override { return blockRef().resizePortList(name, n); }
 };
 
 namespace detail {

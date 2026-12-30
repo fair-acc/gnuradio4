@@ -14,6 +14,7 @@
 #include <gnuradio-4.0/AtomicRef.hpp>
 #include <gnuradio-4.0/BlockTraits.hpp>
 #include <gnuradio-4.0/Complex.hpp>
+#include <gnuradio-4.0/LifeCycle.hpp>
 #include <gnuradio-4.0/Logger.hpp>
 #include <gnuradio-4.0/PmtTypeHelpers.hpp>
 #include <gnuradio-4.0/Tag.hpp>
@@ -596,6 +597,10 @@ struct SettingsBase {
 
     /// the context of the latest context tag, as the stream carries it, before it resolved to `activeContext()`; empty before the first one and after one that ends its context
     [[nodiscard]] virtual const SettingsCtx& liveContext() const noexcept = 0;
+
+    /// sizes the port list `name` to `n` ports, as connecting an edge past its end does: only this row applies, and `settingsChanged` may refuse it;
+    /// the caller holds the block still (stopped, or its workers paused)
+    [[nodiscard]] virtual std::expected<void, Error> resizePortList(std::string_view name, std::size_t n) = 0;
 }; // struct SettingsBase
 
 /**
@@ -611,17 +616,25 @@ public:
         bool (*applyStaged)(void* block, std::string_view key, const ValueView& value);
         bool (*restoreUnvalidated)(void* block, std::string_view key, const ValueView& value);
     };
+    /// a port list (a std::vector of ports), sized like a setting under its own name, but neither stored per context, restored as a default nor set by a tag
+    struct PortListRow {
+        std::string_view name;
+        std::size_t (*size)(const void* block);
+        std::expected<void, Error> (*resize)(void* block, std::size_t n);
+    };
     using ParameterReader  = void (*)(const void* block, property_map& parameters);
     using CanonicalIdFlags = std::array<bool, gr::pmt::keys::kCanonical.size() + 1UZ>;
 
     /// the type-dependent half of a block's settings, built once per block type by `CtxSettings<TBlock>`; a callback is nullptr when the block has none
     struct SettingsLayout {
-        std::span<const SettingRow>      rows; // sorted by name
+        std::span<const SettingRow>      rows;      // sorted by name
+        std::span<const PortListRow>     portLists; // sorted by name
         std::span<const ParameterReader> readers;
         const CanonicalIdFlags*          relevantIds                                                                              = nullptr; // the canonical tag keys `autoUpdate` acts on
         std::string_view (*blockName)(const void* block)                                                                          = nullptr;
         bool (*acceptsSettings)(void* block, property_map& oldSettings, property_map& newSettings, property_map& forwardSettings) = nullptr;
         void (*reset)(void* block)                                                                                                = nullptr;
+        bool (*isRunning)(const void* block)                                                                                      = nullptr; // a running block's port lists stay as they are
     };
 
     [[nodiscard]] static constexpr bool isDefaultsControl(std::string_view name) noexcept { return name == gr::tag::kResetDefaults.shortKey() || name == gr::tag::kStoreDefaults.shortKey(); }
@@ -705,13 +718,15 @@ public:
     [[nodiscard]] ApplyStagedParametersResult applyStagedParameters() override;
     void                                      updateActiveParameters() noexcept override;
     [[nodiscard]] std::expected<void, Error>  loadParametersFromPropertyMap(const property_map& parameters, const SettingsCtx& ctx = {}) override;
+    [[nodiscard]] std::expected<void, Error>  resizePortList(std::string_view name, std::size_t n) override;
 
 protected:
-    [[nodiscard]] const SettingRow* findRow(std::string_view name) const noexcept;
-    [[nodiscard]] std::size_t       rowIndex(const SettingRow& row) const noexcept { return static_cast<std::size_t>(&row - _layout->rows.data()); }
-    [[nodiscard]] property_map      stage(const property_map& parameters); // the caller holds `_mutex`
-    void                            storeCurrentParameters(property_map& parameters) const;
-    void                            updateActiveParametersUnlocked() noexcept;
+    [[nodiscard]] const SettingRow*  findRow(std::string_view name) const noexcept;
+    [[nodiscard]] const PortListRow* findPortList(std::string_view name) const noexcept;
+    [[nodiscard]] std::size_t        rowIndex(const SettingRow& row) const noexcept { return static_cast<std::size_t>(&row - _layout->rows.data()); }
+    [[nodiscard]] property_map       stage(const property_map& parameters); // the caller holds `_mutex`
+    void                             storeCurrentParameters(property_map& parameters) const;
+    void                             updateActiveParametersUnlocked() noexcept;
 
     // --- Private helpers (defined in Settings.cpp) ---
     [[nodiscard]] std::optional<std::string>    findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const; // time 0: any version
@@ -851,6 +866,41 @@ public:
     }
 
     template<std::size_t kIdx>
+    static constexpr bool kIsPortListMember = [] {
+        using MemberType = std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>;
+        if constexpr (meta::is_instantiation_of<MemberType, std::vector>) {
+            return traits::port::is_port_v<typename MemberType::value_type> && settings::kIsPublicSetting<TBlock, kIdx>;
+        } else {
+            return false;
+        }
+    }();
+
+    template<std::size_t kIdx>
+    static std::expected<void, Error> resizePortListImpl(void* block, std::size_t n) {
+        TBlock&                          typed   = *static_cast<TBlock*>(block);
+        const std::expected<void, Error> resized = resizePorts(refl::data_member<kIdx>(typed), n);
+        if constexpr (requires { typed.inputStreamCache.invalidateConfig(); }) {
+            typed.inputStreamCache.invalidateConfig();
+            typed.outputStreamCache.invalidateConfig();
+        }
+        return resized;
+    }
+
+    [[nodiscard]] static consteval auto makePortListRows() {
+        constexpr std::size_t          nRows = []<std::size_t... kIs>(std::index_sequence<kIs...>) { return (std::size_t{kIsPortListMember<kIs>} + ... + 0UZ); }(std::make_index_sequence<refl::data_member_count<TBlock>>{});
+        std::array<PortListRow, nRows> rows{};
+        std::size_t                    row = 0UZ;
+        refl::for_each_data_member_index<TBlock>([&rows, &row](auto kIdx) {
+            constexpr std::size_t kI = decltype(kIdx)::value;
+            if constexpr (kIsPortListMember<kI>) {
+                rows[row++] = PortListRow{refl::data_member_name<TBlock, kI>.view(), [](const void* block) { return refl::data_member<kI>(*static_cast<const TBlock*>(block)).size(); }, &resizePortListImpl<kI>};
+            }
+        });
+        std::ranges::sort(rows, {}, &PortListRow::name);
+        return rows;
+    }
+
+    template<std::size_t kIdx>
     static constexpr bool kHasParameterReader = settings::isReadableMember<unwrap_if_wrapped_t<std::remove_cvref_t<refl::data_member_type<TBlock, kIdx>>>>() && settings::kIsPublicSetting<TBlock, kIdx>;
 
     [[nodiscard]] static consteval auto makeParameterReaders() {
@@ -866,10 +916,12 @@ public:
     }
 
     [[nodiscard]] static constexpr const SettingsLayout& layout() noexcept {
-        static constexpr auto           kReaders = makeParameterReaders();
-        static constexpr SettingsLayout kLayout  = [] {
+        static constexpr auto           kReaders   = makeParameterReaders();
+        static constexpr auto           kPortLists = makePortListRows();
+        static constexpr SettingsLayout kLayout    = [] {
             SettingsLayout result;
             result.rows        = settingRows();
+            result.portLists   = kPortLists;
             result.readers     = kReaders;
             result.relevantIds = &canonicalRelevantIds();
             result.blockName   = [](const void* block) -> std::string_view {
@@ -897,6 +949,9 @@ public:
                     }
                     return true;
                 };
+            }
+            if constexpr (requires(const TBlock& typed) { typed.state(); }) {
+                result.isRunning = [](const void* block) { return lifecycle::isActive(static_cast<const TBlock*>(block)->state()); };
             }
             if constexpr (HasSettingsResetCallback<TBlock>) {
                 result.reset = [](void* block) {

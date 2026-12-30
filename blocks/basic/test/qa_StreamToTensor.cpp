@@ -182,7 +182,7 @@ const auto definitions = [] {
         gr::testing::GraphFixture<>  fixture;
         std::vector<ProbeSource<T>*> sources;
         std::vector<ProbeSink<T>*>   sinks;
-        auto&                        toTensor  = fixture.emplace<StreamsToTensor<T>>({{"n_ports", gr::Size_t(3)}});
+        auto&                        toTensor  = fixture.emplace<StreamsToTensor<T>>({{"in", gr::Size_t(3)}});
         auto&                        toStreams = fixture.emplace<TensorToStreams<T, 3UZ>>();
         for (std::size_t port = 0UZ; port < 3UZ; ++port) {
             sources.push_back(&sourceOf<T>(fixture, ramp<T>(40UZ, static_cast<float>(50UZ * port))));
@@ -226,7 +226,7 @@ const auto definitions = [] {
         for (const auto& [stride, starts, taggedFrame] : {Case{0U, {0UZ, 4UZ, 8UZ, 12UZ, 16UZ}, 2UZ}, Case{2U, {0UZ, 2UZ, 4UZ, 6UZ, 8UZ, 10UZ, 12UZ, 14UZ, 16UZ}, 3UZ}, Case{6U, {0UZ, 6UZ, 12UZ}, 1UZ}}) {
             gr::testing::GraphFixture<>      fixture;
             std::vector<ProbeSource<float>*> sources;
-            auto&                            toTensor = fixture.emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(3)}, {"size", gr::Size_t(4)}, {"stride", stride}});
+            auto&                            toTensor = fixture.emplace<StreamsToTensor<float>>({{"in", gr::Size_t(3)}, {"size", gr::Size_t(4)}, {"stride", stride}});
             auto&                            sink     = fixture.emplace<TensorSink>();
             for (std::size_t port = 0UZ; port < 3UZ; ++port) {
                 sources.push_back(&sourceOf<float>(fixture, ramp<float>(20UZ, static_cast<float>(100UZ * port))));
@@ -257,7 +257,7 @@ const auto definitions = [] {
         gr::testing::GraphFixture<>      fixture;
         std::vector<ProbeSource<float>*> sources;
         std::vector<ProbeSink<float>*>   sinks;
-        auto&                            toTensor  = fixture.emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(3)}, {"size", gr::Size_t(8)}});
+        auto&                            toTensor  = fixture.emplace<StreamsToTensor<float>>({{"in", gr::Size_t(3)}, {"size", gr::Size_t(8)}});
         auto&                            toStreams = fixture.emplace<TensorToStreams<float, 3UZ>>();
         for (std::size_t port = 0UZ; port < 3UZ; ++port) {
             sources.push_back(&sourceOf<float>(fixture, ramp<float>(64UZ, static_cast<float>(100UZ * port))));
@@ -292,7 +292,7 @@ const auto definitions = [] {
 
     "size 1 with stride 3: one [M] frame every 3 samples, at a frame rate of input rate / 3"_test = [] {
         gr::testing::GraphFixture<> fixture;
-        auto&                       toTensor = fixture.emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(2)}, {"stride", gr::Size_t(3)}});
+        auto&                       toTensor = fixture.emplace<StreamsToTensor<float>>({{"in", gr::Size_t(2)}, {"stride", gr::Size_t(3)}});
         auto&                       sink     = fixture.emplace<TensorSink>();
         for (std::size_t port = 0UZ; port < 2UZ; ++port) {
             auto& source = sourceOf<float>(fixture, ramp<float>(30UZ, static_cast<float>(100UZ * port)));
@@ -310,7 +310,7 @@ const auto definitions = [] {
 
     "the same tag on every input reaches its frame once"_test = [] {
         gr::testing::GraphFixture<> fixture;
-        auto&                       toTensor = fixture.emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(3)}, {"size", gr::Size_t(4)}});
+        auto&                       toTensor = fixture.emplace<StreamsToTensor<float>>({{"in", gr::Size_t(3)}, {"size", gr::Size_t(4)}});
         auto&                       sink     = fixture.emplace<TensorSink>();
         for (std::size_t port = 0UZ; port < 3UZ; ++port) {
             auto& source = sourceOf<float>(fixture, ramp<float>(16UZ, 0.f));
@@ -337,7 +337,7 @@ const auto definitions = [] {
                 expect(fixture.connect<"out", "in">(toTensor, sink).has_value());
             } else {
                 sources[1]->_tags = {{1UZ, {{kTriggerKey, "first frame"}}}};
-                auto& toTensor    = fixture.emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(2)}, {"size", gr::Size_t(4)}, {"stride", gr::Size_t(6)}});
+                auto& toTensor    = fixture.emplace<StreamsToTensor<float>>({{"in", gr::Size_t(2)}, {"size", gr::Size_t(4)}, {"stride", gr::Size_t(6)}});
                 for (std::size_t port = 0UZ; port < 2UZ; ++port) {
                     expect(fixture.graph.connect(*sources[port], "out", toTensor, std::format("in#{}", port)).has_value());
                 }
@@ -457,12 +457,12 @@ const auto definitions = [] {
         }
     };
 
-    "a tag on a later tensor lands on that tensor's first sample of every output, after the samples of the tensors before it; n_ports sizes the outputs of the dynamic variant"_test = [] {
+    "a tag on a later tensor lands on that tensor's first sample of every output, after the samples of the tensors before it; `out` sizes the outputs of the dynamic variant"_test = [] {
         gr::testing::GraphFixture<>    fixture;
         std::vector<ProbeSink<float>*> sinks;
         auto&                          source = wideSourceOf(fixture, {4UZ, 1UZ, 7UZ, 4UZ, 2UZ});
         source._frameTags                     = {{2UZ, {{kTriggerKey, "second-but-one"}}}, {4UZ, {{kTriggerKey, "last"}}}};
-        auto& toStreams                       = fixture.emplace<TensorToStreams<float>>({{"n_ports", gr::Size_t(3)}});
+        auto& toStreams                       = fixture.emplace<TensorToStreams<float>>({{"out", gr::Size_t(3)}});
         for (std::size_t port = 0UZ; port < 3UZ; ++port) {
             sinks.push_back(&fixture.emplace<ProbeSink<float>>({{"log_samples", true}}));
             expect(fixture.graph.connect(toStreams, std::format("out#{}", port), *sinks.back(), "in").has_value());
@@ -477,13 +477,13 @@ const auto definitions = [] {
         expect(std::ranges::all_of(sinks, [](const auto* sink) { return tagAt(*sink, 16UZ); })) << "tensors of 4, 1, 7 and 4 samples precede the fifth";
     };
 
-    "n_ports follows nPorts when that is fixed at compile time"_test = [] {
-        StreamsToTensor<float, 3UZ> toTensor({{"n_ports", gr::Size_t(2)}});
+    "nPorts fixed at compile time sizes the ports, whatever a request for them said"_test = [] {
+        StreamsToTensor<float, 3UZ> toTensor({{"in", gr::Size_t(2)}});
         toTensor.init(toTensor.progress);
-        expect(eq(toTensor.n_ports.value, 3U));
+        expect(eq(toTensor.in.size(), 3UZ));
         TensorToStreams<float, 1UZ> single;
         single.init(single.progress);
-        expect(eq(single.n_ports.value, 1U));
+        expect(eq(single.out.size(), 1UZ));
     };
 };
 
@@ -495,7 +495,7 @@ const auto domains = [] {
     "M streams to [M,N] frames and back is the identity with both blocks on each served domain"_domain_test = [](auto& fixture, std::string_view domain) {
         const std::string              placed = std::string(domain) + "!";
         std::vector<ProbeSink<float>*> sinks;
-        auto&                          toTensor  = fixture.template emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(3)}, {"size", gr::Size_t(8)}, {"gr:compute_domain", placed}});
+        auto&                          toTensor  = fixture.template emplace<StreamsToTensor<float>>({{"in", gr::Size_t(3)}, {"size", gr::Size_t(8)}, {"gr:compute_domain", placed}});
         auto&                          toStreams = fixture.template emplace<TensorToStreams<float, 3UZ>>({{"gr:compute_domain", placed}});
         for (std::size_t port = 0UZ; port < 3UZ; ++port) {
             auto& source = sourceOf<float>(fixture, ramp<float>(256UZ, static_cast<float>(1000UZ * port)));
@@ -512,7 +512,7 @@ const auto domains = [] {
     } | gr::testing::overGraphs(gr::testing::kAllDomains);
 
     "overlapping [M,N] frames are cut on each served domain as on the host"_domain_test = [](auto& fixture, std::string_view domain) {
-        auto& toTensor = fixture.template emplace<StreamsToTensor<float>>({{"n_ports", gr::Size_t(2)}, {"size", gr::Size_t(4)}, {"stride", gr::Size_t(2)}, {"gr:compute_domain", std::string(domain) + "!"}});
+        auto& toTensor = fixture.template emplace<StreamsToTensor<float>>({{"in", gr::Size_t(2)}, {"size", gr::Size_t(4)}, {"stride", gr::Size_t(2)}, {"gr:compute_domain", std::string(domain) + "!"}});
         auto& sink     = fixture.template emplace<TensorSink>();
         for (std::size_t port = 0UZ; port < 2UZ; ++port) {
             auto& source = sourceOf<float>(fixture, ramp<float>(64UZ, static_cast<float>(100UZ * port)));

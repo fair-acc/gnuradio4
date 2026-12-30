@@ -1016,6 +1016,75 @@ struct TrackingResource : std::pmr::memory_resource {
     bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override { return this == &other; }
 };
 
+const boost::ut::suite<"Port lists"> _portLists = [] {
+    using namespace boost::ut;
+    using namespace gr;
+
+    "a connected input in a list keeps its samples, tags and end-of-stream scan when the list moves"_test = [] {
+        PortOut<float>             out;
+        std::vector<PortIn<float>> ins(1UZ);
+        expect(fatal(out.connect(ins[0]).has_value()));
+        {
+            auto span = out.reserve<SpanReleasePolicy::ProcessAll>(4UZ);
+            std::ranges::copy(std::array{1.f, 2.f, 3.f, 4.f}, span.begin());
+            span.publishTag(property_map{{"id", "tag@1"}}, 1UZ);
+            span.publishTag(property_map{{gr::tag::kEndOfStream.key(), true}}, 3UZ);
+            span.publish(4UZ);
+        }
+        expect(eq(gr::samples_to_eos_tag(ins[0]).value_or(0UZ), 3UZ));
+        const std::size_t          scannedBefore = ins[0]._endOfStreamScan.position;
+        const PortIn<float>* const before        = ins.data();
+        expect(gr::resizePorts(ins, ins.capacity() + 1UZ).has_value());
+        expect(fatal(ins.data() != before)) << "the list reallocated, so the port moved";
+
+        expect(ins[0].isConnected());
+        expect(eq(ins[0]._endOfStreamScan.position, scannedBefore)) << "the tags already checked are not checked again";
+        expect(eq(gr::samples_to_eos_tag(ins[0]).value_or(0UZ), 3UZ)) << "and the end-of-stream tag is still found";
+        expect(eq(ins[0].tagReader().get().size(), 2UZ)) << "both tags in flight arrive";
+        {
+            auto span = out.reserve<SpanReleasePolicy::ProcessAll>(1UZ);
+            span[0]   = 5.f;
+            span.publish(1UZ);
+        }
+        expect(std::ranges::equal(ins[0].streamReader().get(5UZ), std::array{1.f, 2.f, 3.f, 4.f, 5.f})) << "what was in flight, then what the source published after the move";
+    };
+
+    "a connected output in a list keeps its default value and its reader when the list moves"_test = [] {
+        std::vector<PortOut<float>> outs(1UZ);
+        PortIn<float>               in;
+        outs[0].default_value = 0.5f;
+        expect(fatal(outs[0].connect(in).has_value()));
+        const PortOut<float>* const before = outs.data();
+        expect(gr::resizePorts(outs, outs.capacity() + 1UZ).has_value());
+        expect(fatal(outs.data() != before));
+
+        expect(eq(outs[0].default_value, 0.5f));
+        {
+            auto span = outs[0].reserve<SpanReleasePolicy::ProcessAll>(2UZ);
+            std::ranges::copy(std::array{6.f, 7.f}, span.begin());
+            span.publish(2UZ);
+        }
+        expect(std::ranges::equal(in.streamReader().get(2UZ), std::array{6.f, 7.f}));
+    };
+
+    "a port list refuses to drop a connected port, naming it, and stays as it was"_test = [] {
+        PortOut<float>             out;
+        std::vector<PortIn<float>> ins(3UZ);
+        std::ranges::for_each(ins, [](PortIn<float>& port) { port.metaInfo.name = "in"; });
+        expect(fatal(out.connect(ins[2]).has_value()));
+
+        const std::expected<void, Error> shrunk = gr::resizePorts(ins, 1UZ);
+        expect(fatal(!shrunk.has_value()));
+        expect(shrunk.error().message.contains("in#2")) << shrunk.error().message;
+        expect(eq(ins.size(), 3UZ));
+        expect(ins[2].isConnected());
+
+        expect(gr::resizePorts(ins, 4UZ).has_value()) << "growing keeps the connected port";
+        expect(eq(ins.size(), 4UZ));
+        expect(ins[2].isConnected());
+    };
+};
+
 const boost::ut::suite<"PMR resource forwarding"> _pmr = [] { // NOSONAR (N.B. lambda size)
     using namespace boost::ut;
     using namespace gr;

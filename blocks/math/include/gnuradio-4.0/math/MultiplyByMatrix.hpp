@@ -42,7 +42,7 @@ The rows of `matrix` give the outputs, its columns the inputs; a matrix that is 
     }
 
     std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (!newSettings.contains("matrix")) {
+        if (!newSettings.contains("matrix") && !newSettings.contains("in") && !newSettings.contains("out")) { // the matrix sizes `in` and `out`, whatever a request for them said
             return {};
         }
         const Tensor<T>& proposed  = matrix.value;

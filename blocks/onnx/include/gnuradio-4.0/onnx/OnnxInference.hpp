@@ -135,9 +135,14 @@ Tensor<T> outputs have no metadata and stay unmarked.)"">;
         return gr::work::Status::OK;
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
         if (gr::settings::changesValue(oldSettings, newSettings, "model_path") || gr::settings::changesValue(oldSettings, newSettings, "execution_provider") || gr::settings::changesValue(oldSettings, newSettings, "intra_op_threads")) {
             loadModel();
+        }
+        if (newSettings.contains("config_in") || newSettings.contains("meta_out")) { // the model sizes both, whatever a request for them said
+            if (std::expected<void, gr::Error> resized = resizePorts(config_in, config_input_names.value.size()).and_then([this] { return resizePorts(meta_out, meta_output_names.value.size()); }); !resized) {
+                return resized;
+            }
         }
         if (gr::settings::changesValue(oldSettings, newSettings, "normalise_mode") || gr::settings::changesValue(oldSettings, newSettings, "normalise_expr") || gr::settings::changesValue(oldSettings, newSettings, "clip_min") || gr::settings::changesValue(oldSettings, newSettings, "clip_max") || gr::settings::changesValue(oldSettings, newSettings, "resample_mode")) {
             configurePreprocess();
@@ -148,6 +153,7 @@ Tensor<T> outputs have no metadata and stay unmarked.)"">;
                 _historyBuffer.pop_front(); // a shrunk window must drop the oldest frames, not keep serving them
             }
         }
+        return {};
     }
 
     [[nodiscard]] bool isModelLoaded() const noexcept { return _session.isLoaded(); }

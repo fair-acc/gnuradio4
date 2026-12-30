@@ -33,6 +33,8 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
     in#0   ─1─1─0─0─1─▶              (no RxMarbles equivalent)
     in#1   ─0─1─1─0─0─▶              pattern = "10", when = enters
     evtOut ───────────T─▶
+
+`in` holds one port per channel: none until set, or grown by an edge to a port past its end.
 )">;
     using Icon        = gr::BlockIcon<gr::glyph::kPattern>;
 
@@ -42,7 +44,6 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
     std::vector<gr::PortIn<T>> in;
     gr::EventPortOut           evtOut{{.streamSlotsPerPublish = 8UZ}};
 
-    A<gr::Size_t, "n inputs", Doc<"channels the pattern spans">, gr::Limits<1U, 32U>>                                                                                           n_inputs = 0U;
     A<std::pmr::string, "pattern", Doc<"one character per channel: 1 high, 0 low, X any (unknown included)">>                                                                   pattern;
     A<std::pmr::vector<T>, "thresholds", Doc<"per channel; a single value applies to all">>                                                                                     thresholds;
     A<T, "hysteresis", Doc<"full width of every comparator's band, centred on its threshold">>                                                                                  hysteresis{};
@@ -60,7 +61,7 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
     A<gr::Size_t, "n abandoned", Doc<"patterns in progress that a gap interrupted">>                                                                                            n_abandoned      = 0U;
     A<gr::Size_t, "n events dropped", Doc<"reports the event output had no room for">>                                                                                          n_events_dropped = 0U;
 
-    GR_MAKE_REFLECTABLE(PatternTrigger, in, evtOut, n_inputs, pattern, thresholds, hysteresis, when, logic, duration_min_samples, duration_min_seconds, skew_samples, sample_rate, trigger_name, context, n_triggers, n_rejected, n_gaps, n_abandoned, n_events_dropped);
+    GR_MAKE_REFLECTABLE(PatternTrigger, in, evtOut, pattern, thresholds, hysteresis, when, logic, duration_min_samples, duration_min_seconds, skew_samples, sample_rate, trigger_name, context, n_triggers, n_rejected, n_gaps, n_abandoned, n_events_dropped);
 
     std::vector<DigitalLine<T>> _lines;
     /** '1', '0' or 'X' per channel */
@@ -79,11 +80,7 @@ struct PatternTrigger : gr::Block<PatternTrigger<T>, gr::NoTagPropagation> {
         detail::nameTriggerAfterBlock(*this);
     }
 
-    void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (newSettings.contains("n_inputs") && oldSettings.find_value("n_inputs") != newSettings.find_value("n_inputs")) {
-            in.resize(n_inputs);
-        }
-
+    void settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& /*newSettings*/) {
         const std::size_t channels = in.size();
         _lines.assign(channels, DigitalLine<T>{});
         _required.assign(channels, 'X');

@@ -249,10 +249,35 @@ protected:
         return exported.has_value() ? std::move(message) : toErrorReply(message, exported.error());
     }
 
+    static void rebindExportedPorts(BlockModel* base) { // an exported port refers into its inner block's port list, which may have moved or shrunk since
+        auto* wrapper = static_cast<GraphWrapper*>(base);
+        std::erase_if(wrapper->wrappedGraph()._exportedPorts, [wrapper](const ExportedPortName& exported) {
+            auto&                                                   portCollection = exported.direction == PortDirection::INPUT ? wrapper->_dynamicInputPorts : wrapper->_dynamicOutputPorts;
+            const auto                                              entry          = std::ranges::find_if(portCollection, [&exported](const auto& portOrCollection) {
+                const auto* port = std::get_if<DynamicPort>(&portOrCollection);
+                return port != nullptr && port->metaInfo.name == exported.exportedName;
+            });
+            const std::expected<std::shared_ptr<BlockModel>, Error> innerBlock     = graph::findBlock(wrapper->wrappedGraph(), exported.blockUniqueName);
+            if (entry == portCollection.end() || !innerBlock.has_value()) {
+                return false;
+            }
+            const std::expected<DynamicPort*, Error> inner = exported.direction == PortDirection::INPUT ? (*innerBlock)->dynamicInputPort(exported.internalName) : (*innerBlock)->dynamicOutputPort(exported.internalName);
+            if (!inner.has_value()) {
+                gr::log::warning("{} no longer exports '{}': {}", wrapper->uniqueName(), exported.exportedName, inner.error().message);
+                portCollection.erase(entry);
+                return true;
+            }
+            if (DynamicPort& exportedPort = std::get<DynamicPort>(*entry); exportedPort != *inner.value()) {
+                exportedPort               = inner.value()->weakRef();
+                exportedPort.metaInfo.name = exported.exportedName;
+            }
+            return false;
+        });
+    }
+
     void initExportPorts() {
-        // We need to make sure nobody touches our dynamic ports
-        // as this class will handle them
-        this->_dynamicPortsLoader.instance = nullptr;
+        this->_dynamicPortsLoader.fn       = &GraphWrapper::rebindExportedPorts; // the exported ports are this wrapper's port table
+        this->_dynamicPortsLoader.instance = this;
 
         // Register the handler for subgraph export port messages on the inner block
         // (works for both Graph and Scheduler wrapped types via BlockBase fields)
@@ -527,6 +552,19 @@ public:
             return std::unexpected(Error(gr::format("Block {} was not found in {}", destinationBlock, this->unique_name)));
         }
 
+        const PortListGrowthOrError sourceGrowth      = growPortListFor(*sourceBlockIt, PortDirection::OUTPUT, PortDefinition(sourcePort)); // both ends before either port is resolved: a self-loop shares one block's port table
+        const PortListGrowthOrError destinationGrowth = growPortListFor(*destinationBlockIt, PortDirection::INPUT, PortDefinition(destinationPort));
+        bool                        connected         = false;
+        const gr::on_scope_exit     undoGrowthUnlessConnected{[&] {
+            if (!connected) {
+                undoPortListGrowth(destinationGrowth);
+                undoPortListGrowth(sourceGrowth);
+            }
+        }};
+        if (!sourceGrowth || !destinationGrowth) {
+            return std::unexpected(!sourceGrowth ? sourceGrowth.error() : destinationGrowth.error());
+        }
+
         auto srcPortResult = (*sourceBlockIt)->dynamicOutputPort(std::string_view(sourcePort));
         if (!srcPortResult) {
             return std::unexpected(srcPortResult.error());
@@ -550,8 +588,14 @@ public:
             gr::log::warning("emplaceEdge({}.{} -> {}.{}): {}", sourceBlock, sourcePort, destinationBlock, destinationPort, gr::meta::enumName(edge.state()).value_or(std::string_view{"unknown"}));
             return std::unexpected(Error(gr::format("{}.{} can not be connected to {}.{}: {}", sourceBlock, sourcePort, destinationBlock, destinationPort, gr::meta::enumName(edge.state()).value_or(std::string_view{"unknown"}))));
         }
+        connected = true;
         supersedeEdgesSharingDestination(edge);
         std::erase_if(_edges, [](const Edge& candidate) { return candidate._state == Edge::EdgeState::Overridden; });
+        for (const PortListGrowthOrError& growth : {sourceGrowth, destinationGrowth}) { // a grown list, or a partner the block sized with it, holds outputs no edge reaches
+            if (growth->has_value()) {
+                materialiseUnconnectedOutputs((*growth)->block);
+            }
+        }
         return {};
     }
 
@@ -752,7 +796,66 @@ public:
         static_assert(meta::always_false<Anything>, "This is not called, children are processed in processScheduledMessages");
     }
 
+    struct PortListGrowth {
+        std::shared_ptr<BlockModel> block;
+        std::string                 list;
+        std::size_t                 previousSize;
+    };
+    using PortListGrowthOrError = std::expected<std::optional<PortListGrowth>, Error>;
+
+    /// grows the port list `definition` names past its end to hold that port; what grew, to undo should the edge not connect
+    static PortListGrowthOrError growPortListFor(const std::shared_ptr<BlockModel>& block, PortDirection direction, const PortDefinition& definition) {
+        const BlockModel::DynamicPorts& ports        = direction == PortDirection::INPUT ? block->dynamicInputPorts() : block->dynamicOutputPorts();
+        const auto                      collectionAt = [&ports](std::size_t topLevel) { return topLevel < ports.size() ? std::get_if<BlockModel::NamedPortCollection>(&ports[topLevel]) : nullptr; };
+        const auto [listName, index]                 = std::visit(meta::overloaded{[](const PortDefinition::StringBased& named) {
+                                                                       const detail::PortNameIndexPair parsed = detail::parsePort(named.name);
+                                                                       return std::pair{parsed.portName, parsed.portIndex};
+                                                                   },
+                                                      [&collectionAt](const PortDefinition::IndexBased& indexed) {
+                                                          const BlockModel::NamedPortCollection* collection = collectionAt(indexed.topLevel);
+                                                          return collection != nullptr ? std::pair{collection->name, indexed.subIndex} : std::pair{std::string_view{}, meta::invalid_index};
+                                                      }},
+                            definition.definition);
+        const auto        collection                 = std::ranges::find_if(ports, [listName](const BlockModel::DynamicPortOrCollection& entry) {
+            const auto* named = std::get_if<BlockModel::NamedPortCollection>(&entry);
+            return named != nullptr && named->name == listName;
+        });
+        const std::size_t previousSize               = collection != ports.end() ? std::get<BlockModel::NamedPortCollection>(*collection).ports.size() : 0UZ;
+        if (index == meta::invalid_index || collection == ports.end() || index < previousSize) {
+            return std::nullopt;
+        }
+        PortListGrowth growth{block, std::string(listName), previousSize};
+        if (std::expected<void, Error> grown = block->resizePortList(listName, index + 1UZ); !grown) {
+            return std::unexpected(grown.error());
+        }
+        return growth;
+    }
+
+    static void undoPortListGrowth(const PortListGrowthOrError& growth) {
+        if (!growth.has_value() || !growth->has_value()) {
+            return;
+        }
+        const PortListGrowth& grown = **growth;
+        if (std::expected<void, Error> undone = grown.block->resizePortList(grown.list, grown.previousSize); !undone) {
+            gr::log::warning("block '{}' keeps its grown port list '{}': {}", grown.block->uniqueName(), grown.list, undone.error().message);
+        }
+    }
+
     Edge::EdgeState applyEdgeConnection(Edge& edge) {
+        const PortListGrowthOrError sourceGrowth      = growPortListFor(edge._sourceBlock, PortDirection::OUTPUT, edge._sourcePortDefinition); // both ends before either port is resolved: a self-loop shares one block's port table
+        const PortListGrowthOrError destinationGrowth = growPortListFor(edge._destinationBlock, PortDirection::INPUT, edge._destinationPortDefinition);
+        const gr::on_scope_exit     undoGrowthUnlessConnected{[&] {
+            if (edge._state != Edge::EdgeState::Connected) {
+                undoPortListGrowth(destinationGrowth);
+                undoPortListGrowth(sourceGrowth);
+            }
+        }};
+        if (!sourceGrowth || !destinationGrowth) {
+            gr::log::warning("applyEdgeConnection({}): {}", edge, (!sourceGrowth ? sourceGrowth.error() : destinationGrowth.error()).message);
+            edge._state = Edge::EdgeState::PortNotFound;
+            return edge._state;
+        }
+
         auto srcPortResult = edge._sourceBlock->dynamicOutputPort(edge._sourcePortDefinition);
         auto dstPortResult = edge._destinationBlock->dynamicInputPort(edge._destinationPortDefinition);
 
@@ -1118,6 +1221,24 @@ private:
     }
 
 public:
+    /// an output no edge reaches gets a buffer, so the scheduler's per-port available() does not hold work at 0
+    /// on a zero-capacity placeholder (default-constructed ports have none, to keep merge-API and embedded paths heap-free)
+    void materialiseUnconnectedOutputs(const std::shared_ptr<BlockModel>& block) {
+        const std::size_t outputChunksBufferSize = kChunksPerEdge * declaredChunkSize(block, &gr::Ratio::denominator);
+        const auto        materialiseUnconnected = [this, outputChunksBufferSize](gr::DynamicPort& port) {
+            if (port.bufferSize() != 0UZ) {
+                return;
+            }
+            port.materialiseDefaultBuffer(this->_resources.data, this->_resources.tag); // raw nullable: nullptr → unchanged mmap default; set only on an explicit profile
+            if (port.bufferSize() < outputChunksBufferSize) {
+                std::ignore = port.resizeBuffer(outputChunksBufferSize, this->_resources.data, this->_resources.tag);
+            }
+        };
+        for (auto& entry : block->dynamicOutputPorts()) {
+            std::visit(meta::overloaded{materialiseUnconnected, [&materialiseUnconnected](BlockModel::NamedPortCollection& collection) { std::ranges::for_each(collection.ports, materialiseUnconnected); }}, entry);
+        }
+    }
+
     bool connectPendingEdges() {
         applyOwnSettingsOnce(); // the edge sizing below reads a setting the ctor may have been given
         bool allConnected = true;
@@ -1135,33 +1256,7 @@ public:
             allConnected = allConnected && wasConnected;
         }
         std::erase_if(_edges, [](const Edge& edge) { return edge._state == Edge::EdgeState::Overridden; });
-        // Materialise any output port not visited by an edge so the scheduler's per-port available()
-        // does not constrain work to 0 from a zero-capacity placeholder. (Default-constructed Ports
-        // are zero-capacity to keep merge-API/embedded paths heap-free.)
-        for (auto& block : _blocks) {
-            const std::size_t outputChunksBufferSize = kChunksPerEdge * declaredChunkSize(block, &gr::Ratio::denominator);
-            const auto        materialiseUnconnected = [this, outputChunksBufferSize](gr::DynamicPort& port) {
-                if (port.bufferSize() != 0UZ) {
-                    return;
-                }
-                port.materialiseDefaultBuffer(this->_resources.data, this->_resources.tag); // raw nullable: nullptr → unchanged mmap default; set only on an explicit profile
-                if (port.bufferSize() < outputChunksBufferSize) {
-                    std::ignore = port.resizeBuffer(outputChunksBufferSize, this->_resources.data, this->_resources.tag);
-                }
-            };
-            for (auto& entry : block->dynamicOutputPorts()) {
-                std::visit(
-                    [&materialiseUnconnected](auto& portOrCollection) {
-                        using T = std::decay_t<decltype(portOrCollection)>;
-                        if constexpr (std::is_same_v<T, gr::DynamicPort>) {
-                            materialiseUnconnected(portOrCollection);
-                        } else { // NamedPortCollection
-                            std::ranges::for_each(portOrCollection.ports, materialiseUnconnected);
-                        }
-                    },
-                    entry);
-            }
-        }
+        std::ranges::for_each(_blocks, [this](const std::shared_ptr<BlockModel>& block) { materialiseUnconnectedOutputs(block); });
         return allConnected;
     }
 };

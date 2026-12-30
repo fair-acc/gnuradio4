@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
         const gr::property_map geometry{{"element_positions", *positions}, {"propagation_speed", kSpeedOfSound}, {"field", field}};
         auto&                  locate     = graph.emplaceBlock<gr::localisation::SourceFromDelays<float>>(geometry);
         const gr::Size_t       hopSamples = frame->samples / 2U;
-        auto&                  frames     = graph.emplaceBlock<gr::basic::StreamsToTensor<float>>({{"n_ports", gr::Size_t(M)}, {"size", frame->samples}, {"stride", hopSamples}, {"compute_domain", std::string(domain)}});
+        auto&                  frames     = graph.emplaceBlock<gr::basic::StreamsToTensor<float>>({{"in", gr::Size_t(M)}, {"size", frame->samples}, {"stride", hopSamples}, {"compute_domain", std::string(domain)}});
         auto&                  report     = graph.emplaceBlock<LocatedReport>({{"frame_rate", static_cast<float>(kSampleRate / hopSamples)}});
         report._field                     = far ? gr::algorithm::Field::far : gr::algorithm::Field::near;
         report._lineArray                 = line;

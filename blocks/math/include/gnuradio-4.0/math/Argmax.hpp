@@ -22,14 +22,13 @@ struct Argmax : Block<Argmax<T>, Resampling<1UZ, 1UZ, false>> {
 A tie goes to the smaller position, then to the lower input; NaN ranks below every number.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kArgmax>;
 
-    std::vector<PortIn<T>> in{1UZ};
+    std::vector<PortIn<T>> in = std::vector<PortIn<T>>(1UZ);
     PortOut<gr::Size_t>    index;
     PortOut<gr::Size_t>    stream;
 
-    Annotated<gr::Size_t, "n_inputs", Visible, Doc<"number of inputs">, Limits<1U, 32U>> n_inputs = 1U;
-    Annotated<gr::Size_t, "length", Doc<"samples per vector">, Limits<1U, 1U << 20U>>    length   = 1U;
+    Annotated<gr::Size_t, "length", Doc<"samples per vector">, Limits<1U, 1U << 20U>> length = 1U;
 
-    GR_MAKE_REFLECTABLE(Argmax, in, index, stream, n_inputs, length);
+    GR_MAKE_REFLECTABLE(Argmax, in, index, stream, length);
 
     template<gr::InputSpanLike TInSpan>
     [[nodiscard]] gr::work::Status processBulk(std::span<TInSpan>& ins, OutputSpanLike auto& indices, OutputSpanLike auto& streams) {
@@ -62,13 +61,14 @@ A tie goes to the smaller position, then to the lower input; NaN ranks below eve
         return shortest < perVector ? gr::work::Status::INSUFFICIENT_INPUT_ITEMS : gr::work::Status::INSUFFICIENT_OUTPUT_ITEMS;
     }
 
-    void settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
-        if (newSettings.contains("n_inputs")) {
-            in.resize(n_inputs);
+    std::expected<void, gr::Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (in.empty()) {
+            return std::unexpected(gr::Error("needs at least one input"));
         }
         if (newSettings.contains("length")) {
             this->input_chunk_size = length.value;
         }
+        return {};
     }
 };
 

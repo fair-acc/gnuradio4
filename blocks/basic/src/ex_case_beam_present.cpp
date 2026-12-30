@@ -77,7 +77,7 @@ int main() {
     using Sink   = gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>;
 
     gr::Graph branches;
-    auto&     head  = branches.emplaceBlock<gr::basic::Case<float>>({{"name", std::string("case")}, {"n_branches", gr::Size_t{2U}}});
+    auto&     head  = branches.emplaceBlock<gr::basic::Case<float>>({{"name", std::string("case")}});
     auto&     noise = branches.emplaceBlock<NoiseFloor>({{"name", std::string("noise floor")}});
     auto&     beam  = branches.emplaceBlock<Calibrate>({{"name", std::string("calibrate")}});
     std::ignore     = branches.connect(head, gr::PortDefinition{"out#0"}, noise, gr::PortDefinition{"in"});

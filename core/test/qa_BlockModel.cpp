@@ -49,11 +49,10 @@ static_assert(BlockLike<SimpleBlock>);
 struct VectorPortBlock : Block<VectorPortBlock> {
     using Description = Doc<R""(@brief Dynamic port collections to test NamedPortCollection branches)"">;
 
-    Size_t                             n_ports = 3U;
-    std::vector<PortIn<float, Async>>  vin{n_ports};
-    std::vector<PortOut<float, Async>> vout{n_ports};
+    std::vector<PortIn<float, Async>>  vin  = std::vector<PortIn<float, Async>>(3UZ);
+    std::vector<PortOut<float, Async>> vout = std::vector<PortOut<float, Async>>(3UZ);
 
-    GR_MAKE_REFLECTABLE(VectorPortBlock, n_ports, vin, vout);
+    GR_MAKE_REFLECTABLE(VectorPortBlock, vin, vout);
 
     template<InputSpanLike TIn, OutputSpanLike TOut>
     work::Status processBulk(std::span<TIn>& inputs, std::span<TOut>& outputs) const {
@@ -67,6 +66,33 @@ struct VectorPortBlock : Block<VectorPortBlock> {
     }
 };
 static_assert(BlockLike<VectorPortBlock>);
+
+struct PortListBlock : Block<PortListBlock> {
+    using Description = Doc<"consumes a list of inputs; refuses exactly three of them, and sizes its outputs to `n_channels` itself, when that is not 0">;
+
+    std::vector<PortIn<float>>  in = std::vector<PortIn<float>>(2UZ);
+    std::vector<PortOut<float>> out;
+    float                       gain       = 1.f;
+    Size_t                      n_channels = 0U;
+
+    GR_MAKE_REFLECTABLE(PortListBlock, in, out, gain, n_channels);
+
+    std::expected<void, Error> settingsChanged(const property_map& /*oldSettings*/, const property_map& newSettings) {
+        if (in.size() == 3UZ) {
+            return std::unexpected(Error("three inputs are refused"));
+        }
+        const bool outputsDerived = newSettings.contains("n_channels") || (newSettings.contains("out") && n_channels != 0U);
+        return outputsDerived ? resizePorts(out, n_channels) : std::expected<void, Error>{};
+    }
+
+    template<InputSpanLike TIn, OutputSpanLike TOut>
+    work::Status processBulk(std::span<TIn>& inputs, std::span<TOut>& outputs) {
+        std::ranges::for_each(inputs, [](auto& input) { std::ignore = input.consume(input.size()); });
+        std::ranges::for_each(outputs, [](auto& output) { output.publish(0UZ); });
+        return work::Status::OK;
+    }
+};
+static_assert(BlockLike<PortListBlock>);
 
 struct DrawableBlock : Block<DrawableBlock, Drawable<UICategory::Toolbar, "console">> {
     using Description = Doc<R""(@brief Drawable block to exercise draw()/uiCategory()/blockCategory())"">;
@@ -138,8 +164,8 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
 
         expect(eq(dynBlock.dynamicInputPortsSize(), 1UZ));
         expect(eq(dynBlock.dynamicOutputPortsSize(), 1UZ));
-        expect(eq(dynBlock.dynamicInputPortsSize(0), rawBlockRef->n_ports));
-        expect(eq(dynBlock.dynamicOutputPortsSize(0), rawBlockRef->n_ports));
+        expect(eq(dynBlock.dynamicInputPortsSize(0), rawBlockRef->vin.size()));
+        expect(eq(dynBlock.dynamicOutputPortsSize(0), rawBlockRef->vout.size()));
 
         auto inputPort1Result = dynBlock.dynamicInputPort("vin#1");
         expect(inputPort1Result.has_value()) << "vin#1 lookup";
@@ -561,6 +587,140 @@ const suite<"PortIndexTests"> _2 = [] {
             expect(!gr::absolutePortIndex<gr::PortDirection::INPUT>(bm, {"in2#abc"}).has_value());
             expect(!gr::absolutePortIndex<gr::PortDirection::INPUT>(bm, {"in2#1 "}).has_value());
         };
+    };
+};
+
+const suite<"port lists"> _portLists = [] {
+    using namespace gr;
+    using gr::test::PortListBlock;
+    using testing::NullSource;
+
+    const auto sizeOf = [](const std::shared_ptr<BlockModel>& block, std::string_view list) { return block->settings().get(std::string(list)).value_or(Value{}).value_or(gr::Size_t{0U}); };
+
+    "an edge to a port past the end of a list grows the list, named or indexed"_test = [&sizeOf] {
+        Graph      graph;
+        auto&      sink      = graph.emplaceBlock<PortListBlock>();
+        const auto sinkModel = graph::findBlock(graph, sink).value();
+        const auto named     = graph::findBlock(graph, graph.emplaceBlock<NullSource<float>>()).value();
+        const auto indexed   = graph::findBlock(graph, graph.emplaceBlock<NullSource<float>>()).value();
+        expect(graph.connect(named, "out", sinkModel, "in#3").has_value());
+        expect(graph.connect(indexed, PortDefinition(0UZ), sinkModel, PortDefinition(0UZ, 5UZ)).has_value());
+        expect(eq(sink.in.size(), 2UZ)) << "an edge is only recorded until it connects";
+
+        expect(fatal(graph.connectPendingEdges()));
+        expect(eq(sink.in.size(), 6UZ));
+        expect(sink.in[3].isConnected() && sink.in[5].isConnected());
+        expect(eq(sinkModel->dynamicInputPortsSize(0UZ), 6UZ)) << "the block model's port table follows the list";
+        expect(eq(sizeOf(sinkModel, "in"), gr::Size_t{6U})) << "and so does the setting";
+        expect(!sinkModel->settings().defaultParameters().contains("in")) << "a port list is no default";
+    };
+
+    "looking up a port past the end of a list leaves the list as it was"_test = [] {
+        Graph      graph;
+        auto&      sink      = graph.emplaceBlock<PortListBlock>();
+        const auto sinkModel = graph::findBlock(graph, sink).value();
+        expect(!sinkModel->dynamicInputPort(PortDefinition("in#7")).has_value());
+        expect(!sinkModel->dynamicInputPort(PortDefinition(0UZ, 7UZ)).has_value());
+        expect(eq(sink.in.size(), 2UZ));
+    };
+
+    "an edge that does not connect, or a size settingsChanged refuses, leaves the list as it was"_test = [] {
+        Graph      graph;
+        auto&      sink     = graph.emplaceBlock<PortListBlock>();
+        auto&      floats   = graph.emplaceBlock<NullSource<float>>();
+        auto&      integers = graph.emplaceBlock<NullSource<int>>();
+        const auto mismatch = graph.emplaceEdge(integers.unique_name, "out", sink.unique_name, "in#4", undefined_size, 0, "mismatch");
+        expect(!mismatch.has_value());
+        expect(eq(sink.in.size(), 2UZ)) << "a type mismatch takes back the grown ports";
+
+        const auto refused = graph.emplaceEdge(floats.unique_name, "out", sink.unique_name, "in#2", undefined_size, 0, "refused");
+        expect(fatal(!refused.has_value()));
+        expect(refused.error().message.contains("refused")) << refused.error().message;
+        expect(eq(sink.in.size(), 2UZ)) << "settingsChanged refused three inputs";
+
+        expect(!graph.emplaceEdge(floats.unique_name, "out", sink.unique_name, std::format("in#{}", port::kMaxPorts), undefined_size, 0, "beyond").has_value()) << "a connection asks for at most kMaxPorts ports";
+        expect(eq(sink.in.size(), 2UZ));
+    };
+
+    "a port list is set like a setting, but not per context, as a default or by a tag"_test = [&sizeOf] {
+        Graph      graph;
+        auto&      block = graph.emplaceBlock<PortListBlock>();
+        const auto model = graph::findBlock(graph, block).value();
+        expect(block.settings().setStaged({{"in", gr::Size_t{4U}}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.empty());
+        expect(eq(block.in.size(), 4UZ));
+        expect(eq(sizeOf(model, "in"), gr::Size_t{4U}));
+
+        expect(block.settings().set({{"in", gr::Size_t{5U}}}, SettingsCtx{.context = "alt"}).contains("in")) << "a port list does not vary by context";
+        block.settings().autoUpdate(property_map{{"in", gr::Size_t{6U}}});
+        expect(!block.settings().stagedParameters().contains("in")) << "nor does a tag size it";
+
+        constexpr auto kBeyondCap = static_cast<gr::Size_t>(port::kMaxPorts + 8UZ);
+        expect(block.settings().setStaged({{"in", kBeyondCap}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.contains("in")) << "a client asks for at most kMaxPorts ports, and is told so";
+        expect(eq(block.in.size(), port::kMaxPorts));
+
+        expect(block.settings().setStaged({{"n_channels", kBeyondCap}, {"out", kBeyondCap}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.empty()) << "a size the block sets itself, as a saved graph has it, loads silently";
+        expect(eq(block.out.size(), std::size_t{kBeyondCap}));
+        expect(block.settings().setStaged({{"out", kBeyondCap}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.empty()) << "and so does writing back the size it reads";
+        expect(eq(block.out.size(), std::size_t{kBeyondCap}));
+
+        const std::expected<void, Error> putBack = block.settings().resizePortList("out", 2UZ);
+        expect(fatal(!putBack.has_value())) << "the block sizes its outputs itself";
+        expect(putBack.error().message.contains("keeps")) << putBack.error().message;
+        expect(eq(block.out.size(), std::size_t{kBeyondCap}));
+
+        expect(block.settings().setStaged({{"in", gr::Size_t{3U}}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.contains("in"));
+        expect(eq(block.in.size(), port::kMaxPorts)) << "settingsChanged refused three inputs: the list returns to its size";
+    };
+
+    "growing a list applies only that size, and a running block keeps its lists"_test = [] {
+        Graph graph;
+        auto& block = graph.emplaceBlock<PortListBlock>();
+        expect(block.settings().setStaged({{"gain", 2.f}}).empty());
+        expect(block.settings().resizePortList("in", 5UZ).has_value());
+        expect(eq(block.in.size(), 5UZ));
+        expect(eq(block.gain, 1.f));
+        expect(block.settings().stagedParameters().contains("gain")) << "an unrelated staged setting stays staged";
+
+        expect(block.changeStateTo(lifecycle::State::RUNNING).has_value());
+        expect(block.settings().setStaged({{"in", gr::Size_t{5U}}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.empty()) << "writing back the size it has is no change";
+        expect(block.settings().setStaged({{"in", gr::Size_t{6U}}}).empty());
+        expect(block.settings().applyStagedParameters().refusedParameters.contains("in"));
+        expect(eq(block.in.size(), 5UZ));
+    };
+
+    "a port exported from a list through two sub-graph levels follows the list when it moves"_test = [] {
+        auto       outer     = std::make_shared<GraphWrapper<Graph>>();
+        auto       middle    = std::make_shared<GraphWrapper<Graph>>();
+        auto&      block     = middle->graph()->emplaceBlock<PortListBlock>();
+        const auto blockName = std::string(block.unique_name.value());
+        expect(fatal(middle->exportPort(true, blockName, PortDirection::INPUT, "in#1", "list_in").has_value()));
+        const auto middleName = std::string(outer->graph()->addBlock(middle)->uniqueName());
+        expect(fatal(outer->exportPort(true, middleName, PortDirection::INPUT, "list_in", "outer_in").has_value()));
+
+        const PortIn<float>* const before = block.in.data();
+        expect(fatal(block.settings().resizePortList("in", block.in.capacity() + 2UZ).has_value())) << "past the capacity, and not the three inputs the block refuses";
+        expect(fatal(block.in.data() != before));
+
+        const auto exported = outer->dynamicInputPort(PortDefinition("outer_in"));
+        const auto inner    = graph::findBlock(*middle->graph(), block).value()->dynamicInputPort(PortDefinition("in#1"));
+        expect(fatal(exported.has_value() && inner.has_value()));
+        expect(*exported.value() == *inner.value()) << "the outer export refers to the moved port";
+    };
+
+    "an export whose port a shrinking list dropped is withdrawn"_test = [] {
+        auto       group     = std::make_shared<GraphWrapper<Graph>>();
+        auto&      block     = group->graph()->emplaceBlock<PortListBlock>({{"in", gr::Size_t{4U}}});
+        const auto blockName = std::string(block.unique_name.value());
+        expect(fatal(group->exportPort(true, blockName, PortDirection::INPUT, "in#3", "last_in").has_value()));
+        expect(fatal(block.settings().resizePortList("in", 2UZ).has_value())) << "in#3 is exported, not connected";
+        expect(!group->dynamicInputPort(PortDefinition("last_in")).has_value());
+        expect(group->graph()->_exportedPorts.empty());
     };
 };
 

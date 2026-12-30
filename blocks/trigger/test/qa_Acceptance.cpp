@@ -319,7 +319,7 @@ template<typename TBlock>
 /** two channels cut independently, into `PatternTrigger` */
 [[nodiscard]] DetectorRun patternRun(const std::vector<float>& channelA, const std::vector<float>& channelB, gr::property_map settings, Tags tagsA, const Cut& cut) {
     gr::testing::GraphFixture fixture;
-    settings[std::string("n_inputs")]    = 2U;
+    settings[std::string("in")]          = 2U;
     settings[std::string("sample_rate")] = 1000.f;
     auto& sourceA                        = playStream<float>(fixture, channelA, anchoredAnd(std::move(tagsA)), cut.seed);
     auto& sourceB                        = playStream<float>(fixture, channelB, anchoredAnd(), cut.seed == 0U ? 0U : cut.seed * 7U + 3U);

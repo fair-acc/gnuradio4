@@ -285,7 +285,7 @@ int main(int argc, char** argv) {
 
     const auto buildGraph = [&](std::string_view domain) -> std::expected<gr::Graph, std::string> {
         gr::Graph graph;
-        auto&     frames              = graph.emplaceBlock<gr::basic::StreamsToTensor<float>>({{"n_ports", gr::Size_t(M)}, {"size", frameSamples}, {"stride", hopSamples}, {"compute_domain", std::string(domain)}});
+        auto&     frames              = graph.emplaceBlock<gr::basic::StreamsToTensor<float>>({{"in", gr::Size_t(M)}, {"size", frameSamples}, {"stride", hopSamples}, {"compute_domain", std::string(domain)}});
         auto&     report              = graph.emplaceBlock<SteeredPowerProjections>({{"frame_rate", static_cast<float>(kSampleRate / hopSamples)}});
         report._requestedSampleRateHz = kSampleRate;
         report._azimuthDegrees        = axisOf(azimuthStart, azimuthSteps);

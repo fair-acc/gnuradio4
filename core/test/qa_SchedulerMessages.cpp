@@ -45,6 +45,45 @@ struct LoopSum : gr::Block<LoopSum> {
     [[nodiscard]] constexpr float processOne(float a, float b) const noexcept { return a + b; }
 };
 
+struct ListSink : gr::Block<ListSink> {
+    using Description = gr::Doc<"counts the samples on each input of its list">;
+
+    std::vector<gr::PortIn<float, gr::Async>> in = std::vector<gr::PortIn<float, gr::Async>>(1UZ);
+
+    GR_MAKE_REFLECTABLE(ListSink, in);
+
+    std::array<std::size_t, gr::port::kMaxPorts> _received{};
+
+    template<gr::InputSpanLike TIn>
+    gr::work::Status processBulk(std::span<TIn>& inputs) {
+        for (std::size_t i = 0UZ; i < inputs.size(); ++i) {
+            gr::atomic_ref(_received[i]).store_release(gr::atomic_ref(_received[i]).load_acquire() + inputs[i].size());
+            std::ignore = inputs[i].consume(inputs[i].size());
+        }
+        return gr::work::Status::OK;
+    }
+};
+
+struct ListFanOut : gr::Block<ListFanOut> {
+    using Description = gr::Doc<"copies its input to every output of its list, all outputs in step">;
+
+    gr::PortIn<float>               in;
+    std::vector<gr::PortOut<float>> out = std::vector<gr::PortOut<float>>(1UZ);
+
+    GR_MAKE_REFLECTABLE(ListFanOut, in, out);
+
+    template<gr::OutputSpanLike TOut>
+    gr::work::Status processBulk(gr::InputSpanLike auto& input, std::span<TOut>& outputs) {
+        const std::size_t copied = std::min(input.size(), std::ranges::min(outputs | std::views::transform([](const TOut& output) { return output.size(); })));
+        for (TOut& output : outputs) {
+            std::copy_n(input.begin(), copied, output.begin());
+            output.publish(copied);
+        }
+        std::ignore = input.consume(copied);
+        return gr::work::Status::OK;
+    }
+};
+
 template<gr::scheduler::ExecutionPolicy policy = gr::scheduler::ExecutionPolicy::singleThreaded>
 class TestScheduler {
     using TScheduler = gr::scheduler::Simple<policy>;
@@ -685,7 +724,7 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(registry.insert<gr::DeviceGroup>().has_value()) << fatal;
         Graph flow;
         auto& source  = flow.emplaceBlock<SlowSource<float>>({{"delay", gr::Size_t{1U}}});
-        auto& head    = flow.emplaceBlock<gr::basic::Case<float>>({{"n_branches", gr::Size_t{3U}}, {"active_branch", gr::Size_t{0U}}});
+        auto& head    = flow.emplaceBlock<gr::basic::Case<float>>({{"out", gr::Size_t{3U}}, {"active_branch", gr::Size_t{0U}}});
         auto& branch0 = flow.emplaceBlock<Copy<float>>();
         auto& branch1 = flow.emplaceBlock<Copy<float>>();
         auto& sink    = flow.emplaceBlock<AtomicCountingSink<float>>();
@@ -1450,6 +1489,54 @@ const boost::ut::suite TopologyGraphTests = [] {
         testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceEdge, closingEdge, //
             ReplyChecker{.expectedEndpoint = scheduler::property::kEdgeEmplaced});
         expect(awaitCondition(4s, [&sink] { return sink.loadCount() > 10U; })) << "samples circulate once the loop is closed";
+    };
+
+    "an edge to a port past the end of a running block's list grows the list, while inspection requests arrive"_test = [&] {
+        gr::Graph flow;
+        auto&     source = flow.emplaceBlock<gr::testing::SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+        auto&     sink   = flow.emplaceBlock<ListSink>();
+        expect(flow.connect(source, "out", sink, "in#0").has_value());
+        TestScheduler<ExecutionPolicy::multiThreaded> scheduler(std::move(flow), false);
+        expect(awaitCondition(4s, [&sink] { return gr::atomic_ref(sink._received[0UZ]).load_acquire() > 0UZ; })) << "in#0 receives before the edit";
+
+        const auto inspect = [&] {
+            for (int request = 0; request < 20; ++request) {
+                gr::emit<Set>(scheduler.toScheduler, property_map{{gr::message::key::kUniqueName, std::string(sink.unique_name)}}, {.endpoint = graph::property::kInspectBlock, .serviceName = scheduler.graph().unique_name});
+            }
+        };
+        const property_map growingEdge{{gr::message::key::kSourceBlock, std::string(source.unique_name)}, {gr::message::key::kSourcePort, "out"}, //
+            {gr::message::key::kDestinationBlock, std::string(sink.unique_name)}, {gr::message::key::kDestinationPort, "in#2"},                   //
+            {gr::message::key::kMinBufferSize, gr::Size_t()}, {gr::message::key::kWeight, 0}, {gr::message::key::kEdgeName, "grows"}};
+        inspect();
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceEdge, growingEdge, //
+            [](const Message& reply) { return gr::message::endpoint(reply) == scheduler::property::kEdgeEmplaced; });
+        inspect();
+        expect(awaitCondition(4s, [&sink] { return gr::atomic_ref(sink._received[2UZ]).load_acquire() > 10UZ; })) << "the source reaches the grown port in#2";
+        expect(eq(sink.in.size(), 3UZ));
+        expect(gr::atomic_ref(sink._received[0UZ]).load_acquire() > 10UZ) << "and still reaches in#0";
+        const std::optional<Message> inspected = testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.graph().unique_name, graph::property::kInspectBlock, //
+            property_map{{gr::message::key::kUniqueName, std::string(sink.unique_name)}}, [](const Message& reply) { return gr::message::endpoint(reply) == graph::property::kBlockInspected; });
+        expect(inspected.has_value()) << "an inspection after the edit is answered";
+    };
+
+    "an edge past the end of a running block's synchronous output list gives the outputs it skips a buffer, so the block keeps running"_test = [&] {
+        gr::Graph flow;
+        auto&     source = flow.emplaceBlock<gr::testing::SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+        auto&     fanOut = flow.emplaceBlock<ListFanOut>();
+        auto&     first  = flow.emplaceBlock<gr::testing::AtomicCountingSink<float>>();
+        auto&     third  = flow.emplaceBlock<gr::testing::AtomicCountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, fanOut).has_value());
+        expect(flow.connect(fanOut, "out#0", first, "in").has_value());
+        TestScheduler<ExecutionPolicy::multiThreaded> scheduler(std::move(flow), false);
+        expect(awaitCondition(4s, [&first] { return first.loadCount() > 0U; }));
+
+        const property_map growingEdge{{gr::message::key::kSourceBlock, std::string(fanOut.unique_name)}, {gr::message::key::kSourcePort, "out#2"}, //
+            {gr::message::key::kDestinationBlock, std::string(third.unique_name)}, {gr::message::key::kDestinationPort, "in"},                      //
+            {gr::message::key::kMinBufferSize, gr::Size_t()}, {gr::message::key::kWeight, 0}, {gr::message::key::kEdgeName, "skips out#1"}};
+        testing::sendAndWaitForReply<Set>(scheduler.toScheduler, scheduler.fromScheduler, scheduler.unique_name(), scheduler::property::kEmplaceEdge, growingEdge, //
+            [](const Message& reply) { return gr::message::endpoint(reply) == scheduler::property::kEdgeEmplaced; });
+        expect(eq(fanOut.out.size(), 3UZ));
+        expect(awaitCondition(4s, [&third] { return third.loadCount() > 10U; })) << "out#2 delivers, though nothing reads out#1";
     };
 
     "a source that stopped because no one reads it runs again when a client links it"_test = [&] {

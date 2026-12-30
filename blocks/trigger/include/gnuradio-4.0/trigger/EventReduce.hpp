@@ -707,6 +707,8 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
     in#1  ────F(t0+20ns)─────F(t1)─▶  tolerance = 50 ns
     out   ──────E(t0)──────────E(t1)─▶
 
+`in` holds one port per fragment of an event: none until set, or grown by an edge to a port past its end.
+
  [1] example: https://rxmarbles.com/#zip
  [2] detailed documentation: https://reactivex.io/documentation/operators/zip.html
 )">;
@@ -719,7 +721,6 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
     gr::EventPortOut                        evtOut{{.streamSlotsPerPublish = 8UZ}};
     gr::PortOut<gr::DataSet<T>, gr::Async>  out;
 
-    A<gr::Size_t, "n inputs", Doc<"fragments that make one event">, gr::Limits<1U, 64U>>        n_inputs      = 0U;
     A<BuilderKey, "key", Doc<"what identifies the event">>                                      key           = BuilderKey::timestamp;
     A<double, "tolerance", Doc<"s, max timestamp difference for the same event">>               tolerance     = 0.;
     A<double, "timeout", Doc<"s, lead time before judged incomplete">>                          timeout       = 1e-3;
@@ -733,7 +734,7 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
     A<gr::Size_t, "n unkeyed", Doc<"fragments carrying nothing to match on">>               n_unkeyed    = 0U;
     A<gr::Size_t, "n pending", Doc<"events being assembled">>                               n_pending    = 0U;
 
-    GR_MAKE_REFLECTABLE(EventBuilder, in, evtOut, out, n_inputs, key, tolerance, timeout, on_incomplete, max_pending, n_events, n_incomplete, n_dropped, n_mismatched, n_unkeyed, n_pending);
+    GR_MAKE_REFLECTABLE(EventBuilder, in, evtOut, out, key, tolerance, timeout, on_incomplete, max_pending, n_events, n_incomplete, n_dropped, n_mismatched, n_unkeyed, n_pending);
 
     struct Assembling {
         std::int64_t                               at = 0;
@@ -749,8 +750,7 @@ struct EventBuilder : gr::Block<EventBuilder<T>, gr::NoTagPropagation> {
     std::deque<gr::DataSet<T>> _assembled;
 
     void settingsChanged(const gr::property_map& oldSettings, const gr::property_map& newSettings) {
-        if (newSettings.contains("n_inputs") && oldSettings.find_value("n_inputs") != newSettings.find_value("n_inputs")) {
-            in.resize(n_inputs);
+        if (gr::settings::changesValue(oldSettings, newSettings, "in")) {
             _pending.clear();
         }
     }
