@@ -412,6 +412,53 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
     "start->^stop (including)"_test         = [&expectedValues2, &expectedTags2] { runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues2, expectedTags2); };
     "start->^stop (including) n_max=0"_test = [&expectedValues2, &expectedTags2] { runTestDataSet(50U, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=2]", 0, 0, expectedValues2, expectedTags2, 0UZ); };
 
+    "a tag that triggers nothing on a trigger tag's sample, before, after or merged into it, changes no range"_test = [] {
+        using namespace gr;
+        using namespace gr::basic;
+        using namespace gr::testing;
+        struct Row {
+            std::string_view filter;
+            std::size_t      firstSample;
+            std::size_t      endSample;
+        };
+        constexpr std::array kRows{Row{"[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2, CMD_BP_START/^FAIR.SELECTOR.C=1:S=1:P=5]", 20UZ, 60UZ}, //
+            Row{"[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=5]", 20UZ, 50UZ}};
+        for (const Row& row : kRows) {
+            for (const std::string_view placement : {"nowhere", "before", "after", "merged"}) {
+                Graph graph;
+                auto& source = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1000.f}, {"n_samples_max", gr::Size_t{80U}}, {"repeat_tags", false}, {"mark_tag", false}});
+                for (std::size_t p = 2UZ; p <= 6UZ; ++p) {
+                    const std::size_t at      = 10UZ * p;
+                    OwningTag         trigger = genTrigger(at, "CMD_BP_START", std::format("FAIR.SELECTOR.C=1:S=1:P={}", p));
+                    if (placement == "merged") {
+                        trigger.map.insert_or_assign(gr::tag::kSampleRate.key(), 1000.f);
+                    }
+                    if (placement == "before") {
+                        source._tags.push_back(sampleRateTag(at));
+                    }
+                    source._tags.push_back(trigger);
+                    if (placement == "after") {
+                        source._tags.push_back(sampleRateTag(at));
+                    }
+                }
+                auto& toDataSet = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", std::string(row.filter)}});
+                auto& sink      = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>();
+                expect(fatal(graph.connect<"out", "in">(source, toDataSet).has_value()));
+                expect(fatal(graph.connect<"out", "in">(toDataSet, sink).has_value()));
+                gr::scheduler::Simple sched;
+                expect(fatal(sched.exchange(std::move(graph)).has_value()));
+                expect(sched.runAndWait().has_value());
+
+                const std::string scenario = std::format("{}, the rate tag {} the trigger tag", row.filter, placement);
+                const auto        expected = std::views::iota(row.firstSample, row.endSample) | std::views::transform([](std::size_t i) { return static_cast<float>(i); }) | std::ranges::to<std::vector>();
+                expect(eq(sink._samples.size(), 1UZ)) << scenario;
+                if (sink._samples.size() == 1UZ) {
+                    expect(std::ranges::equal(sink._samples[0].signal_values, expected)) << std::format("{}: {}", scenario, sink._samples[0].signal_values);
+                }
+            }
+        }
+    };
+
     "start->^stop (including. +pre/post)"_test = [] {
         const std::vector<std::vector<float>>                  expectedValues = {                                                    //
             {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18},                                     //

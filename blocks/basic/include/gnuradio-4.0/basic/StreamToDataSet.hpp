@@ -602,7 +602,7 @@ private:
             if constexpr (streamOut) {
                 property_map tmpFilterState                            = _filterState;
                 const auto [startTrigger, endTrigger, isSingleTrigger] = detectTrigger(tag, tmpFilterState);
-                if (startTrigger || endTrigger || isSingleTrigger) {
+                if (startTrigger || endTrigger || isSingleTrigger || (!_filterState.empty() && tmpFilterState != _filterState)) { // a tag arming a `^` (on leaving) stop triggers nothing yet, but the matcher must see it
                     return i;
                 }
             } else {
@@ -615,7 +615,7 @@ private:
                 for (const property_map& filterState : _filterState) {
                     property_map tmpFilterState                            = filterState;
                     const auto [startTrigger, endTrigger, isSingleTrigger] = detectTrigger(tag, tmpFilterState);
-                    if (startTrigger || endTrigger || isSingleTrigger) {
+                    if (startTrigger || endTrigger || isSingleTrigger || tmpFilterState != filterState) { // a tag arming a `^` (on leaving) stop triggers nothing yet, but the matcher must see it
                         return i;
                     }
                 }
