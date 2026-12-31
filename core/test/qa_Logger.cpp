@@ -1,15 +1,18 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <concepts>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <semaphore>
 #include <source_location>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <vector>
 
 #include <boost/ut.hpp>
 
@@ -42,6 +45,28 @@ Snapshot snapshot(gr::log::HistoryLoggerBackend& backend) noexcept {
     std::ignore = backend.snapshot(collectRecord, &state);
     return state;
 }
+
+struct CountingBackend final : gr::log::Backend {
+    std::atomic<std::size_t> published{0UZ};
+    std::atomic<std::size_t> flushed{0UZ};
+
+    bool publish(const gr::log::LogRecord&) noexcept override {
+        ++published;
+        return true;
+    }
+    std::size_t flush() noexcept override {
+        ++flushed;
+        return 0UZ;
+    }
+};
+
+gr::log::LogRecord recordOf(std::string_view text) noexcept {
+    gr::log::LogRecord record{};
+    std::ignore = gr::log::storeBounded(record.text, record.textLength, text);
+    return record;
+}
+
+void collectText(const gr::log::LogRecord& record, void* user) noexcept { static_cast<std::vector<std::string>*>(user)->emplace_back(record.text, record.textLength); }
 
 struct ScopedBackend {
     gr::log::Backend* previous;
@@ -453,6 +478,83 @@ const boost::ut::suite<"gr::log"> _fatal = [] {
 
         const auto records = snapshot(backend);
         expect(eq(records.records[records.count - 1UZ].droppedBefore, std::uint64_t{1})) << "the retained record folds in the single contention drop";
+    };
+
+    "a history passes every record and flush on to the backend it is in front of, and keeps them in order"_test = [] {
+        CountingBackend               console;
+        gr::log::HistoryLoggerBackend history(&console);
+        for (const std::string_view text : {"first", "second", "third"}) {
+            std::ignore = history.publish(recordOf(text));
+        }
+        expect(eq(console.published.load(), 3UZ));
+        std::vector<std::string> texts;
+        std::ignore = history.snapshot(collectText, &texts);
+        expect(texts == std::vector<std::string>{"first", "second", "third"});
+        std::ignore = history.flush();
+        expect(eq(console.flushed.load(), 1UZ)) << "flush is passed on";
+    };
+
+    "recordsAfter hands out only the records published after a count, at most as many as asked, skipping those pushed out"_test = [] {
+        gr::log::HistoryLoggerBackend history;
+        const auto                    publish = [&history](std::size_t from, std::size_t to) {
+            for (std::size_t i = from; i < to; ++i) {
+                std::ignore = history.publish(recordOf(std::format("{}", i)));
+            }
+        };
+        std::vector<std::string> texts;
+        const auto               after = [&history, &texts](std::uint64_t count, std::size_t maxRecords) {
+            texts.clear();
+            return history.recordsAfter(count, maxRecords, collectText, &texts);
+        };
+        publish(0UZ, 5UZ);
+        const std::uint64_t first = after(0U, 3UZ);
+        expect(texts == std::vector<std::string>{"0", "1", "2"} && eq(first, 3U)) << "the oldest three, and where to go on";
+        const std::uint64_t rest = after(first, 64UZ);
+        expect(texts == std::vector<std::string>{"3", "4"} && eq(rest, 5U));
+        expect(eq(after(rest, 64UZ), rest) && texts.empty()) << "nothing new";
+
+        publish(5UZ, 5UZ + gr::log::HistoryLoggerBackend::kCapacity + 10UZ);
+        const std::uint64_t late = after(rest, 1UZ);
+        expect(fatal(eq(texts.size(), 1UZ)));
+        expect(eq(texts.front(), std::string{"15"})) << "the 10 records already pushed out of the history are skipped";
+
+        history.clear();
+        publish(0UZ, 1UZ);
+        expect(eq(after(late, 64UZ), 1U) && texts == std::vector<std::string>{"0"}) << "a count beyond the history after clear() starts from its first record";
+    };
+
+    "records published from several threads all reach the backend behind a history"_test = [] {
+        CountingBackend               console;
+        gr::log::HistoryLoggerBackend history(&console);
+        constexpr std::size_t         kThreads   = 4UZ;
+        constexpr std::size_t         kPerThread = 1000UZ;
+        std::vector<std::thread>      threads;
+        for (std::size_t t = 0UZ; t < kThreads; ++t) {
+            threads.emplace_back([&history, t] {
+                for (std::size_t i = 0UZ; i < kPerThread; ++i) {
+                    std::ignore = history.publish(recordOf(std::format("{}:{}", t, i)));
+                }
+            });
+        }
+        for (std::size_t i = 0UZ; i < 100UZ; ++i) {
+            std::ignore = history.snapshot(discardRecord);
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+        expect(eq(console.published.load(), kThreads * kPerThread)) << "a busy history does not hold a record back from the backend behind it";
+        expect(le(history.published(), std::uint64_t{kThreads * kPerThread}));
+    };
+
+    "the process-wide history sits once in front of the active backend and sees gr::log records"_test = [] {
+        gr::log::BasicHistoryLoggerBackend<256UZ>& history = gr::log::history();
+        expect(&gr::log::activeBackend() == &history);
+        history.clear();
+        gr::log::warning("status bar test {}", 42);
+        std::vector<std::string> texts;
+        std::ignore = history.snapshot(collectText, &texts);
+        expect(texts == std::vector<std::string>{"status bar test 42"});
+        expect(&gr::log::history() == &history) << "installed once";
     };
 };
 

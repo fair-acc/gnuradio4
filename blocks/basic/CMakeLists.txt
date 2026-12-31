@@ -4,10 +4,13 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/CommonBlocks.hpp
     include/gnuradio-4.0/basic/ConverterBlocks.hpp
     include/gnuradio-4.0/basic/DataSink.hpp
+    include/gnuradio-4.0/basic/FormatText.hpp
     include/gnuradio-4.0/basic/FunctionGenerator.hpp
     include/gnuradio-4.0/basic/FunctionGeneratorCore.hpp
     include/gnuradio-4.0/basic/GenerateDeviceSamples.hpp
     include/gnuradio-4.0/basic/KeepMInN.hpp
+    include/gnuradio-4.0/basic/LogMessage.hpp
+    include/gnuradio-4.0/basic/LogSource.hpp
     include/gnuradio-4.0/basic/Loop.hpp
     include/gnuradio-4.0/basic/Mux.hpp
     include/gnuradio-4.0/basic/Repeat.hpp
