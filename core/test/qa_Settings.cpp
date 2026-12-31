@@ -75,9 +75,9 @@ struct Decimate : public Block<Decimate<T, Average>, SupportedTypes<float, doubl
         auto outputIt = output.begin();
         if constexpr (Average) {
             for (std::size_t start = 0; start < input.size(); start += this->input_chunk_size) {
-                constexpr auto chunk_begin = input.begin() + start;
-                constexpr auto chunk_end   = chunk_begin + std::min(this->input_chunk_size, std::distance(chunk_begin, input.end()));
-                *outputIt++                = std::reduce(chunk_begin, chunk_end, T(0)) / static_cast<T>(this->input_chunk_size);
+                constexpr auto kChunkBegin = input.begin() + start;
+                constexpr auto kChunkEnd   = kChunkBegin + std::min(this->input_chunk_size, std::distance(kChunkBegin, input.end()));
+                *outputIt++                = std::reduce(kChunkBegin, kChunkEnd, T(0)) / static_cast<T>(this->input_chunk_size);
             }
         } else {
             for (std::size_t i = 0; i < input.size(); i += this->input_chunk_size) {
@@ -143,7 +143,7 @@ struct ForwardsDoubledGain : public Block<ForwardsDoubledGain> {
 };
 } // namespace gr::setting_test
 
-const auto SettingsTests = [] {
+const auto settingsTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -152,13 +152,13 @@ const auto SettingsTests = [] {
 
     "basic node settings tag"_test = [] {
         Graph                testGraph;
-        constexpr gr::Size_t n_samples = gr::util::round_up(1'000'000, 1024);
+        constexpr gr::Size_t kNSamples = gr::util::round_up(1'000'000, 1024);
         // define basic Sink->SettingsChangeRecorder->Sink flow graph
-        auto& src = testGraph.emplaceBlock<Source<float>>({{gr::tag::kSampleRate, 42.f}, {"n_samples_max", n_samples}});
+        auto& src = testGraph.emplaceBlock<Source<float>>({{gr::tag::kSampleRate, 42.f}, {"n_samples_max", kNSamples}});
         expect(eq(src.settings().defaultParameters().size(), 10UZ)); // 7 base + 2 derived
         expect(eq(src.settings().getNStoredParameters(), 1UZ));
         expect(eq(src.settings().getStored().value().size(), 10UZ));
-        expect(eq(src.n_samples_max, n_samples)) << "check map constructor";
+        expect(eq(src.n_samples_max, kNSamples)) << "check map constructor";
         expect(eq(src.sample_rate, 42.f)) << "check map constructor";
         expect(eq(src._nSamplesProduced, gr::Size_t(0))) << "default value";
         expect(eq(src.settings().getNAutoUpdateParameters(), 1UZ));
@@ -239,10 +239,10 @@ const auto SettingsTests = [] {
 
         expect(eq(src.settings().getNStoredParameters(), 1UZ));
         expect(eq(src.settings().stagedParameters().size(), 0UZ)); // staged is cleared after applyStagedSettings is called
-        expect(eq(src._nSamplesProduced, n_samples)) << "src did not produce enough output samples";
-        expect(eq(static_cast<gr::Size_t>(block1._nSamplesConsumed), n_samples)) << "block1 did not consume enough input samples";
-        expect(eq(static_cast<gr::Size_t>(block2._nSamplesConsumed), n_samples)) << "block2 did not consume enough input samples";
-        expect(eq(sink._nSamplesConsumed, n_samples)) << "sink did not consume enough input samples";
+        expect(eq(src._nSamplesProduced, kNSamples)) << "src did not produce enough output samples";
+        expect(eq(static_cast<gr::Size_t>(block1._nSamplesConsumed), kNSamples)) << "block1 did not consume enough input samples";
+        expect(eq(static_cast<gr::Size_t>(block2._nSamplesConsumed), kNSamples)) << "block2 did not consume enough input samples";
+        expect(eq(sink._nSamplesConsumed, kNSamples)) << "sink did not consume enough input samples";
 
         for (auto& fwd : src.settings().autoUpdateParameters()) {
             std::println("## src auto {}", fwd);
@@ -257,10 +257,10 @@ const auto SettingsTests = [] {
             std::println("## sink auto {}", fwd);
         }
 
-        expect(eq(src.n_samples_max, n_samples)) << "receive tag announcing max samples";
-        expect(eq(block1.n_samples_max, n_samples)) << "receive tag announcing max samples";
-        expect(eq(block2.n_samples_max, n_samples)) << "receive tag announcing max samples";
-        expect(eq(sink.n_samples_max, n_samples)) << "receive tag announcing max samples";
+        expect(eq(src.n_samples_max, kNSamples)) << "receive tag announcing max samples";
+        expect(eq(block1.n_samples_max, kNSamples)) << "receive tag announcing max samples";
+        expect(eq(block2.n_samples_max, kNSamples)) << "receive tag announcing max samples";
+        expect(eq(sink.n_samples_max, kNSamples)) << "receive tag announcing max samples";
 
         expect(eq(src.sample_rate, 49000.0f)) << "src matching sample_rate";
         expect(eq(block1.sample_rate, 49000.0f)) << "block1 matching sample_rate";
@@ -539,8 +539,8 @@ const auto SettingsTests = [] {
 
     "basic decimation test"_test = []() {
         Graph                testGraph;
-        constexpr gr::Size_t n_samples = gr::util::round_up(1'000'000, 1024);
-        auto&                src       = testGraph.emplaceBlock<Source<float>>({{"n_samples_max", n_samples}, {gr::tag::kSampleRate.shortKey(), 1000.0f}});
+        constexpr gr::Size_t kNSamples = gr::util::round_up(1'000'000, 1024);
+        auto&                src       = testGraph.emplaceBlock<Source<float>>({{"n_samples_max", kNSamples}, {gr::tag::kSampleRate.shortKey(), 1000.0f}});
         auto&                block1    = testGraph.emplaceBlock<Decimate<float>>({{"name", "Decimate1"}, {"input_chunk_size", gr::Size_t(2)}});
         auto&                block2    = testGraph.emplaceBlock<Decimate<float>>({{"name", "Decimate2"}, {"input_chunk_size", gr::Size_t(5)}});
         auto&                sink      = testGraph.emplaceBlock<Sink<float>>();
@@ -560,8 +560,8 @@ const auto SettingsTests = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(eq(src._nSamplesProduced, n_samples)) << "did not produce enough output samples";
-        expect(eq(sink._nSamplesConsumed, n_samples / (2 * 5))) << "did not consume enough input samples";
+        expect(eq(src._nSamplesProduced, kNSamples)) << "did not produce enough output samples";
+        expect(eq(sink._nSamplesConsumed, kNSamples / (2 * 5))) << "did not consume enough input samples";
 
         expect(eq(src.sample_rate, 1000.0f)) << "src matching sample_rate";
         expect(eq(block1.sample_rate, 1000.0f)) << "block1 matching sample_rate";
@@ -697,7 +697,7 @@ const auto SettingsTests = [] {
     };
 };
 
-const auto AnnotationTests = [] {
+const auto annotationTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -862,7 +862,7 @@ const auto AnnotationTests = [] {
     };
 };
 
-const auto SettingsCtxTests = [] {
+const auto settingsCtxTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -878,7 +878,7 @@ const auto SettingsCtxTests = [] {
     };
 };
 
-const auto CtxSettingsTests = [] {
+const auto ctxSettingsTests = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::setting_test;
@@ -1313,10 +1313,10 @@ const auto CtxSettingsTests = [] {
     "CtxSettings autoUpdateParameters"_test = [&] {
         using namespace gr::testing;
 
-        gr::Size_t         n_samples      = 20;
+        gr::Size_t         nSamples       = 20;
         bool               verboseConsole = true;
         Graph              testGraph;
-        const property_map srcParameter = {{"n_samples_max", n_samples}, {"name", "TagSource"}, {"verbose_console", verboseConsole}};
+        const property_map srcParameter = {{"n_samples_max", nSamples}, {"name", "TagSource"}, {"verbose_console", verboseConsole}};
         auto&              src          = testGraph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>(srcParameter);
         const auto         timeNow      = std::chrono::system_clock::now();
 
@@ -1329,10 +1329,10 @@ const auto CtxSettingsTests = [] {
         src._tags.push_back({18, {tag::kSampleRate(18.f), tag::kTriggerTime(settings::convertTimePointToUint64Ns(timeNow + std::chrono::seconds(10))), //
                                      tag::kTriggerName("name10"s), tag::kTriggerOffset(0.f)}});
 
-        auto& monitorBulk = testGraph.emplaceBlock<TagMonitor<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "TagMonitorBulk"}, {"n_samples_expected", n_samples}, {"verbose_console", verboseConsole}});
-        auto& monitorOne  = testGraph.emplaceBlock<TagMonitor<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagMonitorOne"}, {"n_samples_expected", n_samples}, {"verbose_console", verboseConsole}});
-        auto& sinkBulk    = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "TagSinkBulk"}, {"n_samples_expected", n_samples}, {"verbose_console", verboseConsole}});
-        auto& sinkOne     = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSinkOne"}, {"n_samples_expected", n_samples}, {"verbose_console", verboseConsole}});
+        auto& monitorBulk = testGraph.emplaceBlock<TagMonitor<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "TagMonitorBulk"}, {"n_samples_expected", nSamples}, {"verbose_console", verboseConsole}});
+        auto& monitorOne  = testGraph.emplaceBlock<TagMonitor<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagMonitorOne"}, {"n_samples_expected", nSamples}, {"verbose_console", verboseConsole}});
+        auto& sinkBulk    = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "TagSinkBulk"}, {"n_samples_expected", nSamples}, {"verbose_console", verboseConsole}});
+        auto& sinkOne     = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSinkOne"}, {"n_samples_expected", nSamples}, {"verbose_console", verboseConsole}});
 
         //                                  -> sinkOne
         // src -> monitorBulk -> monitorOne -> sinkBulk
@@ -1347,11 +1347,11 @@ const auto CtxSettingsTests = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(eq(src._nSamplesProduced, n_samples)) << src.name.value;
-        expect(eq(monitorBulk._nSamplesProduced, n_samples)) << monitorBulk.name.value;
-        expect(eq(monitorOne._nSamplesProduced, n_samples)) << monitorOne.name.value;
-        expect(eq(sinkBulk._nSamplesProduced, n_samples)) << sinkBulk.name.value;
-        expect(eq(sinkOne._nSamplesProduced, n_samples)) << sinkOne.name.value;
+        expect(eq(src._nSamplesProduced, nSamples)) << src.name.value;
+        expect(eq(monitorBulk._nSamplesProduced, nSamples)) << monitorBulk.name.value;
+        expect(eq(monitorOne._nSamplesProduced, nSamples)) << monitorOne.name.value;
+        expect(eq(sinkBulk._nSamplesProduced, nSamples)) << sinkBulk.name.value;
+        expect(eq(sinkOne._nSamplesProduced, nSamples)) << sinkOne.name.value;
 
         expect(eq(src.sample_rate, 1000.0f)) << src.name.value; // default value (set in the class)
         expect(eq(monitorBulk.sample_rate, 18.0f)) << monitorBulk.name.value;
@@ -1427,7 +1427,7 @@ const auto CtxSettingsTests = [] {
     // TODO enable this when load_grc works in emscripten (not relying on plugins here)
 #ifndef NOPLUGINS
     "Property auto-forwarding with GRC-loaded graph"_test = [&] {
-        constexpr std::string_view grc = R"(
+        constexpr std::string_view kGrc = R"(
 blocks:
   - id: gr::setting_test::Source<float64>
     parameters:
@@ -1450,7 +1450,7 @@ connections:
         expect(registry.insert<Source<double>>().has_value());
         expect(registry.insert<SettingsChangeRecorder<double>>().has_value());
         expect(registry.insert<Sink<double>>().has_value());
-        auto graph = loadGrc(std::string(grc), registry);
+        auto graph = loadGrc(std::string(kGrc), registry);
         expect(graph.has_value()) << [&] { return std::format("GRC loading failed: {}", graph.error()); } << fatal;
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(*graph)); !ret) {
@@ -1498,7 +1498,7 @@ struct TensorSettingsBlock : gr::Block<TensorSettingsBlock<T>> {
 
 } // namespace gr::pmr_test
 
-const auto _pmrSettings = [] {
+const auto pmrSettings = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::testing;
@@ -1691,7 +1691,7 @@ struct BlockWithPrivateMirroredState : public gr::Block<BlockWithPrivateMirrored
 };
 } // namespace
 
-const auto _underscoredMembersArePrivate = [] {
+const auto underscoredMembersArePrivate = [] {
     using namespace boost::ut;
 
     "it is not offered as a settable parameter"_test = [] {
@@ -1718,7 +1718,7 @@ const auto _underscoredMembersArePrivate = [] {
     };
 };
 
-const auto _canonicalSettingTypes = [] {
+const auto canonicalSettingTypes = [] {
     using namespace boost::ut;
     using gr::tag::hasCanonicalSettingType;
     "holds the tag's value type or a std::vector of it"_test = [] {
@@ -1795,7 +1795,7 @@ struct BlockCountingItself : gr::Block<BlockCountingItself> {
 };
 } // namespace
 
-const auto _settingsChangedRefusal = [] {
+const auto settingsChangedRefusal = [] {
     using namespace boost::ut;
     using namespace gr;
 
@@ -2003,7 +2003,7 @@ struct GainRememberingReset : gr::Block<GainRememberingReset> {
     void reset() { _gainAtReset.push_back(gain.value); }
 };
 
-const auto _contextExpiry = [] {
+const auto contextExpiry = [] {
     using namespace boost::ut;
     using namespace gr;
     using namespace gr::testing;
@@ -2166,14 +2166,14 @@ const auto _contextExpiry = [] {
 
 int main() {
     using boost::ut::operator""_test;
-    "Settings"_test                                   = SettingsTests;
-    "Annotations"_test                                = AnnotationTests;
-    "SettingsCtx"_test                                = SettingsCtxTests;
-    "CtxSettings"_test                                = CtxSettingsTests;
-    "PMR settings"_test                               = _pmrSettings;
-    "an underscored reflected member is private"_test = _underscoredMembersArePrivate;
-    "a setting named like a canonical tag key"_test   = _canonicalSettingTypes;
-    "settingsChanged refusal"_test                    = _settingsChangedRefusal;
-    "context expiry and state reset"_test             = _contextExpiry;
+    "Settings"_test                                   = settingsTests;
+    "Annotations"_test                                = annotationTests;
+    "SettingsCtx"_test                                = settingsCtxTests;
+    "CtxSettings"_test                                = ctxSettingsTests;
+    "PMR settings"_test                               = pmrSettings;
+    "an underscored reflected member is private"_test = underscoredMembersArePrivate;
+    "a setting named like a canonical tag key"_test   = canonicalSettingTypes;
+    "settingsChanged refusal"_test                    = settingsChangedRefusal;
+    "context expiry and state reset"_test             = contextExpiry;
     return boost::ut::cfg<>.run({.report_errors = true}) ? 1 : 0;
 }

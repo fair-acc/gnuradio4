@@ -38,8 +38,8 @@ struct DemoSubGraphResult {
 
     DemoSubGraphResult() {}
 
-    void setGraph(gr::Graph&& _graph) {
-        graph           = std::static_pointer_cast<BlockModel>(std::make_shared<Wrapper>(std::move(_graph)));
+    void setGraph(gr::Graph&& graph_) {
+        graph           = std::static_pointer_cast<BlockModel>(std::make_shared<Wrapper>(std::move(graph_)));
         graphUniqueName = graph->uniqueName();
         wrapper         = static_cast<Wrapper*>(graph.get());
     }
@@ -137,8 +137,8 @@ const boost::ut::suite ExportPortsTests_ = [] {
 
                     // Check that the subgraph is connected properly
 
-                    for (const auto& [index, edge_] : edges) {
-                        const auto& edge = gr::test::getValueOrFail<property_map>(edge_);
+                    for (const auto& [index, edgeValue] : edges) {
+                        const auto& edge = gr::test::getValueOrFail<property_map>(edgeValue);
                         if (gr::test::getValueOrFail<std::string>(edge.find_value("destination_block").value()) == demo.graphUniqueName) {
                             subGraphInConnections++;
                         }

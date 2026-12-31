@@ -893,7 +893,7 @@ const boost::ut::suite MessagesTests = [] {
         expect(gr::message::data(heartbeat1).value().contains(gr::message::key::kHeartbeat));
     };
 
-    constexpr auto schedulerSetups = gr::testing::SchedulerSetups{};
+    constexpr auto kSchedulerSetups = gr::testing::SchedulerSetups{};
 
     "Message passing via Scheduler"_test = []<typename SchedulerPolicy> {
         using namespace gr::testing;
@@ -956,7 +956,7 @@ const boost::ut::suite MessagesTests = [] {
             expect(eq(gr::message::serviceName(reply), serviceName));
             expect(eq(gr::message::endpoint(reply), std::string(endPoint)));
             if constexpr (std::is_same_v<decltype(data), property_map>) {
-                auto is_contained = [](const property_map& haystack, const property_map& needle) -> bool {
+                auto isContained = [](const property_map& haystack, const property_map& needle) -> bool {
                     for (const auto& [key, val] : needle) {
                         auto it = haystack.find(key);
                         if (it == haystack.end() || (*it).second != val) {
@@ -969,7 +969,7 @@ const boost::ut::suite MessagesTests = [] {
                 if (!data.empty()) {
                     const auto replyPayload = gr::message::data(reply);
                     expect(replyPayload.has_value()) << fatal;
-                    if (!is_contained(*replyPayload, data)) {
+                    if (!isContained(*replyPayload, data)) {
                         gr::log::error("testCase: '{}' scheduler return reply data: {} does not contain data {}", testCase, *replyPayload, data);
                         return false;
                     }
@@ -1078,7 +1078,7 @@ const boost::ut::suite MessagesTests = [] {
         testWorker.wait();
 
         std::println("##### finished test for scheduler {} - produced {} samples", gr::meta::type_name<decltype(scheduler)>(), sink._nSamplesProduced);
-    } | schedulerSetups;
+    } | kSchedulerSetups;
 
     "Subscribe to scheduler lifecycle messages"_test = []<typename SchedulerPolicy> {
         using namespace gr::testing;
@@ -1131,7 +1131,7 @@ const boost::ut::suite MessagesTests = [] {
         expect(eq(receivedStates, std::vector{name(lifecycle::State::INITIALISED), name(lifecycle::State::RUNNING), name(lifecycle::State::REQUESTED_STOP), name(lifecycle::State::STOPPED)}));
 
         threadHandle.wait();
-    } | schedulerSetups;
+    } | kSchedulerSetups;
 
     "lifecycle notifications from a foreign thread share the scheduler's message port"_test = []<typename SchedulerPolicy> {
         using namespace gr::testing;
@@ -1275,7 +1275,7 @@ const boost::ut::suite MessagesTests = [] {
             std::this_thread::sleep_for(10ms);
         }
         threadHandle.wait();
-    } | schedulerSetups;
+    } | kSchedulerSetups;
 };
 
 const boost::ut::suite<"settings applied off the message thread"> ioThreadSettingsTests = [] {

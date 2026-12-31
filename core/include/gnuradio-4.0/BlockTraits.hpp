@@ -30,12 +30,12 @@ struct Result;
 class SettingsBase;
 
 template<typename T>
-concept HasWork = requires(T t, std::size_t requested_work) {
-    { t.work(requested_work) } -> std::same_as<work::Result>;
+concept HasWork = requires(T t, std::size_t requestedWork) {
+    { t.work(requestedWork) } -> std::same_as<work::Result>;
 };
 
 template<typename T>
-concept BlockLike = requires(T t, std::size_t requested_work) {
+concept BlockLike = requires(T t, std::size_t requestedWork) {
     { t.unique_name } -> std::convertible_to<std::string_view>;
     { unwrap_if_wrapped_t<decltype(t.name)>{} } -> std::convertible_to<std::string_view>;
     { t.description } noexcept -> std::same_as<const std::string_view&>;
@@ -73,23 +73,23 @@ struct array_traits<std::array<T, Size>> {
 template<PortReflectable TBlock>
 struct all_port_descriptors_impl {
     using type = refl::make_typelist_from_index_sequence<std::make_index_sequence<refl::data_member_count<TBlock>>, //
-        [](auto MemberIdx) consteval {
-            using T                           = refl::data_member_type<TBlock, MemberIdx>;
-            constexpr meta::fixed_string name = refl::data_member_name<TBlock, MemberIdx>;
+        [](auto memberIdx) consteval {
+            using T                           = refl::data_member_type<TBlock, memberIdx>;
+            constexpr meta::fixed_string name = refl::data_member_name<TBlock, memberIdx>;
             if constexpr (port::is_port<T>::value) {
                 // Port -> PortDescriptor
-                return meta::typelist<typename T::template make_port_descriptor<name, gr::detail::SinglePort, /*unused*/ 0, MemberIdx>>{};
+                return meta::typelist<typename T::template make_port_descriptor<name, gr::detail::SinglePort, /*unused*/ 0, memberIdx>>{};
             } else if constexpr (port::is_port_tuple<T>::value) {
                 // tuple<Ports...> -> typelist<PortDescriptor...>
-                return [=]<size_t... Is>(std::index_sequence<Is...>) { return meta::typelist<typename std::tuple_element_t<Is, T>::template make_port_descriptor<name + meta::fixed_string_from_number<Is>, gr::detail::TupleOfPorts, /* index in tuple */ Is, MemberIdx>...>{}; }(std::make_index_sequence<std::tuple_size_v<T>>());
+                return [=]<size_t... Is>(std::index_sequence<Is...>) { return meta::typelist<typename std::tuple_element_t<Is, T>::template make_port_descriptor<name + meta::fixed_string_from_number<Is>, gr::detail::TupleOfPorts, /* index in tuple */ Is, memberIdx>...>{}; }(std::make_index_sequence<std::tuple_size_v<T>>());
             } else if constexpr (port::is_port_collection<T>::value) {
                 using traits = array_traits<T>;
                 if constexpr (traits::is_array) {
                     // vector<Port> -> PortDescriptor|DynamicPortCollection
                     // array<Port, N> -> typelist<PortDescriptor, PortDescriptor, ...>
-                    return meta::typelist<typename T::value_type::template make_port_descriptor<name, gr::detail::StaticPortCollection, /* size for array */ traits::size, MemberIdx>>{};
+                    return meta::typelist<typename T::value_type::template make_port_descriptor<name, gr::detail::StaticPortCollection, /* size for array */ traits::size, memberIdx>>{};
                 } else {
-                    return meta::typelist<typename T::value_type::template make_port_descriptor<name, gr::detail::DynamicPortCollection, /* not used */ 0, MemberIdx>>{};
+                    return meta::typelist<typename T::value_type::template make_port_descriptor<name, gr::detail::DynamicPortCollection, /* not used */ 0, memberIdx>>{};
                 }
             } else {
                 // not a Port, nothing to add to the resulting typelist
@@ -192,14 +192,14 @@ consteval bool processOneCallIsNoexcept(std::index_sequence<Is...>) {
  */
 template<typename TBlock>
 concept can_processOne_simd = //
-    PortReflectable<TBlock> and traits::block::stream_input_ports<TBlock>::template none_of<port::is_dynamic_port_collection> and traits::block::stream_input_port_types<TBlock>::size() > 0 and requires(TBlock& block, const meta::simdize<stream_input_port_types_tuple<TBlock>>& input_simds) {
-        { detail::can_processOne_invoke_test(block, input_simds, stream_input_ports<TBlock>::index_sequence) } -> std::same_as<detail::simd_return_type_of_can_processOne<TBlock>>;
+    PortReflectable<TBlock> and traits::block::stream_input_ports<TBlock>::template none_of<port::is_dynamic_port_collection> and traits::block::stream_input_port_types<TBlock>::size() > 0 and requires(TBlock& block, const meta::simdize<stream_input_port_types_tuple<TBlock>>& inputSimds) {
+        { detail::can_processOne_invoke_test(block, inputSimds, stream_input_ports<TBlock>::index_sequence) } -> std::same_as<detail::simd_return_type_of_can_processOne<TBlock>>;
     };
 
 template<typename TBlock>
 concept can_processOne_simd_const = //
-    PortReflectable<TBlock> and traits::block::stream_input_ports<TBlock>::template none_of<port::is_dynamic_port_collection> and traits::block::stream_input_port_types<TBlock>::size() > 0 and requires(const TBlock& block, const meta::simdize<stream_input_port_types_tuple<TBlock>>& input_simds) {
-        { detail::can_processOne_invoke_test(block, input_simds, stream_input_ports<TBlock>::index_sequence) } -> std::same_as<detail::simd_return_type_of_can_processOne<TBlock>>;
+    PortReflectable<TBlock> and traits::block::stream_input_ports<TBlock>::template none_of<port::is_dynamic_port_collection> and traits::block::stream_input_port_types<TBlock>::size() > 0 and requires(const TBlock& block, const meta::simdize<stream_input_port_types_tuple<TBlock>>& inputSimds) {
+        { detail::can_processOne_invoke_test(block, inputSimds, stream_input_ports<TBlock>::index_sequence) } -> std::same_as<detail::simd_return_type_of_can_processOne<TBlock>>;
     };
 
 template<typename TBlock>
@@ -232,7 +232,7 @@ struct DummyReaderSpan {
     using iterator   = typename std::span<const T>::iterator;
 
 private:
-    std::span<const T> internalSpan; // Internal span, used for fake implementation
+    std::span<const T> _internalSpan; // Internal span, used for fake implementation
 
 public:
     DummyReaderSpan()                                            = default;
@@ -242,12 +242,12 @@ public:
     DummyReaderSpan& operator=(DummyReaderSpan&& other) noexcept = default;
     ~DummyReaderSpan()                                           = default;
 
-    [[nodiscard]] constexpr iterator    begin() const noexcept { return internalSpan.begin(); }
-    [[nodiscard]] constexpr iterator    end() const noexcept { return internalSpan.end(); }
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return internalSpan.size(); }
+    [[nodiscard]] constexpr iterator    begin() const noexcept { return _internalSpan.begin(); }
+    [[nodiscard]] constexpr iterator    end() const noexcept { return _internalSpan.end(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return _internalSpan.size(); }
 
-    operator const std::span<const T>&() const noexcept { return internalSpan; }
-    operator std::span<const T>&() noexcept { return internalSpan; }
+    operator const std::span<const T>&() const noexcept { return _internalSpan; }
+    operator std::span<const T>&() noexcept { return _internalSpan; }
 
     [[nodiscard]] bool consume(std::size_t /* nSamples */) noexcept { return true; }
 };
@@ -271,7 +271,7 @@ struct DummyWriterSpan {
     using iterator   = typename std::span<T>::iterator;
 
 private:
-    std::span<T> internalSpan; // Internal span, used for fake implementation
+    std::span<T> _internalSpan; // Internal span, used for fake implementation
 
 public:
     DummyWriterSpan()                                            = default;
@@ -281,12 +281,12 @@ public:
     DummyWriterSpan& operator=(DummyWriterSpan&& other) noexcept = default;
     ~DummyWriterSpan()                                           = default;
 
-    [[nodiscard]] constexpr iterator    begin() const noexcept { return internalSpan.begin(); }
-    [[nodiscard]] constexpr iterator    end() const noexcept { return internalSpan.end(); }
-    [[nodiscard]] constexpr std::size_t size() const noexcept { return internalSpan.size(); }
+    [[nodiscard]] constexpr iterator    begin() const noexcept { return _internalSpan.begin(); }
+    [[nodiscard]] constexpr iterator    end() const noexcept { return _internalSpan.end(); }
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return _internalSpan.size(); }
 
-    operator const std::span<T>&() const noexcept { return internalSpan; }
-    operator std::span<T>&() noexcept { return internalSpan; }
+    operator const std::span<T>&() const noexcept { return _internalSpan; }
+    operator std::span<T>&() noexcept { return _internalSpan; }
 
     constexpr void publish(std::size_t) noexcept {}
 };
@@ -388,10 +388,10 @@ concept can_processEpilogue = PortReflectable<TBlock> &&                        
  * must be std::span<T> and *not* a type satisfying OutputSpanLike<T>.
  */
 template<typename TDerived, std::size_t I>
-concept processBulk_requires_ith_output_as_span = can_processBulk<TDerived> && (I < traits::block::stream_output_port_types<TDerived>::size) && (I >= 0) && requires(TDerived& d, typename meta::transform_types<detail::DummyInputSpan, traits::block::stream_input_port_types<TDerived>>::template apply<std::tuple> inputs, typename meta::transform_conditional<decltype([](auto j) { return j == I; }), detail::dynamic_span, detail::DummyOutputSpan, traits::block::stream_output_port_types<TDerived>>::template apply<std::tuple> outputs, typename meta::transform_conditional<decltype([](auto j) { return j == I; }), detail::nothing_you_ever_wanted, detail::DummyOutputSpan, traits::block::stream_output_port_types<TDerived>>::template apply<std::tuple> bad_outputs) {
+concept processBulk_requires_ith_output_as_span = can_processBulk<TDerived> && (I < traits::block::stream_output_port_types<TDerived>::size) && (I >= 0) && requires(TDerived& d, typename meta::transform_types<detail::DummyInputSpan, traits::block::stream_input_port_types<TDerived>>::template apply<std::tuple> inputs, typename meta::transform_conditional<decltype([](auto j) { return j == I; }), detail::dynamic_span, detail::DummyOutputSpan, traits::block::stream_output_port_types<TDerived>>::template apply<std::tuple> outputs, typename meta::transform_conditional<decltype([](auto j) { return j == I; }), detail::nothing_you_ever_wanted, detail::DummyOutputSpan, traits::block::stream_output_port_types<TDerived>>::template apply<std::tuple> badOutputs) {
     { detail::can_processBulk_invoke_test(d, inputs, outputs, std::make_index_sequence<stream_input_port_types<TDerived>::size>(), std::make_index_sequence<stream_output_port_types<TDerived>::size>()) } -> std::same_as<work::Status>;
     // TODO: Is this check redundant?
-    not requires { []<std::size_t... InIdx, std::size_t... OutIdx>(std::index_sequence<InIdx...>, std::index_sequence<OutIdx...>) -> decltype(d.processBulk(std::get<InIdx>(inputs)..., std::get<OutIdx>(bad_outputs)...)) { return {}; }(std::make_index_sequence<traits::block::stream_input_port_types<TDerived>::size>(), std::make_index_sequence<traits::block::stream_output_port_types<TDerived>::size>()); };
+    not requires { []<std::size_t... InIdx, std::size_t... OutIdx>(std::index_sequence<InIdx...>, std::index_sequence<OutIdx...>) -> decltype(d.processBulk(std::get<InIdx>(inputs)..., std::get<OutIdx>(badOutputs)...)) { return {}; }(std::make_index_sequence<traits::block::stream_input_port_types<TDerived>::size>(), std::make_index_sequence<traits::block::stream_output_port_types<TDerived>::size>()); };
 };
 
 } // namespace gr::traits::block

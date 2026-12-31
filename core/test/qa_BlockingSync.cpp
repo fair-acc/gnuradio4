@@ -351,11 +351,11 @@ const boost::ut::suite<"Edge Cases"> edgeCases = [] {
 
 const boost::ut::suite<"Graph Integration"> graphIntegration = [] {
     "clock source to sink"_test = [] {
-        constexpr gr::Size_t nSamples   = 200;
-        constexpr float      sampleRate = 1000.f;
+        constexpr gr::Size_t kNSamples   = 200;
+        constexpr float      kSampleRate = 1000.f;
 
         Graph testGraph;
-        auto& src  = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", nSamples}, {"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSource"}});
+        auto& src  = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", kNSamples}, {"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSource"}});
         auto& sink = testGraph.emplaceBlock<testing::TagSink<std::uint8_t, testing::ProcessFunction::USE_PROCESS_BULK>>({{"name", "Sink"}});
 
         expect(testGraph.connect<"out", "in">(src, sink).has_value());
@@ -365,15 +365,15 @@ const boost::ut::suite<"Graph Integration"> graphIntegration = [] {
 
         auto result = runWithTimeout(sched, 5s);
         expect(result.has_value()) << "scheduler completed";
-        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), nSamples)) << "sink received all samples";
+        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), kNSamples)) << "sink received all samples";
     };
 
     "clock source with tags"_test = [] {
-        constexpr gr::Size_t nSamples   = 200;
-        constexpr float      sampleRate = 1000.f;
+        constexpr gr::Size_t kNSamples   = 200;
+        constexpr float      kSampleRate = 1000.f;
 
         Graph testGraph;
-        auto& src = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", nSamples}, {"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSourceTags"}});
+        auto& src = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", kNSamples}, {"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSourceTags"}});
 
         src.tags = {{0, {{"key", "value@0"}}}, {25, {{"key", "value@25"}}}, {50, {{"key", "value@50"}}}, {100, {{"key", "value@100"}}}, {150, {{"key", "value@150"}}}};
 
@@ -386,7 +386,7 @@ const boost::ut::suite<"Graph Integration"> graphIntegration = [] {
 
         auto result = runWithTimeout(sched, 5s);
         expect(result.has_value()) << "scheduler completed";
-        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), nSamples));
+        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), kNSamples));
         expect(ge(sink._tags.size(), 5UZ)) << std::format("expected >= 5 tags, got {} (init-time forward tag may add 1)", sink._tags.size());
     };
 
@@ -411,12 +411,12 @@ const boost::ut::suite<"Graph Integration"> graphIntegration = [] {
     };
 
     "generator clock-driven mode"_test = [] {
-        constexpr gr::Size_t nSamples   = 200;
-        constexpr float      sampleRate = 1000.f;
+        constexpr gr::Size_t kNSamples   = 200;
+        constexpr float      kSampleRate = 1000.f;
 
         Graph testGraph;
-        auto& clock = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", nSamples}, {"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSource"}});
-        auto& gen   = testGraph.emplaceBlock<TestGenerator<float>>({{"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{100}}, {"name", "ConnectedGen"}});
+        auto& clock = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", kNSamples}, {"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSource"}});
+        auto& gen   = testGraph.emplaceBlock<TestGenerator<float>>({{"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{100}}, {"name", "ConnectedGen"}});
         auto& sink  = testGraph.emplaceBlock<testing::TagSink<float, testing::ProcessFunction::USE_PROCESS_BULK>>({{"name", "Sink"}});
 
         expect(testGraph.connect<"out", "clk">(clock, gen).has_value());
@@ -429,19 +429,19 @@ const boost::ut::suite<"Graph Integration"> graphIntegration = [] {
         expect(result.has_value()) << "scheduler completed";
 
         expect(!gen.isFreeRunning()) << "generator in clock-driven mode";
-        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), nSamples)) << "sink received all samples";
+        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), kNSamples)) << "sink received all samples";
     };
 
     "generator clock-driven with tag forwarding"_test = [] {
-        constexpr gr::Size_t nSamples   = 200;
-        constexpr float      sampleRate = 1000.f;
+        constexpr gr::Size_t kNSamples   = 200;
+        constexpr float      kSampleRate = 1000.f;
 
         Graph testGraph;
-        auto& clock = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", nSamples}, {"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSource"}});
+        auto& clock = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", kNSamples}, {"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{50}}, {"name", "ClockSource"}});
 
-        clock.tags = {{0, gr::tag::kSampleRate(sampleRate)}, {50, {{"trigger", "event1"}}}, {100, {{"trigger", "event2"}}}, {150, {{"trigger", "event3"}}}};
+        clock.tags = {{0, gr::tag::kSampleRate(kSampleRate)}, {50, {{"trigger", "event1"}}}, {100, {{"trigger", "event2"}}}, {150, {{"trigger", "event3"}}}};
 
-        auto& gen = testGraph.emplaceBlock<TestGenerator<float>>({{"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{100}}, {"name", "ConnectedGen"}});
+        auto& gen = testGraph.emplaceBlock<TestGenerator<float>>({{"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{100}}, {"name", "ConnectedGen"}});
 
         auto& sink = testGraph.emplaceBlock<testing::TagSink<float, testing::ProcessFunction::USE_PROCESS_BULK>>({{"name", "Sink"}});
 
@@ -454,18 +454,18 @@ const boost::ut::suite<"Graph Integration"> graphIntegration = [] {
         auto result = runWithTimeout(sched, 5s);
         expect(result.has_value()) << "scheduler completed";
 
-        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), nSamples));
+        expect(eq(static_cast<gr::Size_t>(sink._nSamplesProduced), kNSamples));
         expect(ge(sink._tags.size(), 4UZ)) << std::format("expected >=4 forwarded tags, got {}", sink._tags.size());
     };
 };
 
 const boost::ut::suite<"Scheduler-driven free-running"> schedulerDriven = [] {
     "use_internal_thread=false"_test = [] {
-        constexpr gr::Size_t nSamples   = 100;
-        constexpr float      sampleRate = 10000.f;
+        constexpr gr::Size_t kNSamples   = 100;
+        constexpr float      kSampleRate = 10000.f;
 
         Graph testGraph;
-        auto& src = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", nSamples}, {"sample_rate", sampleRate}, {"chunk_size", gr::Size_t{50}}, {"use_internal_thread", false}, {"name", "SchedulerDrivenSource"}});
+        auto& src = testGraph.emplaceBlock<TestClockSource<std::uint8_t>>({{"n_samples_max", kNSamples}, {"sample_rate", kSampleRate}, {"chunk_size", gr::Size_t{50}}, {"use_internal_thread", false}, {"name", "SchedulerDrivenSource"}});
 
         auto& sink = testGraph.emplaceBlock<testing::TagSink<std::uint8_t, testing::ProcessFunction::USE_PROCESS_BULK>>({{"name", "Sink"}});
 

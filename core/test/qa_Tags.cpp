@@ -45,7 +45,7 @@ or next chunk, whichever is closer. Also adds an "offset" key to the tag map sig
 
     GR_MAKE_REFLECTABLE(RealignTagsToChunks, inPort, outPort);
 
-    double sampling_rate = 1.0;
+    double samplingRate = 1.0;
 
     gr::work::Status processBulk(gr::InputSpanLike auto& inSamples, gr::OutputSpanLike auto& outSamples) {
         std::copy(inSamples.begin(), inSamples.end(), outSamples.begin());
@@ -53,7 +53,7 @@ or next chunk, whichever is closer. Also adds an "offset" key to the tag map sig
         for (const auto& tagView : inSamples.rawTags()) {
             if (tagView.index < (inSamples.streamIndex + (inSamples.size() + 1) / 2)) {
                 gr::property_map m{tagView.map}; // materialise to owning: the loop mutates the map
-                m.insert_or_assign("offset", sampling_rate * static_cast<double>(tagView.index - inSamples.streamIndex));
+                m.insert_or_assign("offset", samplingRate * static_cast<double>(tagView.index - inSamples.streamIndex));
                 outSamples.publishTag(m, 0);
                 tagsForwarded++;
             } else {
@@ -82,10 +82,10 @@ struct DecimatorBackward : gr::Block<DecimatorBackward<T>, gr::Resampling<1UZ, 1
     [[nodiscard]] gr::work::Status processBulk(std::span<const T> input, std::span<T> output) noexcept {
         assert(output.size() >= input.size() / decimation);
 
-        std::size_t out_sample_idx = 0;
+        std::size_t outSampleIdx = 0;
         for (std::size_t i = 0; i < input.size(); ++i) {
             if (i % decimation == 0) {
-                output[out_sample_idx++] = input[i];
+                output[outSampleIdx++] = input[i];
             }
         }
         return gr::work::Status::OK;
@@ -106,10 +106,10 @@ struct DecimatorForward : gr::Block<DecimatorForward<T>, gr::Resampling<1UZ, 1UZ
     [[nodiscard]] gr::work::Status processBulk(std::span<const T> input, std::span<T> output) noexcept {
         assert(output.size() >= input.size() / decimation);
 
-        std::size_t out_sample_idx = 0;
+        std::size_t outSampleIdx = 0;
         for (std::size_t i = 0; i < input.size(); ++i) {
             if (i % decimation == 0) {
-                output[out_sample_idx++] = input[i];
+                output[outSampleIdx++] = input[i];
             }
         }
         return gr::work::Status::OK;
@@ -547,9 +547,9 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
     "TagPropagation forwards every tag from TagSource<float, USE_PROCESS_ONE>"_test  = [&] { runTest.template operator()<ProcessFunction::USE_PROCESS_ONE>(true); };
 
     "CustomTagHandling"_test = []() {
-        gr::Size_t         n_samples = 1024;
+        gr::Size_t         nSamples = 1024;
         Graph              testGraph;
-        const property_map srcParameter = {{"n_samples_max", n_samples}, {"name", "TagSource"}, {gr::tag::kSignalName.shortKey(), "tagStream"}, {"verbose_console", true}};
+        const property_map srcParameter = {{"n_samples_max", nSamples}, {"name", "TagSource"}, {gr::tag::kSignalName.shortKey(), "tagStream"}, {"verbose_console", true}};
         auto&              src          = testGraph.emplaceBlock<TagSource<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>(srcParameter);
         src._tags                       = {
             {0, gr::property_map{{"key", "value@0"}, {"key0", "value@0"}}},          //
@@ -563,7 +563,7 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
         };
         expect(eq("tagStream"_spmr, src.signal_name)) << "src signal_name -> needed for setting-via-tag forwarding";
         auto& realign = testGraph.emplaceBlock<RealignTagsToChunks<float>>();
-        auto& sink    = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "TagSinkN"}, {"n_samples_expected", n_samples}, {"verbose_console", true}});
+        auto& sink    = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "TagSinkN"}, {"n_samples_expected", nSamples}, {"verbose_console", true}});
 
         // [ TagSource ] -> [ tag realign block ] -> [ TagSink ]
         expect(testGraph.connect<"out", "inPort">(src, realign).has_value());
@@ -575,7 +575,7 @@ const boost::ut::suite<"TagPropagation"> _TagPropagation = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(eq(src._nSamplesProduced, n_samples)) << "src did not produce enough output samples";
+        expect(eq(src._nSamplesProduced, nSamples)) << "src did not produce enough output samples";
         expect(eq(sink._nSamplesProduced, 1008U)) << "sinkOne did not consume enough input samples"; // default policy is to drop epilogue samples
         expect(ge(sink._tags.size(), 3UZ));                                                          // at least the runtime tags (init-time forwarding may add more)
     };
@@ -835,9 +835,9 @@ const boost::ut::suite<"RepeatedTags"> _RepeatedTags = [] {
     using namespace gr::testing;
 
     auto runTest = []<auto srcType>(bool verbose = true) {
-        gr::Size_t         n_samples = 30U;
+        gr::Size_t         nSamples = 30U;
         Graph              testGraph;
-        const property_map srcParameter = {{"n_samples_max", n_samples}, {"name", "TagSource"}, {"verbose_console", true && verbose}, {"repeat_tags", true}};
+        const property_map srcParameter = {{"n_samples_max", nSamples}, {"name", "TagSource"}, {"verbose_console", true && verbose}, {"repeat_tags", true}};
         auto&              src          = testGraph.emplaceBlock<TagSource<float, srcType>>(srcParameter);
         src._tags                       = {
             {2, {{kSampleRate.key(), 2.f}}}, //
@@ -846,8 +846,8 @@ const boost::ut::suite<"RepeatedTags"> _RepeatedTags = [] {
             {8, {{kSampleRate.key(), 8.f}}}  //
         };
 
-        auto& monitorOne = testGraph.emplaceBlock<TagMonitor<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagMonitorOne"}, {"n_samples_expected", n_samples}, {"verbose_console", false && verbose}});
-        auto& sinkOne    = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSinkOne"}, {"n_samples_expected", n_samples}, {"verbose_console", false && verbose}});
+        auto& monitorOne = testGraph.emplaceBlock<TagMonitor<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagMonitorOne"}, {"n_samples_expected", nSamples}, {"verbose_console", false && verbose}});
+        auto& sinkOne    = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSinkOne"}, {"n_samples_expected", nSamples}, {"verbose_console", false && verbose}});
 
         // src -> monitorOne -> sinkOne
         expect(testGraph.connect<"out", "in">(src, monitorOne).has_value());

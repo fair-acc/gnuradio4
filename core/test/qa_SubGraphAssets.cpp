@@ -129,12 +129,12 @@ blocks:
 // This helper collects all exported port names from that structure.
 std::vector<std::string> collectExportedNames(const gr::property_map& portsMap) {
     std::vector<std::string> names;
-    for (const auto& [_blockName, portInfoVal] : portsMap) {
+    for (const auto& [blockName, portInfoVal] : portsMap) {
         const auto portMap = portInfoVal.get_if<gr::property_map>();
         if (!portMap) {
             continue;
         }
-        for (const auto& [_internalName, exportInfoVal] : *portMap) {
+        for (const auto& [internalName, exportInfoVal] : *portMap) {
             const auto exportMap = exportInfoVal.get_if<gr::property_map>();
             if (!exportMap) {
                 continue;
@@ -466,10 +466,10 @@ connections:
         }
 
         // Recommended portable version:
-        std::chrono::sys_days sys_tp = std::chrono::year{2019} / std::chrono::January / std::chrono::day{1};
+        std::chrono::sys_days sysTp = std::chrono::year{2019} / std::chrono::January / std::chrono::day{1};
 
         // Convert sys_days → file_time_type without clock_cast
-        auto staleTime = std::chrono::file_clock::from_sys(sys_tp);
+        auto staleTime = std::chrono::file_clock::from_sys(sysTp);
 
         std::filesystem::last_write_time(cachePath, staleTime);
 

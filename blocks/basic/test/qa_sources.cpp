@@ -45,10 +45,10 @@ const boost::ut::suite TagTests = [] {
         if (verbose) {
             std::println("started ClockSource test w/ {}", useIoThreadPool ? "Graph/Block<T> provided-thread" : "user-provided thread");
         }
-        constexpr gr::Size_t n_samples   = 1900;
-        constexpr float      sample_rate = 2000.f;
+        constexpr gr::Size_t kNSamples   = 1900;
+        constexpr float      kSampleRate = 2000.f;
         Graph                testGraph;
-        auto&                src = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, sample_rate}, {"n_samples_max", n_samples}, {"name", "ClockSource"}, {"verbose_console", verbose}});
+        auto&                src = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, kSampleRate}, {"n_samples_max", kNSamples}, {"name", "ClockSource"}, {"verbose_console", verbose}});
         src.tags                 = {
             {0, {{"key", "value@0"}}},       //
             {1, {{"key", "value@1"}}},       //
@@ -73,10 +73,10 @@ const boost::ut::suite TagTests = [] {
             std::println("finished ClockSource sched.runAndWait() w/ {}", useIoThreadPool ? "Graph/Block<T> provided-thread" : "user-provided thread");
         }
 
-        expect(eq(src.n_samples_max, n_samples)) << "src did not accept require max input samples";
-        expect(eq(src.n_samples_produced, n_samples)) << "src did not produce enough output samples";
-        expect(eq(static_cast<gr::Size_t>(sink1._nSamplesProduced), n_samples)) << std::format("sink1 did not consume enough input samples ({} vs. {})", sink1._nSamplesProduced, n_samples);
-        expect(eq(static_cast<gr::Size_t>(sink2._nSamplesProduced), n_samples)) << std::format("sink2 did not consume enough input samples ({} vs. {})", sink2._nSamplesProduced, n_samples);
+        expect(eq(src.n_samples_max, kNSamples)) << "src did not accept require max input samples";
+        expect(eq(src.n_samples_produced, kNSamples)) << "src did not produce enough output samples";
+        expect(eq(static_cast<gr::Size_t>(sink1._nSamplesProduced), kNSamples)) << std::format("sink1 did not consume enough input samples ({} vs. {})", sink1._nSamplesProduced, kNSamples);
+        expect(eq(static_cast<gr::Size_t>(sink2._nSamplesProduced), kNSamples)) << std::format("sink2 did not consume enough input samples ({} vs. {})", sink2._nSamplesProduced, kNSamples);
 
         // TODO: last decimator/interpolator + stride addition seems to break the limiting the input samples to the min of available vs. n_samples-until next tags
         // expect(equal_tag_lists(src.tags, sink1._tags)) << "sink1 (USE_PROCESS_ONE) did not receive the required tags";
@@ -189,11 +189,11 @@ const boost::ut::suite TagTests = [] {
     };
 
     "SignalGenerator + ClockSource test"_test = [] {
-        constexpr gr::Size_t n_samples   = 200;
-        constexpr float      sample_rate = 1000.f;
+        constexpr gr::Size_t kNSamples   = 200;
+        constexpr float      kSampleRate = 1000.f;
         Graph                testGraph;
-        auto&                clockSrc  = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, sample_rate}, {"n_samples_max", n_samples}, {"name", "ClockSource"}});
-        auto&                signalGen = testGraph.emplaceBlock<SignalGenerator<float>>({{gr::tag::kSampleRate, sample_rate}, {"name", "SignalGenerator"}});
+        auto&                clockSrc  = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, kSampleRate}, {"n_samples_max", kNSamples}, {"name", "ClockSource"}});
+        auto&                signalGen = testGraph.emplaceBlock<SignalGenerator<float>>({{gr::tag::kSampleRate, kSampleRate}, {"name", "SignalGenerator"}});
         auto&                sink      = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}, {"verbose_console", true}});
 
         expect(testGraph.connect<"out", "clk">(clockSrc, signalGen).has_value());
@@ -205,7 +205,7 @@ const boost::ut::suite TagTests = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(eq(n_samples, static_cast<std::uint32_t>(sink._nSamplesProduced))) << "Number of samples does not match";
+        expect(eq(kNSamples, static_cast<std::uint32_t>(sink._nSamplesProduced))) << "Number of samples does not match";
     };
 
     "FunctionGenerator ImChart test"_test = [] {
@@ -251,9 +251,9 @@ const boost::ut::suite TagTests = [] {
         using namespace std::string_literals;
         using namespace function_generator;
         constexpr std::uint32_t N           = 1000;
-        constexpr float         sample_rate = 1000.f;
+        constexpr float         kSampleRate = 1000.f;
         Graph                   testGraph;
-        auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
+        auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, kSampleRate}, {"n_samples_max", N}, {"name", "ClockSource"}});
         const auto              now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 
         clockSrc.tags = {{0, tag::kContext("1"s)}, //
@@ -265,7 +265,7 @@ const boost::ut::suite TagTests = [] {
             {800, tag::kContext("7"s)},            //
             {850, tag::kContext("8"s)}};
 
-        auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::kSampleRate, sample_rate}, {"name", "FunctionGenerator"}});
+        auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::kSampleRate, kSampleRate}, {"name", "FunctionGenerator"}});
         expect(funcGen.settings().set(createConstPropertyMap("", 5.f), SettingsCtx{now, "1"}).empty());
         expect(funcGen.settings().set(createLinearRampPropertyMap("", 5.f, 30.f, .2f), SettingsCtx{now, "2"}).empty());
         expect(funcGen.settings().set(createConstPropertyMap("", 30.f), SettingsCtx{now, "3"}).empty());
@@ -311,12 +311,12 @@ const boost::ut::suite TagTests = [] {
 
     "FunctionGenerator + ClockSource FAIR test"_test = [] {
         using namespace function_generator;
-        constexpr std::uint64_t lengthSeconds = 1;
-        constexpr std::uint32_t N             = 1000 * lengthSeconds;
-        constexpr float         sample_rate   = 1'000.f;
+        constexpr std::uint64_t kLengthSeconds = 1;
+        constexpr std::uint32_t N              = 1000 * kLengthSeconds;
+        constexpr float         kSampleRate    = 1'000.f;
 
         Graph      testGraph;
-        auto&      clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
+        auto&      clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, kSampleRate}, {"n_samples_max", N}, {"name", "ClockSource"}});
         const auto now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 
         auto addTimeTagEntry = []<typename T>(ClockSource<T>& clockSource, std::uint64_t timeInNanoseconds, const std::string& value) {
@@ -325,19 +325,19 @@ const boost::ut::suite TagTests = [] {
         };
 
         // all times are in nanoseconds
-        constexpr std::uint64_t ms = 1'000'000;                                       // ms -> ns
-        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1"); // <trigger_name>/<ctx>
-        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2");
-        addTimeTagEntry(clockSrc, 300 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=3");
-        addTimeTagEntry(clockSrc, 350 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4");
-        addTimeTagEntry(clockSrc, 550 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=5");
-        addTimeTagEntry(clockSrc, 650 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=6");
-        addTimeTagEntry(clockSrc, 800 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=7");
-        addTimeTagEntry(clockSrc, 850 * ms, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=8");
-        clockSrc.repeat_period      = 5'000 * ms;
+        constexpr std::uint64_t kNsPerMs = 1'000'000;
+        addTimeTagEntry(clockSrc, 10 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1"); // <trigger_name>/<ctx>
+        addTimeTagEntry(clockSrc, 100 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2");
+        addTimeTagEntry(clockSrc, 300 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=3");
+        addTimeTagEntry(clockSrc, 350 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4");
+        addTimeTagEntry(clockSrc, 550 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=5");
+        addTimeTagEntry(clockSrc, 650 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=6");
+        addTimeTagEntry(clockSrc, 800 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=7");
+        addTimeTagEntry(clockSrc, 850 * kNsPerMs, "CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=8");
+        clockSrc.repeat_period      = 5'000 * kNsPerMs;
         clockSrc.do_zero_order_hold = true;
 
-        auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::kSampleRate, sample_rate}, {"name", "FunctionGenerator"}});
+        auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::kSampleRate, kSampleRate}, {"name", "FunctionGenerator"}});
         // all times are in seconds
         expect(funcGen.settings().set(createConstPropertyMap("CMD_BP_START", 5.f), SettingsCtx{now, "FAIR.SELECTOR.C=1:S=1:P=1"}).empty());
         expect(funcGen.settings().set(createLinearRampPropertyMap("CMD_BP_START", 5.f, 30.f, .2f), SettingsCtx{now, "FAIR.SELECTOR.C=1:S=1:P=2"}).empty());
@@ -378,24 +378,24 @@ const boost::ut::suite TagTests = [] {
     };
 
     "ClockSource repeat_period emits tags across cycles"_test = [] {
-        constexpr std::uint64_t ms          = 1'000'000; // ns
-        constexpr float         sample_rate = 1'000.f;
-        constexpr std::uint64_t repeatNs    = 500 * ms; // 500ms = 500 samples per cycle
-        constexpr gr::Size_t    nCycles     = 3;
-        constexpr gr::Size_t    N           = nCycles * 500; // 1500 samples
+        constexpr std::uint64_t kNsPerMs    = 1'000'000;
+        constexpr float         kSampleRate = 1'000.f;
+        constexpr std::uint64_t kRepeatNs   = 500 * kNsPerMs; // 500ms = 500 samples per cycle
+        constexpr gr::Size_t    kNCycles    = 3;
+        constexpr gr::Size_t    N           = kNCycles * 500; // 1500 samples
 
         Graph testGraph;
-        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
+        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, kSampleRate}, {"n_samples_max", N}, {"name", "ClockSource"}});
 
         auto addTimeTagEntry = []<typename T>(ClockSource<T>& clockSource, std::uint64_t timeInNanoseconds, const std::string& value) {
             clockSource.tag_times.value.push_back(timeInNanoseconds);
             clockSource.tag_values.value.push_back(value);
         };
-        addTimeTagEntry(clockSrc, 10 * ms, "CMD_BP_START/ctx1");
-        addTimeTagEntry(clockSrc, 100 * ms, "CMD_BP_START/ctx2");
-        addTimeTagEntry(clockSrc, 200 * ms, "CMD_BP_START/ctx3");
-        addTimeTagEntry(clockSrc, 400 * ms, "CMD_BP_START/ctx4");
-        clockSrc.repeat_period = repeatNs;
+        addTimeTagEntry(clockSrc, 10 * kNsPerMs, "CMD_BP_START/ctx1");
+        addTimeTagEntry(clockSrc, 100 * kNsPerMs, "CMD_BP_START/ctx2");
+        addTimeTagEntry(clockSrc, 200 * kNsPerMs, "CMD_BP_START/ctx3");
+        addTimeTagEntry(clockSrc, 400 * kNsPerMs, "CMD_BP_START/ctx4");
+        clockSrc.repeat_period = kRepeatNs;
 
         auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
         expect(testGraph.connect<"out", "in">(clockSrc, sink).has_value());
@@ -407,9 +407,9 @@ const boost::ut::suite TagTests = [] {
         expect(sched.runAndWait().has_value());
         expect(eq(N, static_cast<gr::Size_t>(sink._nSamplesProduced))) << "sample count mismatch";
 
-        constexpr std::size_t tagsPerCycle = 4;
-        expect(ge(sink._tags.size(), nCycles * tagsPerCycle)) << [&]() {
-            std::string ret = std::format("expected >= {} tags ({}x{}), got {}:\n", nCycles * tagsPerCycle, nCycles, tagsPerCycle, sink._tags.size());
+        constexpr std::size_t kTagsPerCycle = 4;
+        expect(ge(sink._tags.size(), kNCycles * kTagsPerCycle)) << [&]() {
+            std::string ret = std::format("expected >= {} tags ({}x{}), got {}:\n", kNCycles * kTagsPerCycle, kNCycles, kTagsPerCycle, sink._tags.size());
             for (const auto& tag : sink._tags) {
                 ret += std::format("  tag.index: {} .map: {}\n", tag.index, tag.map);
             }
@@ -417,21 +417,21 @@ const boost::ut::suite TagTests = [] {
         }();
 
         // verify tags appear in each cycle (each cycle = 500 samples)
-        for (gr::Size_t cycle = 0; cycle < nCycles; ++cycle) {
+        for (gr::Size_t cycle = 0; cycle < kNCycles; ++cycle) {
             const auto cycleStart   = cycle * 500UZ;
             const auto cycleEnd     = cycleStart + 500UZ;
             const auto nTagsInCycle = static_cast<std::size_t>(std::ranges::count_if(sink._tags, [&](const auto& tag) { return tag.index >= cycleStart && tag.index < cycleEnd; }));
-            expect(ge(nTagsInCycle, tagsPerCycle)) << std::format("cycle {}: expected >= {} tags in [{}, {}), got {}", cycle, tagsPerCycle, cycleStart, cycleEnd, nTagsInCycle);
+            expect(ge(nTagsInCycle, kTagsPerCycle)) << std::format("cycle {}: expected >= {} tags in [{}, {}), got {}", cycle, kTagsPerCycle, cycleStart, cycleEnd, nTagsInCycle);
         }
     };
 
     "ClockSource stamps tags from start_time"_test = [] {
-        constexpr std::uint64_t ms        = 1'000'000;                    // ns
-        constexpr std::uint64_t startTime = 1'767'225'600'000'000'000ULL; // 2026-01-01T00:00:00Z
+        constexpr std::uint64_t kNsPerMs     = 1'000'000;
+        constexpr std::uint64_t kStartTimeNs = 1'767'225'600'000'000'000ULL; // 2026-01-01T00:00:00Z
 
         Graph testGraph;
-        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, 2'000.f}, {"n_samples_max", gr::Size_t{400}}, {"start_time", startTime}});
-        for (std::uint64_t tagTime : {10 * ms, 50 * ms, 150 * ms}) {
+        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, 2'000.f}, {"n_samples_max", gr::Size_t{400}}, {"start_time", kStartTimeNs}});
+        for (std::uint64_t tagTime : {10 * kNsPerMs, 50 * kNsPerMs, 150 * kNsPerMs}) {
             clockSrc.tag_times.value.push_back(tagTime);
         }
         auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
@@ -449,17 +449,17 @@ const boost::ut::suite TagTests = [] {
                 triggerIndices.push_back(static_cast<std::size_t>(tag.index));
             }
         }
-        expect(eq(triggerTimes, std::vector<std::uint64_t>{startTime, startTime + 10 * ms, startTime + 50 * ms, startTime + 150 * ms}));
+        expect(eq(triggerTimes, std::vector<std::uint64_t>{kStartTimeNs, kStartTimeNs + 10 * kNsPerMs, kStartTimeNs + 50 * kNsPerMs, kStartTimeNs + 150 * kNsPerMs}));
         expect(eq(triggerIndices, std::vector<std::size_t>{0UZ, 20UZ, 100UZ, 300UZ})) << "a sample rate set through its tag key paces the clock at 2 kHz";
     };
 
     "ClockSource dates a context by its trigger time"_test = [] {
-        constexpr std::uint64_t ms        = 1'000'000;                    // ns
-        constexpr std::uint64_t startTime = 1'767'225'600'000'000'000ULL; // 2026-01-01T00:00:00Z
+        constexpr std::uint64_t kNsPerMs     = 1'000'000;
+        constexpr std::uint64_t kStartTimeNs = 1'767'225'600'000'000'000ULL; // 2026-01-01T00:00:00Z
 
         Graph testGraph;
-        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, 2'000.f}, {"n_samples_max", gr::Size_t{100}}, {"start_time", startTime}});
-        clockSrc.tag_times.value.push_back(10 * ms);
+        auto& clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, 2'000.f}, {"n_samples_max", gr::Size_t{100}}, {"start_time", kStartTimeNs}});
+        clockSrc.tag_times.value.push_back(10 * kNsPerMs);
         clockSrc.tag_values.value.push_back("CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1");
         auto& sink = testGraph.emplaceBlock<TagSink<std::uint8_t, ProcessFunction::USE_PROCESS_ONE>>({{"name", "TagSink"}});
         expect(testGraph.connect<"out", "in">(clockSrc, sink).has_value());
@@ -471,24 +471,24 @@ const boost::ut::suite TagTests = [] {
         const auto contextTag = std::ranges::find_if(sink._tags, [](const auto& tag) { return tag.map.contains(gr::tag::kContext); });
         expect(fatal(contextTag != sink._tags.end())) << "the time tag names a context";
         expect(eq(contextTag->map.template value_or<std::string>(gr::tag::kContext, std::string()), std::string("FAIR.SELECTOR.C=1:S=1:P=1")));
-        expect(eq(contextTag->map.template value_or<std::uint64_t>(gr::tag::kContextTime, 0U), startTime + 10 * ms));
-        expect(eq(contextTag->map.template value_or<std::uint64_t>(gr::tag::kTriggerTime, 0U), startTime + 10 * ms));
+        expect(eq(contextTag->map.template value_or<std::uint64_t>(gr::tag::kContextTime, 0U), kStartTimeNs + 10 * kNsPerMs));
+        expect(eq(contextTag->map.template value_or<std::uint64_t>(gr::tag::kTriggerTime, 0U), kStartTimeNs + 10 * kNsPerMs));
     };
 
     "FunctionGenerator tone types produce correct waveform"_test = [] {
         using namespace function_generator;
-        constexpr float sampleRate = 1000.f;
-        constexpr float freq       = 50.f;
-        constexpr float amplitude  = 3.f;
-        constexpr float offset     = 1.f;
-        constexpr float phase      = 0.f;
+        constexpr float kSampleRate = 1000.f;
+        constexpr float kFreq       = 50.f;
+        constexpr float kAmplitude  = 3.f;
+        constexpr float kOffset     = 1.f;
+        constexpr float kPhase      = 0.f;
 
         for (const auto& toneType : {Sin, Cos, FastSin, FastCos}) {
-            FunctionGenerator<double> funcGen({tag::kSampleRate(sampleRate)});
+            FunctionGenerator<double> funcGen({tag::kSampleRate(kSampleRate)});
             funcGen.init(funcGen.progress);
             const auto now = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 
-            property_map params{createPropertyMapEntry(signal_type, toneType), createPropertyMapEntry(ParameterType::frequency, freq), createPropertyMapEntry(final_value, amplitude), createPropertyMapEntry(start_value, offset), createPropertyMapEntry(ParameterType::phase, phase), createPropertyMapEntry(duration, 0.f)};
+            property_map params{createPropertyMapEntry(signal_type, toneType), createPropertyMapEntry(ParameterType::frequency, kFreq), createPropertyMapEntry(final_value, kAmplitude), createPropertyMapEntry(start_value, kOffset), createPropertyMapEntry(ParameterType::phase, kPhase), createPropertyMapEntry(duration, 0.f)};
             expect(funcGen.settings().set(params, SettingsCtx{now, "1"}).empty());
             expect(funcGen.settings().activateContext(SettingsCtx{now, "1"}) != std::nullopt);
             std::ignore = funcGen.settings().applyStagedParameters();
@@ -497,18 +497,18 @@ const boost::ut::suite TagTests = [] {
             double                sumSq = 0.;
             for (std::size_t i = 0; i < N; ++i) {
                 const double v = funcGen.generateSample();
-                sumSq += (v - static_cast<double>(offset)) * (v - static_cast<double>(offset));
+                sumSq += (v - static_cast<double>(kOffset)) * (v - static_cast<double>(kOffset));
             }
             const double rms = std::sqrt(sumSq / static_cast<double>(N));
-            expect(approx(static_cast<double>(amplitude) / std::numbers::sqrt2, rms, 0.15)) << std::format("tone {} RMS mismatch", toString(toneType));
+            expect(approx(static_cast<double>(kAmplitude) / std::numbers::sqrt2, rms, 0.15)) << std::format("tone {} RMS mismatch", toString(toneType));
         }
     };
 
     "FunctionGenerator tone duration expiry holds at offset"_test = [] {
         using namespace function_generator;
-        constexpr float sampleRate = 1000.f;
+        constexpr float kSampleRate = 1000.f;
 
-        FunctionGenerator<double> funcGen({tag::kSampleRate(sampleRate)});
+        FunctionGenerator<double> funcGen({tag::kSampleRate(kSampleRate)});
         funcGen.init(funcGen.progress);
         const auto now = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 
@@ -531,10 +531,10 @@ const boost::ut::suite TagTests = [] {
 
     "FunctionGenerator noise types produce output"_test = [] {
         using namespace function_generator;
-        constexpr float sampleRate = 1000.f;
+        constexpr float kSampleRate = 1000.f;
 
         for (const auto& noiseType : {UniformNoise, TriangularNoise, GaussianNoise}) {
-            FunctionGenerator<double> funcGen({tag::kSampleRate(sampleRate)});
+            FunctionGenerator<double> funcGen({tag::kSampleRate(kSampleRate)});
             funcGen.init(funcGen.progress);
             const auto now = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 
@@ -602,14 +602,14 @@ const boost::ut::suite TagTests = [] {
         using namespace std::string_literals;
         using namespace function_generator;
         constexpr std::uint32_t N           = 500;
-        constexpr float         sample_rate = 1000.f;
+        constexpr float         kSampleRate = 1000.f;
         Graph                   testGraph;
-        auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, sample_rate}, {"n_samples_max", N}, {"name", "ClockSource"}});
+        auto&                   clockSrc = testGraph.emplaceBlock<ClockSource<std::uint8_t>>({{gr::tag::kSampleRate, kSampleRate}, {"n_samples_max", N}, {"name", "ClockSource"}});
         const auto              now      = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 
         clockSrc.tags = {{0, tag::kContext("1"s)}, {100, tag::kContext("2"s)}, {300, tag::kContext("3"s)}};
 
-        auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::kSampleRate, sample_rate}, {"name", "FunctionGenerator"}});
+        auto& funcGen = testGraph.emplaceBlock<FunctionGenerator<float>>({{gr::tag::kSampleRate, kSampleRate}, {"name", "FunctionGenerator"}});
         expect(funcGen.settings().set(createConstPropertyMap("", 0.f), SettingsCtx{now, "1"}).empty());
         expect(funcGen.settings().set(createSinPropertyMap("", 50.f, 5.f, 0.f, 1.f, 0.f), SettingsCtx{now, "2"}).empty());
         expect(funcGen.settings().set(createConstPropertyMap("", 1.f), SettingsCtx{now, "3"}).empty());

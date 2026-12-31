@@ -40,8 +40,8 @@ void serializeBlockSettings(gr::property_map& output, gr::BlockModel& block, int
 }
 
 void appendSerializedExportedPorts(gr::Tensor<gr::Value>& destination, const gr::Graph& subgraph, const gr::property_map& exportedPorts, std::string_view direction) {
-    for (const auto& [blockUniqueName, portMappings_] : exportedPorts) {
-        const auto portMappings = portMappings_.get_if<gr::property_map>();
+    for (const auto& [blockUniqueName, portMappingsEntry] : exportedPorts) {
+        const auto portMappings = portMappingsEntry.get_if<gr::property_map>();
         if (!portMappings) {
             continue;
         }
@@ -51,8 +51,8 @@ void appendSerializedExportedPorts(gr::Tensor<gr::Value>& destination, const gr:
             continue;
         }
 
-        for (const auto& [internalPortName, exportInfo_] : *portMappings) {
-            const gr::Value exportInfoValue = exportInfo_;
+        for (const auto& [internalPortName, exportInfoEntry] : *portMappings) {
+            const gr::Value exportInfoValue = exportInfoEntry;
             const auto      exportInfo      = exportInfoValue.get_if<gr::property_map>();
             if (!exportInfo) {
                 continue;

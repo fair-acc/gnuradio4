@@ -446,87 +446,87 @@ const boost::ut::suite<"port::BitMask"> _bitmask = [] { // NOSONAR (N.B. lambda 
     using port::BitPattern;
 
     "bitmask encode/decode"_test = [] {
-        constexpr BitMask mask = port::encodeMask(INPUT, STREAM, true, false, false);
+        constexpr BitMask kMask = port::encodeMask(INPUT, STREAM, true, false, false);
         using enum BitMask;
-        expect(static_cast<bool>(mask & Input));
-        expect(static_cast<bool>(mask & Stream));
-        expect(static_cast<bool>(mask & Synchronous));
-        expect(not static_cast<bool>(mask & Optional));
-        expect(not static_cast<bool>(mask & Connected));
+        expect(static_cast<bool>(kMask & Input));
+        expect(static_cast<bool>(kMask & Stream));
+        expect(static_cast<bool>(kMask & Synchronous));
+        expect(not static_cast<bool>(kMask & Optional));
+        expect(not static_cast<bool>(kMask & Connected));
     };
 
     "bitmask match - exact sync"_test = [] {
-        constexpr BitMask    mask    = port::encodeMask(INPUT, STREAM, true, false, false);
-        constexpr BitPattern pattern = port::matchBits(PortSync::SYNCHRONOUS);
-        expect(pattern.matches(mask)) << "Expected synchronous bit to match";
+        constexpr BitMask    kMask    = port::encodeMask(INPUT, STREAM, true, false, false);
+        constexpr BitPattern kPattern = port::matchBits(PortSync::SYNCHRONOUS);
+        expect(kPattern.matches(kMask)) << "Expected synchronous bit to match";
     };
 
     "bitmask match - async mismatch"_test = [] {
-        constexpr BitMask    mask    = port::encodeMask(INPUT, STREAM, true, false, false);
-        constexpr BitPattern pattern = port::matchBits(PortSync::ASYNCHRONOUS);
-        expect(not pattern.matches(mask)) << "Expected mismatch for ASYNC vs SYNC";
+        constexpr BitMask    kMask    = port::encodeMask(INPUT, STREAM, true, false, false);
+        constexpr BitPattern kPattern = port::matchBits(PortSync::ASYNCHRONOUS);
+        expect(not kPattern.matches(kMask)) << "Expected mismatch for ASYNC vs SYNC";
     };
 
     "bitmask match - any port direction"_test = [] {
-        constexpr BitMask    mask    = port::encodeMask(INPUT, STREAM, true, false, false);
-        constexpr BitPattern pattern = port::pattern<PortDirection::INPUT, PortDirection::OUTPUT>();
-        expect(pattern.matches(mask)) << "ANY direction must not filter";
+        constexpr BitMask    kMask    = port::encodeMask(INPUT, STREAM, true, false, false);
+        constexpr BitPattern kPattern = port::pattern<PortDirection::INPUT, PortDirection::OUTPUT>();
+        expect(kPattern.matches(kMask)) << "ANY direction must not filter";
     };
 
     "pattern composition with |"_test = [] {
-        constexpr BitPattern pattern1 = port::matchBits(INPUT);
-        constexpr BitPattern pattern2 = port::matchBits(PortSync::SYNCHRONOUS);
-        constexpr BitPattern composed = pattern1 | pattern2;
+        constexpr BitPattern kPattern1 = port::matchBits(INPUT);
+        constexpr BitPattern kPattern2 = port::matchBits(PortSync::SYNCHRONOUS);
+        constexpr BitPattern kComposed = kPattern1 | kPattern2;
 
-        constexpr BitMask mask = port::encodeMask(INPUT, STREAM, true, false, false);
-        expect(composed.matches(mask)) << "composed mask should match";
+        constexpr BitMask kMask = port::encodeMask(INPUT, STREAM, true, false, false);
+        expect(kComposed.matches(kMask)) << "composed mask should match";
     };
 
     "pattern<...> NTTP matcher"_test = [] {
-        constexpr BitPattern pattern = port::pattern<OUTPUT, PortSync::ASYNCHRONOUS>();
-        constexpr BitMask    mask1   = port::encodeMask(OUTPUT, MESSAGE, false, false, false);
-        constexpr BitMask    mask2   = port::encodeMask(INPUT, MESSAGE, false, false, false);
+        constexpr BitPattern kPattern = port::pattern<OUTPUT, PortSync::ASYNCHRONOUS>();
+        constexpr BitMask    kMask1   = port::encodeMask(OUTPUT, MESSAGE, false, false, false);
+        constexpr BitMask    kMask2   = port::encodeMask(INPUT, MESSAGE, false, false, false);
 
-        expect(pattern.matches(mask1));
-        expect(!pattern.matches(mask2));
+        expect(kPattern.matches(kMask1));
+        expect(!kPattern.matches(kMask2));
     };
 
     "encodeMask OUTPUT/MESSAGE/optional/connected"_test = [] {
-        constexpr BitMask mask = port::encodeMask(OUTPUT, MESSAGE, false, true, true);
+        constexpr BitMask kMask = port::encodeMask(OUTPUT, MESSAGE, false, true, true);
         using enum BitMask;
-        expect(not any(mask, Input));
-        expect(not any(mask, Stream));
-        expect(not any(mask, Synchronous));
-        expect(any(mask, Optional));
-        expect(any(mask, Connected));
+        expect(not any(kMask, Input));
+        expect(not any(kMask, Stream));
+        expect(not any(kMask, Synchronous));
+        expect(any(kMask, Optional));
+        expect(any(kMask, Connected));
     };
 
     "predicates & decoders"_test = [] {
-        constexpr BitMask mask = port::encodeMask(INPUT, STREAM, true, true, true);
-        expect(isInput(mask));
-        expect(isStream(mask));
-        expect(isSynchronous(mask));
-        expect(isConnected(mask));
-        expect(decodeDirection(mask) == INPUT);
-        expect(decodePortType(mask) == STREAM);
+        constexpr BitMask kMask = port::encodeMask(INPUT, STREAM, true, true, true);
+        expect(isInput(kMask));
+        expect(isStream(kMask));
+        expect(isSynchronous(kMask));
+        expect(isConnected(kMask));
+        expect(decodeDirection(kMask) == INPUT);
+        expect(decodePortType(kMask) == STREAM);
     };
 
     "decode from None"_test = [] {
-        constexpr BitMask mask = BitMask::None;
-        expect(not isInput(mask));
-        expect(not isStream(mask));
-        expect(not isSynchronous(mask));
-        expect(not isConnected(mask));
-        expect(decodeDirection(mask) == OUTPUT); // default when Input-bit not set
-        expect(decodePortType(mask) == MESSAGE); // default when Stream-bit not set
+        constexpr BitMask kMask = BitMask::None;
+        expect(not isInput(kMask));
+        expect(not isStream(kMask));
+        expect(not isSynchronous(kMask));
+        expect(not isConnected(kMask));
+        expect(decodeDirection(kMask) == OUTPUT); // default when Input-bit not set
+        expect(decodePortType(kMask) == MESSAGE); // default when Stream-bit not set
     };
 
     "enum comparison operators"_test = [] {
-        constexpr BitMask mask = port::encodeMask(INPUT, STREAM, false, false, false);
-        expect(mask == INPUT);
-        expect(mask != OUTPUT);
-        expect(STREAM == mask);
-        expect(MESSAGE != mask);
+        constexpr BitMask kMask = port::encodeMask(INPUT, STREAM, false, false, false);
+        expect(kMask == INPUT);
+        expect(kMask != OUTPUT);
+        expect(STREAM == kMask);
+        expect(MESSAGE != kMask);
     };
 
     "bitwise ops"_test = [] {
@@ -539,39 +539,39 @@ const boost::ut::suite<"port::BitMask"> _bitmask = [] { // NOSONAR (N.B. lambda 
     };
 
     "BitPattern::Any matches everything"_test = [] {
-        constexpr BitPattern anyPattern = BitPattern::Any();
-        constexpr BitMask    mask1      = port::encodeMask(INPUT, STREAM, true, false, false);
-        constexpr BitMask    mask2      = port::encodeMask(OUTPUT, MESSAGE, false, true, true);
-        expect(anyPattern.matches(mask1));
-        expect(anyPattern.matches(mask2));
-        expect(anyPattern.matches(BitMask::None));
+        constexpr BitPattern kAnyPattern = BitPattern::Any();
+        constexpr BitMask    kMask1      = port::encodeMask(INPUT, STREAM, true, false, false);
+        constexpr BitMask    kMask2      = port::encodeMask(OUTPUT, MESSAGE, false, true, true);
+        expect(kAnyPattern.matches(kMask1));
+        expect(kAnyPattern.matches(kMask2));
+        expect(kAnyPattern.matches(BitMask::None));
     };
 
     "matchBits don't-care Optional/Connected"_test = [] {
-        constexpr BitPattern pattern = port::matchBits(INPUT); // only masks 'Input'
-        constexpr BitMask    mask    = port::encodeMask(INPUT, STREAM, true, true, true);
-        expect(pattern.matches(mask)) << "Extra bits must not invalidate the match";
+        constexpr BitPattern kPattern = port::matchBits(INPUT); // only masks 'Input'
+        constexpr BitMask    kMask    = port::encodeMask(INPUT, STREAM, true, true, true);
+        expect(kPattern.matches(kMask)) << "Extra bits must not invalidate the match";
     };
 
     "matchBits OUTPUT/MESSAGE"_test = [] {
-        constexpr BitPattern patternDirection = port::matchBits(OUTPUT);
-        constexpr BitPattern patternType      = port::matchBits(MESSAGE);
-        constexpr BitMask    mask             = port::encodeMask(OUTPUT, MESSAGE, false, false, false);
-        expect(patternDirection.matches(mask));
-        expect(patternType.matches(mask));
+        constexpr BitPattern kPatternDirection = port::matchBits(OUTPUT);
+        constexpr BitPattern kPatternType      = port::matchBits(MESSAGE);
+        constexpr BitMask    kMask             = port::encodeMask(OUTPUT, MESSAGE, false, false, false);
+        expect(kPatternDirection.matches(kMask));
+        expect(kPatternType.matches(kMask));
     };
 
     "pattern<> empty pack == Any"_test = [] {
-        constexpr BitPattern pat  = port::pattern<>();
-        constexpr BitMask    mask = port::encodeMask(INPUT, STREAM, true, false, true);
-        expect(pat.matches(mask));
-        expect(pat.matches(BitMask::None));
+        constexpr BitPattern kPattern = port::pattern<>();
+        constexpr BitMask    kMask    = port::encodeMask(INPUT, STREAM, true, false, true);
+        expect(kPattern.matches(kMask));
+        expect(kPattern.matches(BitMask::None));
     };
 
     "pattern mismatch"_test = [] {
-        constexpr BitPattern pattern = port::matchBits(INPUT) | port::matchBits(PortSync::ASYNCHRONOUS);
-        constexpr BitMask    mask    = port::encodeMask(INPUT, STREAM, true, false, false); // SYNC
-        expect(not pattern.matches(mask));
+        constexpr BitPattern kPattern = port::matchBits(INPUT) | port::matchBits(PortSync::ASYNCHRONOUS);
+        constexpr BitMask    kMask    = port::encodeMask(INPUT, STREAM, true, false, false); // SYNC
+        expect(not kPattern.matches(kMask));
     };
 };
 
@@ -818,10 +818,10 @@ const boost::ut::suite<"DynamicPort edge/error"> _dyn_edges = [] { // NOSONAR (N
         PortOut<int> src;
         src.materialiseDefaultBuffer();
         DynamicPort dynPort1(std::move(src), DynamicPort::owned_value_tag{});
-        std::size_t id_before = dynPort1.bufferSize();
+        std::size_t idBefore = dynPort1.bufferSize();
 
         DynamicPort dynPort2(std::move(dynPort1));
-        expect(dynPort2.bufferSize() == id_before);
+        expect(dynPort2.bufferSize() == idBefore);
         // d1 is moved-from; no neat way to inspect, but at least ensure d2 still works:
         expect(!dynPort2.isConnected());
     };

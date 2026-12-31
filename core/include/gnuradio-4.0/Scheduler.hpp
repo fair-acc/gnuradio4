@@ -52,10 +52,10 @@
 #endif // #ifdef _WIN32
 
 /// returns once `sequence` moved off oldValue or after its next notify_all(), such as a scheduler's idle tick every timeout_ms
-inline void waitForChangeOrNotify(gr::Sequence& sequence, std::size_t oldValue, [[maybe_unused]] unsigned int delay_ms) {
+inline void waitForChangeOrNotify(gr::Sequence& sequence, std::size_t oldValue, [[maybe_unused]] unsigned int delayMs) {
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     if (sequence.value() == oldValue) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms)); // an atomic wait needs a worker thread
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayMs)); // an atomic wait needs a worker thread
     }
 #else
     sequence.waitChangedOrNotified(oldValue);
@@ -1079,14 +1079,14 @@ protected:
         std::size_t       performedWorkAllBlocks = 0UZ;
         bool              unfinishedBlocksExist  = false; // i.e. at least one block returned OK, INSUFFICIENT_INPUT_ITEMS, or INSUFFICIENT_OUTPU_ITEMS
         for (auto& currentBlock : blocks) {
-            const auto [requested_work, performed_work, status] = currentBlock->work(requestedWorkAllBlocks);
-            performedWorkAllBlocks += performed_work;
+            const auto [requestedWork, performedWork, status] = currentBlock->work(requestedWorkAllBlocks);
+            performedWorkAllBlocks += performedWork;
 
             if (status == work::Status::ERROR && block_error_policy.value == BlockErrorPolicy::isolateBlock && currentBlock->state() == lifecycle::State::RUNNING) {
                 currentBlock->isolateAfterError();
                 unfinishedBlocksExist = true;
             } else if (status == work::Status::ERROR) {
-                return {requested_work, performedWorkAllBlocks, work::Status::ERROR};
+                return {requestedWork, performedWorkAllBlocks, work::Status::ERROR};
             } else if (status != work::Status::DONE) {
                 unfinishedBlocksExist = true;
             }
@@ -1303,7 +1303,7 @@ protected:
 
         gr::thread_pool::thread::setThreadName(std::format("pW{}-{}", runnerID, gr::meta::shorten_type_name(this->unique_name)));
 
-        [[maybe_unused]] auto profiler_handler = _profiler.forThisThread();
+        [[maybe_unused]] auto profilerHandler = _profiler.forThisThread();
 
         std::vector<std::shared_ptr<BlockModel>> localBlockList = std::move(resumedBlocks);
         if (localBlockList.empty()) {
@@ -1330,7 +1330,7 @@ protected:
         auto                  activeState        = this->state();
         bool                  endedTheRun        = false;
         do {
-            [[maybe_unused]] auto pe = profiler_handler->startCompleteEvent("scheduler_base.work");
+            [[maybe_unused]] auto pe = profilerHandler->startCompleteEvent("scheduler_base.work");
             if constexpr (blocksWhenIdle(executionPolicy())) {
                 // optionally tracking progress and block if there is none
                 currentProgress = progress->value();
@@ -2237,9 +2237,9 @@ protected:
                 // We need to remove zombieRaw from jobLists as well, in case Scheduler ever goes to INITIALIZED again.
                 std::lock_guard lock(_executionOrderMutex);
                 for (auto& jobList : *this->_executionOrder) {
-                    auto job_it = std::remove(jobList.begin(), jobList.end(), zombieRaw);
-                    if (job_it != jobList.end()) {
-                        jobList.erase(job_it, jobList.end());
+                    auto jobIt = std::remove(jobList.begin(), jobList.end(), zombieRaw);
+                    if (jobIt != jobList.end()) {
+                        jobList.erase(jobIt, jobList.end());
                         break;
                     }
                 }
@@ -2582,28 +2582,28 @@ struct Simple : SchedulerBase<Simple<execution, TProfiler>, execution, TProfiler
         const gr::Graph   flatGraph = graph::flatten(*this->_graph);
         const std::size_t nBlocks   = flatGraph.blocks().size();
 
-        std::size_t n_batches = 1UZ;
+        std::size_t nBatches = 1UZ;
         switch (this->executionPolicy()) {
         case ExecutionPolicy::singleThreaded:
         case ExecutionPolicy::singleThreadedBlocking:
         case ExecutionPolicy::externalStep: break; // single job list; the application drives step()
         case ExecutionPolicy::multiThreaded:
-        case ExecutionPolicy::multiThreadedBlocking: n_batches = std::max(std::min(this->availableThreadCount(), nBlocks), 1UZ); break; // an empty graph keeps one worker for messages and its first block
+        case ExecutionPolicy::multiThreadedBlocking: nBatches = std::max(std::min(this->availableThreadCount(), nBlocks), 1UZ); break; // an empty graph keeps one worker for messages and its first block
         default:;
         }
 
         std::lock_guard lock(this->_executionOrderMutex);
         std::lock_guard guard(this->_adoptionBlocksMutex);
         this->_adoptionBlocks.clear();
-        this->_adoptionBlocks.resize(n_batches);
-        this->_exitedRunners.assign(n_batches, false);
+        this->_adoptionBlocks.resize(nBatches);
+        this->_exitedRunners.assign(nBatches, false);
         this->_executionOrder->clear();
-        this->_executionOrder->reserve(n_batches);
-        for (std::size_t i = 0; i < n_batches; i++) {
+        this->_executionOrder->reserve(nBatches);
+        for (std::size_t i = 0; i < nBatches; i++) {
             // create job-set for thread
             auto& job = this->_executionOrder->emplace_back(std::vector<std::shared_ptr<BlockModel>>());
-            job.reserve(nBlocks / n_batches + 1);
-            for (std::size_t j = i; j < nBlocks; j += n_batches) {
+            job.reserve(nBlocks / nBatches + 1);
+            for (std::size_t j = i; j < nBlocks; j += nBatches) {
                 job.push_back(flatGraph.blocks()[j]);
             }
         }
@@ -2614,11 +2614,11 @@ struct Simple : SchedulerBase<Simple<execution, TProfiler>, execution, TProfiler
 };
 
 namespace detail {
-inline JobLists batchBlocks(const std::vector<std::shared_ptr<BlockModel>>& blocks, std::size_t n_batches) {
-    JobLists result(n_batches);
-    for (std::size_t batch = 0UZ; batch < n_batches; ++batch) {
-        result[batch].reserve(blocks.size() / n_batches + 1UZ);
-        for (std::size_t i = batch; i < blocks.size(); i += n_batches) {
+inline JobLists batchBlocks(const std::vector<std::shared_ptr<BlockModel>>& blocks, std::size_t nBatches) {
+    JobLists result(nBatches);
+    for (std::size_t batch = 0UZ; batch < nBatches; ++batch) {
+        result[batch].reserve(blocks.size() / nBatches + 1UZ);
+        for (std::size_t i = batch; i < blocks.size(); i += nBatches) {
             result[batch].push_back(blocks[i]);
         }
     }
@@ -2701,14 +2701,14 @@ struct BreadthFirst : SchedulerBase<BreadthFirst<execution, TProfiler>, executio
             }
         }
 
-        const std::size_t n_batches = usesThreadPool(execution) ? std::max(std::min(this->availableThreadCount(), blockList.size()), 1UZ) : 1UZ;
+        const std::size_t nBatches = usesThreadPool(execution) ? std::max(std::min(this->availableThreadCount(), blockList.size()), 1UZ) : 1UZ;
 
         std::lock_guard lock(this->_executionOrderMutex);
         std::lock_guard guard(this->_adoptionBlocksMutex);
         this->_adoptionBlocks.clear();
-        this->_adoptionBlocks.resize(n_batches);
-        this->_exitedRunners.assign(n_batches, false);
-        *this->_executionOrder = detail::batchBlocks(blockList, n_batches);
+        this->_adoptionBlocks.resize(nBatches);
+        this->_exitedRunners.assign(nBatches, false);
+        *this->_executionOrder = detail::batchBlocks(blockList, nBatches);
     }
 
     // repopulate _executionOrder when restarting the graph because our graph contents may have changed while stopped
@@ -2770,14 +2770,14 @@ struct DepthFirst : SchedulerBase<DepthFirst<execution, TProfiler>, execution, T
             dfs(src);
         }
 
-        const std::size_t n_batches = usesThreadPool(execution) ? std::max(std::min(this->availableThreadCount(), blockList.size()), 1UZ) : 1UZ;
+        const std::size_t nBatches = usesThreadPool(execution) ? std::max(std::min(this->availableThreadCount(), blockList.size()), 1UZ) : 1UZ;
 
         std::lock_guard lock(this->_executionOrderMutex);
         std::lock_guard guard(this->_adoptionBlocksMutex);
         this->_adoptionBlocks.clear();
-        this->_adoptionBlocks.resize(n_batches);
-        this->_exitedRunners.assign(n_batches, false);
-        *this->_executionOrder = detail::batchBlocks(blockList, n_batches);
+        this->_adoptionBlocks.resize(nBatches);
+        this->_exitedRunners.assign(nBatches, false);
+        *this->_executionOrder = detail::batchBlocks(blockList, nBatches);
     }
 
     // repopulate _executionOrder when restarting the graph because our graph contents may have changed while stopped

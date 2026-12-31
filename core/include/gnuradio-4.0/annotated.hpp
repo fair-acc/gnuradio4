@@ -20,9 +20,9 @@ namespace gr {
  * @brief a template wrapping structure, which holds a static documentation (e.g. mark down) string as its value.
  * It's used as a trait class to annotate other template classes (e.g. blocks or fields).
  */
-template<gr::meta::fixed_string doc_string>
+template<gr::meta::fixed_string docString>
 struct Doc {
-    static constexpr gr::meta::fixed_string value = doc_string;
+    static constexpr gr::meta::fixed_string value = docString;
 };
 
 using EmptyDoc = Doc<"">; // nomen-est-omen
@@ -40,9 +40,9 @@ concept Documentation = is_doc<T>::value;
  * @brief Unit is a template structure, which holds a static physical-unit (i.e. SI unit) string as its value.
  * It's used as a trait class to annotate other template classes (e.g. blocks or fields).
  */
-template<gr::meta::fixed_string doc_string>
+template<gr::meta::fixed_string docString>
 struct Unit {
-    static constexpr gr::meta::fixed_string value = doc_string;
+    static constexpr gr::meta::fixed_string value = docString;
 };
 
 using EmptyUnit = Unit<"">; // nomen-est-omen
@@ -237,13 +237,13 @@ namespace gr {
 /**
  * @brief Annotates block, indicating that it is drawable and provides a  mandatory `void draw()` method.
  *
- * @tparam category_ ui category where it
- * @tparam toolkit_ specifies the applicable UI toolkit (e.g. 'console', 'ImGui', 'Qt', etc.)
+ * @tparam category ui category where it
+ * @tparam toolkit specifies the applicable UI toolkit (e.g. 'console', 'ImGui', 'Qt', etc.)
  */
-template<UICategory category_, gr::meta::fixed_string toolkit_ = "">
+template<UICategory category, gr::meta::fixed_string toolkit = "">
 struct Drawable {
-    static constexpr UICategory             kCategory = category_;
-    static constexpr gr::meta::fixed_string kToolkit  = toolkit_;
+    static constexpr UICategory             kCategory = category;
+    static constexpr gr::meta::fixed_string kToolkit  = toolkit;
 };
 
 template<typename T>
@@ -471,7 +471,7 @@ static_assert(Limit<EmptyLimit>);
  * converts to and from T, and `validate_and_set` rejects a value outside its `Limits`.
  * A setting that carries a DefaultTag is declared through its alias: `gr::SampleRate sample_rate;`.
  */
-template<typename T, gr::meta::fixed_string description_ = "", typename... Arguments>
+template<typename T, gr::meta::fixed_string descriptionText = "", typename... Arguments>
 struct Annotated {
     using value_type = T;
     using LimitType  = typename gr::meta::typelist<Arguments...>::template find_or_default<is_limits, EmptyLimit>;
@@ -546,7 +546,7 @@ struct Annotated {
     }
 
     // meta-information
-    inline static constexpr std::string_view description() noexcept { return std::string_view{description_}; }
+    inline static constexpr std::string_view description() noexcept { return std::string_view{descriptionText}; }
 
     inline static constexpr std::string_view documentation() noexcept {
         using Documentation = typename gr::meta::typelist<Arguments...>::template find_or_default<is_doc, EmptyDoc>;

@@ -101,9 +101,9 @@ const boost::ut::suite<"New connection API tests"> connection_api_tests = [] {
     };
 
     "a bus wires the same however its edges are ordered"_test = [] {
-        constexpr std::array<std::array<int, 3>, 6> edgeOrders{{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}};
+        constexpr std::array<std::array<int, 3>, 6> kEdgeOrders{{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}};
 
-        for (const auto& order : edgeOrders) {
+        for (const auto& order : kEdgeOrders) {
             Graph graph;
             auto& a = graph.emplaceBlock<EventEmitter>();
             auto& b = graph.emplaceBlock<EventEmitter>();
@@ -1285,7 +1285,7 @@ bool hasEdge(const gr::Graph& graph, const gr::BlockModel* sourceBlock, std::opt
         return edge.sourceBlock().get() == sourceBlock && edge.destinationBlock().get() == destinationBlock && portMatches(edge.sourcePortDefinition(), sourcePortName) && portMatches(edge.destinationPortDefinition(), destinationPortName);
     });
 }
-constexpr std::optional<std::string_view> anyPortName; // matches any name
+constexpr std::optional<std::string_view> kAnyPortName; // matches any name
 
 void testGroupSingleMiddleBlock(std::string_view subGraphType) {
     using namespace boost::ut;
@@ -1330,8 +1330,8 @@ void testGroupSingleMiddleBlock(std::string_view subGraphType) {
     expect(subGraph->dynamicOutputPort(PortDefinition(exportedOut)).has_value());
 
     expect(eq(graph.edges().size(), 2UZ));
-    expect(hasEdge(graph, srcModel.get(), anyPortName, subGraph.get(), exportedIn)) << "src connects to the exported input port";
-    expect(hasEdge(graph, subGraph.get(), exportedOut, sinkModel.get(), anyPortName)) << "exported output port connects to the sink";
+    expect(hasEdge(graph, srcModel.get(), kAnyPortName, subGraph.get(), exportedIn)) << "src connects to the exported input port";
+    expect(hasEdge(graph, subGraph.get(), exportedOut, sinkModel.get(), kAnyPortName)) << "exported output port connects to the sink";
 
     expect(graph.connectPendingEdges());
     expect(std::ranges::all_of(graph.edges(), [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; }));
@@ -1391,10 +1391,10 @@ void testGroupNonAdjacentBlocks(std::string_view subGraphType) {
     expect(subGraph->dynamicOutputPort(PortDefinition(exportedOut2)).has_value());
 
     expect(eq(graph.edges().size(), 4UZ));
-    expect(hasEdge(graph, srcModel.get(), anyPortName, subGraph.get(), exportedIn2)) << "source connects to the exported input port of block 2";
-    expect(hasEdge(graph, subGraph.get(), exportedOut2, copy3Model.get(), anyPortName)) << "exported output port of block 2 connects to block 3";
-    expect(hasEdge(graph, copy3Model.get(), anyPortName, subGraph.get(), exportedIn4)) << "block 3 connects to the exported input port of block 4";
-    expect(hasEdge(graph, subGraph.get(), exportedOut4, sinkModel.get(), anyPortName)) << "exported output port of block 4 connects to the sink";
+    expect(hasEdge(graph, srcModel.get(), kAnyPortName, subGraph.get(), exportedIn2)) << "source connects to the exported input port of block 2";
+    expect(hasEdge(graph, subGraph.get(), exportedOut2, copy3Model.get(), kAnyPortName)) << "exported output port of block 2 connects to block 3";
+    expect(hasEdge(graph, copy3Model.get(), kAnyPortName, subGraph.get(), exportedIn4)) << "block 3 connects to the exported input port of block 4";
+    expect(hasEdge(graph, subGraph.get(), exportedOut4, sinkModel.get(), kAnyPortName)) << "exported output port of block 4 connects to the sink";
 
     expect(graph.connectPendingEdges());
     expect(std::ranges::all_of(graph.edges(), [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; }));
@@ -1590,7 +1590,7 @@ const boost::ut::suite<"Graph::groupBlocks"> _groupBlocks = [] {
             const std::string                  in       = exportedPortName(subGraph->exportedInputPorts(), copy.unique_name.value(), "in");
             const std::string                  out      = exportedPortName(subGraph->exportedOutputPorts(), copy.unique_name.value(), "out");
             expect(subGraph->graph() != nullptr && subGraph->asSchedulerModel() == nullptr && subGraph->typeName() == "gr::Graph");
-            return Grouping{subGraph->asSchedulerModel() != nullptr, graph.blocks().size(), graph.edges().size(), subGraph->blocks().size(), subGraph->edges().size(), subGraph->dynamicPortsSize(PortDirection::INPUT), subGraph->dynamicPortsSize(PortDirection::OUTPUT), in.substr(in.rfind('.') + 1UZ), out.substr(out.rfind('.') + 1UZ), hasEdge(graph, srcModel.get(), anyPortName, subGraph.get(), in), hasEdge(graph, subGraph.get(), out, sinkModel.get(), anyPortName)};
+            return Grouping{subGraph->asSchedulerModel() != nullptr, graph.blocks().size(), graph.edges().size(), subGraph->blocks().size(), subGraph->edges().size(), subGraph->dynamicPortsSize(PortDirection::INPUT), subGraph->dynamicPortsSize(PortDirection::OUTPUT), in.substr(in.rfind('.') + 1UZ), out.substr(out.rfind('.') + 1UZ), hasEdge(graph, srcModel.get(), kAnyPortName, subGraph.get(), in), hasEdge(graph, subGraph.get(), out, sinkModel.get(), kAnyPortName)};
         };
 
         gr::BlockRegistry registry;
@@ -1663,10 +1663,10 @@ void testUngroupIsInverseOfGroup(std::string_view subGraphType) {
     const auto sinkModel  = graph::findBlock(graph, sink).value();
 
     expect(eq(graph.edges().size(), 4UZ));
-    expect(hasEdge(graph, srcModel.get(), anyPortName, copy2Model.get(), "in")) << "boundary edge into the group is restored";
-    expect(hasEdge(graph, copy2Model.get(), anyPortName, copy3Model.get(), anyPortName)) << "edge internal to the group is restored";
-    expect(hasEdge(graph, copy3Model.get(), anyPortName, copy4Model.get(), anyPortName)) << "edge internal to the group is restored";
-    expect(hasEdge(graph, copy4Model.get(), "out", sinkModel.get(), anyPortName)) << "boundary edge out of the group is restored";
+    expect(hasEdge(graph, srcModel.get(), kAnyPortName, copy2Model.get(), "in")) << "boundary edge into the group is restored";
+    expect(hasEdge(graph, copy2Model.get(), kAnyPortName, copy3Model.get(), kAnyPortName)) << "edge internal to the group is restored";
+    expect(hasEdge(graph, copy3Model.get(), kAnyPortName, copy4Model.get(), kAnyPortName)) << "edge internal to the group is restored";
+    expect(hasEdge(graph, copy4Model.get(), "out", sinkModel.get(), kAnyPortName)) << "boundary edge out of the group is restored";
 
     expect(graph.connectPendingEdges());
     expect(std::ranges::all_of(graph.edges(), [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; }));
@@ -1731,8 +1731,8 @@ const boost::ut::suite<"Graph::ungroupBlocks"> _ungroupBlocks = [] {
         expect(eq(graph.edges().size(), 2UZ));
         expect(hasEdge(graph, src1Model.get(), "out", sink1Model.get(), "in")) << "the port exported as 'sink1_in' resolves to the input of the first sink";
         expect(hasEdge(graph, src2Model.get(), "out", sink2Model.get(), "in")) << "the port exported as 'sink2_in' resolves to the input of the second sink";
-        expect(!hasEdge(graph, src1Model.get(), anyPortName, sink2Model.get(), anyPortName)) << "sources are not cross-connected";
-        expect(!hasEdge(graph, src2Model.get(), anyPortName, sink1Model.get(), anyPortName)) << "sources are not cross-connected";
+        expect(!hasEdge(graph, src1Model.get(), kAnyPortName, sink2Model.get(), kAnyPortName)) << "sources are not cross-connected";
+        expect(!hasEdge(graph, src2Model.get(), kAnyPortName, sink1Model.get(), kAnyPortName)) << "sources are not cross-connected";
 
         expect(graph.connectPendingEdges());
         expect(std::ranges::all_of(graph.edges(), [](const Edge& edge) { return edge.state() == Edge::EdgeState::Connected; }));
@@ -1757,7 +1757,7 @@ const boost::ut::suite<"Graph::ungroupBlocks"> _ungroupBlocks = [] {
 
         expect(eq(graph.blocks().size(), 2UZ));
         expect(eq(graph.edges().size(), 1UZ)) << "the edge between the subgraph's blocks moves into the root graph" << fatal;
-        expect(hasEdge(graph, copy1Model.get(), anyPortName, copy2Model.get(), anyPortName)) << "the internal edge still connects the same blocks";
+        expect(hasEdge(graph, copy1Model.get(), kAnyPortName, copy2Model.get(), kAnyPortName)) << "the internal edge still connects the same blocks";
         expect(eq(subGraph->edges().size(), 0UZ));
 
         expect(graph.connectPendingEdges());

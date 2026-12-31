@@ -103,10 +103,10 @@ GR_REGISTER_BLOCK("gr::blocks::math::MultiplyConst", gr::blocks::math::ConstOp, 
 GR_REGISTER_BLOCK("gr::blocks::math::DivideConst", gr::blocks::math::ConstOp, ([T], std::divides<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, std::complex<float>, std::complex<double> ])
 GR_REGISTER_BLOCK("gr::blocks::math::AndConst", gr::blocks::math::ConstOp, ([T], std::bit_and<[T]>), [ uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t ])
 
-template<typename T, typename op>
-struct ConstOp : Block<ConstOp<T, op>> {
+template<typename T, typename Op>
+struct ConstOp : Block<ConstOp<T, Op>> {
     using Description = Doc<"@brief applies `op` to each sample and `value`: AddConst, SubtractConst, MultiplyConst, DivideConst and AndConst (GR3: And Const) are its registered forms">;
-    using Icon        = typename ElementwiseIcon<op>::type;
+    using Icon        = typename ElementwiseIcon<Op>::type;
 
     PortIn<T>  in{};
     PortOut<T> out{};
@@ -117,9 +117,9 @@ struct ConstOp : Block<ConstOp<T, op>> {
     template<gr::meta::t_or_simd<T> V>
     [[nodiscard]] constexpr V processOne(const V& a) const noexcept {
         if constexpr (gr::meta::any_simd<V, T>) {
-            return typename detail::Transparent<op>::type{}(a, value);
+            return typename detail::Transparent<Op>::type{}(a, value);
         } else {
-            return op{}(a, value);
+            return Op{}(a, value);
         }
     }
 };
@@ -212,13 +212,13 @@ struct ReduceIcon<Minimum<T>> {
     using type = gr::BlockIcon<gr::glyph::kMinimum>;
 };
 
-template<typename T, typename op>
+template<typename T, typename Op>
 requires gr::arithmetic_or_complex_like<gr::meta::fundamental_base_value_type_t<T>>
-struct ReduceOp : Block<ReduceOp<T, op>> {
+struct ReduceOp : Block<ReduceOp<T, Op>> {
     using Description = Doc<R""(@brief folds its inputs sample by sample with `op`: `out = op(op(in#0, in#1), in#2) …`; `in` holds two inputs unless set, or grown by an edge to a port past its end.
 
 Add, Subtract, Multiply, Divide, And, Or, Xor, Max (GR3: Max) and Min (GR3: Min) are its registered forms.)"">;
-    using Icon        = typename ReduceIcon<op>::type;
+    using Icon        = typename ReduceIcon<Op>::type;
 
     std::vector<PortIn<T>> in = std::vector<PortIn<T>>(2UZ);
     PortOut<T>             out;
@@ -231,7 +231,7 @@ Add, Subtract, Multiply, Divide, And, Or, Xor, Max (GR3: Max) and Min (GR3: Min)
     gr::work::Status processBulk(const std::span<TInSpan>& ins, gr::OutputSpanLike auto& sout) const {
         std::copy(ins[0].begin(), ins[0].end(), sout.begin());
         for (std::size_t n = 1; n < ins.size(); n++) {
-            std::transform(sout.begin(), sout.end(), ins[n].begin(), sout.begin(), op{});
+            std::transform(sout.begin(), sout.end(), ins[n].begin(), sout.begin(), Op{});
         }
         return gr::work::Status::OK;
     }
@@ -246,9 +246,9 @@ using Multiply = ReduceOp<T, std::multiplies<T>>;
 template<typename T>
 using Divide = ReduceOp<T, std::divides<T>>;
 
-template<typename T, typename op>
+template<typename T, typename Op>
 requires(gr::arithmetic_or_complex_like<T> || gr::UncertainValueLike<T>)
-struct PairOp : Block<PairOp<T, op>> {
+struct PairOp : Block<PairOp<T, Op>> {
     using Description = Doc<R""(@brief combines two streams sample by sample.
 
 The two-port form of Add/Subtract/Multiply/Divide, plus:
@@ -258,7 +258,7 @@ The two-port form of Add/Subtract/Multiply/Divide, plus:
 
 It fixes the number of inputs at two, which is what lets it run per-sample on an accelerator: a port count that is only known at run time cannot be handed to a kernel.
 )"">;
-    using Icon        = typename ReduceIcon<op>::type;
+    using Icon        = typename ReduceIcon<Op>::type;
 
     PortIn<T>  in0;
     PortIn<T>  in1;
@@ -266,7 +266,7 @@ It fixes the number of inputs at two, which is what lets it run per-sample on an
 
     GR_MAKE_REFLECTABLE(PairOp, in0, in1, out);
 
-    [[nodiscard]] constexpr T processOne(T a, T b) const noexcept { return op{}(a, b); }
+    [[nodiscard]] constexpr T processOne(T a, T b) const noexcept { return Op{}(a, b); }
 };
 
 template<typename T>

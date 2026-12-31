@@ -18,15 +18,15 @@ using namespace std::string_literals; // "..."s used in template bodies; no long
 using T          = float;
 using TestMarker = benchmark::MarkerMap<"first-out", "last-out", "first-in", "last-in">;
 
-inline constexpr std::size_t N_ITER        = 10;
-inline constexpr gr::Size_t  N_SAMPLES     = gr::util::round_up(1'000'000, 1024);
-inline constexpr std::size_t N_NODES       = 10;                                // the larger, the more pronounced the latency for non-critical-path aware scheduler
-inline constexpr gr::Size_t  N_BUFFER_SIZE = gr::util::round_up(200'000, 1024); // the larger, the more pronounced the latency for non-critical-path aware scheduler
+inline constexpr std::size_t kNIter       = 10;
+inline constexpr gr::Size_t  kNSamples    = gr::util::round_up(1'000'000, 1024);
+inline constexpr std::size_t kNNodes      = 10;                                // the larger, the more pronounced the latency for non-critical-path aware scheduler
+inline constexpr gr::Size_t  kNBufferSize = gr::util::round_up(200'000, 1024); // the larger, the more pronounced the latency for non-critical-path aware scheduler
 
-inline static TestMarker* _testMarker;
+inline static TestMarker* activeTestMarker;
 
 template<typename T, typename Sink, typename Source>
-void create_cascade(gr::Graph& testGraph, Sink& src, Source& sink, std::size_t depth = 1) {
+void createCascade(gr::Graph& testGraph, Sink& src, Source& sink, std::size_t depth = 1) {
     using namespace boost::ut;
     using namespace benchmark;
     using namespace gr::blocks::math;
@@ -40,48 +40,48 @@ void create_cascade(gr::Graph& testGraph, Sink& src, Source& sink, std::size_t d
 
     for (std::size_t i = 0; i < mult1.size(); i++) {
         if (i == 0) {
-            expect(testGraph.connect(src, "out"s, *mult1[i], "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+            expect(testGraph.connect(src, "out"s, *mult1[i], "in"s, {.minBufferSize = kNBufferSize}).has_value());
         } else {
-            expect(testGraph.connect(*mult2[i - 1], "out"s, *mult1[i], "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+            expect(testGraph.connect(*mult2[i - 1], "out"s, *mult1[i], "in"s, {.minBufferSize = kNBufferSize}).has_value());
         }
-        expect(testGraph.connect(*mult1[i], "out"s, *mult2[i], "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(testGraph.connect(*mult1[i], "out"s, *mult2[i], "in"s, {.minBufferSize = kNBufferSize}).has_value());
     }
-    expect(testGraph.connect(*mult2[mult2.size() - 1], "out"s, sink, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+    expect(testGraph.connect(*mult2[mult2.size() - 1], "out"s, sink, "in"s, {.minBufferSize = kNBufferSize}).has_value());
 }
 
 template<typename T>
-gr::Graph test_graph_linear(std::size_t depth = 1) {
+gr::Graph testGraphLinear(std::size_t depth = 1) {
     gr::Graph testGraph;
 
-    auto& src  = testGraph.emplaceBlock<gr::testing::ConstantSource<T>>({{"n_samples_max", N_SAMPLES}});
+    auto& src  = testGraph.emplaceBlock<gr::testing::ConstantSource<T>>({{"n_samples_max", kNSamples}});
     auto& sink = testGraph.emplaceBlock<gr::testing::NullSink<T>>();
 
-    create_cascade<T>(testGraph, src, sink, depth);
+    createCascade<T>(testGraph, src, sink, depth);
 
     return testGraph;
 }
 
 template<typename T>
-gr::Graph test_graph_bifurcated(std::size_t depth = 1) {
+gr::Graph testGraphBifurcated(std::size_t depth = 1) {
     using namespace boost::ut;
     using namespace benchmark;
     gr::Graph testGraph;
 
-    auto& src   = testGraph.emplaceBlock<gr::testing::ConstantSource<T>>({{"n_samples_max", N_SAMPLES}});
+    auto& src   = testGraph.emplaceBlock<gr::testing::ConstantSource<T>>({{"n_samples_max", kNSamples}});
     auto& sink1 = testGraph.emplaceBlock<gr::testing::NullSink<T>>();
     auto& sink2 = testGraph.emplaceBlock<gr::testing::NullSink<T>>();
 
-    create_cascade<T>(testGraph, src, sink1, depth);
-    create_cascade<T>(testGraph, src, sink2, depth);
+    createCascade<T>(testGraph, src, sink1, depth);
+    createCascade<T>(testGraph, src, sink2, depth);
 
     return testGraph;
 }
 
-void exec_bm(auto& scheduler, const std::string& test_case, [[maybe_unused]] TestMarker& testMarker, std::source_location srcLoc = std::source_location::current()) {
+void execBm(auto& scheduler, const std::string& testCase, [[maybe_unused]] TestMarker& testMarker, std::source_location srcLoc = std::source_location::current()) {
     using namespace benchmark;
-    _testMarker    = &testMarker;
-    const auto res = scheduler.runAndWait();
-    boost::ut::expect(res.has_value(), srcLoc) << [&] { return std::format("scheduler failure for test-case: {}\n    - error: {}", test_case, res.error()); } << boost::ut::fatal;
+    activeTestMarker = &testMarker;
+    const auto res   = scheduler.runAndWait();
+    boost::ut::expect(res.has_value(), srcLoc) << [&] { return std::format("scheduler failure for test-case: {}\n    - error: {}", testCase, res.error()); } << boost::ut::fatal;
 }
 
 [[maybe_unused]] inline const boost::ut::suite<"basic scheduler tests"> scheduler_tests = [] {
@@ -99,58 +99,58 @@ void exec_bm(auto& scheduler, const std::string& test_case, [[maybe_unused]] Tes
     TestMarker marker;
 
     gr::scheduler::Simple<> sched1;
-    if (auto ret = sched1.exchange(test_graph_linear<T>(2 * N_NODES)); !ret) {
+    if (auto ret = sched1.exchange(testGraphLinear<T>(2 * kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "linear graph - simple scheduler"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched1, &marker]() { exec_bm(sched1, "linear-graph simple-sched", marker); };
+    "linear graph - simple scheduler"_benchmark.repeat<kNIter>(kNSamples) = [&sched1, &marker]() { execBm(sched1, "linear-graph simple-sched", marker); };
 
     gr::scheduler::BreadthFirst<> sched2;
-    if (auto ret = sched2.exchange(test_graph_linear<T>(2 * N_NODES)); !ret) {
+    if (auto ret = sched2.exchange(testGraphLinear<T>(2 * kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "linear graph - BFS scheduler"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched2, &marker]() { exec_bm(sched2, "linear-graph BFS-sched", marker); };
+    "linear graph - BFS scheduler"_benchmark.repeat<kNIter>(kNSamples) = [&sched2, &marker]() { execBm(sched2, "linear-graph BFS-sched", marker); };
 
     gr::scheduler::Simple<> sched3;
-    if (auto ret = sched3.exchange(test_graph_bifurcated<T>(N_NODES)); !ret) {
+    if (auto ret = sched3.exchange(testGraphBifurcated<T>(kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "bifurcated graph - simple scheduler"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched3, &marker]() { exec_bm(sched3, "bifurcated-graph simple-sched", marker); };
+    "bifurcated graph - simple scheduler"_benchmark.repeat<kNIter>(kNSamples) = [&sched3, &marker]() { execBm(sched3, "bifurcated-graph simple-sched", marker); };
 
     gr::scheduler::BreadthFirst<> sched4;
-    if (auto ret = sched4.exchange(test_graph_bifurcated<T>(N_NODES)); !ret) {
+    if (auto ret = sched4.exchange(testGraphBifurcated<T>(kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "bifurcated graph - BFS scheduler"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched4, &marker]() { exec_bm(sched4, "bifurcated-graph BFS-sched", marker); };
+    "bifurcated graph - BFS scheduler"_benchmark.repeat<kNIter>(kNSamples) = [&sched4, &marker]() { execBm(sched4, "bifurcated-graph BFS-sched", marker); };
 
-    gr::scheduler::Simple<multiThreaded> sched1_mt;
-    if (auto ret = sched1_mt.exchange(test_graph_linear<T>(2 * N_NODES)); !ret) {
+    gr::scheduler::Simple<multiThreaded> sched1Mt;
+    if (auto ret = sched1Mt.exchange(testGraphLinear<T>(2 * kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "linear graph - simple scheduler (multi-threaded)"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched1_mt, &marker]() { exec_bm(sched1_mt, "linear-graph simple-sched (multi-threaded)", marker); };
+    "linear graph - simple scheduler (multi-threaded)"_benchmark.repeat<kNIter>(kNSamples) = [&sched1Mt, &marker]() { execBm(sched1Mt, "linear-graph simple-sched (multi-threaded)", marker); };
 
-    gr::scheduler::BreadthFirst<multiThreaded> sched2_mt;
-    if (auto ret = sched2_mt.exchange(test_graph_linear<T>(2 * N_NODES)); !ret) {
+    gr::scheduler::BreadthFirst<multiThreaded> sched2Mt;
+    if (auto ret = sched2Mt.exchange(testGraphLinear<T>(2 * kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "linear graph - BFS scheduler (multi-threaded)"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched2_mt, &marker]() { exec_bm(sched2_mt, "linear-graph BFS-sched (multi-threaded)", marker); };
+    "linear graph - BFS scheduler (multi-threaded)"_benchmark.repeat<kNIter>(kNSamples) = [&sched2Mt, &marker]() { execBm(sched2Mt, "linear-graph BFS-sched (multi-threaded)", marker); };
 
-    gr::scheduler::Simple<multiThreaded> sched3_mt;
-    if (auto ret = sched3_mt.exchange(test_graph_bifurcated<T>(N_NODES)); !ret) {
+    gr::scheduler::Simple<multiThreaded> sched3Mt;
+    if (auto ret = sched3Mt.exchange(testGraphBifurcated<T>(kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "bifurcated graph - simple scheduler (multi-threaded)"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched3_mt, &marker]() { exec_bm(sched3_mt, "bifurcated-graph simple-sched (multi-threaded)", marker); };
+    "bifurcated graph - simple scheduler (multi-threaded)"_benchmark.repeat<kNIter>(kNSamples) = [&sched3Mt, &marker]() { execBm(sched3Mt, "bifurcated-graph simple-sched (multi-threaded)", marker); };
 
-    gr::scheduler::BreadthFirst<multiThreaded> sched4_mt;
-    if (auto ret = sched4_mt.exchange(test_graph_bifurcated<T>(N_NODES)); !ret) {
+    gr::scheduler::BreadthFirst<multiThreaded> sched4Mt;
+    if (auto ret = sched4Mt.exchange(testGraphBifurcated<T>(kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "bifurcated graph - BFS scheduler (multi-threaded)"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched4_mt, &marker]() { exec_bm(sched4_mt, "bifurcated-graph BFS-sched (multi-threaded)", marker); };
+    "bifurcated graph - BFS scheduler (multi-threaded)"_benchmark.repeat<kNIter>(kNSamples) = [&sched4Mt, &marker]() { execBm(sched4Mt, "bifurcated-graph BFS-sched (multi-threaded)", marker); };
 
-    gr::scheduler::BreadthFirst<multiThreaded, Profiler> sched4_mt_prof;
-    if (auto ret = sched4_mt_prof.exchange(test_graph_bifurcated<T>(N_NODES)); !ret) {
+    gr::scheduler::BreadthFirst<multiThreaded, Profiler> sched4MtProf;
+    if (auto ret = sched4MtProf.exchange(testGraphBifurcated<T>(kNNodes)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    "bifurcated graph - BFS scheduler (multi-threaded) with profiling"_benchmark.repeat<N_ITER>(N_SAMPLES) = [&sched4_mt_prof, &marker]() { exec_bm(sched4_mt_prof, "bifurcated-graph BFS-sched (multi-threaded) with profiling", marker); };
+    "bifurcated graph - BFS scheduler (multi-threaded) with profiling"_benchmark.repeat<kNIter>(kNSamples) = [&sched4MtProf, &marker]() { execBm(sched4MtProf, "bifurcated-graph BFS-sched (multi-threaded) with profiling", marker); };
 
     ::benchmark::results::add_separator();
 };
@@ -158,17 +158,17 @@ void exec_bm(auto& scheduler, const std::string& test_case, [[maybe_unused]] Tes
 template<typename T>
 auto& createSource(gr::Graph& graph) {
     using namespace gr::testing;
-    auto& src = graph.emplaceBlock<TagSource<T, ProcessFunction::USE_PROCESS_BULK>>({{"name", "source"}, {"n_samples_max", N_SAMPLES}});
+    auto& src = graph.emplaceBlock<TagSource<T, ProcessFunction::USE_PROCESS_BULK>>({{"name", "source"}, {"n_samples_max", kNSamples}});
     src._tags = {
         {0UZ, {{gr::tag::kTriggerName.key(), "first"}, {gr::tag::kTriggerTime.key(), static_cast<uint64_t>(0)}, {gr::tag::kTriggerOffset.key(), 0.f}}},             //
-        {(N_SAMPLES - 1UZ), {{gr::tag::kTriggerName.key(), "last"}, {gr::tag::kTriggerTime.key(), static_cast<uint64_t>(0)}, {gr::tag::kTriggerOffset.key(), 0.f}}} //
+        {(kNSamples - 1UZ), {{gr::tag::kTriggerName.key(), "last"}, {gr::tag::kTriggerTime.key(), static_cast<uint64_t>(0)}, {gr::tag::kTriggerOffset.key(), 0.f}}} //
     };
     src._tagCallback = [](const gr::Tag& tag) {
         std::string triggerName = gr::test::getValueOrFail<std::string>(tag.map.find_value(gr::tag::kTriggerName.key()).value());
         if (triggerName == "first") {
-            _testMarker->at<"first-out">().now();
+            activeTestMarker->at<"first-out">().now();
         } else if (triggerName == "last") {
-            _testMarker->at<"last-out">().now();
+            activeTestMarker->at<"last-out">().now();
         } else {
             throw gr::exception("unknown trigger name");
         }
@@ -187,9 +187,9 @@ auto& createSink(gr::Graph& graph, std::size_t idx = gr::meta::invalid_index, bo
     sink._tagCallback = [=](const gr::Tag& tag) {
         std::string triggerName = gr::test::getValueOrFail<std::string>(tag.map.find_value(gr::tag::kTriggerName.key()).value());
         if (triggerName == "first") {
-            _testMarker->at<"first-in">().now();
+            activeTestMarker->at<"first-in">().now();
         } else if (triggerName == "last") {
-            _testMarker->at<"last-in">().now();
+            activeTestMarker->at<"last-in">().now();
         } else {
             throw gr::exception("unknown trigger name");
         }
@@ -242,76 +242,76 @@ gr::Graph createInstrumentalisedGraph(GraphTopology topology = GraphTopology::LI
             std::string blockName = std::format("sim{}", depth - i);
             auto&       simBlock  = graph.emplaceBlock<SimCompute<T>>({{"name", blockName}});
             if (i == 0UZ) {
-                expect(graph.connect(simBlock, "out"s, sink, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+                expect(graph.connect(simBlock, "out"s, sink, "in"s, {.minBufferSize = kNBufferSize}).has_value());
             } else {
-                expect(graph.connect(simBlock, "out"s, *lastBlock, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+                expect(graph.connect(simBlock, "out"s, *lastBlock, "in"s, {.minBufferSize = kNBufferSize}).has_value());
             }
             lastBlock = &simBlock;
         }
         auto& src = createSource<T>(graph);
-        expect(graph.connect(src, "out"s, *lastBlock, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(src, "out"s, *lastBlock, "in"s, {.minBufferSize = kNBufferSize}).has_value());
     } break;
     case GraphTopology::FORKED: { // deliberately 4 sim blocks to mimic the total time of the linear test-case
         auto& src = createSource<T>(graph);
         // branch #1
         auto& simBlock1 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim1"}});
-        expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         // branch #2
         auto& simBlock2 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim2"}});
-        expect(graph.connect(src, "out"s, simBlock2, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(src, "out"s, simBlock2, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         auto& simBlock3 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim3"}});
-        expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         // merge branch #1 & #2
         auto& adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "adder"}, {"in", 2U}});
-        expect(graph.connect(simBlock1, "out"s, adder, "in#0"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
-        expect(graph.connect(simBlock3, "out"s, adder, "in#1"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock1, "out"s, adder, "in#0"s, {.minBufferSize = kNBufferSize}).has_value());
+        expect(graph.connect(simBlock3, "out"s, adder, "in#1"s, {.minBufferSize = kNBufferSize}).has_value());
 
         auto& simBlock4 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim4"}});
-        expect(graph.connect(adder, "out"s, simBlock4, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(adder, "out"s, simBlock4, "in"s, {.minBufferSize = kNBufferSize}).has_value());
 
         // final sink
         auto& sink = createSink<T>(graph);
-        expect(graph.connect(simBlock4, "out"s, sink, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock4, "out"s, sink, "in"s, {.minBufferSize = kNBufferSize}).has_value());
     } break;
     case GraphTopology::SPLIT: { // deliberately 4 sim blocks to mimic the total time of the linear test-case
         auto& src       = createSource<T>(graph);
         auto& simBlock1 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim1"}});
-        expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         auto& simBlock2 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim2"}});
-        expect(graph.connect(simBlock1, "out"s, simBlock2, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock1, "out"s, simBlock2, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         auto& simBlock3 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim3"}});
-        expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         auto& simBlock4 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim4"}});
-        expect(graph.connect(simBlock3, "out"s, simBlock4, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock3, "out"s, simBlock4, "in"s, {.minBufferSize = kNBufferSize}).has_value());
 
         auto& sink1 = createSink<T>(graph, 0UZ, false);
-        expect(graph.connect(simBlock2, "out"s, sink1, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock2, "out"s, sink1, "in"s, {.minBufferSize = kNBufferSize}).has_value());
         auto& sink2 = createSink<T>(graph, 1UZ, true);
-        expect(graph.connect(simBlock4, "out"s, sink2, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock4, "out"s, sink2, "in"s, {.minBufferSize = kNBufferSize}).has_value());
     } break;
-    case GraphTopology::FEEDBACK: {              // graph with feedback edge
-        constexpr float targetThroughput = 10e9; // 10 GS/s disables CPU rate limit for testing until further improved
-        auto&           src              = createSource<T>(graph);
-        auto&           simBlock1        = graph.emplaceBlock<SimCompute<T>>({{"name", "sim1"}, {"target_throughput", targetThroughput}});
-        expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
-        gr::property_map prop_auto{{"layout_pref", "auto"}};
-        auto&            adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "Σ"}, {"in", 2U}, {"ui_constraints", prop_auto}});
-        expect(graph.connect(simBlock1, "out"s, adder, "in#0"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
-        auto& simBlock2 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim2"}, {"target_throughput", targetThroughput}});
-        expect(graph.connect(adder, "out"s, simBlock2, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
-        auto& simBlock3 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim3"}, {"target_throughput", targetThroughput}});
-        expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
-        auto& simBlock4 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim4"}, {"target_throughput", targetThroughput}});
-        expect(graph.connect(simBlock3, "out"s, simBlock4, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+    case GraphTopology::FEEDBACK: {               // graph with feedback edge
+        constexpr float kTargetThroughput = 10e9; // 10 GS/s disables CPU rate limit for testing until further improved
+        auto&           src               = createSource<T>(graph);
+        auto&           simBlock1         = graph.emplaceBlock<SimCompute<T>>({{"name", "sim1"}, {"target_throughput", kTargetThroughput}});
+        expect(graph.connect(src, "out"s, simBlock1, "in"s, {.minBufferSize = kNBufferSize}).has_value());
+        gr::property_map propAuto{{"layout_pref", "auto"}};
+        auto&            adder = graph.emplaceBlock<gr::blocks::math::Add<T>>({{"name", "Σ"}, {"in", 2U}, {"ui_constraints", propAuto}});
+        expect(graph.connect(simBlock1, "out"s, adder, "in#0"s, {.minBufferSize = kNBufferSize}).has_value());
+        auto& simBlock2 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim2"}, {"target_throughput", kTargetThroughput}});
+        expect(graph.connect(adder, "out"s, simBlock2, "in"s, {.minBufferSize = kNBufferSize}).has_value());
+        auto& simBlock3 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim3"}, {"target_throughput", kTargetThroughput}});
+        expect(graph.connect(simBlock2, "out"s, simBlock3, "in"s, {.minBufferSize = kNBufferSize}).has_value());
+        auto& simBlock4 = graph.emplaceBlock<SimCompute<T>>({{"name", "sim4"}, {"target_throughput", kTargetThroughput}});
+        expect(graph.connect(simBlock3, "out"s, simBlock4, "in"s, {.minBufferSize = kNBufferSize}).has_value());
 
         // feedback edge
-        expect(graph.connect(simBlock4, "out"s, adder, "in#1"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock4, "out"s, adder, "in#1"s, {.minBufferSize = kNBufferSize}).has_value());
 
         auto& sink1 = createSink<T>(graph, gr::meta::invalid_index, false);
-        expect(graph.connect(simBlock3, "out"s, sink1, "in"s, {.minBufferSize = N_BUFFER_SIZE}).has_value());
+        expect(graph.connect(simBlock3, "out"s, sink1, "in"s, {.minBufferSize = kNBufferSize}).has_value());
     } break;
     default: {
-        create_cascade<T>(graph, createSource<T>(graph), createSink<T>(graph, 0UZ), 3UZ);
+        createCascade<T>(graph, createSource<T>(graph), createSink<T>(graph, 0UZ), 3UZ);
     }
     }
 
@@ -331,31 +331,31 @@ gr::Graph createInstrumentalisedGraph(GraphTopology topology = GraphTopology::LI
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
         printGraphTopology(simple.graph(), topology);
-        ::benchmark::benchmark(std::format("Simple scheduler - unlimited work - {}", topologyName)).repeat<N_ITER>(N_SAMPLES) = [&simple](TestMarker& marker) { exec_bm(simple, "test case #1", marker); };
+        ::benchmark::benchmark(std::format("Simple scheduler - unlimited work - {}", topologyName)).repeat<kNIter>(kNSamples) = [&simple](TestMarker& marker) { execBm(simple, "test case #1", marker); };
 
         gr::scheduler::DepthFirst depthFirstSched1;
         if (auto ret = depthFirstSched1.exchange(createInstrumentalisedGraph<T>(topology)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        ::benchmark::benchmark(std::format("DFS scheduler - unlimited work - {}", topologyName)).repeat<N_ITER>(N_SAMPLES) = [&depthFirstSched1](TestMarker& marker) { exec_bm(depthFirstSched1, "test case #1", marker); };
+        ::benchmark::benchmark(std::format("DFS scheduler - unlimited work - {}", topologyName)).repeat<kNIter>(kNSamples) = [&depthFirstSched1](TestMarker& marker) { execBm(depthFirstSched1, "test case #1", marker); };
 
         gr::scheduler::BreadthFirst breathFirstSched1;
         if (auto ret = breathFirstSched1.exchange(createInstrumentalisedGraph<T>(topology)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        ::benchmark::benchmark(std::format("BFS scheduler - unlimited work - {}", topologyName)).repeat<N_ITER>(N_SAMPLES) = [&breathFirstSched1](TestMarker& marker) { exec_bm(breathFirstSched1, "test case #2", marker); };
+        ::benchmark::benchmark(std::format("BFS scheduler - unlimited work - {}", topologyName)).repeat<kNIter>(kNSamples) = [&breathFirstSched1](TestMarker& marker) { execBm(breathFirstSched1, "test case #2", marker); };
 
         gr::scheduler::DepthFirst depthFirstSched2({{"max_work_items", 1024UZ}});
         if (auto ret = depthFirstSched2.exchange(createInstrumentalisedGraph<T>(topology)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        ::benchmark::benchmark(std::format("DFS scheduler - work limited to 1024 - {}", topologyName)).repeat<N_ITER>(N_SAMPLES) = [&depthFirstSched2](TestMarker& marker) { exec_bm(depthFirstSched2, "test case #2", marker); };
+        ::benchmark::benchmark(std::format("DFS scheduler - work limited to 1024 - {}", topologyName)).repeat<kNIter>(kNSamples) = [&depthFirstSched2](TestMarker& marker) { execBm(depthFirstSched2, "test case #2", marker); };
 
         gr::scheduler::BreadthFirst breathFirstSched2({{"max_work_items", 1024UZ}});
         if (auto ret = breathFirstSched2.exchange(createInstrumentalisedGraph<T>(topology)); !ret) {
             throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
         }
-        ::benchmark::benchmark(std::format("BFS scheduler - work limited to 1024 - {}", topologyName)).repeat<N_ITER>(N_SAMPLES) = [&breathFirstSched2](TestMarker& marker) { exec_bm(breathFirstSched2, "test case #2", marker); };
+        ::benchmark::benchmark(std::format("BFS scheduler - work limited to 1024 - {}", topologyName)).repeat<kNIter>(kNSamples) = [&breathFirstSched2](TestMarker& marker) { execBm(breathFirstSched2, "test case #2", marker); };
 
         ::benchmark::results::add_separator();
     } | std::vector{GraphTopology::LINEAR, GraphTopology::FORKED, GraphTopology::SPLIT, GraphTopology::FEEDBACK};

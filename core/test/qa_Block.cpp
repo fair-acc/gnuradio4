@@ -29,11 +29,11 @@
 
 #if !DISABLE_SIMD
 namespace gr::test {
-struct copy : public Block<copy> {
+struct Copy : public Block<Copy> {
     PortIn<float>  in;
     PortOut<float> out;
 
-    GR_MAKE_REFLECTABLE(copy, in, out);
+    GR_MAKE_REFLECTABLE(Copy, in, out);
 
 public:
     template<meta::t_or_simd<float> V>
@@ -44,16 +44,16 @@ public:
 } // namespace gr::test
 
 namespace gr::test {
-static_assert(traits::block::stream_input_port_types<copy>::size() == 1);
-static_assert(std::same_as<traits::block::stream_return_type<copy>, float>);
-static_assert(traits::block::can_processOne_scalar<copy>);
-static_assert(traits::block::can_processOne_simd<copy>);
-static_assert(traits::block::can_processOne_scalar<MergeByIndex<copy, 0, copy, 0>>);
-static_assert(traits::block::can_processOne_simd<MergeByIndex<copy, 0, copy, 0>>);
-static_assert(BlockLike<copy>);
-static_assert(BlockLike<copy>);
-static_assert(BlockLike<MergeByIndex<copy, 0, copy, 0>>);
-static_assert(BlockLike<MergeByIndex<copy, 0, copy, 0>>);
+static_assert(traits::block::stream_input_port_types<Copy>::size() == 1);
+static_assert(std::same_as<traits::block::stream_return_type<Copy>, float>);
+static_assert(traits::block::can_processOne_scalar<Copy>);
+static_assert(traits::block::can_processOne_simd<Copy>);
+static_assert(traits::block::can_processOne_scalar<MergeByIndex<Copy, 0, Copy, 0>>);
+static_assert(traits::block::can_processOne_simd<MergeByIndex<Copy, 0, Copy, 0>>);
+static_assert(BlockLike<Copy>);
+static_assert(BlockLike<Copy>);
+static_assert(BlockLike<MergeByIndex<Copy, 0, Copy, 0>>);
+static_assert(BlockLike<MergeByIndex<Copy, 0, Copy, 0>>);
 } // namespace gr::test
 #endif
 
@@ -349,42 +349,42 @@ struct MissingProcessSignature3 : gr::Block<MissingProcessSignature3> {
 };
 
 struct ProcessStatus {
-    std::size_t      n_inputs{0};
-    std::size_t      n_outputs{0};
-    std::size_t      process_counter{0};
-    std::size_t      total_in{0};
-    std::size_t      total_out{0};
-    std::vector<int> in_vector{};
+    std::size_t      nInputs{0};
+    std::size_t      nOutputs{0};
+    std::size_t      processCounter{0};
+    std::size_t      totalIn{0};
+    std::size_t      totalOut{0};
+    std::vector<int> inVector{};
 };
 
 struct IntDecTestData {
-    gr::Size_t  n_samples{};
-    gr::Size_t  output_chunk_size{};
-    gr::Size_t  input_chunk_size{};
-    int         out_port_min{-1}; // -1 for not used
-    int         out_port_max{-1}; // -1 for not used
-    std::size_t exp_in{};
-    std::size_t exp_out{};
-    std::size_t exp_counter{};
+    gr::Size_t  nSamples{};
+    gr::Size_t  outputChunkSize{};
+    gr::Size_t  inputChunkSize{};
+    int         outPortMin{-1}; // -1 for not used
+    int         outPortMax{-1}; // -1 for not used
+    std::size_t expIn{};
+    std::size_t expOut{};
+    std::size_t expCounter{};
 
-    std::string to_string() const { return std::format("n_samples: {}, output_chunk_size: {}, input_chunk_size: {}, out_port_min: {}, out_port_max: {}, exp_in: {}, exp_out: {}, exp_counter: {}", n_samples, output_chunk_size, input_chunk_size, out_port_min, out_port_max, exp_in, exp_out, exp_counter); }
+    std::string to_string() const { return std::format("n_samples: {}, output_chunk_size: {}, input_chunk_size: {}, out_port_min: {}, out_port_max: {}, exp_in: {}, exp_out: {}, exp_counter: {}", nSamples, outputChunkSize, inputChunkSize, outPortMin, outPortMax, expIn, expOut, expCounter); }
 };
 
 struct StrideTestData {
-    gr::Size_t       n_samples{};
-    gr::Size_t       output_chunk_size{1U};
-    gr::Size_t       input_chunk_size{1U};
+    gr::Size_t       nSamples{};
+    gr::Size_t       outputChunkSize{1U};
+    gr::Size_t       inputChunkSize{1U};
     gr::Size_t       stride{};
-    int              in_port_min{-1}; // -1 for not used
-    int              in_port_max{-1}; // -1 for not used
-    std::size_t      exp_in{};
-    std::size_t      exp_out{};
-    std::size_t      exp_counter{};
-    std::size_t      exp_total_in{0};
-    std::size_t      exp_total_out{0};
-    std::vector<int> exp_in_vector{};
+    int              inPortMin{-1}; // -1 for not used
+    int              inPortMax{-1}; // -1 for not used
+    std::size_t      expIn{};
+    std::size_t      expOut{};
+    std::size_t      expCounter{};
+    std::size_t      expTotalIn{0};
+    std::size_t      expTotalOut{0};
+    std::vector<int> expInVector{};
 
-    std::string to_string() const { return std::format("n_samples: {}, output_chunk_size: {}, input_chunk_size: {}, stride: {}, in_port_min: {}, in_port_max: {}, exp_in: {}, exp_out: {}, exp_counter: {}, exp_total_in: {}, exp_total_out: {}", n_samples, output_chunk_size, input_chunk_size, stride, in_port_min, in_port_max, exp_in, exp_out, exp_counter, exp_total_in, exp_total_out); }
+    std::string to_string() const { return std::format("n_samples: {}, output_chunk_size: {}, input_chunk_size: {}, stride: {}, in_port_min: {}, in_port_max: {}, exp_in: {}, exp_out: {}, exp_counter: {}, exp_total_in: {}, exp_total_out: {}", nSamples, outputChunkSize, inputChunkSize, stride, inPortMin, inPortMax, expIn, expOut, expCounter, expTotalIn, expTotalOut); }
 };
 
 template<typename T>
@@ -395,16 +395,16 @@ struct Resampler : public gr::Block<Resampler<T>, gr::Resampling<>, gr::Stride<>
     GR_MAKE_REFLECTABLE(Resampler, in, out);
 
     ProcessStatus status{};
-    bool          write_to_vector{false};
+    bool          writeToVector{false};
 
     gr::work::Status processBulk(std::span<const T>& input, std::span<T>& output) noexcept {
-        status.n_inputs  = input.size();
-        status.n_outputs = output.size();
-        status.process_counter++;
-        status.total_in += input.size();
-        status.total_out += output.size();
-        if (write_to_vector) {
-            status.in_vector.insert(status.in_vector.end(), input.begin(), input.end());
+        status.nInputs  = input.size();
+        status.nOutputs = output.size();
+        status.processCounter++;
+        status.totalIn += input.size();
+        status.totalOut += output.size();
+        if (writeToVector) {
+            status.inVector.insert(status.inVector.end(), input.begin(), input.end());
         }
 
         return gr::work::Status::OK;
@@ -501,10 +501,10 @@ static_assert(gr::HasProcessBulkFunction<FiniteSource<float>>);
 
 template<typename T>
 struct VectorPortsBlock : gr::Block<VectorPortsBlock<T>> {
-    static constexpr std::size_t nPorts = 4;
+    static constexpr std::size_t kNPorts = 4;
 
-    std::vector<gr::PortIn<T, gr::Async>>  input{nPorts};
-    std::vector<gr::PortOut<T, gr::Async>> output{nPorts};
+    std::vector<gr::PortIn<T, gr::Async>>  input{kNPorts};
+    std::vector<gr::PortOut<T, gr::Async>> output{kNPorts};
 
     GR_MAKE_REFLECTABLE(VectorPortsBlock, input, output);
 
@@ -537,10 +537,10 @@ static_assert(gr::HasProcessBulkFunction<VectorPortsBlock<int>>);
 
 template<typename T>
 struct ArrayPortsBlock : gr::Block<ArrayPortsBlock<T>> {
-    static constexpr std::size_t nPorts = 4;
+    static constexpr std::size_t kNPorts = 4;
 
-    std::array<gr::PortIn<T, gr::Async>, nPorts>  input;
-    std::array<gr::PortOut<T, gr::Async>, nPorts> output;
+    std::array<gr::PortIn<T, gr::Async>, kNPorts>  input;
+    std::array<gr::PortOut<T, gr::Async>, kNPorts> output;
 
     GR_MAKE_REFLECTABLE(ArrayPortsBlock, input, output);
 
@@ -585,23 +585,23 @@ const boost::ut::suite<"Block signatures"> _block_signature = [] {
 #endif
 };
 
-void interpolation_decimation_test(const IntDecTestData& data) {
+void interpolationDecimationTest(const IntDecTestData& data) {
     using namespace boost::ut;
     using namespace gr::testing;
 
     constexpr float kInputRate = 10'000.f;
 
     gr::Graph flow;
-    auto&     source        = flow.emplaceBlock<TagSource<int, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", data.n_samples}, {"sample_rate", kInputRate}, {"mark_tag", false}});
-    auto&     int_dec_block = flow.emplaceBlock<Resampler<int>>({{"output_chunk_size", data.output_chunk_size}, {"input_chunk_size", data.input_chunk_size}});
-    auto&     sink          = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
-    expect(flow.connect<"out", "in">(source, int_dec_block).has_value());
-    expect(flow.connect<"out", "in">(int_dec_block, sink).has_value());
-    if (data.out_port_max >= 0) {
-        int_dec_block.out.max_samples = static_cast<size_t>(data.out_port_max);
+    auto&     source      = flow.emplaceBlock<TagSource<int, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", data.nSamples}, {"sample_rate", kInputRate}, {"mark_tag", false}});
+    auto&     intDecBlock = flow.emplaceBlock<Resampler<int>>({{"output_chunk_size", data.outputChunkSize}, {"input_chunk_size", data.inputChunkSize}});
+    auto&     sink        = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
+    expect(flow.connect<"out", "in">(source, intDecBlock).has_value());
+    expect(flow.connect<"out", "in">(intDecBlock, sink).has_value());
+    if (data.outPortMax >= 0) {
+        intDecBlock.out.max_samples = static_cast<size_t>(data.outPortMax);
     }
-    if (data.out_port_min >= 0) {
-        int_dec_block.out.min_samples = static_cast<size_t>(data.out_port_min);
+    if (data.outPortMin >= 0) {
+        intDecBlock.out.min_samples = static_cast<size_t>(data.outPortMin);
     }
 
     gr::scheduler::Simple<> sched;
@@ -610,34 +610,34 @@ void interpolation_decimation_test(const IntDecTestData& data) {
     }
     expect(sched.runAndWait().has_value());
 
-    expect(eq(int_dec_block.status.process_counter, data.exp_counter)) << "processBulk invokes counter, parameters = " << data.to_string();
-    expect(eq(int_dec_block.status.n_inputs, data.exp_in)) << "last number of input samples, parameters = " << data.to_string();
-    expect(eq(int_dec_block.status.n_outputs, data.exp_out)) << "last number of output samples, parameters = " << data.to_string();
-    if (data.exp_counter > 0UZ) {
-        const float expectedRate = static_cast<float>(data.output_chunk_size) / static_cast<float>(data.input_chunk_size) * kInputRate;
+    expect(eq(intDecBlock.status.processCounter, data.expCounter)) << "processBulk invokes counter, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.nInputs, data.expIn)) << "last number of input samples, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.nOutputs, data.expOut)) << "last number of output samples, parameters = " << data.to_string();
+    if (data.expCounter > 0UZ) {
+        const float expectedRate = static_cast<float>(data.outputChunkSize) / static_cast<float>(data.inputChunkSize) * kInputRate;
         expect(eq(sink.sample_rate, expectedRate)) << "rate seen downstream";
     }
 }
 
-void stride_test(const StrideTestData& data) {
+void strideTest(const StrideTestData& data) {
     using namespace boost::ut;
     using namespace gr::testing;
     using namespace gr::test;
 
-    const bool write_to_vector{data.exp_in_vector.size() != 0};
+    const bool writeToVector{data.expInVector.size() != 0};
 
     gr::Graph flow;
-    auto&     source        = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", data.n_samples}, {"mark_tag", false}});
-    auto&     int_dec_block = flow.emplaceBlock<Resampler<int>>({{"output_chunk_size", data.output_chunk_size}, {"input_chunk_size", data.input_chunk_size}, {"stride", data.stride}});
-    auto&     sink          = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
-    expect(flow.connect<"out", "in">(source, int_dec_block).has_value());
-    expect(flow.connect<"out", "in">(int_dec_block, sink).has_value());
-    int_dec_block.write_to_vector = write_to_vector;
-    if (data.in_port_max >= 0) {
-        int_dec_block.in.max_samples = static_cast<size_t>(data.in_port_max);
+    auto&     source      = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", data.nSamples}, {"mark_tag", false}});
+    auto&     intDecBlock = flow.emplaceBlock<Resampler<int>>({{"output_chunk_size", data.outputChunkSize}, {"input_chunk_size", data.inputChunkSize}, {"stride", data.stride}});
+    auto&     sink        = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
+    expect(flow.connect<"out", "in">(source, intDecBlock).has_value());
+    expect(flow.connect<"out", "in">(intDecBlock, sink).has_value());
+    intDecBlock.writeToVector = writeToVector;
+    if (data.inPortMax >= 0) {
+        intDecBlock.in.max_samples = static_cast<size_t>(data.inPortMax);
     }
-    if (data.in_port_min >= 0) {
-        int_dec_block.in.min_samples = static_cast<size_t>(data.in_port_min);
+    if (data.inPortMin >= 0) {
+        intDecBlock.in.min_samples = static_cast<size_t>(data.inPortMin);
     }
 
     gr::scheduler::Simple<> sched;
@@ -646,17 +646,17 @@ void stride_test(const StrideTestData& data) {
     }
     expect(sched.runAndWait().has_value());
 
-    expect(eq(int_dec_block.status.process_counter, data.exp_counter)) << "processBulk invokes counter, parameters = " << data.to_string();
-    expect(eq(int_dec_block.status.n_inputs, data.exp_in)) << "last number of input samples, parameters = " << data.to_string();
-    expect(eq(int_dec_block.status.n_outputs, data.exp_out)) << "last number of output samples, parameters = " << data.to_string();
-    expect(eq(int_dec_block.status.total_in, data.exp_total_in)) << "total number of input samples, parameters = " << data.to_string();
-    expect(eq(int_dec_block.status.total_out, data.exp_total_out)) << "total number of output samples, parameters = " << data.to_string();
-    if (data.stride > 0U && data.stride < data.input_chunk_size) { // how many windows fit is a property of the parameters alone, whatever the framework batches
-        const std::size_t nWindows = 1UZ + (data.n_samples - data.input_chunk_size) / data.stride;
-        expect(eq(int_dec_block.status.total_out, nWindows * data.output_chunk_size)) << "one output chunk per window, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.processCounter, data.expCounter)) << "processBulk invokes counter, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.nInputs, data.expIn)) << "last number of input samples, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.nOutputs, data.expOut)) << "last number of output samples, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.totalIn, data.expTotalIn)) << "total number of input samples, parameters = " << data.to_string();
+    expect(eq(intDecBlock.status.totalOut, data.expTotalOut)) << "total number of output samples, parameters = " << data.to_string();
+    if (data.stride > 0U && data.stride < data.inputChunkSize) { // how many windows fit is a property of the parameters alone, whatever the framework batches
+        const std::size_t nWindows = 1UZ + (data.nSamples - data.inputChunkSize) / data.stride;
+        expect(eq(intDecBlock.status.totalOut, nWindows * data.outputChunkSize)) << "one output chunk per window, parameters = " << data.to_string();
     }
-    if (write_to_vector) {
-        expect(eq(int_dec_block.status.in_vector, data.exp_in_vector)) << "in vector of samples, parameters = " << data.to_string();
+    if (writeToVector) {
+        expect(eq(intDecBlock.status.inVector, data.expInVector)) << "in vector of samples, parameters = " << data.to_string();
     }
 }
 
@@ -665,12 +665,12 @@ void syncOrAsyncTest() {
     using namespace gr;
     using namespace gr::testing;
     using namespace boost::ut;
-    constexpr gr::Size_t n_samples = 100;
+    constexpr gr::Size_t kNSamples = 100;
 
     using BlockType = SyncOrAsyncBlock<float, isInputAsync, isOutputAsync>;
 
     Graph             testGraph;
-    auto&             tagSrc     = testGraph.emplaceBlock<TagSource<float>>({{"n_samples_max", n_samples}});
+    auto&             tagSrc     = testGraph.emplaceBlock<TagSource<float>>({{"n_samples_max", kNSamples}});
     auto&             asyncBlock = testGraph.emplaceBlock<BlockType>();
     auto&             sink       = testGraph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>();
     const std::string testInfo   = std::format("syncOrAsyncTest<{}, {}>", isInputAsync, isOutputAsync);
@@ -685,7 +685,7 @@ void syncOrAsyncTest() {
         expect(false) << std::format("failed to initialize scheduler: {}", ret.error()) << fatal;
     }
     expect(sched.runAndWait().has_value()) << testInfo;
-    expect(eq(n_samples, sink._nSamplesProduced)) << testInfo;
+    expect(eq(kNSamples, sink._nSamplesProduced)) << testInfo;
 }
 
 const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
@@ -777,43 +777,43 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
     };
 
     "Interpolation/Decimation"_test = [] {
-        interpolation_decimation_test({.n_samples = 1024, .output_chunk_size = 1, .input_chunk_size = 1, .exp_in = 1024, .exp_out = 1024, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 1024, .output_chunk_size = 1, .input_chunk_size = 2, .exp_in = 1024, .exp_out = 512, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 1024, .output_chunk_size = 2, .input_chunk_size = 1, .exp_in = 1024, .exp_out = 2048, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 1000, .output_chunk_size = 5, .input_chunk_size = 6, .exp_in = 996, .exp_out = 830, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 549, .output_chunk_size = 1, .input_chunk_size = 50, .exp_in = 500, .exp_out = 10, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 100, .output_chunk_size = 3, .input_chunk_size = 7, .exp_in = 98, .exp_out = 42, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 100, .output_chunk_size = 100, .input_chunk_size = 100, .exp_in = 100, .exp_out = 100, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 1000, .output_chunk_size = 10, .input_chunk_size = 1100, .exp_in = 0, .exp_out = 0, .exp_counter = 0});
-        interpolation_decimation_test({.n_samples = 1000, .output_chunk_size = 1, .input_chunk_size = 1001, .exp_in = 0, .exp_out = 0, .exp_counter = 0});
-        interpolation_decimation_test({.n_samples = 100, .output_chunk_size = 101, .input_chunk_size = 101, .exp_in = 0, .exp_out = 0, .exp_counter = 0});
-        interpolation_decimation_test({.n_samples = 100, .output_chunk_size = 5, .input_chunk_size = 11, .out_port_min = 10, .out_port_max = 41, .exp_in = 88, .exp_out = 40, .exp_counter = 1});
-        interpolation_decimation_test({.n_samples = 80, .output_chunk_size = 2, .input_chunk_size = 4, .out_port_min = 20, .out_port_max = 20, .exp_in = 40, .exp_out = 20, .exp_counter = 2});
-        interpolation_decimation_test({.n_samples = 100, .output_chunk_size = 7, .input_chunk_size = 3, .out_port_min = 10, .out_port_max = 20, .exp_in = 6, .exp_out = 14, .exp_counter = 16});
+        interpolationDecimationTest({.nSamples = 1024, .outputChunkSize = 1, .inputChunkSize = 1, .expIn = 1024, .expOut = 1024, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 1024, .outputChunkSize = 1, .inputChunkSize = 2, .expIn = 1024, .expOut = 512, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 1024, .outputChunkSize = 2, .inputChunkSize = 1, .expIn = 1024, .expOut = 2048, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 1000, .outputChunkSize = 5, .inputChunkSize = 6, .expIn = 996, .expOut = 830, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 549, .outputChunkSize = 1, .inputChunkSize = 50, .expIn = 500, .expOut = 10, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 100, .outputChunkSize = 3, .inputChunkSize = 7, .expIn = 98, .expOut = 42, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 100, .outputChunkSize = 100, .inputChunkSize = 100, .expIn = 100, .expOut = 100, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 1000, .outputChunkSize = 10, .inputChunkSize = 1100, .expIn = 0, .expOut = 0, .expCounter = 0});
+        interpolationDecimationTest({.nSamples = 1000, .outputChunkSize = 1, .inputChunkSize = 1001, .expIn = 0, .expOut = 0, .expCounter = 0});
+        interpolationDecimationTest({.nSamples = 100, .outputChunkSize = 101, .inputChunkSize = 101, .expIn = 0, .expOut = 0, .expCounter = 0});
+        interpolationDecimationTest({.nSamples = 100, .outputChunkSize = 5, .inputChunkSize = 11, .outPortMin = 10, .outPortMax = 41, .expIn = 88, .expOut = 40, .expCounter = 1});
+        interpolationDecimationTest({.nSamples = 80, .outputChunkSize = 2, .inputChunkSize = 4, .outPortMin = 20, .outPortMax = 20, .expIn = 40, .expOut = 20, .expCounter = 2});
+        interpolationDecimationTest({.nSamples = 100, .outputChunkSize = 7, .inputChunkSize = 3, .outPortMin = 10, .outPortMax = 20, .expIn = 6, .expOut = 14, .expCounter = 16});
     };
 
     "Stride tests"_test = [] {
-        stride_test({.n_samples = 1024, .stride = 0, .in_port_max = 1024, .exp_in = 1024, .exp_out = 1024, .exp_counter = 1, .exp_total_in = 1024, .exp_total_out = 1024});
-        stride_test({.n_samples = 1000, .output_chunk_size = 50, .input_chunk_size = 50, .stride = 100, .exp_in = 50, .exp_out = 50, .exp_counter = 10, .exp_total_in = 500, .exp_total_out = 500});
-        stride_test({.n_samples = 1000, .output_chunk_size = 50, .input_chunk_size = 50, .stride = 133, .exp_in = 50, .exp_out = 50, .exp_counter = 8, .exp_total_in = 400, .exp_total_out = 400});
+        strideTest({.nSamples = 1024, .stride = 0, .inPortMax = 1024, .expIn = 1024, .expOut = 1024, .expCounter = 1, .expTotalIn = 1024, .expTotalOut = 1024});
+        strideTest({.nSamples = 1000, .outputChunkSize = 50, .inputChunkSize = 50, .stride = 100, .expIn = 50, .expOut = 50, .expCounter = 10, .expTotalIn = 500, .expTotalOut = 500});
+        strideTest({.nSamples = 1000, .outputChunkSize = 50, .inputChunkSize = 50, .stride = 133, .expIn = 50, .expOut = 50, .expCounter = 8, .expTotalIn = 400, .expTotalOut = 400});
         // the original test assumes that the incomplete chunk is also processed, currently we drop that. todo: switch to last sample update type incomplete
-        // stride_test( {.n_samples = 1000, .stride =  50 , .in_port_max =  100 , .exp_in = 50 , .exp_out =   50 , .exp_counter = 20 , .exp_total_in = 1950 , .exp_total_out = 1950 });
-        stride_test({.n_samples = 1000, .output_chunk_size = 100, .input_chunk_size = 100, .stride = 50, .exp_in = 100, .exp_out = 100, .exp_counter = 19, .exp_total_in = 1900, .exp_total_out = 1900});
+        // strideTest( {.nSamples = 1000, .stride =  50 , .inPortMax =  100 , .expIn = 50 , .expOut =   50 , .expCounter = 20 , .expTotalIn = 1950 , .expTotalOut = 1950 });
+        strideTest({.nSamples = 1000, .outputChunkSize = 100, .inputChunkSize = 100, .stride = 50, .expIn = 100, .expOut = 100, .expCounter = 19, .expTotalIn = 1900, .expTotalOut = 1900});
         // this one is tricky, it assumes that there are multiple incomplete last chunks :/ not sure what to do here...
-        // stride_test( {.n_samples = 1000, .stride =  33 , .in_port_max = 100 , .exp_in =   10 , .exp_out =   10 , .exp_counter = 31 , .exp_total_in = 2929 , .exp_total_out = 2929 });
-        stride_test({.n_samples = 1000, .output_chunk_size = 100, .input_chunk_size = 100, .stride = 33, .exp_in = 100, .exp_out = 100, .exp_counter = 28, .exp_total_in = 2800, .exp_total_out = 2800});
-        stride_test({.n_samples = 1000, .output_chunk_size = 50, .input_chunk_size = 100, .stride = 50, .exp_in = 100, .exp_out = 50, .exp_counter = 19, .exp_total_in = 1900, .exp_total_out = 950});
-        stride_test({.n_samples = 1000, .output_chunk_size = 25, .input_chunk_size = 50, .stride = 50, .exp_in = 1000, .exp_out = 500, .exp_counter = 1, .exp_total_in = 1000, .exp_total_out = 500});
-        stride_test({.n_samples = 1000, .output_chunk_size = 24, .input_chunk_size = 48, .stride = 50, .exp_in = 48, .exp_out = 24, .exp_counter = 20, .exp_total_in = 960, .exp_total_out = 480});
-        // std::vector<int> exp_v1 = {0, 1, 2, 3, 4, 3, 4, 5, 6, 7, 6, 7, 8, 9, 10, 9, 10, 11, 12, 13, 12, 13, 14};
-        // stride_test( {.n_samples = 15, .stride = 3, .in_port_max = 5, .exp_in = 3, .exp_out = 3, .exp_counter = 5, .exp_total_in = 23, .exp_total_out = 23, .exp_in_vector = exp_v1 });
-        std::vector<int> exp_v1 = {0, 1, 2, 3, 4, 3, 4, 5, 6, 7, 6, 7, 8, 9, 10, 9, 10, 11, 12, 13};
-        stride_test({.n_samples = 15, .output_chunk_size = 5, .input_chunk_size = 5, .stride = 3, .exp_in = 5, .exp_out = 5, .exp_counter = 4, .exp_total_in = 20, .exp_total_out = 20, .exp_in_vector = exp_v1});
-        std::vector<int> exp_v2 = {0, 1, 2, 5, 6, 7, 10, 11, 12};
-        stride_test({.n_samples = 15, .output_chunk_size = 3, .input_chunk_size = 3, .stride = 5, .exp_in = 3, .exp_out = 3, .exp_counter = 3, .exp_total_in = 9, .exp_total_out = 9, .exp_in_vector = exp_v2});
+        // strideTest( {.nSamples = 1000, .stride =  33 , .inPortMax = 100 , .expIn =   10 , .expOut =   10 , .expCounter = 31 , .expTotalIn = 2929 , .expTotalOut = 2929 });
+        strideTest({.nSamples = 1000, .outputChunkSize = 100, .inputChunkSize = 100, .stride = 33, .expIn = 100, .expOut = 100, .expCounter = 28, .expTotalIn = 2800, .expTotalOut = 2800});
+        strideTest({.nSamples = 1000, .outputChunkSize = 50, .inputChunkSize = 100, .stride = 50, .expIn = 100, .expOut = 50, .expCounter = 19, .expTotalIn = 1900, .expTotalOut = 950});
+        strideTest({.nSamples = 1000, .outputChunkSize = 25, .inputChunkSize = 50, .stride = 50, .expIn = 1000, .expOut = 500, .expCounter = 1, .expTotalIn = 1000, .expTotalOut = 500});
+        strideTest({.nSamples = 1000, .outputChunkSize = 24, .inputChunkSize = 48, .stride = 50, .expIn = 48, .expOut = 24, .expCounter = 20, .expTotalIn = 960, .expTotalOut = 480});
+        // std::vector<int> expV1 = {0, 1, 2, 3, 4, 3, 4, 5, 6, 7, 6, 7, 8, 9, 10, 9, 10, 11, 12, 13, 12, 13, 14};
+        // strideTest( {.nSamples = 15, .stride = 3, .inPortMax = 5, .expIn = 3, .expOut = 3, .expCounter = 5, .expTotalIn = 23, .expTotalOut = 23, .expInVector = expV1 });
+        std::vector<int> expV1 = {0, 1, 2, 3, 4, 3, 4, 5, 6, 7, 6, 7, 8, 9, 10, 9, 10, 11, 12, 13};
+        strideTest({.nSamples = 15, .outputChunkSize = 5, .inputChunkSize = 5, .stride = 3, .expIn = 5, .expOut = 5, .expCounter = 4, .expTotalIn = 20, .expTotalOut = 20, .expInVector = expV1});
+        std::vector<int> expV2 = {0, 1, 2, 5, 6, 7, 10, 11, 12};
+        strideTest({.nSamples = 15, .outputChunkSize = 3, .inputChunkSize = 3, .stride = 5, .expIn = 3, .expOut = 3, .expCounter = 3, .expTotalIn = 9, .expTotalOut = 9, .expInVector = expV2});
         // assuming buffer size is approx 65k
-        stride_test({.n_samples = 1000000, .output_chunk_size = 100, .input_chunk_size = 100, .stride = 250000, .exp_in = 100, .exp_out = 100, .exp_counter = 4, .exp_total_in = 400, .exp_total_out = 400});
-        stride_test({.n_samples = 1000000, .output_chunk_size = 100, .input_chunk_size = 100, .stride = 249900, .exp_in = 100, .exp_out = 100, .exp_counter = 5, .exp_total_in = 500, .exp_total_out = 500});
+        strideTest({.nSamples = 1000000, .outputChunkSize = 100, .inputChunkSize = 100, .stride = 250000, .expIn = 100, .expOut = 100, .expCounter = 4, .expTotalIn = 400, .expTotalOut = 400});
+        strideTest({.nSamples = 1000000, .outputChunkSize = 100, .inputChunkSize = 100, .stride = 249900, .expIn = 100, .expOut = 100, .expCounter = 5, .expTotalIn = 500, .expTotalOut = 500});
     };
 
     "Interpolation/Decimation with many tags, tags forward policy"_test = [] {
@@ -844,9 +844,9 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        expect(eq(intDecBlock.status.process_counter, 2UZ));
-        expect(eq(intDecBlock.status.total_in, 20UZ));
-        expect(eq(intDecBlock.status.total_out, 20UZ));
+        expect(eq(intDecBlock.status.processCounter, 2UZ));
+        expect(eq(intDecBlock.status.totalIn, 20UZ));
+        expect(eq(intDecBlock.status.totalOut, 20UZ));
     };
 
     "SyncOrAsync ports tests"_test = [] {
@@ -858,11 +858,11 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
 
     "optional async input port EOS does not stop the block"_test = [] {
         using namespace gr::testing;
-        constexpr gr::Size_t nSamples = 100U;
+        constexpr gr::Size_t kNSamples = 100U;
 
         for (gr::Size_t nSideSamples : {0U, 1U}) { // side feed EOSes having sent nothing / one sample
             gr::Graph graph;
-            auto&     mainSrc = graph.emplaceBlock<TagSource<float>>({{"n_samples_max", nSamples}});
+            auto&     mainSrc = graph.emplaceBlock<TagSource<float>>({{"n_samples_max", kNSamples}});
             auto&     sideSrc = graph.emplaceBlock<FiniteSource<float>>({{"value", 42.f}, {"n_samples", nSideSamples}});
             auto&     block   = graph.emplaceBlock<SideChannelBlock<float, true>>();
             auto&     sink    = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>();
@@ -875,7 +875,7 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
             expect(sched.exchange(std::move(graph)).has_value());
             expect(sched.runAndWait().has_value());
 
-            expect(eq(sink._nSamplesProduced, nSamples)) << std::format("a finished side feed ({} sample(s) + EOS) must not end the block", nSideSamples);
+            expect(eq(sink._nSamplesProduced, kNSamples)) << std::format("a finished side feed ({} sample(s) + EOS) must not end the block", nSideSamples);
             if (nSideSamples > 0U) {
                 expect(eq(block._lastSideValue, 42.f)) << "the side sample must still be delivered before the feed ends";
             }
@@ -884,10 +884,10 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
 
     "non-optional async input port EOS still stops the block"_test = [] {
         using namespace gr::testing;
-        constexpr gr::Size_t nSamples = 100U;
+        constexpr gr::Size_t kNSamples = 100U;
 
         gr::Graph graph;
-        auto&     mainSrc = graph.emplaceBlock<TagSource<float>>({{"n_samples_max", nSamples}});
+        auto&     mainSrc = graph.emplaceBlock<TagSource<float>>({{"n_samples_max", kNSamples}});
         auto&     sideSrc = graph.emplaceBlock<FiniteSource<float>>({{"n_samples", gr::Size_t(0)}});
         auto&     block   = graph.emplaceBlock<SideChannelBlock<float, false>>();
         auto&     sink    = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>();
@@ -900,7 +900,7 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
         expect(sched.exchange(std::move(graph)).has_value());
         expect(sched.runAndWait().has_value());
 
-        expect(lt(sink._nSamplesProduced, nSamples)) << "a required async feed ending must still end the block";
+        expect(lt(sink._nSamplesProduced, kNSamples)) << "a required async feed ending must still end the block";
     };
 
     "basic ports in vectors"_test = [] {
@@ -944,10 +944,10 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        std::vector<std::vector<double>> expected_values{{0., 0., 0., 0., 0.}, {1., 1., 1., 1., 1.}, {2., 2., 2., 2., 2.}, {3., 3., 3., 3., 3.}};
+        std::vector<std::vector<double>> expectedValues{{0., 0., 0., 0., 0.}, {1., 1., 1., 1., 1.}, {2., 2., 2., 2., 2.}, {3., 3., 3., 3., 3.}};
         for (std::size_t i = 0UZ; i < sinks.size(); i++) {
             expect(sinks[i]->_nSamplesProduced == nSamples) << std::format("sinks[{}] mismatch in number of produced samples", i);
-            expect(std::ranges::equal(sinks[i]->_samples, expected_values[i])) << std::format("sinks[{}]->_samples does not match to expected values", i);
+            expect(std::ranges::equal(sinks[i]->_samples, expectedValues[i])) << std::format("sinks[{}]->_samples does not match to expected values", i);
         }
     };
 
@@ -992,10 +992,10 @@ const boost::ut::suite<"Stride Tests"> _stride_tests = [] {
         }
         expect(sched.runAndWait().has_value());
 
-        std::vector<std::vector<double>> expected_values{{0., 0., 0., 0., 0.}, {1., 1., 1., 1., 1.}, {2., 2., 2., 2., 2.}, {3., 3., 3., 3., 3.}};
+        std::vector<std::vector<double>> expectedValues{{0., 0., 0., 0., 0.}, {1., 1., 1., 1., 1.}, {2., 2., 2., 2., 2.}, {3., 3., 3., 3., 3.}};
         for (std::size_t i = 0UZ; i < sinks.size(); i++) {
             expect(sinks[i]->_nSamplesProduced == nSamples) << std::format("sinks[{}] mismatch in number of produced samples", i);
-            expect(std::ranges::equal(sinks[i]->_samples, expected_values[i])) << std::format("sinks[{}]->_samples does not match to expected values", i);
+            expect(std::ranges::equal(sinks[i]->_samples, expectedValues[i])) << std::format("sinks[{}]->_samples does not match to expected values", i);
         }
     };
 };
@@ -1199,10 +1199,10 @@ const boost::ut::suite<"Annotations"> _drawableAnnotations = [] {
 
 template<typename T>
 struct PortMetaInfoTestBlockWithManyPorts : gr::Block<PortMetaInfoTestBlockWithManyPorts<T>> {
-    static constexpr std::size_t nPorts = 2UZ;
+    static constexpr std::size_t kNPorts = 2UZ;
 
     gr::PortIn<T>              in1;
-    std::vector<gr::PortIn<T>> in2{nPorts};
+    std::vector<gr::PortIn<T>> in2{kNPorts};
     gr::PortOut<T>             out;
 
     GR_MAKE_REFLECTABLE(PortMetaInfoTestBlockWithManyPorts, in1, in2, out);
@@ -1876,10 +1876,10 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
     using namespace gr::testing;
 
     "device compute_domain warns once and falls back to CPU"_test = [] {
-        constexpr gr::Size_t nSamples = 128;
+        constexpr gr::Size_t kNSamples = 128;
 
         gr::Graph flow;
-        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", nSamples}, {"mark_tag", false}});
+        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", kNSamples}, {"mark_tag", false}});
         auto&     device = flow.emplaceBlock<DeviceConstNoexceptPassThrough<int>>({{"compute_domain", "fpga:sycl"}});
         auto&     sink   = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
         expect(flow.connect<"out", "in">(source, device).has_value());
@@ -1896,8 +1896,8 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
         const auto snap = seamSnapshot(capture);
         expect(eq(countDeviceFallbackWarnings(snap), 1UZ)) << "exactly one downgrade warning: the domain is decided once when the block starts, not per work() call";
 
-        expect(eq(sink._nSamplesProduced, nSamples)) << "CPU fallback produced all samples";
-        expect(eq(sink._samples.size(), static_cast<std::size_t>(nSamples)));
+        expect(eq(sink._nSamplesProduced, kNSamples)) << "CPU fallback produced all samples";
+        expect(eq(sink._samples.size(), static_cast<std::size_t>(kNSamples)));
         bool passThroughCorrect = true;
         for (std::size_t i = 0UZ; i < sink._samples.size(); ++i) {
             passThroughCorrect = passThroughCorrect && (sink._samples[i] == static_cast<int>(i));
@@ -1906,10 +1906,10 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
     };
 
     "default compute_domain does not warn"_test = [] {
-        constexpr gr::Size_t nSamples = 64;
+        constexpr gr::Size_t kNSamples = 64;
 
         gr::Graph flow;
-        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", nSamples}, {"mark_tag", false}});
+        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", kNSamples}, {"mark_tag", false}});
         auto&     device = flow.emplaceBlock<DeviceConstNoexceptPassThrough<int>>(); // default compute_domain resolves to host
         auto&     sink   = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
         expect(flow.connect<"out", "in">(source, device).has_value());
@@ -1924,14 +1924,14 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
 
         const auto snap = seamSnapshot(capture);
         expect(eq(countDeviceFallbackWarnings(snap), 0UZ)) << "host compute_domain must not warn";
-        expect(eq(sink._nSamplesProduced, nSamples));
+        expect(eq(sink._nSamplesProduced, kNSamples));
     };
 
     "explicit host compute_domain does not warn"_test = [] {
-        constexpr gr::Size_t nSamples = 64;
+        constexpr gr::Size_t kNSamples = 64;
 
         gr::Graph flow;
-        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", nSamples}, {"mark_tag", false}});
+        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", kNSamples}, {"mark_tag", false}});
         auto&     device = flow.emplaceBlock<DeviceConstNoexceptPassThrough<int>>({{"compute_domain", "host"}});
         auto&     sink   = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
         expect(flow.connect<"out", "in">(source, device).has_value());
@@ -1981,10 +1981,10 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
     };
 
     "warn-once survives many chunked work invocations"_test = [] {
-        constexpr gr::Size_t nSamples = 512;
+        constexpr gr::Size_t kNSamples = 512;
 
         gr::Graph flow;
-        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", nSamples}, {"mark_tag", false}});
+        auto&     source = flow.emplaceBlock<TagSource<int>>({{"n_samples_max", kNSamples}, {"mark_tag", false}});
         auto&     device = flow.emplaceBlock<DeviceConstNoexceptPassThrough<int>>({{"compute_domain", "fpga:sycl"}});
         auto&     sink   = flow.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_ONE>>();
         expect(flow.connect<"out", "in">(source, device).has_value());
@@ -2000,7 +2000,7 @@ const boost::ut::suite<"device execution seam"> _deviceExecutionSeam = [] {
 
         const auto snap = seamSnapshot(capture);
         expect(eq(countDeviceFallbackWarnings(snap), 1UZ)) << "warn-once holds across many work() calls";
-        expect(eq(sink._nSamplesProduced, nSamples)) << "all samples processed on the CPU path";
+        expect(eq(sink._nSamplesProduced, kNSamples)) << "all samples processed on the CPU path";
     };
 };
 
