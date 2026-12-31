@@ -13,6 +13,7 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/LogSource.hpp
     include/gnuradio-4.0/basic/Loop.hpp
     include/gnuradio-4.0/basic/Mux.hpp
+    include/gnuradio-4.0/basic/PropertyMapSource.hpp
     include/gnuradio-4.0/basic/Repeat.hpp
     include/gnuradio-4.0/basic/Selector.hpp
     include/gnuradio-4.0/basic/SignalGenerator.hpp
@@ -23,6 +24,7 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/TagFilter.hpp
     include/gnuradio-4.0/basic/TagToSample.hpp
     include/gnuradio-4.0/basic/TensorMonitor.hpp
+    include/gnuradio-4.0/basic/ValueSource.hpp
     include/gnuradio-4.0/basic/StreamToDataSet.hpp
     include/gnuradio-4.0/basic/SyncBlock.hpp
     include/gnuradio-4.0/basic/TransferBlocks.hpp)
