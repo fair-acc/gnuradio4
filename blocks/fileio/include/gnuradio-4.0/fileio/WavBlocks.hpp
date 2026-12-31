@@ -19,11 +19,14 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -161,6 +164,112 @@ template<WavSample T>
     return convertNormalisedSample<T>(normalised);
 }
 
+inline constexpr float kFullScaleCount = 32767.f; // of a channel's range
+
+/// RIFF/WAVE header as Microsoft's "Multimedia Programming Interface and Data Specifications 1.0" (1991) lays it out, with a `scal` chunk, which other readers skip,
+/// holding per channel the physical value of one count unless `countScales` is empty;
+/// from 4 GiB on RF64, as EBU Tech 3306 (2009) lays it out: `ds64` holds the sizes, in the place a smaller file keeps as `JUNK`
+[[nodiscard]] inline std::vector<std::uint8_t> wavHeader(const WavFormat& format, std::span<const float> countScales, std::uint64_t dataBytes) {
+    static_assert(std::endian::native == std::endian::little, "numbers are written as the host stores them, and WAV is little-endian");
+    constexpr std::uint32_t   kSizeInDs64 = 0xFFFFFFFFU;
+    const std::uint64_t       scalBytes   = countScales.empty() ? 0U : 8U + countScales.size_bytes();
+    const std::uint64_t       riffBytes   = 4U + 36U + 24U + scalBytes + 8U + dataBytes; // `WAVE`, `JUNK` or `ds64`, `fmt `, `scal`, `data`
+    const bool                isRf64      = riffBytes >= kSizeInDs64;
+    std::vector<std::uint8_t> header;
+    const auto                text   = [&header](std::string_view word) { header.append_range(word); };
+    const auto                number = [&header](std::unsigned_integral auto value) { header.append_range(std::bit_cast<std::array<std::uint8_t, sizeof(value)>>(value)); };
+    text(isRf64 ? "RF64" : "RIFF");
+    number(isRf64 ? kSizeInDs64 : static_cast<std::uint32_t>(riffBytes));
+    text("WAVE");
+    text(isRf64 ? "ds64" : "JUNK");
+    number(28U);
+    number(riffBytes);
+    number(dataBytes);
+    number(dataBytes / format.blockAlign);
+    number(0U); // no chunk but `data` has a 64-bit size
+    text("fmt ");
+    number(16U);
+    number(format.formatTag);
+    number(format.channels);
+    number(format.sampleRate);
+    number(format.sampleRate * std::uint32_t{format.blockAlign});
+    number(format.blockAlign);
+    number(format.bitsPerSample);
+    if (!countScales.empty()) {
+        text("scal");
+        number(static_cast<std::uint32_t>(countScales.size_bytes()));
+        for (const float countScale : countScales) {
+            number(std::bit_cast<std::uint32_t>(countScale));
+        }
+    }
+    text("data");
+    number(isRf64 ? kSizeInDs64 : static_cast<std::uint32_t>(dataBytes));
+    return header;
+}
+
+/// the count nearest `value`, within ±kFullScaleCount
+[[nodiscard]] inline std::int16_t countOf(float value, float countScale) { return static_cast<std::int16_t>(std::lround(std::clamp(value / countScale, -kFullScaleCount, kFullScaleCount))); }
+
+/// ±, the larger of |signal_min| and |signal_max| in `map`, else `previous`
+[[nodiscard]] inline float rangeIn(const auto& map, float previous) {
+    const std::string minKey(gr::tag::kSignalMin.key());
+    const std::string maxKey(gr::tag::kSignalMax.key());
+    if (!map.contains(minKey) && !map.contains(maxKey)) {
+        return previous;
+    }
+    return std::max(std::abs(map.template value_or<float>(minKey, 0.f)), std::abs(map.template value_or<float>(maxKey, 0.f)));
+}
+
+/// the first recorded input that sends samples without a range (0), which ends a record press waiting for the ranges
+[[nodiscard]] inline std::optional<std::size_t> unscaledSendingInput(std::span<const float> ranges, std::span<const std::size_t> available) {
+    const auto inputs = std::views::iota(0UZ, ranges.size());
+    const auto found  = std::ranges::find_if(inputs, [&](std::size_t c) { return ranges[c] == 0.f && available[c] > 0UZ; });
+    return found == inputs.end() ? std::nullopt : std::optional(*found);
+}
+
+/// a prefix that names a file in the recording folder: no separator, not `.` or `..`
+[[nodiscard]] inline bool isPlainFileName(std::string_view prefix) { return !prefix.empty() && prefix != "." && prefix != ".." && !std::ranges::contains(prefix, '/') && !std::ranges::contains(prefix, '\\'); }
+
+/// `<folder>/<prefix>_<UTC time>.wav`, with `_2`, `_3` … before the extension while the name is taken
+[[nodiscard]] inline std::filesystem::path recordingPath(const std::filesystem::path& folder, std::string_view prefix, std::chrono::system_clock::time_point at) {
+    const std::string     stem = std::format("{}_{:%Y%m%dT%H%M%SZ}", prefix, std::chrono::floor<std::chrono::seconds>(at));
+    std::filesystem::path path = folder / std::format("{}.wav", stem);
+    std::error_code       error;
+    for (std::size_t k = 2UZ; std::filesystem::exists(path, error); ++k) {
+        path = folder / std::format("{}_{}.wav", stem, k);
+    }
+    return path;
+}
+
+/// the channels of one device, read in step: a channel silent for longer than kSilentAfter is not waited for, as the device may not use it
+struct DeviceChannels {
+    using TimePoint = std::chrono::steady_clock::time_point;
+
+    static constexpr auto kSilentAfter = std::chrono::milliseconds(100); // above the gap between two deliveries of a device, below what the input buffers hold
+
+    std::optional<TimePoint> lastDelivery; // of any channel
+    std::optional<TimePoint> silentSince;  // the first call after `lastDelivery` that found no samples
+    std::vector<TimePoint>   lastDeliveryOf;
+
+    /// how many samples to read from every channel that has them, `available` counting them per channel
+    [[nodiscard]] std::size_t samplesInStep(std::ranges::random_access_range auto&& available, TimePoint now) {
+        lastDeliveryOf.resize(std::ranges::size(available));
+        if (std::ranges::any_of(available, [](std::size_t count) { return count > 0UZ; })) {
+            const bool resumes = !lastDelivery || (silentSince && now - *silentSince > kSilentAfter); // the device may use other channels now: all are awaited
+            for (const auto& [count, last] : std::views::zip(available, lastDeliveryOf)) {
+                last = resumes || count > 0UZ ? now : last;
+            }
+            lastDelivery = now;
+            silentSince.reset();
+        } else if (!silentSince) {
+            silentSince = now;
+        }
+        const auto isAwaited = [now](const auto& countAndLast) { return now - std::get<1>(countAndLast) <= kSilentAfter; };
+        auto       awaited   = std::views::zip(available, lastDeliveryOf) | std::views::filter(isAwaited) | std::views::keys;
+        return awaited.empty() ? 0UZ : std::ranges::min(awaited);
+    }
+};
+
 } // namespace detail
 
 GR_REGISTER_BLOCK(gr::blocks::fileio::WavSource, [T], [ float, int16_t ])
@@ -172,7 +281,12 @@ struct WavSource : gr::Block<WavSource<T>>, gr::BlockingSync<WavSource<T>> {
 Supported WAV encodings: PCM 8/16/24/32-bit, IEEE float 32-bit, interleaved multi-channel.
 Compressed formats (ADPCM, mu-law, A-law, MP3-in-WAV) are not supported.
 Each file's and each repeat's first sample carries a start tag; with a `trigger_name`, its `trigger_time` is the wall clock at the stream's first sample
-plus the samples before it at the file's rate, so repeats are dated sample-exactly.)"">;
+plus the samples before it at the file's rate, so repeats are dated sample-exactly.
+A file with a `scal` chunk, as WavSink writes it, is read by `WavSource<float>` as 16-bit counts times their channel's value of one count,
+each channel's first sample tagged with its range in `signal_min` and `signal_max`; RF64 files (EBU Tech 3306) are read beyond 4 GiB.
+In multi mode, a repeating source skips a file it cannot read, warning once per file, lists no `.part` file,
+and, on an http(s) `uri`, lists the files `<folder>/index.txt` names.
+A realtime source late by more than a second goes on from now instead of catching up.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kWave, gr::BlockShape::cylinder>;
 
     gr::PortOut<T> out;
@@ -191,7 +305,8 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
 
     GR_MAKE_REFLECTABLE(WavSource, out, uri, mode, repeat, cache, offset, length, trigger_name, sample_rate, num_channels, realtime);
 
-    static constexpr std::size_t kMaxHeaderBytes = 1024U * 1024U;
+    static constexpr std::size_t          kMaxHeaderBytes = 1024U * 1024U;
+    static constexpr std::chrono::seconds kMaxCatchUp{1}; // a realtime source later than this goes on from now, so a replay held up keeps its pace
 
     [[nodiscard]] static gr::Error headerTooLong() { return gr::Error(std::format("WAV header exceeds {}MB", kMaxHeaderBytes >> 20U)); }
 
@@ -222,6 +337,10 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
     float                              _originRateHz{0.f};
     std::size_t                        _originChannels{1U};
 
+    std::vector<float>                 _countScales;  // of the open file, per channel; empty: none or not applied
+    std::vector<std::filesystem::path> _skippedFiles; // warned about once
+    bool                               _readingIndex{false};
+
     std::chrono::steady_clock::time_point _lastListing{};
 
     using gr::Block<WavSource<T>>::Block;
@@ -239,15 +358,29 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
         _offsetBytesRemaining = 0U;
         _partialSampleSize    = 0U;
         _formatTagPending     = true;
+        _readingIndex         = false;
+        _countScales.clear();
     }
 
-    void fail(std::string_view endpoint, gr::Error error) {
-        this->emitErrorMessage(endpoint, error);
+    [[nodiscard]] gr::work::Status fail(std::string_view endpoint, gr::Error error) {
         _reader.close();
         _readerActive    = false;
         _readerFinalSeen = true;
-        _failed          = true;
+        if (mode.value == Mode::multi && repeat) { // one bad recording does not end the replay of the others
+            const std::filesystem::path failed = _readingIndex || _currentFileIndex == 0UZ ? std::filesystem::path(uri.value) : _filesToRead[_currentFileIndex - 1UZ];
+            if (!std::ranges::contains(_skippedFiles, failed)) {
+                gr::log::warning("{}: {} is skipped: {}", this->name.value, failed.string(), error.message);
+                _skippedFiles.push_back(failed);
+            }
+            _readingIndex = false;
+            return gr::work::Status::OK;
+        }
+        this->emitErrorMessage(endpoint, std::move(error));
+        _failed = true;
+        return gr::work::Status::ERROR;
     }
+
+    [[nodiscard]] static constexpr bool catchesUp(std::chrono::nanoseconds late) noexcept { return late <= kMaxCatchUp; }
 
     void start() {
         _originNs.reset();
@@ -262,9 +395,12 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
         std::filesystem::path filePath(uri.value);
         if (mode.value != Mode::multi) {
             _filesToRead.push_back(filePath);
+        } else if (gr::algorithm::fileio::detail::isHttpUri(uri.value)) {
+            openIndex();
+            return;
         } else if (std::filesystem::exists(filePath.parent_path())) {
             if (std::expected<void, gr::Error> listed = listFolder(); !listed) {
-                fail("WavSource::start()", std::move(listed.error()));
+                std::ignore = fail("WavSource::start()", std::move(listed.error()));
                 return;
             }
         }
@@ -292,6 +428,10 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
                 return gr::work::Status::DONE;
             }
             return finishCurrentFile();
+        }
+        if (_readingIndex) {
+            outSpan.publish(0U);
+            return readIndex();
         }
 
         std::size_t                published = 0U;
@@ -325,9 +465,8 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
                 std::numeric_limits<std::size_t>::max(), false);
 
             if (error) {
-                fail("WavSource::processBulk()", *error);
                 outSpan.publish(0U);
-                return gr::work::Status::ERROR;
+                return fail("WavSource::processBulk()", *error);
             }
 
             auto headerParsedExp = tryParseHeader();
@@ -335,9 +474,8 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
                 headerParsedExp = std::unexpected(headerTooLong());
             }
             if (!headerParsedExp) {
-                fail("WavSource::processBulk()", headerParsedExp.error());
                 outSpan.publish(0U);
-                return gr::work::Status::ERROR;
+                return fail("WavSource::processBulk()", headerParsedExp.error());
             }
             _headerParsed    = *headerParsedExp;
             justParsedHeader = _headerParsed;
@@ -347,9 +485,8 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
                 return finishCurrentFile();
             }
             if (!_headerParsed && _readerFinalSeen) {
-                fail("WavSource::processBulk()", gr::Error("WAV stream ended before data chunk"));
                 outSpan.publish(0U);
-                return gr::work::Status::ERROR;
+                return fail("WavSource::processBulk()", gr::Error("WAV stream ended before data chunk"));
             }
         }
 
@@ -357,8 +494,9 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
         if (paced && !std::exchange(_pacingStarted, true)) {
             this->blockingSyncStart();
         }
-        const std::size_t channels = num_channels.value;
-        const std::size_t budget   = paced ? this->syncSamples(outSpan.size() / channels) * channels : outSpan.size();
+        const std::size_t channels   = num_channels.value;
+        const bool        dropsDelay = paced && !catchesUp(decltype(this->blockingSyncLastUpdateTime())::clock::now() - this->blockingSyncLastUpdateTime());
+        const std::size_t budget     = paced ? this->syncSamples(outSpan.size() / channels, dropsDelay) * channels : outSpan.size();
         if (budget == 0UZ) {
             outSpan.publish(0U);
             return gr::work::Status::INSUFFICIENT_INPUT_ITEMS;
@@ -424,34 +562,33 @@ plus the samples before it at the file's rate, so repeats are dated sample-exact
                 maxBytes, false);
 
             if (error) {
-                fail("WavSource::processBulk()", *error);
                 outSpan.publish(0U);
-                return gr::work::Status::ERROR;
+                return fail("WavSource::processBulk()", *error);
             }
         }
 
         if (_readerFinalSeen) {
             if (_partialSampleSize > 0U) {
-                fail("WavSource::processBulk()", gr::Error("WAV data ended mid-sample"));
                 outSpan.publish(0U);
-                return gr::work::Status::ERROR;
+                return fail("WavSource::processBulk()", gr::Error("WAV data ended mid-sample"));
             }
             if (_dataBytesRemaining > 0U && _headerBuffer.empty()) {
-                fail("WavSource::processBulk()", gr::Error("WAV data chunk truncated"));
                 outSpan.publish(0U);
-                return gr::work::Status::ERROR;
+                return fail("WavSource::processBulk()", gr::Error("WAV data chunk truncated"));
             }
         }
 
         if (_headerParsed && _dataBytesRemaining == 0U && _partialSampleSize > 0U) {
-            fail("WavSource::processBulk()", gr::Error("WAV data ended mid-sample"));
             outSpan.publish(0U);
-            return gr::work::Status::ERROR;
+            return fail("WavSource::processBulk()", gr::Error("WAV data ended mid-sample"));
         }
 
         if (published > 0U && _formatTagPending) {
             publishFormatTag(outSpan, 0U);
             _formatTagPending = false;
+        }
+        if (published > 0U && !_countScales.empty()) {
+            publishRangeTags(outSpan, published);
         }
 
         outSpan.publish(published);
@@ -489,21 +626,71 @@ private:
         config.chunkBytes          = std::max<std::size_t>(1U, out.bufferSize() * sizeof(T) / 4U);
         config.chunkAlignmentBytes = 1U;
 
-        if (std::expected<void, gr::Error> opened = _reader.open(_filesToRead[_currentFileIndex].string(), std::move(config), cache); !opened) {
-            fail("WavSource::openNextFile()", std::move(opened.error()));
+        if (std::expected<void, gr::Error> opened = _reader.open(_filesToRead[_currentFileIndex++].string(), std::move(config), cache); !opened) {
+            std::ignore = fail("WavSource::openNextFile()", std::move(opened.error()));
             return;
         }
         _readerActive = true;
-        _currentFileIndex++;
     }
 
     [[nodiscard]] std::expected<void, gr::Error> listFolder() {
         _lastListing        = std::chrono::steady_clock::now();
         _playedSinceListing = false;
         return detail::getSortedFilesContaining(uri.value).transform([this](std::vector<std::filesystem::path> files) {
+            std::erase_if(files, [](const std::filesystem::path& file) { return file.extension() == ".part"; }); // still being written
             _filesToRead = std::move(files);
             _reader.retainFiles(_filesToRead);
         });
+    }
+
+    void openIndex() { // a web folder lists nothing: `<folder>/index.txt` names its files, one per line
+        resetFileState();
+        _lastListing        = std::chrono::steady_clock::now();
+        _playedSinceListing = false;
+        const std::string index((std::filesystem::path(uri.value).parent_path() / "index.txt").string());
+        if (std::expected<void, gr::Error> opened = _reader.open(index, gr::algorithm::fileio::ReaderConfig{}, false); !opened) {
+            std::ignore = fail("WavSource::openIndex()", std::move(opened.error()));
+            return;
+        }
+        _readerActive = true;
+        _readingIndex = true;
+    }
+
+    [[nodiscard]] gr::work::Status readIndex() {
+        std::optional<gr::Error> error;
+        _reader.poll(
+            [&](const auto& res) {
+                _readerFinalSeen = _readerFinalSeen || res.isFinal;
+                if (!res.data) {
+                    if (!res.requiredOutputSize) {
+                        error = res.data.error();
+                    }
+                    return;
+                }
+                _headerBuffer.append_range(res.data.value());
+            },
+            std::numeric_limits<std::size_t>::max(), false);
+        if (error) {
+            return fail("WavSource::readIndex()", *error);
+        }
+        if (!_readerFinalSeen) {
+            return gr::work::Status::OK;
+        }
+        const std::filesystem::path listed(uri.value);
+        const std::string           namePart = listed.filename().string();
+        _filesToRead.clear();
+        for (const auto line : std::string_view(reinterpret_cast<const char*>(_headerBuffer.data()), _headerBuffer.size()) | std::views::split('\n')) {
+            const std::string_view name = std::string_view(line.begin(), line.end()).substr(0UZ, std::string_view(line.begin(), line.end()).find_last_not_of(" \t\r") + 1UZ);
+            if (name.ends_with(".wav") && name.contains(namePart)) {
+                _filesToRead.push_back(listed.parent_path() / name);
+            }
+        }
+        std::ranges::sort(_filesToRead);
+        _reader.close();
+        _readerActive     = false;
+        _currentFileIndex = 0UZ;
+        openNextFile();
+        return gr::work::Status::OK;
     }
 
     [[nodiscard]] gr::work::Status finishCurrentFile() {
@@ -517,9 +704,12 @@ private:
                 if (!_playedSinceListing && std::chrono::steady_clock::now() - _lastListing < kFolderRelistPeriod) {
                     return gr::work::Status::OK;
                 }
+                if (gr::algorithm::fileio::detail::isHttpUri(uri.value)) {
+                    openIndex();
+                    return gr::work::Status::OK;
+                }
                 if (std::expected<void, gr::Error> listed = listFolder(); !listed) {
-                    fail("WavSource::processBulk()", std::move(listed.error()));
-                    return gr::work::Status::ERROR;
+                    return fail("WavSource::processBulk()", std::move(listed.error()));
                 }
             }
             _currentFileIndex = 0U;
@@ -535,12 +725,13 @@ private:
             return false;
         }
 
-        if (!detail::bytesEqual(bytes.subspan(0U, 4U), "RIFF") || !detail::bytesEqual(bytes.subspan(8U, 4U), "WAVE")) {
+        if (!(detail::bytesEqual(bytes.subspan(0U, 4U), "RIFF") || detail::bytesEqual(bytes.subspan(0U, 4U), "RF64")) || !detail::bytesEqual(bytes.subspan(8U, 4U), "WAVE")) {
             return std::unexpected(gr::Error("Not a valid WAVE file"));
         }
 
-        std::size_t pos     = 12U;
-        bool        haveFmt = false;
+        std::size_t   pos           = 12U;
+        bool          haveFmt       = false;
+        std::uint64_t rf64DataBytes = 0U;
 
         while (pos + 8U <= bytes.size()) {
             const auto chunkId   = bytes.subspan(pos, 4U);
@@ -554,10 +745,17 @@ private:
                 if (!haveFmt) {
                     return std::unexpected(gr::Error("WAV data chunk before fmt chunk"));
                 }
-                if ((chunkSize % _format.blockAlign) != 0U) {
+                const std::uint64_t dataBytes = chunkSize == 0xFFFFFFFFU ? rf64DataBytes : chunkSize; // EBU Tech 3306: a size of -1 is in `ds64`
+                if ((dataBytes % _format.blockAlign) != 0U) {
                     return std::unexpected(gr::Error("WAV data chunk size is not a multiple of block_align"));
                 }
-                _dataBytesRemaining = chunkSize;
+                if (!_countScales.empty() && (_countScales.size() != _format.channels || !std::ranges::all_of(_countScales, [](float countScale) { return std::isfinite(countScale) && countScale > 0.f; }))) {
+                    return std::unexpected(gr::Error("WAV scal chunk holds no positive value of one count per channel"));
+                }
+                if (!std::same_as<T, float> || _format.formatTag != 1U || _format.bitsPerSample != 16U) {
+                    _countScales.clear(); // a value of one count applies to 16-bit counts read as values
+                }
+                _dataBytesRemaining = static_cast<std::size_t>(std::min<std::uint64_t>(dataBytes, std::numeric_limits<std::size_t>::max()));
 
                 // apply sample offset
                 const std::size_t offsetBytes = static_cast<std::size_t>(offset.value) * _format.bytesPerSample();
@@ -598,6 +796,10 @@ private:
                 sample_rate  = static_cast<float>(_format.sampleRate);
                 num_channels = static_cast<gr::Size_t>(_format.channels);
                 haveFmt      = true;
+            } else if (detail::bytesEqual(chunkId, "ds64") && chunkSize >= 16U) {
+                rf64DataBytes = std::uint64_t{detail::readLe32(bytes.subspan(pos + 12U, 4U))} << 32U | detail::readLe32(bytes.subspan(pos + 8U, 4U));
+            } else if (detail::bytesEqual(chunkId, "scal")) {
+                _countScales = std::views::iota(0UZ, chunkSize / 4U) | std::views::transform([&](std::size_t c) { return std::bit_cast<float>(detail::readLe32(bytes.subspan(pos + 4U * c, 4U))); }) | std::ranges::to<std::vector>();
             }
 
             pos += paddedSize;
@@ -617,7 +819,16 @@ private:
             return result;
         }
 
-        std::size_t pos = 0U;
+        std::size_t pos        = 0U;
+        const auto  decodeNext = [this](std::span<const std::uint8_t> sampleBytes) -> T {
+            const std::size_t inFile = static_cast<std::size_t>(offset.value) + _totalSamplesRead++;
+            if constexpr (std::same_as<T, float>) {
+                if (!_countScales.empty()) {
+                    return static_cast<float>(static_cast<std::int16_t>(detail::readLe16(sampleBytes))) * _countScales[inFile % _countScales.size()];
+                }
+            }
+            return detail::decodeWavSample<T>(sampleBytes, _format);
+        };
 
         if (_partialSampleSize > 0U) {
             const std::size_t needed    = bytesPerSample - _partialSampleSize;
@@ -630,7 +841,7 @@ private:
             _dataBytesRemaining -= available;
 
             if (_partialSampleSize == bytesPerSample) {
-                output[result.samplesWritten++] = detail::decodeWavSample<T>(std::span(_partialSample).first(bytesPerSample), _format);
+                output[result.samplesWritten++] = decodeNext(std::span(_partialSample).first(bytesPerSample));
                 _partialSampleSize              = 0U;
             } else {
                 return result;
@@ -639,7 +850,7 @@ private:
 
         const std::size_t maxSamples = std::min(output.size() - result.samplesWritten, (bytes.size() - pos) / bytesPerSample);
         for (std::size_t i = 0U; i < maxSamples; ++i) {
-            output[result.samplesWritten++] = detail::decodeWavSample<T>(bytes.subspan(pos, bytesPerSample), _format);
+            output[result.samplesWritten++] = decodeNext(bytes.subspan(pos, bytesPerSample));
             pos += bytesPerSample;
             result.bytesConsumed += bytesPerSample;
             _dataBytesRemaining -= bytesPerSample;
@@ -695,6 +906,23 @@ private:
         }
         outSpan.publishTag(std::move(tagMap), tagOffset);
     }
+
+    void publishRangeTags(gr::OutputSpanLike auto& outSpan, std::size_t published) {
+        const std::size_t nChannels    = _countScales.size();
+        const std::size_t before       = _totalSamplesRead - published; // of this file
+        const std::size_t firstChannel = static_cast<std::size_t>(offset.value) % nChannels;
+        for (std::size_t channel = 0UZ; channel < nChannels; ++channel) {
+            const std::size_t firstOfChannel = (channel + nChannels - firstChannel) % nChannels;
+            if (firstOfChannel < before || firstOfChannel >= before + published) {
+                continue;
+            }
+            const float range  = _countScales[channel] * detail::kFullScaleCount;
+            auto        tagMap = property_map{};
+            gr::tag::put(tagMap, gr::tag::kSignalMin, -range);
+            gr::tag::put(tagMap, gr::tag::kSignalMax, range);
+            outSpan.publishTag(std::move(tagMap), firstOfChannel - before);
+        }
+    }
 };
 
 static_assert(gr::BlockLike<WavSource<float>>);
@@ -702,172 +930,200 @@ static_assert(gr::BlockLike<WavSource<float>>);
 GR_REGISTER_BLOCK(gr::blocks::fileio::WavSink, [T], [ float, int16_t ])
 
 template<detail::WavSample T>
-struct WavSink : gr::Block<WavSink<T>> {
-    using Description = Doc<R""(Writes interleaved PCM samples to a RIFF/WAVE file.
+struct WavSink : gr::Block<WavSink<T>, gr::NoTagPropagation> {
+    using Description = Doc<R""(Records its first `num_channels` inputs to a WAV file, interleaved, from 4 GiB on as RF64 (EBU Tech 3306).
 
-`WavSink<float>` writes IEEE float32 (format tag 3). `WavSink<int16_t>` writes PCM 16-bit
-(format tag 1). Multi-channel interleaved audio is supported for any channel count.
-In multi mode, rotates to a new timestamped file when max_bytes_per_file is reached.)"">;
+- `record` set true starts the file `<folder>/<file_prefix>_<UTC time>.wav`, for `duration` seconds or until `finish` is set true;
+- `WavSink<float>` stores 16-bit counts once every recorded input announced its range in `signal_min` and `signal_max`, a channel's count being its range over 32767, kept in the file's `scal` chunk,
+  and IEEE float32 when an input sends samples before its range; `WavSink<int16_t>` stores its samples as counts;
+- an input's `sample_rate` tag replaces the setting, and a changed one ends the file;
+- the file is named `<…>.part` until closed, and not kept when nothing arrived;
+- `recording` is true meanwhile, `last_file` names the file.)"">;
     using Icon        = gr::BlockIcon<gr::glyph::kWave, gr::BlockShape::cylinder>;
 
-    gr::PortIn<T> in;
+    std::vector<gr::PortIn<T, gr::Async>> inputs = std::vector<gr::PortIn<T, gr::Async>>(1UZ);
 
-    gr::Annotated<std::string, "uri", gr::Visible, gr::Doc<"Output file path">>                                                           uri;
-    gr::Annotated<Mode, "mode", gr::Visible, gr::Doc<"overwrite: truncate, multi: rotate to new timestamped file on max_bytes_per_file">> mode                  = Mode::overwrite;
-    gr::Annotated<gr::Size_t, "max_bytes_per_file", gr::Doc<"Max bytes per file before rotating in multi mode (0 = unlimited)">>          max_bytes_per_file    = 0U;
-    gr::SampleRate                                                                                                                        sample_rate           = 48000.f;
-    gr::NumChannels                                                                                                                       num_channels          = 1U;
-    gr::Annotated<gr::Size_t, "total_samples_written", gr::Doc<"Read-only: total interleaved samples written across all files">>          total_samples_written = 0U;
+    gr::Annotated<gr::Size_t, "channels", gr::Visible, gr::Doc<"the first inputs recorded">, gr::Limits<1U, 65535U>> num_channels = 1U;
+    gr::Annotated<double, "duration", gr::Visible, gr::Unit<"s">, gr::Limits<0.001, 1e6>>                            duration     = 10.;
+    gr::Annotated<std::string, "file prefix", gr::Visible>                                                           file_prefix  = std::string("recording");
+    gr::Annotated<std::string, "folder", gr::Doc<"created when missing">>                                            folder       = std::string("recordings");
+    gr::SampleRate                                                                                                   sample_rate  = 48000.f;
+    gr::Annotated<bool, "record", gr::Doc<"true starts a new file, unless one is being written">>                    record       = false;
+    gr::Annotated<bool, "finish", gr::Doc<"true ends the file being written, keeping it">>                           finish       = false;
+    gr::Annotated<bool, "recording", gr::Doc<"written by the block: a file is being written">>                       recording    = false;
+    gr::Annotated<std::string, "last file", gr::Doc<"written by the block: the file written last or now">>           last_file;
 
-    GR_MAKE_REFLECTABLE(WavSink, in, uri, mode, max_bytes_per_file, sample_rate, num_channels, total_samples_written);
+    GR_MAKE_REFLECTABLE(WavSink, inputs, num_channels, duration, file_prefix, folder, sample_rate, record, finish, recording, last_file);
 
-    static constexpr std::size_t   kHeaderSize  = 44U;
-    static constexpr std::uint16_t kFormatTag   = std::same_as<T, float> ? std::uint16_t(3U) : std::uint16_t(1U);
-    static constexpr std::uint16_t kBitsPerSamp = std::same_as<T, float> ? std::uint16_t(32U) : std::uint16_t(16U);
+    std::ofstream             _file;
+    detail::WavFormat         _format{};    // of the open file
+    std::vector<float>        _countScales; // of the open file, per channel; empty: samples stored as they arrive
+    std::uint64_t             _framesLeft   = 0U;
+    std::uint64_t             _framesInFile = 0U;
+    std::vector<float>        _ranges; // per input, from its latest `signal_min` and `signal_max`; 0: none seen
+    std::vector<std::uint8_t> _interleaved;
+    bool                      _recordPending = false; // pressed before the recorded inputs sent their range
+    detail::DeviceChannels    _inputsInStep;
 
-    std::string _filePath; // empty: no file open
-    bool        _headerWritten{false};
-    std::size_t _fileSamplesWritten{0U};
-    std::size_t _fileCounter{0U};
-
-    using gr::Block<WavSink<T>>::Block;
-
-    void start() {
-        total_samples_written = 0U;
-        _fileCounter          = 0U;
-        openNextFile();
+    void stop() {
+        closeFile();
+        recording      = false;
+        _recordPending = false;
+        _inputsInStep  = {};
     }
 
-    void stop() { closeFile(); }
-
-    [[nodiscard]] gr::work::Status processBulk(gr::InputSpanLike auto& inSpan) {
-        const auto failWith = [this, &inSpan](gr::Error error) {
-            this->emitErrorMessage("WavSink::processBulk()", std::move(error));
-            std::ignore = inSpan.consume(0U);
-            return gr::work::Status::ERROR;
-        };
-        if (_filePath.empty()) {
-            std::ignore = inSpan.consume(0U);
-            return gr::work::Status::ERROR;
-        }
-
-        // rotate in multi mode
-        if (mode.value == Mode::multi && max_bytes_per_file.value != 0U && _fileSamplesWritten * sizeof(T) >= max_bytes_per_file.value) {
-            closeFile();
-            openNextFile();
-            if (_filePath.empty()) {
-                std::ignore = inSpan.consume(0U);
-                return gr::work::Status::ERROR;
+    template<gr::InputSpanLike TInSpan>
+    gr::work::Status processBulk(std::span<TInSpan>& ins) {
+        _ranges.resize(ins.size(), 0.f);
+        const std::size_t recorded     = _file.is_open() ? _format.channels : std::min<std::size_t>(num_channels.value, ins.size()); // a changed `num_channels` counts from the next file on
+        const auto        available    = ins | std::views::transform([](const auto& in) { return in.size(); });
+        std::size_t       framesAtRate = std::numeric_limits<std::size_t>::max();
+        for (std::size_t c = 0UZ; c < ins.size(); ++c) {
+            for (const gr::Tag& tag : ins[c].rawTags()) {
+                const float rate = tag.map.template value_or<float>(std::string(gr::tag::kSampleRate.key()), sample_rate.value); // GR4 applies no tags of asynchronous inputs
+                if (c < recorded && rate != sample_rate.value) {
+                    if (tag.index > ins[c].streamIndex) {
+                        framesAtRate = std::min(framesAtRate, tag.index - ins[c].streamIndex); // the next call starts at the tag
+                    } else {
+                        if (_file.is_open()) {
+                            gr::log::warning("{}: the sample rate changed from {} to {} Hz, which ends {}", this->name.value, sample_rate.value, rate, last_file.value);
+                            closeFile();
+                        }
+                        sample_rate = rate;
+                        std::ignore = this->settings().setStaged({{"sample_rate", rate}, {"recording", _recordPending}});
+                    }
+                }
+                _ranges[c] = detail::rangeIn(tag.map, _ranges[c]);
             }
         }
-        if (!_headerWritten) {
-            if (std::expected<void, gr::Error> written = writeHeader(); !written) {
-                return failWith(std::move(written.error()));
+        if (_recordPending) {
+            const std::span<const float> ranges        = recordedRanges();
+            const bool                   ranged        = !std::ranges::contains(ranges, 0.f);
+            const bool                   sendsUnranged = detail::unscaledSendingInput(ranges, available | std::ranges::to<std::vector>()).has_value();
+            if (ranged || sendsUnranged) {
+                _recordPending = false;
+                if (!openFile(ranged && std::same_as<T, float> ? ranges : std::span<const float>{})) [[unlikely]] {
+                    std::ignore = this->settings().setStaged({{"recording", false}}); // staged: applied settings reach the UI, a member written here would not
+                }
             }
-            _headerWritten = true;
         }
-
-        std::size_t n = inSpan.size();
-        if (n == 0U) {
-            std::ignore = inSpan.consume(0U);
-            return gr::work::Status::INSUFFICIENT_INPUT_ITEMS;
+        std::size_t frames = std::min(_inputsInStep.samplesInStep(available, std::chrono::steady_clock::now()), framesAtRate);
+        if (_file.is_open()) {
+            frames                      = static_cast<std::size_t>(std::min<std::uint64_t>(std::min(frames, std::ranges::min(available | std::views::take(recorded))), _framesLeft));
+            const std::size_t nChannels = _format.channels;
+            for (std::size_t c = 0UZ; c < nChannels; ++c) {
+                for (const gr::Tag& tag : ins[c].rawTags()) {
+                    const std::size_t dropped = tag.map.template value_or<gr::Size_t>(std::string(gr::tag::kNDroppedSamples.key()), gr::Size_t{0U});
+                    if (dropped > 0UZ && tag.index >= ins[c].streamIndex && tag.index < ins[c].streamIndex + frames) [[unlikely]] {
+                        gr::log::warning("{}: input {} lost {} samples before sample {} of {}: the recording is not continuous there", this->name.value, c, dropped, _framesInFile + tag.index - ins[c].streamIndex, last_file.value);
+                    }
+                }
+            }
+            _interleaved.resize(frames * _format.blockAlign);
+            const auto interleave = [&](auto stored) {
+                for (std::size_t c = 0UZ; c < nChannels; ++c) {
+                    for (std::size_t i = 0UZ; i < frames; ++i) {
+                        const auto sample = stored(ins[c][i], c);
+                        std::memcpy(_interleaved.data() + (i * nChannels + c) * sizeof(sample), &sample, sizeof(sample));
+                    }
+                }
+            };
+            if (_countScales.empty()) {
+                interleave([](T sample, std::size_t) { return sample; });
+            } else {
+                interleave([this](T sample, std::size_t c) { return detail::countOf(static_cast<float>(sample), _countScales[c]); });
+            }
+            _file.write(reinterpret_cast<const char*>(_interleaved.data()), static_cast<std::streamsize>(_interleaved.size()));
+            if (_file) {
+                _framesLeft -= frames;
+                _framesInFile += frames;
+            } else [[unlikely]] {
+                gr::log::error("{}: {} cannot be written beyond {} samples a channel, is the disk full? The recording ends there", this->name.value, last_file.value, _framesInFile);
+                _file.clear();
+                _framesLeft = 0U;
+            }
+            if (_framesLeft == 0U) {
+                closeFile();
+                std::ignore = this->settings().setStaged({{"recording", false}});
+            }
         }
-
-        // cap to max_bytes_per_file in multi mode
-        if (mode.value == Mode::multi && max_bytes_per_file.value != 0U) {
-            const std::size_t remaining = (max_bytes_per_file.value - _fileSamplesWritten * sizeof(T)) / sizeof(T);
-            n                           = std::min(n, remaining);
+        for (std::size_t c = 0UZ; c < ins.size(); ++c) {
+            std::ignore = ins[c].consume(std::min(frames, ins[c].size()));
         }
-
-        const auto samples = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(inSpan.data()), n * sizeof(T));
-        if (std::expected<void, gr::Error> written = writeBytes(samples, gr::algorithm::fileio::WriteMode::append); !written) {
-            return failWith(std::move(written.error()));
-        }
-        _fileSamplesWritten += n;
-        total_samples_written = total_samples_written.value + static_cast<gr::Size_t>(n);
-
-        std::ignore = inSpan.consume(n);
         return gr::work::Status::OK;
     }
 
-private:
-    [[nodiscard]] std::expected<void, gr::Error> writeBytes(std::span<const std::uint8_t> bytes, gr::algorithm::fileio::WriteMode writeMode, std::size_t offset = 0UZ) const {
-        gr::algorithm::fileio::WriterConfig config;
-        config.mode   = writeMode;
-        config.offset = offset;
-        return gr::algorithm::fileio::write(_filePath, bytes, config).transform([](const gr::algorithm::fileio::WriteResult&) {});
+    std::expected<void, gr::Error> settingsChanged(const gr::property_map& /*oldSettings*/, const gr::property_map& newSettings) {
+        if (!detail::isPlainFileName(file_prefix.value)) {
+            return std::unexpected(gr::Error(std::format("file_prefix '{}' must name a file in the folder: no separator, not . or ..", file_prefix.value)));
+        }
+        if (newSettings.contains("record") && record.value) {
+            record = false;
+            if (!_file.is_open()) {
+                const std::span<const float> ranges = recordedRanges();
+                _recordPending                      = !std::same_as<T, float> || std::ranges::contains(ranges, 0.f); // a WavSink<int16_t> waits for its first samples, which bring their rate
+                recording                           = _recordPending || openFile(ranges);                            // a press waiting shows as recording
+            }
+        }
+        if (newSettings.contains("finish") && finish.value) {
+            finish         = false;
+            recording      = false;
+            _recordPending = false;
+            closeFile();
+        }
+        return {};
     }
 
-    void openNextFile() {
-        _headerWritten      = false;
-        _fileSamplesWritten = 0U;
+    [[nodiscard]] std::span<const float> recordedRanges() {
+        _ranges.resize(inputs.size(), 0.f);
+        return std::span(_ranges).first(std::min<std::size_t>(num_channels.value, inputs.size()));
+    }
 
-        if (uri.value.empty()) {
-            this->emitErrorMessage("WavSink::start()", gr::Error("uri is empty"));
-            return;
+    /// `ranges` empty: the samples are stored as they arrive
+    [[nodiscard]] bool openFile(std::span<const float> ranges) {
+        static_assert(std::endian::native == std::endian::little, "samples are written as the host stores them, and WAV is little-endian");
+        std::error_code error;
+        std::filesystem::create_directories(folder.value, error);
+        const std::filesystem::path path = detail::recordingPath(folder.value, file_prefix.value, std::chrono::system_clock::now());
+        _file.rdbuf()->pubsetbuf(nullptr, 0);                                                                   // a full disk shows at the write it refuses
+        _file.open(std::filesystem::path(path).replace_extension(".part"), std::ios::binary | std::ios::trunc); // without ".wav" in its name, which a WavSource listing a folder would match
+        if (!_file.is_open()) [[unlikely]] {
+            gr::log::error("{}: cannot write {}: {}", this->name.value, path.string(), error ? error.message() : "open failed");
+            return false;
         }
-
-        std::string actualPath = uri.value;
-        if (mode.value == Mode::multi) {
-            std::filesystem::path filePath(uri.value);
-            const auto            now   = std::chrono::system_clock::now();
-            const auto            timeT = std::chrono::system_clock::to_time_t(now);
-            std::array<char, 32>  timeBuf{};
-            std::strftime(timeBuf.data(), timeBuf.size(), "%Y%m%dT%H%M%S", std::gmtime(&timeT));
-            actualPath = (filePath.parent_path() / std::format("{}_{}_{}", std::string_view(timeBuf.data()), _fileCounter++, filePath.filename().string())).string();
-        }
-
-        _filePath = std::move(actualPath);
-        if (std::expected<void, gr::Error> created = writeBytes({}, gr::algorithm::fileio::WriteMode::overwrite); !created) {
-            this->emitErrorMessage("WavSink::openNextFile()", gr::Error(std::format("cannot open '{}' for writing: {}", _filePath, created.error().message)));
-            _filePath.clear();
-        }
+        const bool          storesFloats       = std::same_as<T, float> && ranges.empty();
+        const auto          nChannels          = static_cast<std::uint16_t>(std::min<std::size_t>(num_channels.value, inputs.size()));
+        const std::uint16_t bytes              = storesFloats ? 4U : 2U;
+        _format                                = detail::WavFormat{.formatTag = storesFloats ? std::uint16_t{3U} : std::uint16_t{1U}, .channels = nChannels, .sampleRate = static_cast<std::uint32_t>(sample_rate.value), .blockAlign = static_cast<std::uint16_t>(nChannels * bytes), .bitsPerSample = static_cast<std::uint16_t>(8U * bytes)};
+        _countScales                           = ranges | std::views::transform([](float range) { return range / detail::kFullScaleCount; }) | std::ranges::to<std::vector>();
+        _framesLeft                            = static_cast<std::uint64_t>(duration.value * static_cast<double>(sample_rate.value));
+        _framesInFile                          = 0U;
+        const std::vector<std::uint8_t> header = detail::wavHeader(_format, _countScales, 0U);
+        _file.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
+        last_file = path.string();
+        return true;
     }
 
     void closeFile() {
-        if (!_filePath.empty() && _headerWritten) {
-            if (std::expected<void, gr::Error> patched = patchHeaderSizes(); !patched) {
-                this->emitErrorMessage("WavSink::closeFile()", std::move(patched.error()));
-            }
+        if (!_file.is_open()) {
+            return;
         }
-        _filePath.clear();
-    }
-
-    [[nodiscard]] std::expected<void, gr::Error> writeHeader() {
-        const auto ch         = static_cast<std::uint16_t>(std::max(1U, num_channels.value));
-        const auto rate       = static_cast<std::uint32_t>(std::max(1.f, sample_rate.value));
-        const auto blockAlign = static_cast<std::uint16_t>(ch * (kBitsPerSamp / 8U));
-        const auto byteRate   = static_cast<std::uint32_t>(rate) * static_cast<std::uint32_t>(blockAlign);
-
-        std::array<std::uint8_t, kHeaderSize> hdr{};
-        std::copy_n("RIFF", 4, hdr.begin());
-        detail::writeLe32(hdr.data() + 4U, 0U); // patched on close
-        std::copy_n("WAVE", 4, hdr.begin() + 8);
-        std::copy_n("fmt ", 4, hdr.begin() + 12);
-        detail::writeLe32(hdr.data() + 16U, 16U);
-        detail::writeLe16(hdr.data() + 20U, kFormatTag);
-        detail::writeLe16(hdr.data() + 22U, ch);
-        detail::writeLe32(hdr.data() + 24U, rate);
-        detail::writeLe32(hdr.data() + 28U, byteRate);
-        detail::writeLe16(hdr.data() + 32U, blockAlign);
-        detail::writeLe16(hdr.data() + 34U, kBitsPerSamp);
-        std::copy_n("data", 4, hdr.begin() + 36);
-        detail::writeLe32(hdr.data() + 40U, 0U); // patched on close
-
-        return writeBytes(hdr, gr::algorithm::fileio::WriteMode::append);
-    }
-
-    [[nodiscard]] std::expected<void, gr::Error> patchHeaderSizes() {
-        const auto dataBytes = static_cast<std::uint32_t>(_fileSamplesWritten * sizeof(T));
-        const auto riffSize  = static_cast<std::uint32_t>(kHeaderSize - 8U + dataBytes);
-
-        std::array<std::uint8_t, 4> buf{};
-        detail::writeLe32(buf.data(), riffSize);
-        if (std::expected<void, gr::Error> patched = writeBytes(buf, gr::algorithm::fileio::WriteMode::patch, 4U); !patched) {
-            return patched;
+        const std::vector<std::uint8_t> header = detail::wavHeader(_format, _countScales, _framesInFile * _format.blockAlign);
+        _file.seekp(0);
+        _file.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
+        _file.close();
+        const std::filesystem::path partial = std::filesystem::path(last_file.value).replace_extension(".part");
+        std::error_code             error;
+        if (_framesInFile == 0U) {
+            gr::log::warning("{}: nothing arrived to record, {} is not kept", this->name.value, last_file.value);
+            std::filesystem::remove(partial, error);
+            last_file = std::string();
+            return;
         }
-        detail::writeLe32(buf.data(), dataBytes);
-        return writeBytes(buf, gr::algorithm::fileio::WriteMode::patch, 40U);
+        std::filesystem::rename(partial, last_file.value, error);
+        if (error) [[unlikely]] {
+            gr::log::error("{}: cannot rename {} to {}: {}", this->name.value, partial.string(), last_file.value, error.message());
+        }
     }
 };
 
