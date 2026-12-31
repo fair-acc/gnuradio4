@@ -1,5 +1,6 @@
 set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/ClockSource.hpp
+    include/gnuradio-4.0/basic/CarryOver.hpp
     include/gnuradio-4.0/basic/CommonBlocks.hpp
     include/gnuradio-4.0/basic/ConverterBlocks.hpp
     include/gnuradio-4.0/basic/DataSink.hpp
@@ -13,9 +14,11 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/Selector.hpp
     include/gnuradio-4.0/basic/SignalGenerator.hpp
     include/gnuradio-4.0/basic/SpeechShapedNoise.hpp
+    include/gnuradio-4.0/basic/StridedWindow.hpp
     include/gnuradio-4.0/basic/StreamToTensor.hpp
     include/gnuradio-4.0/basic/TagDispatch.hpp
     include/gnuradio-4.0/basic/TagFilter.hpp
+    include/gnuradio-4.0/basic/TagToSample.hpp
     include/gnuradio-4.0/basic/TensorMonitor.hpp
     include/gnuradio-4.0/basic/StreamToDataSet.hpp
     include/gnuradio-4.0/basic/SyncBlock.hpp
