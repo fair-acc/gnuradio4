@@ -25,6 +25,8 @@ add_ut_test(qa_CarryOver)
 add_ut_test(qa_StridedWindow)
 target_link_libraries(qa_StridedWindow PRIVATE gr-fourier)
 add_ut_test(qa_TagToSample)
+add_ut_test(qa_LogSource)
+add_ut_test(qa_FormatText)
 
 message(STATUS "###Python Include Dirs: ${Python3_INCLUDE_DIRS}")
 if(PYTHON_AVAILABLE)

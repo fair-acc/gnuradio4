@@ -38,9 +38,9 @@ std::size_t Backend::flush() noexcept { return 0UZ; }
 
 namespace {
 
+template<std::size_t capacity>
 [[nodiscard]] constexpr std::size_t historyIndex(std::uint64_t sequence) noexcept {
-    constexpr auto capacity = static_cast<std::uint64_t>(HistoryLoggerBackend::kCapacity);
-    const auto     index    = sequence % capacity;
+    const auto index = sequence % capacity;
     if constexpr (sizeof(std::size_t) >= sizeof(std::uint64_t)) {
         return index;
     } else {
@@ -52,33 +52,54 @@ namespace {
 
 // out of line and not inlined, so `EMBEDDED`'s default backend (a function-local static) is zero-initialised in `.bss` and constructed on
 // first use, instead of carrying its records in `.data`, which is flash on a microcontroller
-neverinline HistoryLoggerBackend::HistoryLoggerBackend() noexcept {}
+template<std::size_t capacity>
+neverinline BasicHistoryLoggerBackend<capacity>::BasicHistoryLoggerBackend(Backend* next) noexcept : _next(next) {}
 
-bool HistoryLoggerBackend::publish(const LogRecord& record) noexcept {
+template<std::size_t capacity>
+bool BasicHistoryLoggerBackend<capacity>::publish(const LogRecord& record) noexcept {
+    if (_next != nullptr) {
+        std::ignore = _next->publish(record);
+    }
     if (gr::atomic_ref(_busy).exchange(true)) {
         gr::atomic_ref(_droppedContended).fetch_add(std::uint64_t{1});
         return false;
     }
 
-    constexpr auto      capacity    = static_cast<std::uint64_t>(HistoryLoggerBackend::kCapacity);
     const std::uint64_t sequence    = gr::atomic_ref(_published).load_relaxed();
     LogRecord           local       = record;
-    const std::uint64_t overwritten = sequence >= capacity ? sequence + std::uint64_t{1} - capacity : std::uint64_t{0};
+    const std::uint64_t overwritten = sequence >= kCapacity ? sequence + std::uint64_t{1} - kCapacity : std::uint64_t{0};
     const std::uint64_t lost        = overwritten + gr::atomic_ref(_droppedContended).load_relaxed();
     if (lost > 0U) {
         local.droppedBefore = std::max(local.droppedBefore, lost);
     }
-    _records[historyIndex(sequence)] = local;
+    _records[historyIndex<capacity>(sequence)] = local;
     gr::atomic_ref(_published).store_release(sequence + std::uint64_t{1});
     gr::atomic_ref(_busy).store_release(false);
     return true;
 }
 
-std::size_t HistoryLoggerBackend::snapshot(RecordConsumer consumer, void* user) noexcept { return read(consumer, user, false); }
+template<std::size_t capacity>
+std::size_t BasicHistoryLoggerBackend<capacity>::snapshot(RecordConsumer consumer, void* user) noexcept {
+    return read(0U, kCapacity, consumer, user, false).n;
+}
 
-std::size_t HistoryLoggerBackend::drain(RecordConsumer consumer, void* user) noexcept { return read(consumer, user, true); }
+template<std::size_t capacity>
+std::uint64_t BasicHistoryLoggerBackend<capacity>::recordsAfter(std::uint64_t count, std::size_t maxRecords, RecordConsumer consumer, void* user) noexcept {
+    return read(count, maxRecords, consumer, user, false).next;
+}
 
-void HistoryLoggerBackend::clear() noexcept {
+template<std::size_t capacity>
+std::size_t BasicHistoryLoggerBackend<capacity>::drain(RecordConsumer consumer, void* user) noexcept {
+    return read(0U, kCapacity, consumer, user, true).n;
+}
+
+template<std::size_t capacity>
+std::size_t BasicHistoryLoggerBackend<capacity>::flush() noexcept {
+    return _next == nullptr ? 0UZ : _next->flush();
+}
+
+template<std::size_t capacity>
+void BasicHistoryLoggerBackend<capacity>::clear() noexcept {
     if (gr::atomic_ref(_busy).exchange(true)) {
         return;
     }
@@ -89,34 +110,44 @@ void HistoryLoggerBackend::clear() noexcept {
     gr::atomic_ref(_busy).store_release(false);
 }
 
-std::size_t HistoryLoggerBackend::size() noexcept { return static_cast<std::size_t>(std::min(gr::atomic_ref(_published).load_acquire(), static_cast<std::uint64_t>(kCapacity))); }
+template<std::size_t capacity>
+std::size_t BasicHistoryLoggerBackend<capacity>::size() noexcept {
+    return static_cast<std::size_t>(std::min(gr::atomic_ref(_published).load_acquire(), static_cast<std::uint64_t>(kCapacity)));
+}
 
-std::uint64_t HistoryLoggerBackend::published() noexcept { return gr::atomic_ref(_published).load_acquire(); }
+template<std::size_t capacity>
+std::uint64_t BasicHistoryLoggerBackend<capacity>::published() noexcept {
+    return gr::atomic_ref(_published).load_acquire();
+}
 
-std::size_t HistoryLoggerBackend::read(RecordConsumer consumer, void* user, bool consume) noexcept {
+template<std::size_t capacity>
+auto BasicHistoryLoggerBackend<capacity>::read(std::uint64_t after, std::size_t maxRecords, RecordConsumer consumer, void* user, bool consume) noexcept -> Read {
     if (consumer == nullptr) {
-        return 0UZ;
+        return {after, 0UZ};
     }
     if (gr::atomic_ref(_busy).exchange(true)) {
-        return 0UZ;
+        return {after, 0UZ};
     }
 
-    constexpr auto      capacity      = static_cast<std::uint64_t>(HistoryLoggerBackend::kCapacity);
     const std::uint64_t end           = gr::atomic_ref(_published).load_acquire();
-    const std::uint64_t retainedBegin = end > capacity ? end - capacity : 0U;
+    const std::uint64_t retainedBegin = end > kCapacity ? end - kCapacity : 0U;
     const std::uint64_t drained       = std::min(gr::atomic_ref(_drained).load_acquire(), end);
-    const std::uint64_t begin         = consume ? std::max(retainedBegin, drained) : retainedBegin;
-    const auto          n             = static_cast<std::size_t>(std::min(end - begin, capacity));
+    const std::uint64_t asked         = after > end ? 0U : after; // a count from before `clear()`
+    const std::uint64_t begin         = std::max({retainedBegin, asked, consume ? drained : std::uint64_t{0}});
+    const auto          n             = static_cast<std::size_t>(std::min(end - begin, static_cast<std::uint64_t>(maxRecords)));
 
     for (std::size_t i = 0UZ; i < n; ++i) {
-        consumer(_records[historyIndex(begin + i)], user);
+        consumer(_records[historyIndex<capacity>(begin + i)], user);
     }
     if (consume) {
-        gr::atomic_ref(_drained).store_release(end);
+        gr::atomic_ref(_drained).store_release(begin + n);
     }
     gr::atomic_ref(_busy).store_release(false);
-    return n;
+    return {begin + n, n};
 }
+
+template class BasicHistoryLoggerBackend<20UZ>;
+template class BasicHistoryLoggerBackend<256UZ>;
 
 namespace {
 

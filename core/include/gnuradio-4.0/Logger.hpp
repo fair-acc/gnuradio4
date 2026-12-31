@@ -79,7 +79,7 @@ public:
 };
 
 /**
- * @brief Bounded, non-blocking, best-effort store of the most recent N log records.
+ * @brief Bounded, non-blocking, best-effort store of the most recent `capacity` log records, passing each record on to `next` too.
  *
  * `publish()` never blocks and never allocates: when the backend is busy (a concurrent
  * `publish`/`snapshot`/`drain`/`clear` holds it) it returns `false` and counts the loss.
@@ -87,28 +87,43 @@ public:
  * before it, covering both capacity overwrites and contention drops. `clear()` is likewise
  * best-effort and no-ops when busy.
  */
-class HistoryLoggerBackend final : public Backend {
+template<std::size_t capacity>
+class BasicHistoryLoggerBackend final : public Backend {
 public:
-    static constexpr std::size_t kCapacity = 20UZ;
+    static constexpr std::size_t kCapacity = capacity;
 
-    HistoryLoggerBackend() noexcept;
+    explicit BasicHistoryLoggerBackend(Backend* next = nullptr) noexcept;
 
-    bool                        publish(const LogRecord& record) noexcept override;
-    [[nodiscard]] std::size_t   snapshot(RecordConsumer consumer, void* user = nullptr) noexcept;
+    bool                      publish(const LogRecord& record) noexcept override;
+    [[nodiscard]] std::size_t snapshot(RecordConsumer consumer, void* user = nullptr) noexcept;
+    /// up to `maxRecords` of the records published after the first `count`, oldest first, skipping those no longer held (after `clear()`, from its first); returns the count to ask after next time
+    [[nodiscard]] std::uint64_t recordsAfter(std::uint64_t count, std::size_t maxRecords, RecordConsumer consumer, void* user = nullptr) noexcept;
     [[nodiscard]] std::size_t   drain(RecordConsumer consumer, void* user = nullptr) noexcept override;
+    std::size_t                 flush() noexcept override;
     void                        clear() noexcept;
     [[nodiscard]] std::size_t   size() noexcept;
     [[nodiscard]] std::uint64_t published() noexcept;
 
 private:
+    struct Read {
+        std::uint64_t next;
+        std::size_t   n;
+    };
+
+    Backend*                         _next;
     std::array<LogRecord, kCapacity> _records{};
     std::uint64_t                    _published{};
     std::uint64_t                    _drained{};
     std::uint64_t                    _droppedContended{};
     bool                             _busy{};
 
-    [[nodiscard]] std::size_t read(RecordConsumer consumer, void* user, bool consume) noexcept;
+    [[nodiscard]] Read read(std::uint64_t after, std::size_t maxRecords, RecordConsumer consumer, void* user, bool consume) noexcept;
 };
+
+extern template class BasicHistoryLoggerBackend<20UZ>;
+extern template class BasicHistoryLoggerBackend<256UZ>;
+
+using HistoryLoggerBackend = BasicHistoryLoggerBackend<20UZ>;
 
 namespace detail {
 
@@ -155,6 +170,16 @@ struct RuntimeFormatString {
 [[nodiscard]] inline Backend& activeBackend() noexcept { return detail::activeBackend(); }
 
 inline Backend* setBackend(Backend* backend) noexcept { return detail::setBackend(backend); }
+
+/// the latest 256 records since its first use, which puts it in front of the backend active then; one per process, as `activeBackendStorage()`
+GNURADIO_EXPORT inline BasicHistoryLoggerBackend<256UZ>& history() noexcept {
+    static BasicHistoryLoggerBackend<256UZ>& store = []() -> BasicHistoryLoggerBackend<256UZ>& {
+        static BasicHistoryLoggerBackend<256UZ> installed{&activeBackend()};
+        std::ignore = setBackend(&installed);
+        return installed;
+    }();
+    return store;
+}
 
 [[nodiscard]] inline std::size_t drain(RecordConsumer consumer, void* user = nullptr) noexcept { return detail::drain(consumer, user); }
 
