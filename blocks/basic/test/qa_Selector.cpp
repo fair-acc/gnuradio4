@@ -142,7 +142,7 @@ std::vector<gr::Tensor<double>> values(std::initializer_list<std::initializer_li
     return result;
 }
 
-void execute_selector_test(TestParams params, std::source_location location = std::source_location::current()) {
+void executeSelectorTest(TestParams params, std::source_location location = std::source_location::current()) {
     using namespace boost::ut;
     using namespace gr::testing;
 
@@ -264,11 +264,11 @@ const boost::ut::suite SelectorTest = [] {
     };
 
     "Selector<T> constructor"_test = [] {
-        Selector<double> block_nop({{"name", "block_nop"}});
-        block_nop.init(block_nop.progress);
-        expect(eq(block_nop.inputs.size(), 0U));
-        expect(eq(block_nop.outputs.size(), 0U));
-        expect(eq(block_nop._internalMappingInOut.size(), 0U));
+        Selector<double> blockNop({{"name", "block_nop"}});
+        blockNop.init(blockNop.progress);
+        expect(eq(blockNop.inputs.size(), 0U));
+        expect(eq(blockNop.outputs.size(), 0U));
+        expect(eq(blockNop._internalMappingInOut.size(), 0U));
 
         Selector<double> block({{"name", "block"}, {"inputs", 4U}, {"outputs", 3U}});
         block.init(block.progress);
@@ -295,218 +295,218 @@ const boost::ut::suite SelectorTest = [] {
     // Tests without the back pressure
 
     "Selector<T> 1 to 1 mapping"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                                           //
-            .mapping                     = {{0, 0}, {1, 1}, {2, 2}},                                    //
-            .inValues                    = values({{1}, {2}, {3}}),                                     //
-            .outValues                   = values({{1, 1, 1, 1, 1}, {2, 2, 2, 2, 2}, {3, 3, 3, 3, 3}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                    //
-            .outTags                     = {{tag1}, {tag2}, {tag3}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = true});
+        executeSelectorTest({.nSamples = 5,                                                           //
+            .mapping                   = {{0, 0}, {1, 1}, {2, 2}},                                    //
+            .inValues                  = values({{1}, {2}, {3}}),                                     //
+            .outValues                 = values({{1, 1, 1, 1, 1}, {2, 2, 2, 2, 2}, {3, 3, 3, 3, 3}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                    //
+            .outTags                   = {{tag1}, {tag2}, {tag3}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = true});
     };
 
     "Selector<T> only one input used"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                 //
-            .mapping                     = {{1, 1}},                          //
-            .inValues                    = values({{1}, {2}, {3}}),           //
-            .outValues                   = values({{}, {2, 2, 2, 2, 2}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},          //
-            .outTags                     = {{}, {tag2}, {}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = true});
+        executeSelectorTest({.nSamples = 5,                                 //
+            .mapping                   = {{1, 1}},                          //
+            .inValues                  = values({{1}, {2}, {3}}),           //
+            .outValues                 = values({{}, {2, 2, 2, 2, 2}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},          //
+            .outTags                   = {{}, {tag2}, {}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = true});
     };
 
     "Selector<T> all for one synch_combined_ports = false"_test = [tag1, tag2, tag3] {
         const gr::testing::OwningTag newTag1{6, tag1.map};
         const gr::testing::OwningTag newTag2{10, tag2.map};
         const gr::testing::OwningTag newTag3{13, tag3.map};
-        execute_selector_test({.nSamples = 5,                                                               //
-            .mapping                     = {{0, 1}, {1, 1}, {2, 1}},                                        //
-            .inValues                    = values({{1}, {2}, {3}}),                                         //
-            .outValues                   = values({{}, {1, 2, 2, 3, 3, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                        //
-            .outTags                     = {{}, {newTag1, newTag2, newTag3}, {}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .syncCombinedPorts           = false,
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                               //
+            .mapping                   = {{0, 1}, {1, 1}, {2, 1}},                                        //
+            .inValues                  = values({{1}, {2}, {3}}),                                         //
+            .outValues                 = values({{}, {1, 2, 2, 3, 3, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                        //
+            .outTags                   = {{}, {newTag1, newTag2, newTag3}, {}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .syncCombinedPorts         = false,
+            .ignoreOrder               = false});
     };
 
     "inputs combined into one output while input 0 is not routed are interleaved"_test = [] {
-        execute_selector_test({.nSamples = 5,                                        //
-            .mapping                     = {{1, 0}, {2, 0}},                         //
-            .inValues                    = values({{1}, {2}, {3}}),                  //
-            .outValues                   = values({{2, 3, 2, 3, 2, 3, 2, 3, 2, 3}}), //
-            .inTags                      = {{}, {}, {}},                             //
-            .outTags                     = {{}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .syncCombinedPorts           = true,
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                        //
+            .mapping                   = {{1, 0}, {2, 0}},                         //
+            .inValues                  = values({{1}, {2}, {3}}),                  //
+            .outValues                 = values({{2, 3, 2, 3, 2, 3, 2, 3, 2, 3}}), //
+            .inTags                    = {{}, {}, {}},                             //
+            .outTags                   = {{}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .syncCombinedPorts         = true,
+            .ignoreOrder               = false});
     };
 
     "Selector<T> all for one synch_combined_ports = true"_test = [tag1, tag2, tag3] {
         const gr::testing::OwningTag newTag1{3, tag1.map};
         const gr::testing::OwningTag newTag2{7, tag2.map};
         const gr::testing::OwningTag newTag3{11, tag3.map};
-        execute_selector_test({.nSamples = 5,                                                               //
-            .mapping                     = {{0, 1}, {1, 1}, {2, 1}},                                        //
-            .inValues                    = values({{1}, {2}, {3}}),                                         //
-            .outValues                   = values({{}, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                        //
-            .outTags                     = {{}, {newTag1, newTag2, newTag3}, {}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .syncCombinedPorts           = true,
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                               //
+            .mapping                   = {{0, 1}, {1, 1}, {2, 1}},                                        //
+            .inValues                  = values({{1}, {2}, {3}}),                                         //
+            .outValues                 = values({{}, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                        //
+            .outTags                   = {{}, {newTag1, newTag2, newTag3}, {}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .syncCombinedPorts         = true,
+            .ignoreOrder               = false});
     };
 
     "Selector<T> one for all"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                                           //
-            .mapping                     = {{1, 0}, {1, 1}, {1, 2}},                                    //
-            .inValues                    = values({{1}, {2}, {3}}),                                     //
-            .outValues                   = values({{2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                    //
-            .outTags                     = {{tag2}, {tag2}, {tag2}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                           //
+            .mapping                   = {{1, 0}, {1, 1}, {1, 2}},                                    //
+            .inValues                  = values({{1}, {2}, {3}}),                                     //
+            .outValues                 = values({{2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                    //
+            .outTags                   = {{tag2}, {tag2}, {tag2}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = false});
     };
 
     // tests with the back pressure
 
     "Selector<T> 1 to 1 mapping, with back pressure"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                                           //
-            .mapping                     = {{0, 0}, {1, 1}, {2, 2}},                                    //
-            .inValues                    = values({{1}, {2}, {3}}),                                     //
-            .outValues                   = values({{1, 1, 1, 1, 1}, {2, 2, 2, 2, 2}, {3, 3, 3, 3, 3}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                    //
-            .outTags                     = {{tag1}, {tag2}, {tag3}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = true,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                           //
+            .mapping                   = {{0, 0}, {1, 1}, {2, 2}},                                    //
+            .inValues                  = values({{1}, {2}, {3}}),                                     //
+            .outValues                 = values({{1, 1, 1, 1, 1}, {2, 2, 2, 2, 2}, {3, 3, 3, 3, 3}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                    //
+            .outTags                   = {{tag1}, {tag2}, {tag3}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = true,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = false});
     };
 
     "Selector<T> only one input used, with back pressure"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                 //
-            .mapping                     = {{1, 1}},                          //
-            .inValues                    = values({{1}, {2}, {3}}),           //
-            .outValues                   = values({{}, {2, 2, 2, 2, 2}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},          //
-            .outTags                     = {{}, {tag2}, {}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = true,
-            .nSamplesSelectorInput       = {5, 0, 5},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                 //
+            .mapping                   = {{1, 1}},                          //
+            .inValues                  = values({{1}, {2}, {3}}),           //
+            .outValues                 = values({{}, {2, 2, 2, 2, 2}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},          //
+            .outTags                   = {{}, {tag2}, {}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = true,
+            .nSamplesSelectorInput     = {5, 0, 5},
+            .ignoreOrder               = false});
     };
 
     "Selector<T> all for one, with back pressure"_test = [tag1, tag2, tag3] {
         const gr::testing::OwningTag newTag1{3, tag1.map};
         const gr::testing::OwningTag newTag2{7, tag2.map};
         const gr::testing::OwningTag newTag3{11, tag3.map};
-        execute_selector_test({.nSamples = 5,                                                               //
-            .mapping                     = {{0, 1}, {1, 1}, {2, 1}},                                        //
-            .inValues                    = values({{1}, {2}, {3}}),                                         //
-            .outValues                   = values({{}, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                        //
-            .outTags                     = {{}, {newTag1, newTag2, newTag3}, {}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = true,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                               //
+            .mapping                   = {{0, 1}, {1, 1}, {2, 1}},                                        //
+            .inValues                  = values({{1}, {2}, {3}}),                                         //
+            .outValues                 = values({{}, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                        //
+            .outTags                   = {{}, {newTag1, newTag2, newTag3}, {}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = true,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = false});
     };
 
     "Selector<T> one for all, with back pressure"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                                           //
-            .mapping                     = {{1, 0}, {1, 1}, {1, 2}},                                    //
-            .inValues                    = values({{1}, {2}, {3}}),                                     //
-            .outValues                   = values({{2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                    //
-            .outTags                     = {{tag2}, {tag2}, {tag2}},
-            .monitorSource               = -1U, //
-            .monitorValues               = {},  //
-            .backPressure                = true,
-            .nSamplesSelectorInput       = {5, 0, 5},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                           //
+            .mapping                   = {{1, 0}, {1, 1}, {1, 2}},                                    //
+            .inValues                  = values({{1}, {2}, {3}}),                                     //
+            .outValues                 = values({{2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                    //
+            .outTags                   = {{tag2}, {tag2}, {tag2}},
+            .monitorSource             = -1U, //
+            .monitorValues             = {},  //
+            .backPressure              = true,
+            .nSamplesSelectorInput     = {5, 0, 5},
+            .ignoreOrder               = false});
     };
 
     // Tests with a monitor
 
     "Selector<T> 1 to 1 mapping, with monitor, monitor source already mapped"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                                           //
-            .mapping                     = {{0, 0}, {1, 1}, {2, 2}},                                    //
-            .inValues                    = values({{1}, {2}, {3}}),                                     //
-            .outValues                   = values({{1, 1, 1, 1, 1}, {2, 2, 2, 2, 2}, {3, 3, 3, 3, 3}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                    //
-            .outTags                     = {{tag1}, {tag2}, {tag3}},
-            .monitorSource               = 0U,              // set monitor index
-            .monitorValues               = {1, 1, 1, 1, 1}, //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                           //
+            .mapping                   = {{0, 0}, {1, 1}, {2, 2}},                                    //
+            .inValues                  = values({{1}, {2}, {3}}),                                     //
+            .outValues                 = values({{1, 1, 1, 1, 1}, {2, 2, 2, 2, 2}, {3, 3, 3, 3, 3}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                    //
+            .outTags                   = {{tag1}, {tag2}, {tag3}},
+            .monitorSource             = 0U,              // set monitor index
+            .monitorValues             = {1, 1, 1, 1, 1}, //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = false});
     };
 
     "Selector<T> only one input used, with monitor, monitor source not mapped"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                 //
-            .mapping                     = {{1, 1}},                          //
-            .inValues                    = values({{1}, {2}, {3}}),           //
-            .outValues                   = values({{}, {2, 2, 2, 2, 2}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},          //
-            .outTags                     = {{}, {tag2}, {}},
-            .monitorSource               = 0U,              // set monitor index
-            .monitorValues               = {1, 1, 1, 1, 1}, // monitor has values even if port is not mapped
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                 //
+            .mapping                   = {{1, 1}},                          //
+            .inValues                  = values({{1}, {2}, {3}}),           //
+            .outValues                 = values({{}, {2, 2, 2, 2, 2}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},          //
+            .outTags                   = {{}, {tag2}, {}},
+            .monitorSource             = 0U,              // set monitor index
+            .monitorValues             = {1, 1, 1, 1, 1}, // monitor has values even if port is not mapped
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = false});
     };
 
     "Selector<T> all for one, with monitor, monitor source already mapped"_test = [tag1, tag2, tag3] {
         const gr::testing::OwningTag newTag1{3, tag1.map};
         const gr::testing::OwningTag newTag2{7, tag2.map};
         const gr::testing::OwningTag newTag3{11, tag3.map};
-        execute_selector_test({.nSamples = 5,                                                               //
-            .mapping                     = {{0, 1}, {1, 1}, {2, 1}},                                        //
-            .inValues                    = values({{1}, {2}, {3}}),                                         //
-            .outValues                   = values({{}, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3}, {}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                        //
-            .outTags                     = {{}, {newTag1, newTag2, newTag3}, {}},
-            .monitorSource               = 1U,              // set monitor index
-            .monitorValues               = {2, 2, 2, 2, 2}, //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = true});
+        executeSelectorTest({.nSamples = 5,                                                               //
+            .mapping                   = {{0, 1}, {1, 1}, {2, 1}},                                        //
+            .inValues                  = values({{1}, {2}, {3}}),                                         //
+            .outValues                 = values({{}, {1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3}, {}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                        //
+            .outTags                   = {{}, {newTag1, newTag2, newTag3}, {}},
+            .monitorSource             = 1U,              // set monitor index
+            .monitorValues             = {2, 2, 2, 2, 2}, //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = true});
     };
 
     "Selector<T> one for all, with monitor, monitor source already mapped"_test = [tag1, tag2, tag3] {
-        execute_selector_test({.nSamples = 5,                                                           //
-            .mapping                     = {{1, 0}, {1, 1}, {1, 2}},                                    //
-            .inValues                    = values({{1}, {2}, {3}}),                                     //
-            .outValues                   = values({{2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}}), //
-            .inTags                      = {{tag1}, {tag2}, {tag3}},                                    //
-            .outTags                     = {{tag2}, {tag2}, {tag2}},
-            .monitorSource               = 1U,              //
-            .monitorValues               = {2, 2, 2, 2, 2}, //
-            .backPressure                = false,
-            .nSamplesSelectorInput       = {0, 0, 0},
-            .ignoreOrder                 = false});
+        executeSelectorTest({.nSamples = 5,                                                           //
+            .mapping                   = {{1, 0}, {1, 1}, {1, 2}},                                    //
+            .inValues                  = values({{1}, {2}, {3}}),                                     //
+            .outValues                 = values({{2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}, {2, 2, 2, 2, 2}}), //
+            .inTags                    = {{tag1}, {tag2}, {tag3}},                                    //
+            .outTags                   = {{tag2}, {tag2}, {tag2}},
+            .monitorSource             = 1U,              //
+            .monitorValues             = {2, 2, 2, 2, 2}, //
+            .backPressure              = false,
+            .nSamplesSelectorInput     = {0, 0, 0},
+            .ignoreOrder               = false});
     };
 
     "a map_in/map_out pair that cannot route is refused and keeps the previous mapping"_test = [](const std::pair<std::vector<gr::Size_t>, std::vector<gr::Size_t>>& invalidMap) {

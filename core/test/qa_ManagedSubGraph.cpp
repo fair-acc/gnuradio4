@@ -196,8 +196,8 @@ const boost::ut::suite ManagedSubGraph = [] {
             std::size_t subGraphInConnections  = 0UZ;
             std::size_t subGraphOutConnections = 0UZ;
 
-            for (const auto& [index, edge_] : edges) {
-                const auto& edge = gr::test::getValueOrFail<property_map>(edge_);
+            for (const auto& [index, edgeValue] : edges) {
+                const auto& edge = gr::test::getValueOrFail<property_map>(edgeValue);
                 if (gr::test::getValueOrFail<std::string>(edge.find_value("destination_block").value()) == demo.wrapper->uniqueName()) {
                     subGraphInConnections++;
                 }
@@ -508,8 +508,8 @@ const boost::ut::suite ExportPortsTests_ = [] {
 
                     // Check that the subgraph is connected properly
 
-                    for (const auto& [index, edge_] : edges) {
-                        const auto& edge = gr::test::getValueOrFail<property_map>(edge_);
+                    for (const auto& [index, edgeValue] : edges) {
+                        const auto& edge = gr::test::getValueOrFail<property_map>(edgeValue);
                         if (gr::test::getValueOrFail<std::string>(edge.find_value("destination_block").value()) == demo.schedulerUniqueName) {
                             subGraphInConnections++;
                         }

@@ -10,9 +10,9 @@
 #include <gnuradio-4.0/testing/NullSources.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
-inline constexpr std::size_t nRepeats = 1; // must be 1 at the moment
-inline constexpr gr::Size_t  nPorts   = 2U;
-inline constexpr gr::Size_t  nSamples = 4'000'000'000;
+inline constexpr std::size_t kNRepeats = 1; // must be 1 at the moment
+inline constexpr gr::Size_t  kNPorts   = 2U;
+inline constexpr gr::Size_t  kNSamples = 4'000'000'000;
 
 gr::testing::OwningTag genSyncTag(std::size_t index, std::uint64_t triggerTime, std::string triggerName = "TriggerName") { //
     return {index, {{gr::tag::kTriggerName.key(), triggerName}, {gr::tag::kTriggerTime.key(), triggerTime}}};
@@ -32,11 +32,11 @@ void runTest() {
 
     property_map perfBlockProperties;
     if constexpr (std::is_same_v<TBlock, gr::basic::SyncBlock<int>>) {
-        perfBlockProperties = {{"inputs", nPorts}};
+        perfBlockProperties = {{"inputs", kNPorts}};
     } else if constexpr (std::is_same_v<TBlock, gr::basic::Selector<int>>) {
-        auto               iotaView = std::views::iota(gr::Size_t(0), nPorts);
+        auto               iotaView = std::views::iota(gr::Size_t(0), kNPorts);
         Tensor<gr::Size_t> indMap(iotaView.begin(), iotaView.end());
-        perfBlockProperties = {{"inputs", nPorts}, {"outputs", nPorts}, {"map_in", indMap}, {"map_out", indMap}};
+        perfBlockProperties = {{"inputs", kNPorts}, {"outputs", kNPorts}, {"map_in", indMap}, {"map_out", indMap}};
     } else {
         throw std::invalid_argument("incorrect TBlock type");
     }
@@ -46,18 +46,18 @@ void runTest() {
     std::vector<TagSource<int, ProcessFunction::USE_PROCESS_BULK>*> sources;
     std::vector<TagSink<int, ProcessFunction::USE_PROCESS_BULK>*>   sinks;
 
-    for (std::size_t i = 0; i < nPorts; i++) {
-        property_map srcParams = {{"n_samples_max", nSamples}, {"verbose_console", false}, {"disconnect_on_done", false}};
+    for (std::size_t i = 0; i < kNPorts; i++) {
+        property_map srcParams = {{"n_samples_max", kNSamples}, {"verbose_console", false}, {"disconnect_on_done", false}};
         sources.push_back(std::addressof(graph.emplaceBlock<TagSource<int, ProcessFunction::USE_PROCESS_BULK>>(srcParams)));
         for (std::size_t iT = 0; iT < nTags; iT++) {
-            const std::size_t   index = iT * nSamples / nTags + 1;
+            const std::size_t   index = iT * kNSamples / nTags + 1;
             const std::uint64_t time  = iT * 100;
             sources[i]->_tags.push_back(genSyncTag(index, time));
         }
         expect(graph.connect(*sources[i], "out"s, perfBlock, "inputs#"s + std::to_string(i)).has_value());
     }
 
-    for (std::size_t i = 0; i < nPorts; i++) {
+    for (std::size_t i = 0; i < kNPorts; i++) {
         property_map sinkParams = {{"log_samples", false}, {"log_tags", false}, {"verbose_console", false}, {"disconnect_on_done", false}};
         sinks.push_back(std::addressof(graph.emplaceBlock<TagSink<int, ProcessFunction::USE_PROCESS_BULK>>(sinkParams)));
         expect(graph.connect(perfBlock, "outputs#"s + std::to_string(i), *sinks[i], "in"s).has_value());
@@ -67,9 +67,9 @@ void runTest() {
     if (auto ret = sched.exchange(std::move(graph)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    ::benchmark::benchmark<nRepeats>(std::format("src->{}->sink", gr::meta::type_name<TBlock>()), nSamples) = [&]() {
+    ::benchmark::benchmark<kNRepeats>(std::format("src->{}->sink", gr::meta::type_name<TBlock>()), kNSamples) = [&]() {
         expect(sched.runAndWait().has_value());
-        expect(eq(sinks[0]->_nSamplesProduced, nSamples));
+        expect(eq(sinks[0]->_nSamplesProduced, kNSamples));
     };
 }
 
@@ -86,8 +86,8 @@ void runTestPureCopy() {
     std::vector<TagSink<int, ProcessFunction::USE_PROCESS_BULK>*>   sinks;
     std::vector<Copy<int>*>                                         copies;
 
-    for (std::size_t i = 0; i < nPorts; i++) {
-        property_map srcParams = {{"n_samples_max", nSamples}, {"verbose_console", false}, {"disconnect_on_done", false}};
+    for (std::size_t i = 0; i < kNPorts; i++) {
+        property_map srcParams = {{"n_samples_max", kNSamples}, {"verbose_console", false}, {"disconnect_on_done", false}};
         sources.push_back(std::addressof(graph.emplaceBlock<TagSource<int, ProcessFunction::USE_PROCESS_BULK>>(srcParams)));
         copies.push_back(std::addressof(graph.emplaceBlock<Copy<int>>()));
         property_map sinkParams = {{"log_samples", false}, {"log_tags", false}, {"verbose_console", false}, {"disconnect_on_done", false}};
@@ -101,9 +101,9 @@ void runTestPureCopy() {
     if (auto ret = sched.exchange(std::move(graph)); !ret) {
         throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
     }
-    ::benchmark::benchmark<nRepeats>("src->copy->sink", nSamples) = [&]() {
+    ::benchmark::benchmark<kNRepeats>("src->copy->sink", kNSamples) = [&]() {
         expect(sched.runAndWait().has_value());
-        expect(eq(sinks[0]->_nSamplesProduced, nSamples));
+        expect(eq(sinks[0]->_nSamplesProduced, kNSamples));
     };
 }
 

@@ -74,16 +74,16 @@ struct ExpectSink : public gr::Block<ExpectSink<T>> {
     GR_MAKE_REFLECTABLE(ExpectSink, in, n_samples_max);
 
     std::shared_ptr<Tracer>                         tracer{};
-    gr::Size_t                                      count       = 0;
-    gr::Size_t                                      false_count = 0;
+    gr::Size_t                                      count      = 0;
+    gr::Size_t                                      falseCount = 0;
     std::function<bool(std::int64_t, std::int64_t)> checker;
 
     ~ExpectSink() { // TODO: throwing exceptions in destructor is bad -> need to refactor test
         if (count != n_samples_max) {
             std::println(stderr, "Error: ExpectSink did not process expected number of samples: {} vs. {}", count, n_samples_max);
         }
-        if (false_count != 0) {
-            std::println(stderr, "Error: ExpectSink false count {} is not zero", false_count);
+        if (falseCount != 0) {
+            std::println(stderr, "Error: ExpectSink false count {} is not zero", falseCount);
         }
     }
 
@@ -92,7 +92,7 @@ struct ExpectSink : public gr::Block<ExpectSink<T>> {
         for (T data : input) {
             count++;
             if (!checker(static_cast<std::int64_t>(count), static_cast<std::int64_t>(data))) {
-                false_count++;
+                falseCount++;
             };
         }
         return gr::work::Status::OK;
@@ -274,16 +274,16 @@ gr::Graph getBasicFeedBackLoop(std::shared_ptr<Tracer> tracer, std::source_locat
     using namespace boost::ut;
 
     gr::Size_t       nMaxSamples{2};
-    gr::property_map layout_auto{{"layout_pref", "auto"}};
+    gr::property_map layoutAuto{{"layout_pref", "auto"}};
 
     gr::Graph flow;
     auto&     source1 = flow.emplaceBlock<CountSource<float>>({{"name", "s1"}, {"n_samples_max", nMaxSamples}});
     source1.tracer    = tracer;
     auto& scale1      = flow.emplaceBlock<Scale<float>>({{"name", "alpha"}, {"scale_factor", 0.9f}});
     scale1.tracer     = tracer;
-    auto& scale2      = flow.emplaceBlock<Scale<float>>({{"name", "1-alpha"}, {"scale_factor", 0.1f}, {"ui_constraints", layout_auto}});
+    auto& scale2      = flow.emplaceBlock<Scale<float>>({{"name", "1-alpha"}, {"scale_factor", 0.1f}, {"ui_constraints", layoutAuto}});
     scale2.tracer     = tracer;
-    auto& sum         = flow.emplaceBlock<Adder<float>>({{"name", "sum"}, {"ui_constraints", layout_auto}});
+    auto& sum         = flow.emplaceBlock<Adder<float>>({{"name", "sum"}, {"ui_constraints", layoutAuto}});
     sum.tracer        = tracer;
     auto& sink        = flow.emplaceBlock<ExpectSink<float>>({{"name", "out"}, {"n_samples_max", nMaxSamples}});
     sink.tracer       = tracer;
@@ -304,12 +304,12 @@ gr::Graph getResamplingFeedbackLoop(std::shared_ptr<Tracer> tracer, std::source_
 
     gr::Size_t       nMaxSamples{10};
     gr::Size_t       ratio{5};
-    gr::property_map layout_auto{{"layout_pref", "auto"}};
+    gr::property_map layoutAuto{{"layout_pref", "auto"}};
 
     gr::Graph flow;
     auto&     source = flow.emplaceBlock<CountSource<float>>({{"name", "src"}, {"n_samples_max", nMaxSamples}});
     source.tracer    = tracer;
-    auto& adder      = flow.emplaceBlock<Adder<float>>({{"name", "sum"}, {"ui_constraints", layout_auto}});
+    auto& adder      = flow.emplaceBlock<Adder<float>>({{"name", "sum"}, {"ui_constraints", layoutAuto}});
     adder.tracer     = tracer;
     auto& sink       = flow.emplaceBlock<ExpectSink<float>>({{"name", "snk"}, {"n_samples_max", nMaxSamples / ratio}});
     sink.tracer      = tracer;
@@ -337,26 +337,26 @@ gr::Graph getMultipleNestedFeedbackLoops(std::shared_ptr<Tracer> tracer, std::so
     using namespace boost::ut;
 
     gr::Size_t       nMaxSamples{2};
-    gr::property_map layout_auto{{"layout_pref", "auto"}};
+    gr::property_map layoutAuto{{"layout_pref", "auto"}};
 
     gr::Graph flow;
     auto&     source = flow.emplaceBlock<CountSource<float>>({{"name", "src"}, {"n_samples_max", nMaxSamples}});
     source.tracer    = tracer;
 
     // feedback loop #1: scale1 ⟷ scale2
-    auto& scale1  = flow.emplaceBlock<Scale<float>>({{"name", "s1"}, {"scale_factor", 0.8f}, {"ui_constraints", layout_auto}});
+    auto& scale1  = flow.emplaceBlock<Scale<float>>({{"name", "s1"}, {"scale_factor", 0.8f}, {"ui_constraints", layoutAuto}});
     scale1.tracer = tracer;
-    auto& scale2  = flow.emplaceBlock<Scale<float>>({{"name", "s2"}, {"scale_factor", 0.9f}, {"ui_constraints", layout_auto}});
+    auto& scale2  = flow.emplaceBlock<Scale<float>>({{"name", "s2"}, {"scale_factor", 0.9f}, {"ui_constraints", layoutAuto}});
     scale2.tracer = tracer;
-    auto& adder1  = flow.emplaceBlock<Adder<float>>({{"name", "sum1"}, {"ui_constraints", layout_auto}});
+    auto& adder1  = flow.emplaceBlock<Adder<float>>({{"name", "sum1"}, {"ui_constraints", layoutAuto}});
     adder1.tracer = tracer;
 
     // feedback loop #2: scale3 ⟷ scale4
-    auto& scale3  = flow.emplaceBlock<Scale<float>>({{"name", "s3"}, {"scale_factor", 0.7f}, {"ui_constraints", layout_auto}});
+    auto& scale3  = flow.emplaceBlock<Scale<float>>({{"name", "s3"}, {"scale_factor", 0.7f}, {"ui_constraints", layoutAuto}});
     scale3.tracer = tracer;
-    auto& scale4  = flow.emplaceBlock<Scale<float>>({{"name", "s4"}, {"scale_factor", 0.6f}, {"ui_constraints", layout_auto}});
+    auto& scale4  = flow.emplaceBlock<Scale<float>>({{"name", "s4"}, {"scale_factor", 0.6f}, {"ui_constraints", layoutAuto}});
     scale4.tracer = tracer;
-    auto& adder2  = flow.emplaceBlock<Adder<float>>({{"name", "sum2"}, {"ui_constraints", layout_auto}});
+    auto& adder2  = flow.emplaceBlock<Adder<float>>({{"name", "sum2"}, {"ui_constraints", layoutAuto}});
     adder2.tracer = tracer;
 
     auto& sink   = flow.emplaceBlock<ExpectSink<float>>({{"name", "snk"}, {"n_samples_max", nMaxSamples}});
@@ -487,16 +487,16 @@ struct LifecycleSource : public gr::Block<LifecycleSource<T>> {
 
     GR_MAKE_REFLECTABLE(LifecycleSource, out);
 
-    std::int32_t n_samples_produced = 0;
-    std::int32_t n_samples_max      = 10;
+    std::int32_t nSamplesProduced = 0;
+    std::int32_t nSamplesMax      = 10;
 
     [[nodiscard]] constexpr T processOne() noexcept {
-        n_samples_produced++;
-        if (n_samples_produced >= n_samples_max) {
+        nSamplesProduced++;
+        if (nSamplesProduced >= nSamplesMax) {
             this->requestStop();
-            return T(n_samples_produced); // this sample will be the last emitted.
+            return T(nSamplesProduced); // this sample will be the last emitted.
         }
-        return T(n_samples_produced);
+        return T(nSamplesProduced);
     }
 };
 
@@ -507,27 +507,27 @@ struct LifecycleBlock : public gr::Block<LifecycleBlock<T>> {
 
     GR_MAKE_REFLECTABLE(LifecycleBlock, in, out);
 
-    int process_one_count{};
-    int start_count{};
-    int stop_count{};
-    int reset_count{};
-    int pause_count{};
-    int resume_count{};
+    int processOneCount{};
+    int startCount{};
+    int stopCount{};
+    int resetCount{};
+    int pauseCount{};
+    int resumeCount{};
 
     [[nodiscard]] constexpr T processOne(T a) noexcept {
-        process_one_count++;
+        processOneCount++;
         return a;
     }
 
-    void start() { start_count++; }
+    void start() { startCount++; }
 
-    void stop() { stop_count++; }
+    void stop() { stopCount++; }
 
-    void reset() { reset_count++; }
+    void reset() { resetCount++; }
 
-    void pause() { pause_count++; }
+    void pause() { pauseCount++; }
 
-    void resume() { resume_count++; }
+    void resume() { resumeCount++; }
 };
 
 template<typename T>
@@ -2008,15 +2008,15 @@ const boost::ut::suite<"SchedulerTests"> SchedulerTests = [] {
         expect(sched.runAndWait().has_value());
         expect(sched.changeStateTo(gr::lifecycle::State::INITIALISED).has_value());
 
-        expect(eq(lifecycleSource.n_samples_produced, lifecycleSource.n_samples_max)) << "Source n_samples_produced != n_samples_max";
-        expect(eq(lifecycleBlock.process_one_count, lifecycleSource.n_samples_max)) << "process_one_count != n_samples_produced";
+        expect(eq(lifecycleSource.nSamplesProduced, lifecycleSource.nSamplesMax)) << "Source n_samples_produced != n_samples_max";
+        expect(eq(lifecycleBlock.processOneCount, lifecycleSource.nSamplesMax)) << "process_one_count != n_samples_produced";
 
-        expect(eq(lifecycleBlock.process_one_count, lifecycleSource.n_samples_produced));
-        expect(eq(lifecycleBlock.start_count, 1));
-        expect(eq(lifecycleBlock.stop_count, 1));
-        expect(eq(lifecycleBlock.pause_count, 0));
-        expect(eq(lifecycleBlock.resume_count, 0));
-        expect(eq(lifecycleBlock.reset_count, 1));
+        expect(eq(lifecycleBlock.processOneCount, lifecycleSource.nSamplesProduced));
+        expect(eq(lifecycleBlock.startCount, 1));
+        expect(eq(lifecycleBlock.stopCount, 1));
+        expect(eq(lifecycleBlock.pauseCount, 0));
+        expect(eq(lifecycleBlock.resumeCount, 0));
+        expect(eq(lifecycleBlock.resetCount, 1));
     };
 
     "propagate DONE check-infinite loop"_test = [] {

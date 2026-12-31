@@ -59,9 +59,9 @@ auto collectEdges(const gr::Graph& graph) {
     std::set<std::string> result;
     gr::graph::forEachEdge<gr::block::Category::NormalBlock>(graph, [&](const auto& edge) {
         auto portDefinitionToString = [](const gr::PortDefinition& definition) {
-            return std::visit(gr::meta::overloaded(                                                                                                                   //
-                                  [](const gr::PortDefinition::IndexBased& _definition) { return std::format("{}#{}", _definition.topLevel, _definition.subIndex); }, //
-                                  [](const gr::PortDefinition::StringBased& _definition) { return _definition.name; }),                                               //
+            return std::visit(gr::meta::overloaded(                                                                                                                //
+                                  [](const gr::PortDefinition::IndexBased& indexBased) { return std::format("{}#{}", indexBased.topLevel, indexBased.subIndex); }, //
+                                  [](const gr::PortDefinition::StringBased& stringBased) { return stringBased.name; }),                                            //
                 definition.definition);
         };
         result.insert(std::format("{}#{} - {}#{}",                                           //
@@ -135,7 +135,7 @@ const boost::ut::suite BasicGrcTests = [] {
 
     auto context = makeTestContext();
 
-    constexpr std::string_view testGrc = R"(
+    constexpr std::string_view kTestGrc = R"(
 blocks:
   - id: gr::testing::ArraySink<float64>
     parameters:
@@ -169,7 +169,7 @@ connections:
             std::print("Block {} is known\n", entry.typeName);
         }
 
-        const auto graphSrc = ymlDecodeEncode(testGrc);
+        const auto graphSrc = ymlDecodeEncode(kTestGrc);
         auto       graph    = loadGrcOrFail(context->registry, graphSrc);
 
         for (const auto& block : graph->blocks()) {
@@ -184,7 +184,7 @@ connections:
     };
 
     "Unmanaged subgraph container positions survive YAML loading"_test = [&] {
-        constexpr std::string_view yaml = R"(
+        constexpr std::string_view kYaml = R"(
 blocks:
   - id: SUBGRAPH
     parameters:
@@ -198,14 +198,14 @@ blocks:
 connections: []
 )";
 
-        const auto graph = loadGrcOrFail(context->registry, yaml);
+        const auto graph = loadGrcOrFail(context->registry, kYaml);
         expect(eq(graph->blocks().size(), 1UZ)) << fatal;
         expect(graph->blocks().front()->uiConstraints() == gr::property_map{{"x", 100.f}, {"y", 200.f}});
     };
 
     "Managed subgraphs keep outer names and prefer scheduler settings"_test = [&] {
         expect(context->registry.insert<gr::scheduler::Simple<>, "test::Simple">().has_value());
-        constexpr std::string_view yaml = R"(
+        constexpr std::string_view kYaml = R"(
 blocks:
   - id: SUBGRAPH
     parameters:
@@ -249,7 +249,7 @@ blocks:
 connections: []
 )";
 
-        const auto graph = loadGrcOrFail(context->registry, yaml);
+        const auto graph = loadGrcOrFail(context->registry, kYaml);
         expect(eq(graph->blocks().size(), 3UZ)) << fatal;
         expect(graph->blocks()[0]->uiConstraints() == gr::property_map{{"x", 100.f}, {"y", 200.f}});
         expect(graph->blocks()[1]->uiConstraints() == gr::property_map{{"x", 300.f}, {"y", 400.f}});
@@ -260,7 +260,7 @@ connections: []
     "Collection port indices survive YAML loading"_test = [&] {
         using namespace gr;
 
-        auto graph = loadGrcOrFail(context->registry, testGrc);
+        auto graph = loadGrcOrFail(context->registry, kTestGrc);
 
         const std::set<std::string> expectedEdges{
             "ArraySource<float64>#1#0 - ArraySinkImpl<float64, true, 42>#0#0",
@@ -277,7 +277,7 @@ connections: []
         // data into another graph
         using namespace gr;
 
-        auto graph1        = loadGrcOrFail(context->registry, testGrc);
+        auto graph1        = loadGrcOrFail(context->registry, kTestGrc);
         auto graphSavedSrc = gr::saveGrc(*graph1, context->registry);
         auto graph2        = loadGrcOrFail(context->registry, graphSavedSrc);
         expect(eq(collectBlocks(*graph1), collectBlocks(*graph2)));
@@ -517,7 +517,7 @@ const boost::ut::suite PortTests = [] {
     auto context = makeTestContext();
 
     "Port buffer sizes"_test = [&] {
-        constexpr std::string_view testGrc = R"(
+        constexpr std::string_view kTestGrc = R"(
 blocks:
   - id: good::fixed_source<float64>
     parameters:
@@ -543,7 +543,7 @@ connections:
 )";
 
         using namespace gr;
-        const auto graphSrc = ymlDecodeEncode(testGrc);
+        const auto graphSrc = ymlDecodeEncode(kTestGrc);
 
         auto graph = loadGrcOrFail(context->registry, graphSrc);
 
@@ -585,7 +585,7 @@ connections:
     };
 
     "an edge size of undefined_Size, as an inspected graph reports an edge without one, loads as an edge without a size"_test = [&] {
-        constexpr std::string_view testGrc = R"(
+        constexpr std::string_view kTestGrc = R"(
 blocks:
   - id: good::fixed_source<float64>
     parameters:
@@ -600,7 +600,7 @@ connections:
   - [main_source, 0, sink, 0, 4294967295]
 )";
 
-        auto        graph  = loadGrcOrFail(context->registry, ymlDecodeEncode(testGrc));
+        auto        graph  = loadGrcOrFail(context->registry, ymlDecodeEncode(kTestGrc));
         std::size_t nEdges = 0UZ;
         gr::graph::forEachEdge<gr::block::Category::NormalBlock>(*graph, [&nEdges](const auto& edge) {
             ++nEdges;
@@ -679,7 +679,7 @@ const boost::ut::suite MalformedGrcTests = [] {
         std::string expectedErrorFragment;
     };
 
-    constexpr std::string_view twoBlocks = R"(
+    constexpr std::string_view kTwoBlocks = R"(
 blocks:
   - id: gr::testing::Copy<float32>
     parameters:
@@ -689,7 +689,7 @@ blocks:
       name: B
 )";
 
-    const auto withConnection = [&](std::string_view connection) { return std::format("{}connections:\n  - {}\n", twoBlocks, connection); };
+    const auto withConnection = [&](std::string_view connection) { return std::format("{}connections:\n  - {}\n", kTwoBlocks, connection); };
 
     const auto subGraphWith = [](std::string_view subGraphBody) {
         return std::format(R"(
@@ -703,7 +703,7 @@ connections: []
             subGraphBody);
     };
 
-    constexpr std::string_view innerGraph = R"(
+    constexpr std::string_view kInnerGraph = R"(
     graph:
       blocks:
         - id: gr::testing::Copy<float32>
@@ -712,7 +712,7 @@ connections: []
       connections: []
 )";
 
-    const auto exportedPort = [&](std::string_view port) { return std::format("{}      exported_ports:\n        - {}\n", innerGraph, port); };
+    const auto exportedPort = [&](std::string_view port) { return std::format("{}      exported_ports:\n        - {}\n", kInnerGraph, port); };
 
     const std::vector<Scenario> scenarios = [&] {
         std::vector<Scenario> list;
@@ -734,7 +734,7 @@ connections: []
         add(withConnection("[A, 1.5, B, in]"), "a port that is neither a name nor an index", "neither an index");
         add(withConnection("[A, -1, B, in]"), "a negative port index", "out-of-range index");
 
-        add(std::format("{}    ctx_parameters: 5\n", twoBlocks), "ctx_parameters that is not a list", "ctx_parameters is not a vector");
+        add(std::format("{}    ctx_parameters: 5\n", kTwoBlocks), "ctx_parameters that is not a list", "ctx_parameters is not a vector");
         add(std::format("{}    ctx_parameters: [5, hello]\n", "blocks:\n  - id: gr::testing::Copy<float32>\n    parameters:\n      name: A\n"), "a ctx_parameters entry that is not a map", "ctxPar is not a property_map");
         add(std::format("{}    ctx_parameters:\n      - context: only_a_name\n", "blocks:\n  - id: gr::testing::Copy<float32>\n    parameters:\n      name: A\n"), "a ctx_parameters entry without time and parameters", "Missing context values");
 
@@ -742,9 +742,9 @@ connections: []
         add(subGraphWith(exportedPort("[inner, INPUT, 1, 2]")), "an exported port with non-string fields", "Required fields for exported ports missing");
         add(subGraphWith(exportedPort("[nope, INPUT, in, exported_in]")), "an exported port of an unknown block", "not found");
         add(subGraphWith(exportedPort("[inner, INPUT, no_such_port, exported_in]")), "an exported port that does not exist", "");
-        add(subGraphWith(std::format("{}    scheduler: 42\n", innerGraph)), "a scheduler that is not a map", "scheduler is not a property_map");
-        add(subGraphWith(std::format("{}    scheduler:\n      parameters: {{}}\n", innerGraph)), "a scheduler without an id", "Missing field id");
-        add(subGraphWith(std::format("{}    scheduler:\n      id: not::a::Scheduler\n", innerGraph)), "a scheduler of an unknown type", "not::a::Scheduler");
+        add(subGraphWith(std::format("{}    scheduler: 42\n", kInnerGraph)), "a scheduler that is not a map", "scheduler is not a property_map");
+        add(subGraphWith(std::format("{}    scheduler:\n      parameters: {{}}\n", kInnerGraph)), "a scheduler without an id", "Missing field id");
+        add(subGraphWith(std::format("{}    scheduler:\n      id: not::a::Scheduler\n", kInnerGraph)), "a scheduler of an unknown type", "not::a::Scheduler");
         add(subGraphWith("    graph:\n      blocks:\n        - id: not::a::Block<float32>\n          parameters:\n            name: inner\n"), "a sub-graph containing an unknown block", "not::a::Block<float32>");
 
         add("blocks: [unterminated", "yaml that cannot be parsed", "Could not parse yaml");
@@ -763,7 +763,7 @@ connections: []
     };
 
     "stored settings contexts under a short key are loaded"_test = [&] {
-        constexpr std::string_view yaml  = R"(
+        constexpr std::string_view kYaml = R"(
 blocks:
   - id: gr::testing::Copy<float32>
     parameters:
@@ -774,7 +774,7 @@ blocks:
         parameters:
           name: A
 )";
-        const auto                 graph = gr::loadGrc(yaml, context->registry);
+        const auto                 graph = gr::loadGrc(kYaml, context->registry);
         expect(graph.has_value()) << (graph.has_value() ? std::string{} : std::string(graph.error().message));
     };
 
@@ -806,7 +806,7 @@ blocks:
     };
 
     "stored settings contexts under prefixed keys are loaded"_test = [&] {
-        constexpr std::string_view yaml  = R"(
+        constexpr std::string_view kYaml = R"(
 blocks:
   - id: gr::testing::Copy<float32>
     parameters:
@@ -817,7 +817,7 @@ blocks:
         parameters:
           name: A
 )";
-        const auto                 graph = gr::loadGrc(yaml, context->registry);
+        const auto                 graph = gr::loadGrc(kYaml, context->registry);
         expect(graph.has_value()) << (graph.has_value() ? std::string{} : std::string(graph.error().message));
     };
 

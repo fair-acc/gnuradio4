@@ -142,7 +142,7 @@ struct GenericBlock : gr::Block<GenericBlock<T, nInSync, nInAsync, nMsgIn, nOutS
 
 } // namespace gr::test
 
-const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
+const suite<"BlockModel API"> blockModelTests = [] { // NOSONAR (N.B. lambda size)
     using namespace gr;
     using namespace gr::testing;
     using gr::test::SimpleBlock;
@@ -150,11 +150,11 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
     using gr::test::DrawableBlock;
 
     "dynamic ports: init, name/index/PortDefinition lookups, indices & sizes, protected helper"_test = [] { // NOSONAR (N.B. lambda size)
-        std::shared_ptr<Sequence>     _progress = std::make_shared<Sequence>();
+        std::shared_ptr<Sequence>     progress = std::make_shared<Sequence>();
         BlockWrapper<VectorPortBlock> dynBlock;
 
         auto rawBlockRef = static_cast<VectorPortBlock*>(dynBlock.raw());
-        rawBlockRef->init(_progress);
+        rawBlockRef->init(progress);
 
         std::vector<BlockWrapper<VectorPortBlock>::DynamicPortOrCollection>& inputCollections  = dynBlock.dynamicInputPorts();  // also implicitly initialises dynamic input ports
         std::vector<BlockWrapper<VectorPortBlock>::DynamicPortOrCollection>& outputCollections = dynBlock.dynamicOutputPorts(); // also implicitly initialises dynamic input ports
@@ -441,7 +441,7 @@ const suite<"BlockModel API"> _1 = [] { // NOSONAR (N.B. lambda size)
     };
 };
 
-const suite<"PortIndexTests"> _2 = [] {
+const suite<"PortIndexTests"> portIndexTests = [] {
     using namespace gr::test;
 
     "port index resolution - single ports"_test = []<typename T>(T) {
@@ -586,7 +586,7 @@ const suite<"PortIndexTests"> _2 = [] {
     };
 };
 
-const suite<"port lists"> _portLists = [] {
+const suite<"port lists"> portLists = [] {
     using namespace gr;
     using gr::test::PortListBlock;
     using testing::NullSource;

@@ -432,8 +432,8 @@ std::optional<Message> inspectGraph(const BlockRegistry& registry, const Graph& 
     property_map                             payload;
     if (!yamlSerialize) {
         payload = [&] {
-            property_map _result;
-            auto&        result = _result;
+            property_map serializedGraph;
+            auto&        result = serializedGraph;
 
             result[std::pmr::string(serialization_fields::kBlockName)]       = std::string(graph.name);
             result[std::pmr::string(serialization_fields::kBlockUniqueName)] = std::string(graph.unique_name);

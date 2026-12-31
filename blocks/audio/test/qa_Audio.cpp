@@ -129,8 +129,8 @@ std::vector<std::uint8_t> makeWav(std::uint16_t formatTag, std::uint16_t channel
     appendChunk(bytes, "fmt ", fmt);
 
     if (addJunkChunk) {
-        static constexpr std::array<std::uint8_t, 5U> junk{{'h', 'e', 'l', 'l', 'o'}};
-        appendChunk(bytes, "JUNK", junk);
+        static constexpr std::array<std::uint8_t, 5U> kJunk{{'h', 'e', 'l', 'l', 'o'}};
+        appendChunk(bytes, "JUNK", kJunk);
     }
 
     appendChunk(bytes, "data", dataBytes);
@@ -253,7 +253,7 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
 
 #ifndef __EMSCRIPTEN__
     "AudioSink plays PCM with soundio dummy backend"_test = [] {
-        constexpr std::string_view      caseName = "AudioSink soundio dummy backend";
+        constexpr std::string_view      kCaseName = "AudioSink soundio dummy backend";
         const std::vector<std::int16_t> reference{0, 1000, -1000, 2000, -2000, 3000};
         const auto                      wavBytes = makeWav(1U, 2U, 16U, 22050U, encodePcm16(reference));
         TempFile                        file{writeTempAudioFile(wavBytes)};
@@ -262,16 +262,16 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
         auto&     source              = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", file.path.string()}});
         auto&     sink                = graph.emplaceBlock<gr::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}});
         sink._useDummyBackendForTests = true;
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(sched.runAndWait().has_value()) << caseName;
-        expect(sched.state() != gr::lifecycle::State::ERROR) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(sched.runAndWait().has_value()) << kCaseName;
+        expect(sched.state() != gr::lifecycle::State::ERROR) << kCaseName;
 
-        expect(sink._useDummyBackendForTests) << caseName;
-        expect(eq(sink.num_channels.value, 2U)) << caseName;
-        expect(eq(sink.sample_rate.value, 22050.f)) << caseName;
+        expect(sink._useDummyBackendForTests) << kCaseName;
+        expect(eq(sink.num_channels.value, 2U)) << kCaseName;
+        expect(eq(sink.sample_rate.value, 22050.f)) << kCaseName;
     };
 
     "AudioSink wakes a blocking scheduler"_test = [] {
@@ -292,81 +292,81 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
     };
 
     "AudioSource captures PCM with soundio dummy backend"_test = [] {
-        constexpr std::string_view caseName = "AudioSource soundio dummy backend";
+        constexpr std::string_view kCaseName = "AudioSource soundio dummy backend";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(2)}, {"io_buffer_size", 0.1f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 200ms).has_value()) << caseName;
-        expect(sched.state() != gr::lifecycle::State::ERROR) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 200ms).has_value()) << kCaseName;
+        expect(sched.state() != gr::lifecycle::State::ERROR) << kCaseName;
 
-        expect(source._useDummyBackendForTests) << caseName;
-        expect(gt(source.sample_rate.value, 0.0f)) << caseName;
-        expect(gt(source.num_channels.value, 0U)) << caseName;
-        expect(gt(sink._nSamplesProduced, 0UZ)) << caseName;
-        expectSingleFormatTag(sink._tags, source.sample_rate.value, source.num_channels.value, caseName);
+        expect(source._useDummyBackendForTests) << kCaseName;
+        expect(gt(source.sample_rate.value, 0.0f)) << kCaseName;
+        expect(gt(source.num_channels.value, 0U)) << kCaseName;
+        expect(gt(sink._nSamplesProduced, 0UZ)) << kCaseName;
+        expectSingleFormatTag(sink._tags, source.sample_rate.value, source.num_channels.value, kCaseName);
     };
 
     "AudioSource's format tag updates a downstream sample_rate"_test = [] {
-        constexpr std::string_view caseName = "AudioSource format tag downstream";
+        constexpr std::string_view kCaseName = "AudioSource format tag downstream";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<RateTaker>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 200ms).has_value()) << caseName;
-        expect(sched.state() != gr::lifecycle::State::ERROR) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 200ms).has_value()) << kCaseName;
+        expect(sched.state() != gr::lifecycle::State::ERROR) << kCaseName;
 
-        expect(gt(source.sample_rate.value, 0.0f)) << caseName;
-        expect(eq(sink.sample_rate.value, source.sample_rate.value)) << caseName;
+        expect(gt(source.sample_rate.value, 0.0f)) << kCaseName;
+        expect(eq(sink.sample_rate.value, source.sample_rate.value)) << kCaseName;
     };
 
     "AudioSource loops back into AudioSink with soundio dummy backend"_test = [] {
-        constexpr std::string_view caseName = "AudioSource to AudioSink soundio dummy backend";
+        constexpr std::string_view kCaseName = "AudioSource to AudioSink soundio dummy backend";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(2)}, {"io_buffer_size", 0.1f}});
         auto&     sink                  = graph.emplaceBlock<gr::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}});
         source._useDummyBackendForTests = true;
         sink._useDummyBackendForTests   = true;
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 200ms).has_value()) << caseName;
-        expect(sched.state() != gr::lifecycle::State::ERROR) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 200ms).has_value()) << kCaseName;
+        expect(sched.state() != gr::lifecycle::State::ERROR) << kCaseName;
 
-        expect(source._useDummyBackendForTests) << caseName;
-        expect(sink._useDummyBackendForTests) << caseName;
-        expect(gt(source.sample_rate.value, 0.0f)) << caseName;
-        expect(gt(source.num_channels.value, 0U)) << caseName;
-        expect(gt(sink.sample_rate.value, 0.0f)) << caseName;
-        expect(gt(sink.num_channels.value, 0U)) << caseName;
+        expect(source._useDummyBackendForTests) << kCaseName;
+        expect(sink._useDummyBackendForTests) << kCaseName;
+        expect(gt(source.sample_rate.value, 0.0f)) << kCaseName;
+        expect(gt(source.num_channels.value, 0U)) << kCaseName;
+        expect(gt(sink.sample_rate.value, 0.0f)) << kCaseName;
+        expect(gt(sink.num_channels.value, 0U)) << kCaseName;
     };
 
     "available_devices is populated after start"_test = [] {
-        constexpr std::string_view caseName = "available_devices populated";
+        constexpr std::string_view kCaseName = "available_devices populated";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 200ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 200ms).has_value()) << kCaseName;
 
-        expect(!source.available_devices.value.empty()) << caseName;
+        expect(!source.available_devices.value.empty()) << kCaseName;
         for (const auto& entry : source.available_devices.value) {
             expect(entry.find('[') != std::string::npos) << "device entry should contain '[': " << entry;
             expect(entry.find(']') != std::string::npos) << "device entry should contain ']': " << entry;
@@ -374,7 +374,7 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
     };
 
     "AudioSink available_devices is populated after start"_test = [] {
-        constexpr std::string_view      caseName = "AudioSink available_devices populated";
+        constexpr std::string_view      kCaseName = "AudioSink available_devices populated";
         const std::vector<std::int16_t> reference{0, 1000, -1000, 2000};
         const auto                      wavBytes = makeWav(1U, 1U, 16U, 22050U, encodePcm16(reference));
         TempFile                        file{writeTempAudioFile(wavBytes)};
@@ -383,13 +383,13 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
         auto&     source              = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", file.path.string()}});
         auto&     sink                = graph.emplaceBlock<gr::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}});
         sink._useDummyBackendForTests = true;
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(sched.runAndWait().has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(sched.runAndWait().has_value()) << kCaseName;
 
-        expect(!sink.available_devices.value.empty()) << caseName;
+        expect(!sink.available_devices.value.empty()) << kCaseName;
     };
 
     "a source whose device is missing lists the devices, keeps running and opens the device set next"_test = [] {
@@ -456,7 +456,7 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
     };
 
     "AudioSink publishes its active format and permission to the settings"_test = [] {
-        constexpr std::string_view      caseName = "AudioSink active settings";
+        constexpr std::string_view      kCaseName = "AudioSink active settings";
         const std::vector<std::int16_t> reference{0, 1000, -1000, 2000, -2000, 3000};
         TempFile                        file{writeTempAudioFile(makeWav(1U, 2U, 16U, 22050U, encodePcm16(reference)))};
 
@@ -464,20 +464,20 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
         auto&     source              = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", file.path.string()}});
         auto&     sink                = graph.emplaceBlock<gr::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}});
         sink._useDummyBackendForTests = true;
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(sched.runAndWait().has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(sched.runAndWait().has_value()) << kCaseName;
 
         const auto active = sink.settings().get();
-        expect(eq(active.value_or<float>("sample_rate", 0.f), 22050.f)) << caseName;
-        expect(eq(active.value_or<gr::Size_t>("num_channels", 0U), 2U)) << caseName;
-        expect(active.value_or<bool>("permission", false)) << caseName;
+        expect(eq(active.value_or<float>("sample_rate", 0.f), 22050.f)) << kCaseName;
+        expect(eq(active.value_or<gr::Size_t>("num_channels", 0U), 2U)) << kCaseName;
+        expect(active.value_or<bool>("permission", false)) << kCaseName;
     };
 
     "a sink rebuilt from its saved settings still adopts the first tagged format"_test = [] {
-        constexpr std::string_view      caseName = "AudioSink saved settings";
+        constexpr std::string_view      kCaseName = "AudioSink saved settings";
         const std::vector<std::int16_t> reference{0, 1000, -1000, 2000, -2000, 3000};
         TempFile                        file{writeTempAudioFile(makeWav(1U, 2U, 16U, 22050U, encodePcm16(reference)))};
         const auto                      playWav = [&](gr::property_map sinkSettings) {
@@ -485,18 +485,18 @@ const boost::ut::suite<"audio device tests"> _audioTests = [] {
             auto&     source              = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", file.path.string()}});
             auto&     sink                = graph.emplaceBlock<gr::audio::AudioSink<float>>(std::move(sinkSettings));
             sink._useDummyBackendForTests = true;
-            expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+            expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
             gr::scheduler::Simple<> sched;
-            expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-            expect(sched.runAndWait().has_value()) << caseName;
-            expect(sched.state() != gr::lifecycle::State::ERROR) << caseName;
-            expect(eq(sink.sample_rate.value, 22050.f)) << caseName;
-            expect(eq(sink.num_channels.value, 2U)) << caseName;
-            expect(eq(sink.req_sample_rate.value, 48000.f)) << caseName;
-            expect(eq(sink.n_inputs.value, 1U)) << caseName;
+            expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+            expect(sched.runAndWait().has_value()) << kCaseName;
+            expect(sched.state() != gr::lifecycle::State::ERROR) << kCaseName;
+            expect(eq(sink.sample_rate.value, 22050.f)) << kCaseName;
+            expect(eq(sink.num_channels.value, 2U)) << kCaseName;
+            expect(eq(sink.req_sample_rate.value, 48000.f)) << kCaseName;
+            expect(eq(sink.n_inputs.value, 1U)) << kCaseName;
             gr::property_map saved;
             for (const std::string_view key : {"req_sample_rate", "sample_rate", "n_inputs", "num_channels", "io_buffer_size"}) {
-                expect(sink.settings().get().contains(key)) << caseName << key;
+                expect(sink.settings().get().contains(key)) << kCaseName << key;
                 saved.insert_or_assign(key, gr::Value(*sink.settings().get().find_value(key)));
             }
             return saved;
@@ -598,29 +598,29 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     using namespace boost::ut;
 
     "AudioSource emits timing tags with dummy backend"_test = [] {
-        constexpr std::string_view caseName = "AudioSource timing tags";
+        constexpr std::string_view kCaseName = "AudioSource timing tags";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}, {"emit_timing_tags", true}, {"tag_interval", 0.0f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 500ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 500ms).has_value()) << kCaseName;
 
-        expect(gt(sink._nSamplesProduced, 0UZ)) << caseName;
-        expect(gt(sink._tags.size(), 1UZ)) << caseName;
+        expect(gt(sink._nSamplesProduced, 0UZ)) << kCaseName;
+        expect(gt(sink._tags.size(), 1UZ)) << kCaseName;
 
         bool foundTimingTag = false;
         for (const auto& sinkTag : sink._tags) {
             if (sinkTag.map.contains(gr::tag::kTriggerTime)) {
                 foundTimingTag = true;
-                expect(sinkTag.map.contains(gr::tag::kTriggerName)) << caseName;
-                expect(sinkTag.map.contains(gr::tag::kTriggerOffset)) << caseName;
+                expect(sinkTag.map.contains(gr::tag::kTriggerName)) << kCaseName;
+                expect(sinkTag.map.contains(gr::tag::kTriggerOffset)) << kCaseName;
 
-                expect(sinkTag.map.contains(gr::tag::kTriggerMetaInfo)) << caseName;
+                expect(sinkTag.map.contains(gr::tag::kTriggerMetaInfo)) << kCaseName;
                 break;
             }
         }
@@ -693,19 +693,19 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     };
 
     "emit_timing_tags=false suppresses timing tags"_test = [] {
-        constexpr std::string_view caseName = "timing tags disabled";
+        constexpr std::string_view kCaseName = "timing tags disabled";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}, {"emit_timing_tags", false}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 300ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 300ms).has_value()) << kCaseName;
 
-        expect(gt(sink._nSamplesProduced, 0UZ)) << caseName;
+        expect(gt(sink._nSamplesProduced, 0UZ)) << kCaseName;
         bool foundTimingTag = false;
         for (const auto& sinkTag : sink._tags) {
             if (sinkTag.map.contains(gr::tag::kTriggerTime)) {
@@ -716,17 +716,17 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     };
 
     "emit_meta_info=false omits trigger_meta_info"_test = [] {
-        constexpr std::string_view caseName = "meta info disabled";
+        constexpr std::string_view kCaseName = "meta info disabled";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}, {"emit_timing_tags", true}, {"emit_meta_info", false}, {"tag_interval", 0.0f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 300ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 300ms).has_value()) << kCaseName;
 
         bool foundTimingTag = false;
         bool foundMetaInfo  = false;
@@ -743,17 +743,17 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     };
 
     "tag_interval throttles timing tag emission"_test = [] {
-        constexpr std::string_view caseName = "tag interval throttling";
+        constexpr std::string_view kCaseName = "tag interval throttling";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}, {"emit_timing_tags", true}, {"tag_interval", 10.0f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 300ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 300ms).has_value()) << kCaseName;
 
         std::size_t timingTagCount = 0U;
         for (const auto& sinkTag : sink._tags) {
@@ -765,17 +765,17 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     };
 
     "AudioSource rate estimator converges"_test = [] {
-        constexpr std::string_view caseName = "rate estimator convergence";
+        constexpr std::string_view kCaseName = "rate estimator convergence";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}, {"ppm_estimator_cutoff", 0.5f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 500ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 500ms).has_value()) << kCaseName;
 
         const double estimated = source._rateEstimator.estimatedRate();
         expect(gt(estimated, 0.0)) << "rate estimator should have a positive estimate";
@@ -835,17 +835,17 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     };
 
     "AudioSource permission setting is readable"_test = [] {
-        constexpr std::string_view caseName = "AudioSource permission";
+        constexpr std::string_view kCaseName = "AudioSource permission";
 
         gr::Graph graph;
         auto&     source                = graph.emplaceBlock<gr::audio::AudioSource<float>>({{"sample_rate", 22050.f}, {"num_channels", gr::Size_t(1)}, {"io_buffer_size", 0.1f}});
         source._useDummyBackendForTests = true;
         auto& sink                      = graph.emplaceBlock<gr::testing::TagSink<float, gr::testing::ProcessFunction::USE_PROCESS_BULK>>();
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(runSchedulerFor(sched, 300ms).has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(runSchedulerFor(sched, 300ms).has_value()) << kCaseName;
 
         expect(static_cast<bool>(source.permission.value)) << "source permission should be true after start";
 
@@ -854,7 +854,7 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
     };
 
     "AudioSink permission setting is readable"_test = [] {
-        constexpr std::string_view      caseName = "AudioSink permission";
+        constexpr std::string_view      kCaseName = "AudioSink permission";
         const std::vector<std::int16_t> reference{0, 1000, -1000, 2000, -2000, 3000, -3000, 4000};
         const auto                      wavBytes = makeWav(1U, 1U, 16U, 22050U, encodePcm16(reference));
         TempFile                        file{writeTempAudioFile(wavBytes)};
@@ -863,11 +863,11 @@ const boost::ut::suite<"audio timing drift"> _timingAndDriftTests = [] {
         auto&     source              = graph.emplaceBlock<gr::blocks::fileio::WavSource<float>>({{"uri", file.path.string()}});
         auto&     sink                = graph.emplaceBlock<gr::audio::AudioSink<float>>({{"io_buffer_size", 0.1f}});
         sink._useDummyBackendForTests = true;
-        expect(graph.connect<"out", "in">(source, sink).has_value()) << caseName;
+        expect(graph.connect<"out", "in">(source, sink).has_value()) << kCaseName;
 
         gr::scheduler::Simple<> sched;
-        expect(sched.exchange(std::move(graph)).has_value()) << caseName;
-        expect(sched.runAndWait().has_value()) << caseName;
+        expect(sched.exchange(std::move(graph)).has_value()) << kCaseName;
+        expect(sched.runAndWait().has_value()) << kCaseName;
 
         expect(static_cast<bool>(sink.permission.value)) << "sink permission should be true after start";
 
@@ -1371,7 +1371,7 @@ const boost::ut::suite<"audio format adaptation"> _adaptationTests = [] {
         gr::BlockRegistry registry;
         expect(registry.insert<gr::audio::AudioSourceMultiplexed<float>, "gr::audio::AudioSourceMultiplexed<float>">().has_value());
         expect(registry.insert<gr::audio::AudioSinkMultiplexed<float>, "gr::audio::AudioSinkMultiplexed<float>">().has_value());
-        constexpr std::string_view stereoLoopback    = R"(blocks:
+        constexpr std::string_view kStereoLoopback   = R"(blocks:
   - id: gr::audio::AudioSourceMultiplexed<float32>
     parameters:
       name: source
@@ -1394,7 +1394,7 @@ connections:
             }
             expect(eq(graph.edges().size(), 2UZ));
         };
-        auto loaded = gr::loadGrc(stereoLoopback, registry);
+        auto loaded = gr::loadGrc(kStereoLoopback, registry);
         expect(loaded.has_value()) << fatal;
         expectStereoPorts(*loaded.value());
         auto reloaded = gr::loadGrc(gr::saveGrc(*loaded.value(), registry), registry);

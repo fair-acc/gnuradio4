@@ -216,9 +216,9 @@ Tested with RTL-SDR and LimeSDR drivers.)">;
                 this->applyChangedSettings();
                 applyDirtyFlags();
 
-                int       flags   = 0;
-                long long time_ns = 0;
-                int       ret     = _rxStream.readStream(flags, time_ns, max_time_out_us, std::span<T>(readBuf));
+                int       flags  = 0;
+                long long timeNs = 0;
+                int       ret    = _rxStream.readStream(flags, timeNs, max_time_out_us, std::span<T>(readBuf));
 
                 if (ret == SOAPY_SDR_TIMEOUT) {
                     continue;
@@ -280,15 +280,15 @@ Tested with RTL-SDR and LimeSDR drivers.)">;
                 this->applyChangedSettings();
                 applyDirtyFlags();
 
-                int       flags   = 0;
-                long long time_ns = 0;
+                int       flags  = 0;
+                long long timeNs = 0;
 
                 std::vector<std::span<T>> spans;
                 spans.reserve(nCh);
                 for (auto& buf : readBufs) {
                     spans.push_back(std::span<T>(buf));
                 }
-                int ret = _rxStream.readStreamIntoBufferList(flags, time_ns, static_cast<long>(max_time_out_us.value), spans);
+                int ret = _rxStream.readStreamIntoBufferList(flags, timeNs, static_cast<long>(max_time_out_us.value), spans);
 
                 if (ret == SOAPY_SDR_TIMEOUT) {
                     continue;

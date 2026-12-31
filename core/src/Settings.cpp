@@ -161,9 +161,9 @@ std::optional<SettingsCtx> SettingsBase::activateContext(SettingsCtx ctx) {
             setChanged(true);
         }
     } else {
-        std::optional<property_map> _parameters = getBestMatchStoredParameters(ctx);
-        if (_parameters) {
-            auto& parameters = *_parameters;
+        std::optional<property_map> bestMatchParameters = getBestMatchStoredParameters(ctx);
+        if (bestMatchParameters) {
+            auto& parameters = *bestMatchParameters;
             _stagedParameters.insert(parameters.begin(), parameters.end());
             _activeCtx = bestMatchSettingsCtx.value();
             setChanged(true);

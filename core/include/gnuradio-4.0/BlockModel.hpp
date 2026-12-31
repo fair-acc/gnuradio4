@@ -36,7 +36,7 @@ struct PortDefinition {
 
     std::variant<IndexBased, StringBased> definition;
 
-    constexpr PortDefinition(std::size_t _topLevel, std::size_t _subIndex = meta::invalid_index) : definition(IndexBased{_topLevel, _subIndex}) {}
+    constexpr PortDefinition(std::size_t topLevel, std::size_t subIndex = meta::invalid_index) : definition(IndexBased{topLevel, subIndex}) {}
 
     constexpr PortDefinition(std::string name) : definition(StringBased(std::move(name))) {}
 
@@ -616,8 +616,8 @@ property_map serializeEdge(const auto& edge) {
     using namespace std::string_literals;
     property_map result;
     auto         serializePortDefinition = [&](std::string_view key, const PortDefinition& portDefinition) {
-        if (const auto* _definition = std::get_if<PortDefinition::IndexBased>(&portDefinition.definition)) {
-            const auto& definition = *_definition;
+        if (const auto* indexBased = std::get_if<PortDefinition::IndexBased>(&portDefinition.definition)) {
+            const auto& definition = *indexBased;
             result.emplace(std::string(key) + ".top_level", static_cast<gr::Size_t>(definition.topLevel));
             result.emplace(std::string(key) + ".sub_index", static_cast<gr::Size_t>(definition.subIndex));
 

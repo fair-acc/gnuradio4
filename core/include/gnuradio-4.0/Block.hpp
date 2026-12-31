@@ -82,20 +82,20 @@ template<std::size_t Index, PortType portType, PortReflectable Self>
 
 template<fixed_string Name, PortReflectable Self>
 [[nodiscard]] constexpr auto& inputPort(Self* self) noexcept {
-    constexpr int Index = meta::indexForName<Name, traits::block::all_input_ports<Self>>();
-    if constexpr (Index == meta::default_message_port_index) {
+    constexpr int kIndex = meta::indexForName<Name, traits::block::all_input_ports<Self>>();
+    if constexpr (kIndex == meta::default_message_port_index) {
         return self->msgIn;
     }
-    return inputPort<Index, PortType::ANY, Self>(self);
+    return inputPort<kIndex, PortType::ANY, Self>(self);
 }
 
 template<fixed_string Name, PortReflectable Self>
 [[nodiscard]] constexpr auto& outputPort(Self* self) noexcept {
-    constexpr int Index = meta::indexForName<Name, traits::block::all_output_ports<Self>>();
-    if constexpr (Index == meta::default_message_port_index) {
+    constexpr int kIndex = meta::indexForName<Name, traits::block::all_output_ports<Self>>();
+    if constexpr (kIndex == meta::default_message_port_index) {
         return self->msgOut;
     }
-    return outputPort<Index, PortType::ANY, Self>(self);
+    return outputPort<kIndex, PortType::ANY, Self>(self);
 }
 
 template<PortType portType, PortReflectable Self>
@@ -1131,7 +1131,7 @@ public:
     }
 
     template<typename... Ts>
-    constexpr auto invoke_processOne_simd(auto width, Ts&&... input_simds) {
+    constexpr auto invoke_processOne_simd(auto width, Ts&&... inputSimds) {
         if constexpr (sizeof...(Ts) == 0) {
             if constexpr (traits::block::stream_output_ports<Derived>::size == 0) {
                 self().processOne(width);
@@ -1142,7 +1142,7 @@ public:
                 return self().processOne(width);
             }
         } else {
-            return invoke_processOne(std::forward<Ts>(input_simds)...);
+            return invoke_processOne(std::forward<Ts>(inputSimds)...);
         }
     }
 
@@ -1942,13 +1942,13 @@ public:
     work::Status invokeProcessOneSimd(auto& inputSpans, auto& outputSpans, auto width, std::size_t nSamplesToProcess) {
         std::size_t i = 0UZ;
         for (; i + width <= nSamplesToProcess; i += width) {
-            const auto& results = simdize_tuple_load_and_apply(width, inputSpans, i, [this, width](const auto&... input_simds) { return this->invoke_processOne_simd(width, input_simds...); });
-            meta::tuple_for_each([i](auto& output_range, const auto& result) { result.copy_to(output_range.data() + i, stdx::element_aligned); }, outputSpans, results);
+            const auto& results = simdize_tuple_load_and_apply(width, inputSpans, i, [this, width](const auto&... inputSimds) { return this->invoke_processOne_simd(width, inputSimds...); });
+            meta::tuple_for_each([i](auto& outputRange, const auto& result) { result.copy_to(outputRange.data() + i, stdx::element_aligned); }, outputSpans, results);
         }
         simd_epilogue(width, [this, &i, &nSamplesToProcess, &inputSpans, &outputSpans](auto w) {
             if (i + w <= nSamplesToProcess) {
-                const auto results = simdize_tuple_load_and_apply(w, inputSpans, i, [this, w](auto&&... input_simds) { return this->invoke_processOne_simd(w, input_simds...); });
-                meta::tuple_for_each([i](auto& output_range, auto& result) { result.copy_to(output_range.data() + i, stdx::element_aligned); }, outputSpans, results);
+                const auto results = simdize_tuple_load_and_apply(w, inputSpans, i, [this, w](auto&&... inputSimds) { return this->invoke_processOne_simd(w, inputSimds...); });
+                meta::tuple_for_each([i](auto& outputRange, auto& result) { result.copy_to(outputRange.data() + i, stdx::element_aligned); }, outputSpans, results);
                 i += w;
             }
         });
@@ -1958,7 +1958,7 @@ public:
     work::Status invokeProcessOnePure(auto& inputSpans, auto& outputSpans, std::size_t nSamplesToProcess) {
         for (std::size_t i = 0UZ; i < nSamplesToProcess; ++i) {
             auto results = invokeProcessOneAt(inputSpans, i);
-            meta::tuple_for_each([i]<typename R>(auto& output_range, R&& result) { assignProcessOneResult(output_range, std::forward<R>(result), i); }, outputSpans, results);
+            meta::tuple_for_each([i]<typename R>(auto& outputRange, R&& result) { assignProcessOneResult(outputRange, std::forward<R>(result), i); }, outputSpans, results);
         }
         return work::Status::OK;
     }
@@ -1971,34 +1971,34 @@ public:
     /// reads the i-th sample of one input port: a port collection holds one reader span per channel, so the
     /// body is handed one value per channel rather than the channel's span
     template<std::size_t kIdx, typename TInputRange>
-    [[nodiscard]] static constexpr decltype(auto) gatherProcessOneInput(TInputRange& input_range, std::size_t i) {
+    [[nodiscard]] static constexpr decltype(auto) gatherProcessOneInput(TInputRange& inputRange, std::size_t i) {
         using PortValue = typename traits::block::stream_input_port_types<Derived>::template at<kIdx>;
         if constexpr (meta::array_or_vector_type<PortValue>) {
             PortValue perChannel{};
             if constexpr (requires { perChannel.resize(0UZ); }) {
-                perChannel.resize(std::size(input_range));
+                perChannel.resize(std::size(inputRange));
             }
-            const std::size_t nChannels = std::min(std::size(perChannel), std::size(input_range));
+            const std::size_t nChannels = std::min(std::size(perChannel), std::size(inputRange));
             for (std::size_t channel = 0UZ; channel < nChannels; ++channel) {
-                perChannel[channel] = input_range[channel][i];
+                perChannel[channel] = inputRange[channel][i];
             }
             return perChannel;
         } else {
-            return input_range[i];
+            return inputRange[i];
         }
     }
 
     /// writes one processOne result into the i-th sample slot: a port collection yields one value per
-    /// channel, so `output_range` is the collection of writer spans and the channel selects the span
+    /// channel, so `outputRange` is the collection of writer spans and the channel selects the span
     template<typename TOutputRange, typename R>
-    static void assignProcessOneResult(TOutputRange& output_range, R&& result, std::size_t i) {
+    static void assignProcessOneResult(TOutputRange& outputRange, R&& result, std::size_t i) {
         if constexpr (meta::array_or_vector_type<std::remove_cvref_t<R>>) {
-            const std::size_t nChannels = std::min(std::size(result), std::size(output_range));
+            const std::size_t nChannels = std::min(std::size(result), std::size(outputRange));
             for (std::size_t channel = 0UZ; channel < nChannels; ++channel) {
-                output_range[channel][i] = std::move(result[channel]);
+                outputRange[channel][i] = std::move(result[channel]);
             }
         } else {
-            output_range[i] = std::forward<R>(result);
+            outputRange[i] = std::forward<R>(result);
         }
     }
 
@@ -2016,7 +2016,7 @@ public:
         std::size_t nOutSamplesBeforeRequestedStop = 0UZ;
         for (std::size_t i = 0UZ; i < nSamplesToProcess; ++i) {
             auto results = invokeProcessOneAt(inputSpans, i);
-            meta::tuple_for_each([i]<typename R>(auto& output_range, R&& result) { assignProcessOneResult(output_range, std::forward<R>(result), i); }, outputSpans, results);
+            meta::tuple_for_each([i]<typename R>(auto& outputRange, R&& result) { assignProcessOneResult(outputRange, std::forward<R>(result), i); }, outputSpans, results);
             nOutSamplesBeforeRequestedStop++;
             if (_dispatchInterrupt) [[unlikely]] {
                 if (_outputTagPending) {
@@ -2374,7 +2374,7 @@ public:
         using TInputTypes = traits::block::stream_input_port_types<Derived>;
 
         prepareInputTagState(inputSpans);
-        on_scope_exit _tagGuard = [this] { releaseInputTagState(); };
+        on_scope_exit tagGuard = [this] { releaseInputTagState(); };
 
         work::Status userReturnStatus = work::Status::ERROR;
 
@@ -2612,7 +2612,7 @@ public:
             }
         }
 
-        on_scope_exit _cacheGuard = [&] {
+        on_scope_exit cacheGuard = [&] {
             inputStreamCache.invalidateStatistic();
             outputStreamCache.invalidateStatistic();
         };
@@ -2789,15 +2789,15 @@ void checkBlockContracts() {
         []<std::size_t... Idxs>(std::index_sequence<Idxs...>) {
             (
                 [] {
-                    using MemberType           = refl::data_member_type<TDecayedBlock, Idxs>;
-                    using RawType              = std::remove_cvref_t<MemberType>;
-                    using Type                 = std::remove_cvref_t<unwrap_if_wrapped_t<RawType>>;
-                    constexpr bool isAnnotated = !std::is_same_v<RawType, Type>;
+                    using MemberType            = refl::data_member_type<TDecayedBlock, Idxs>;
+                    using RawType               = std::remove_cvref_t<MemberType>;
+                    using Type                  = std::remove_cvref_t<unwrap_if_wrapped_t<RawType>>;
+                    constexpr bool kIsAnnotated = !std::is_same_v<RawType, Type>;
                     // N.B. this function is compile-time ready but static_assert does not allow for configurable error
                     // messages
                     if constexpr (gr::settings::kIsPublicSetting<TDecayedBlock, Idxs> && !gr::settings::isReadableMember<Type>() && !traits::port::AnyPort<Type>) { // an underscored member is mirrored state, not a setting
                         gr::log::fatal("block {} {}member '{}' has unsupported setting type '{}'",                                                                  //
-                            gr::meta::type_name<TDecayedBlock>(), isAnnotated ? "" : "annotated ", refl::data_member_name<TDecayedBlock, Idxs>.view(), detail::shortTypeName<Type>());
+                            gr::meta::type_name<TDecayedBlock>(), kIsAnnotated ? "" : "annotated ", refl::data_member_name<TDecayedBlock, Idxs>.view(), detail::shortTypeName<Type>());
                     }
                 }(),
                 ...);
@@ -2857,10 +2857,10 @@ gr::format(R"(gr::work::Status processBulk({}{}{}) {{
     detail::for_each_type_to_string<TOutputTypes>([]<typename T>(auto index, T) { return gr::format("OutputSpanLike auto out{}", detail::shortTypeName<T>(), index); })));
         // clang-format on
 
-        bool has_port_collection = false;
-        TInputTypes::for_each([&has_port_collection]<typename T>(auto, T) { has_port_collection |= requires { typename T::value_type; }; });
-        TOutputTypes::for_each([&has_port_collection]<typename T>(auto, T) { has_port_collection |= requires { typename T::value_type; }; });
-        const std::string signatures = (has_port_collection ? "" : signatureProcessOne) + signaturesProcessBulk;
+        bool hasPortCollection = false;
+        TInputTypes::for_each([&hasPortCollection]<typename T>(auto, T) { hasPortCollection |= requires { typename T::value_type; }; });
+        TOutputTypes::for_each([&hasPortCollection]<typename T>(auto, T) { hasPortCollection |= requires { typename T::value_type; }; });
+        const std::string signatures = (hasPortCollection ? "" : signatureProcessOne) + signaturesProcessBulk;
         gr::log::fatal("block {} has neither a valid processOne(...) nor valid processBulk(...) method\nPossible valid signatures (copy-paste):\n\n{}", detail::shortTypeName<TDecayedBlock>(), signatures);
     }
 
@@ -2889,8 +2889,8 @@ template<BlockLike TBlock>
     /*constexpr*/ std::string ret = gr::format("# {}\n{}\n**supported data types:**", //
         gr::meta::type_name<DerivedBlock>(), TBlock::description);
     gr::meta::typelist<SupportedTypes>::for_each([&ret](std::size_t index, auto&& t) {
-        std::string type_name(gr::meta::type_name<decltype(t)>());
-        gr::formatTo(ret, "{}:{} ", index, type_name);
+        std::string typeName(gr::meta::type_name<decltype(t)>());
+        gr::formatTo(ret, "{}:{} ", index, typeName);
     });
     ret += "\n**Parameters:**\n";
     if constexpr (refl::reflectable<DerivedBlock>) {

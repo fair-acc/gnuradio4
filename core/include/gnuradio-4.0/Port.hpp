@@ -940,13 +940,13 @@ public:
         return {static_cast<void*>(std::addressof(_ioHandler)), static_cast<void*>(std::addressof(_tagIoHandler))};
     }
 
-    [[nodiscard]] bool updateReaderInternal(InternalPortBuffers buffer_writer_handler_other) noexcept
+    [[nodiscard]] bool updateReaderInternal(InternalPortBuffers bufferWriterHandlerOther) noexcept
     requires(kIsInput)
     {
-        if (buffer_writer_handler_other.streamHandler == nullptr) {
+        if (bufferWriterHandlerOther.streamHandler == nullptr) {
             return false;
         }
-        if (buffer_writer_handler_other.tagHandler == nullptr) {
+        if (bufferWriterHandlerOther.tagHandler == nullptr) {
             return false;
         }
 
@@ -954,9 +954,9 @@ public:
         //       this will fail. We need to add a check that two ports that
         //       connect to each other use the same buffer type
         //       (std::any could be a viable approach)
-        auto typed_buffer_writer     = static_cast<WriterType*>(buffer_writer_handler_other.streamHandler);
-        auto typed_tag_buffer_writer = static_cast<TagWriterType*>(buffer_writer_handler_other.tagHandler);
-        setBuffer(typed_buffer_writer->buffer(), typed_tag_buffer_writer->buffer());
+        auto typedBufferWriter    = static_cast<WriterType*>(bufferWriterHandlerOther.streamHandler);
+        auto typedTagBufferWriter = static_cast<TagWriterType*>(bufferWriterHandlerOther.tagHandler);
+        setBuffer(typedBufferWriter->buffer(), typedTagBufferWriter->buffer());
         return true;
     }
 
@@ -967,15 +967,15 @@ public:
         return {static_cast<void*>(std::addressof(_ioHandler)), static_cast<void*>(std::addressof(_tagIoHandler))};
     }
 
-    [[nodiscard]] bool updateWriterInternal(InternalPortBuffers buffer_reader_handler_other) noexcept
+    [[nodiscard]] bool updateWriterInternal(InternalPortBuffers bufferReaderHandlerOther) noexcept
     requires(kIsOutput)
     {
-        if (buffer_reader_handler_other.streamHandler == nullptr || buffer_reader_handler_other.tagHandler == nullptr) {
+        if (bufferReaderHandlerOther.streamHandler == nullptr || bufferReaderHandlerOther.tagHandler == nullptr) {
             return false;
         }
-        auto typed_buffer_reader     = static_cast<ReaderType*>(buffer_reader_handler_other.streamHandler);
-        auto typed_tag_buffer_reader = static_cast<TagReaderType*>(buffer_reader_handler_other.tagHandler);
-        setBuffer(typed_buffer_reader->buffer(), typed_tag_buffer_reader->buffer());
+        auto typedBufferReader    = static_cast<ReaderType*>(bufferReaderHandlerOther.streamHandler);
+        auto typedTagBufferReader = static_cast<TagReaderType*>(bufferReaderHandlerOther.tagHandler);
+        setBuffer(typedBufferReader->buffer(), typedTagBufferReader->buffer());
         return true;
     }
 
@@ -1072,29 +1072,29 @@ public:
         }
     }
 
-    [[nodiscard]] std::expected<void, Error> resizeBuffer(std::size_t min_size, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) {
+    [[nodiscard]] std::expected<void, Error> resizeBuffer(std::size_t minSize, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) {
         if constexpr (kIsInput) {
             return {};
         } else {
             auto materialise = [&] {
                 // a scheduler (re)start reconnects every edge: an unchanged ring is kept, so its double-mapped pages are not mapped and faulted again
                 const bool keepsRing = [&] {
-                    if constexpr (requires(const BufferType& ring) { ring.sameAsNew(min_size, dataResource); }) {
-                        return _ioHandler.buffer().sameAsNew(min_size, dataResource);
+                    if constexpr (requires(const BufferType& ring) { ring.sameAsNew(minSize, dataResource); }) {
+                        return _ioHandler.buffer().sameAsNew(minSize, dataResource);
                     }
                     return false;
                 }();
                 if (!keepsRing) {
                     if (dataResource) {
-                        _ioHandler = BufferType(min_size, std::pmr::polymorphic_allocator<typename BufferType::value_type>(dataResource)).new_writer();
+                        _ioHandler = BufferType(minSize, std::pmr::polymorphic_allocator<typename BufferType::value_type>(dataResource)).new_writer();
                     } else {
-                        _ioHandler = BufferType(min_size).new_writer();
+                        _ioHandler = BufferType(minSize).new_writer();
                     }
                 }
                 // tag ring decoupled from the (large) stream buffer: it holds only in-flight (unconsumed) tags,
                 // not a slot per sample. Capping it keeps the alloc-free (Shallow-housekeeping) steady state's
                 // memory bounded — a slot-per-sample tag ring would cost ring_size * tag_size on every tag-bearing edge.
-                const std::size_t tagSize = std::min(min_size, kDefaultBufferSize);
+                const std::size_t tagSize = std::min(minSize, kDefaultBufferSize);
                 if (tagResource) {
                     _tagIoHandler = TagBufferType(tagSize, std::pmr::polymorphic_allocator<typename TagBufferType::value_type>(tagResource)).new_writer();
                 } else {
@@ -1105,9 +1105,9 @@ public:
             try {
                 materialise();
             } catch (const std::exception& e) {
-                return std::unexpected(Error(gr::format("failed to resize buffer to {}: {}", min_size, e.what())));
+                return std::unexpected(Error(gr::format("failed to resize buffer to {}: {}", minSize, e.what())));
             } catch (...) {
-                return std::unexpected(Error(gr::format("failed to resize buffer to {}", min_size)));
+                return std::unexpected(Error(gr::format("failed to resize buffer to {}", minSize)));
             }
 #else
             materialise(); // -fno-exceptions: arena allocation faults hard rather than recovering
@@ -1222,7 +1222,7 @@ public:
         case ConnectAction::conflictingRings: return std::unexpected(Error("both ports already carry an edge, and two rings cannot be merged"));
         case ConnectAction::refuseSecondSource: return std::unexpected(Error("the destination input already has a source and its ring admits only one"));
         case ConnectAction::sourceJoinsDestination: return updateWriterInternal(std::forward<Other>(other).readerHandlerInternal()) ? std::expected<void, Error>{} : std::unexpected(Error("failed to join the destination's ring"));
-        case ConnectAction::destinationTakesSource: auto src_buffer = writerHandlerInternal(); return std::forward<Other>(other).updateReaderInternal(src_buffer) ? std::expected<void, Error>{} : std::unexpected(Error("failed to connect ports"));
+        case ConnectAction::destinationTakesSource: auto srcBuffer = writerHandlerInternal(); return std::forward<Other>(other).updateReaderInternal(srcBuffer) ? std::expected<void, Error>{} : std::unexpected(Error("failed to connect ports"));
         }
         std::unreachable();
     }
@@ -1512,13 +1512,13 @@ private:
         [[nodiscard]] virtual bool             isSynchronous() noexcept                        = 0;
         [[nodiscard]] virtual bool             isOptional() noexcept                           = 0;
 
-        [[nodiscard]] virtual std::expected<void, Error> resizeBuffer(std::size_t min_size, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) = 0;
-        [[nodiscard]] virtual bool                       isConnected() const noexcept                                                                                                            = 0;
-        [[nodiscard]] virtual std::expected<void, Error> disconnect()                                                                                                                            = 0;
-        [[nodiscard]] virtual std::expected<void, Error> connect(DynamicPort& dst_port)                                                                                                          = 0;
+        [[nodiscard]] virtual std::expected<void, Error> resizeBuffer(std::size_t minSize, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) = 0;
+        [[nodiscard]] virtual bool                       isConnected() const noexcept                                                                                                           = 0;
+        [[nodiscard]] virtual std::expected<void, Error> disconnect()                                                                                                                           = 0;
+        [[nodiscard]] virtual std::expected<void, Error> connect(DynamicPort& dstPort)                                                                                                          = 0;
 
         // internal runtime polymorphism access
-        [[nodiscard]] virtual bool updateReaderInternal(InternalPortBuffers buffer_other) noexcept = 0;
+        [[nodiscard]] virtual bool updateReaderInternal(InternalPortBuffers bufferOther) noexcept = 0;
 
         [[nodiscard]] virtual std::size_t nReaders() const   = 0;
         [[nodiscard]] virtual std::size_t nWriters() const   = 0;
@@ -1533,11 +1533,11 @@ private:
         // by shared libraries, e.g. libgnuradio-blocklib-core)
         virtual void materialiseDefaultBuffer(std::pmr::memory_resource* dataResource, std::pmr::memory_resource* tagResource) noexcept = 0;
 
-        [[nodiscard]] virtual InternalPortBuffers readerHandlerInternal() noexcept                                = 0;
-        [[nodiscard]] virtual bool                updateWriterInternal(InternalPortBuffers buffer_other) noexcept = 0;
-        [[nodiscard]] virtual const void*         bufferIdentity() const noexcept                                 = 0;
-        [[nodiscard]] virtual bool                admitsSeveralSources() const noexcept                           = 0;
-        [[nodiscard]] virtual bool                hasTriviallyCopyableSamples() const noexcept                    = 0;
+        [[nodiscard]] virtual InternalPortBuffers readerHandlerInternal() noexcept                               = 0;
+        [[nodiscard]] virtual bool                updateWriterInternal(InternalPortBuffers bufferOther) noexcept = 0;
+        [[nodiscard]] virtual const void*         bufferIdentity() const noexcept                                = 0;
+        [[nodiscard]] virtual bool                admitsSeveralSources() const noexcept                          = 0;
+        [[nodiscard]] virtual bool                hasTriviallyCopyableSamples() const noexcept                   = 0;
     };
 
     std::unique_ptr<model> _accessor;
@@ -1549,9 +1549,9 @@ private:
 
         [[nodiscard]] InternalPortBuffers writerHandlerInternal() noexcept { return _value.writerHandlerInternal(); };
 
-        [[nodiscard]] bool updateReaderInternal(InternalPortBuffers buffer_other) noexcept override {
+        [[nodiscard]] bool updateReaderInternal(InternalPortBuffers bufferOther) noexcept override {
             if constexpr (T::kIsInput) {
-                return _value.updateReaderInternal(buffer_other);
+                return _value.updateReaderInternal(bufferOther);
             } else {
                 assert(false && "This works only on input ports");
                 return false;
@@ -1567,9 +1567,9 @@ private:
             }
         }
 
-        [[nodiscard]] bool updateWriterInternal(InternalPortBuffers buffer_other) noexcept override {
+        [[nodiscard]] bool updateWriterInternal(InternalPortBuffers bufferOther) noexcept override {
             if constexpr (T::kIsOutput) {
-                return _value.updateWriterInternal(buffer_other);
+                return _value.updateWriterInternal(bufferOther);
             } else {
                 assert(false && "This works only on output ports");
                 return false;
@@ -1621,32 +1621,32 @@ private:
         [[nodiscard]] bool                       isSynchronous() noexcept override { return _value.isSynchronous(); }
         [[nodiscard]] bool                       isOptional() noexcept override { return _value.isOptional(); }
 
-        [[nodiscard]] std::expected<void, Error> resizeBuffer(std::size_t min_size, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) override { return _value.resizeBuffer(min_size, dataResource, tagResource); }
+        [[nodiscard]] std::expected<void, Error> resizeBuffer(std::size_t minSize, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) override { return _value.resizeBuffer(minSize, dataResource, tagResource); }
         [[nodiscard]] std::size_t                nReaders() const override { return _value.nReaders(); }
         [[nodiscard]] std::size_t                nWriters() const override { return _value.nWriters(); }
         [[nodiscard]] std::size_t                bufferSize() const override { return _value.bufferSize(); }
         [[nodiscard]] bool                       isConnected() const noexcept override { return _value.isConnected(); }
         [[nodiscard]] std::expected<void, Error> disconnect() override { return _value.disconnect(); }
 
-        [[nodiscard]] std::expected<void, Error> connect(DynamicPort& dst_port) override {
+        [[nodiscard]] std::expected<void, Error> connect(DynamicPort& dstPort) override {
             port::BitMask thisMask = portMaskInfo();
-            port::BitMask other    = dst_port.portMaskInfo();
+            port::BitMask other    = dstPort.portMaskInfo();
             if (port::decodePortType(thisMask) != port::decodePortType(other)) {
-                return std::unexpected(Error(gr::format("port type mismatch: {}::{} != {}::{}", _value.metaInfo.name, port::decodePortType(thisMask), dst_port.metaInfo.name, port::decodePortType(other))));
+                return std::unexpected(Error(gr::format("port type mismatch: {}::{} != {}::{}", _value.metaInfo.name, port::decodePortType(thisMask), dstPort.metaInfo.name, port::decodePortType(other))));
             }
-            if (_value.metaInfo.data_type != dst_port.metaInfo.data_type) {
-                return std::unexpected(Error(gr::format("port data type mismatch: {}::{} != {}::{}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, dst_port.metaInfo.data_type)));
+            if (_value.metaInfo.data_type != dstPort.metaInfo.data_type) {
+                return std::unexpected(Error(gr::format("port data type mismatch: {}::{} != {}::{}", _value.metaInfo.name, _value.metaInfo.data_type, dstPort.metaInfo.name, dstPort.metaInfo.data_type)));
             }
             if constexpr (T::kIsOutput) {
-                const auto refuseConnect = [&](std::string_view why) { return std::unexpected(Error(gr::format("cannot connect {}::{} to {}: {}", _value.metaInfo.name, _value.metaInfo.data_type, dst_port.metaInfo.name, why))); };
-                switch (decideConnect({_value.isConnected(), dst_port.isConnected(), _value.bufferIdentity() == dst_port.bufferIdentity(), T::kIsMultiProducer})) {
+                const auto refuseConnect = [&](std::string_view why) { return std::unexpected(Error(gr::format("cannot connect {}::{} to {}: {}", _value.metaInfo.name, _value.metaInfo.data_type, dstPort.metaInfo.name, why))); };
+                switch (decideConnect({_value.isConnected(), dstPort.isConnected(), _value.bufferIdentity() == dstPort.bufferIdentity(), T::kIsMultiProducer})) {
                 case ConnectAction::alreadyWired: return {};
                 case ConnectAction::conflictingRings: return refuseConnect("both ports already carry an edge, and two rings cannot be merged");
                 case ConnectAction::refuseSecondSource: return refuseConnect("the destination already has a source and its ring admits only one");
-                case ConnectAction::sourceJoinsDestination: return _value.updateWriterInternal(dst_port.readerHandlerInternal()) ? std::expected<void, Error>{} : refuseConnect("failed to join the destination's ring");
+                case ConnectAction::sourceJoinsDestination: return _value.updateWriterInternal(dstPort.readerHandlerInternal()) ? std::expected<void, Error>{} : refuseConnect("failed to join the destination's ring");
                 case ConnectAction::destinationTakesSource: {
-                    auto src_buffer = _value.writerHandlerInternal();
-                    return dst_port.updateReaderInternal(src_buffer) ? std::expected<void, Error>{} : refuseConnect("failed to hand the source's ring over");
+                    auto srcBuffer = _value.writerHandlerInternal();
+                    return dstPort.updateReaderInternal(srcBuffer) ? std::expected<void, Error>{} : refuseConnect("failed to hand the source's ring over");
                 }
                 }
                 std::unreachable();
@@ -1667,10 +1667,10 @@ private:
 
     [[nodiscard]] bool                admitsSeveralSources() const noexcept { return _accessor->admitsSeveralSources(); }
     [[nodiscard]] bool                hasTriviallyCopyableSamples() const noexcept { return _accessor->hasTriviallyCopyableSamples(); }
-    [[nodiscard]] bool                updateReaderInternal(InternalPortBuffers buffer_other) noexcept { return _accessor->updateReaderInternal(buffer_other); }
+    [[nodiscard]] bool                updateReaderInternal(InternalPortBuffers bufferOther) noexcept { return _accessor->updateReaderInternal(bufferOther); }
     [[nodiscard]] InternalPortBuffers readerHandlerInternal() noexcept { return _accessor->readerHandlerInternal(); }
     [[nodiscard]] const void*         bufferIdentity() const noexcept { return _accessor->bufferIdentity(); }
-    [[nodiscard]] bool                updateWriterInternal(InternalPortBuffers buffer_other) noexcept { return _accessor->updateWriterInternal(buffer_other); }
+    [[nodiscard]] bool                updateWriterInternal(InternalPortBuffers bufferOther) noexcept { return _accessor->updateWriterInternal(bufferOther); }
 
 public:
     using value_type = void; // a sterile port
@@ -1725,9 +1725,9 @@ public:
 
     [[nodiscard]] bool isOptional() noexcept { return _accessor->isOptional(); }
 
-    [[nodiscard]] std::expected<void, Error> resizeBuffer(std::size_t min_size, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) {
+    [[nodiscard]] std::expected<void, Error> resizeBuffer(std::size_t minSize, std::pmr::memory_resource* dataResource = nullptr, std::pmr::memory_resource* tagResource = nullptr) {
         if (port::decodeDirection(portMaskInfo()) == PortDirection::OUTPUT) {
-            return _accessor->resizeBuffer(min_size, dataResource, tagResource);
+            return _accessor->resizeBuffer(minSize, dataResource, tagResource);
         }
         return std::unexpected(Error("resizeBuffer() only applicable for output ports"));
     }
@@ -1742,7 +1742,7 @@ public:
 
     [[nodiscard]] std::expected<void, Error> disconnect() { return _accessor->disconnect(); }
 
-    [[nodiscard]] std::expected<void, Error> connect(DynamicPort& dst_port) { return _accessor->connect(dst_port); }
+    [[nodiscard]] std::expected<void, Error> connect(DynamicPort& dstPort) { return _accessor->connect(dstPort); }
 };
 
 template<PortLike T, bool owning>

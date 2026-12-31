@@ -144,14 +144,14 @@ namespace detail {
 }
 
 [[nodiscard]] inline std::expected<void, Error> parse(const std::string_view& trigger, std::string& triggerName, bool& triggerNameEnds, std::string& triggerCtx, bool& triggerCtxEnds) {
-    if (const size_t first_pos = trigger.find(SEPARATOR); first_pos != std::string::npos) {
-        if (trigger.find(SEPARATOR, first_pos + SEPARATOR.size()) != std::string::npos) {
+    if (const size_t firstPos = trigger.find(SEPARATOR); firstPos != std::string::npos) {
+        if (trigger.find(SEPARATOR, firstPos + SEPARATOR.size()) != std::string::npos) {
             return std::unexpected(Error(gr::format("invalid trigger input: multiple '{}' separators found: '{}'", SEPARATOR, trigger)));
         }
 
         // separator found, split the trigger name and context
-        triggerName = trim(trigger.substr(0, first_pos));
-        triggerCtx  = trim(trigger.substr(first_pos + SEPARATOR.size()));
+        triggerName = trim(trigger.substr(0, firstPos));
+        triggerCtx  = trim(trigger.substr(firstPos + SEPARATOR.size()));
         if (triggerNameEnds = triggerName.starts_with('^'); triggerNameEnds) {
             triggerName = trim(triggerName.substr(1));
         }

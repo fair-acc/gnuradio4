@@ -214,9 +214,9 @@ inline const auto computeValueHash = meta::overloaded([](const std::string_view&
     [](const gr::property_map& map) {
         std::size_t seed = 0UZ;
         for (const auto& [k, v] : map) {
-            std::size_t kv_seed = std::hash<std::string_view>()(k);
-            seed                = detail::hash_combine(kv_seed, computeHash(v));
-            seed                = detail::hash_combine(seed, kv_seed);
+            std::size_t kvSeed = std::hash<std::string_view>()(k);
+            seed               = detail::hash_combine(kvSeed, computeHash(v));
+            seed               = detail::hash_combine(seed, kvSeed);
         }
         return seed;
     }, //
@@ -278,12 +278,12 @@ std::expected<T, std::string> tryExtractEnumValue(const ValueView& pmt, std::str
 
 template<typename T, typename U = std::remove_cvref_t<T>>
 requires isEnumOrAnnotatedEnum<U>
-constexpr std::string_view enumToString(T&& enum_value) noexcept {
+constexpr std::string_view enumToString(T&& enumValue) noexcept {
     // enumName returns a view into static reflection data; the map insert copies it into the blob.
     if constexpr (is_annotated<U>()) {
-        return gr::meta::enumName(enum_value.value).value_or("");
+        return gr::meta::enumName(enumValue.value).value_or("");
     } else {
-        return gr::meta::enumName(enum_value).value_or("");
+        return gr::meta::enumName(enumValue).value_or("");
     }
 }
 
@@ -385,8 +385,8 @@ template<typename T>
             return converted;
 
         } else {
-            constexpr bool strictChecks = false;
-            auto           converted    = pmt::convert_safely<T, strictChecks>(value);
+            constexpr bool kStrictChecks = false;
+            auto           converted     = pmt::convert_safely<T, kStrictChecks>(value);
             if (!converted) {
                 return std::unexpected(gr::format("value {} for key '{}' has wrong type {} {}, needs {}", value, key, value.value_type(), value.container_type(), std::string(meta::type_name<T>())));
             }
