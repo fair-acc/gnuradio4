@@ -280,7 +280,7 @@ if(GR4_DYNAMIC_MODULES AND NOT EMSCRIPTEN)
 
   add_ut_test(qa_SchedulerMessages)
   target_link_libraries(qa_SchedulerMessages PUBLIC gnuradio4::GrBasicBlocksShared gnuradio4::GrTestingBlocksShared)
-  add_dependencies(qa_SchedulerMessages GoodBasePlugin versioned_frame_plugin_1.5.0)
+  add_dependencies(qa_SchedulerMessages GoodBasePlugin versioned_frame_plugin_1.5.0 versioned_frame_plugin_2.0.0)
 
   add_subdirectory(plugins)
   add_app_test(qa_plugins_test)
