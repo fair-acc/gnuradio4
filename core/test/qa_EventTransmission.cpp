@@ -567,10 +567,10 @@ int main() {
         using namespace std::chrono_literals;
         static constexpr gr::Size_t kHourMs        = 3'600'000U; // neither the idle tick nor the watchdog may stand in for a missing wake-up
         const auto                  quietThenWoken = []<gr::scheduler::ExecutionPolicy policy>(Nesting nesting) {
-            const std::string_view nestingName = gr::meta::enumName(nesting).value_or("");
-            gr::Graph              members;
-            auto&                  emitter  = members.emplaceBlock<IdleEmitter>();
-            auto&                  receiver = members.emplaceBlock<EventReceiver>({{"n_events_max", gr::Size_t{1U}}});
+            const std::string variant = std::format("nesting {}, policy {}", gr::meta::enumName(nesting).value_or(""), gr::meta::enumName(policy).value_or(""));
+            gr::Graph         members;
+            auto&             emitter  = members.emplaceBlock<IdleEmitter>();
+            auto&             receiver = members.emplaceBlock<EventReceiver>({{"n_events_max", gr::Size_t{1U}}});
             expect(members.connect<"evtOut", "evtIn">(emitter, receiver).has_value()) << fatal;
 
             gr::Graph parent;
@@ -607,7 +607,7 @@ int main() {
                     lastProgress            = now;
                     return nQuietPolls >= 50UZ;
                 }))
-                << fatal << std::format("nesting {}: the graph never settles, {} calls", nestingName, lastCalls);
+                << std::format("{}: the graph never settles, {} calls, progress {}, {} quiet polls", variant, lastCalls, lastProgress, nQuietPolls) << fatal;
 
             std::thread([&emitter] {
                 alignas(gr::pmt::kBlobAlignment) std::array<std::byte, kSlotBytes> scratch{};
@@ -617,10 +617,10 @@ int main() {
             }).join();
 
             const auto receiverFinished = [&receiver] { return !gr::lifecycle::isActive(receiver.state()); };
-            expect(gr::testing::awaitCondition(10s, receiverFinished)) << std::format("nesting {}: the receiver did not see the event long before the idle timeout", nestingName);
+            expect(gr::testing::awaitCondition(10s, receiverFinished)) << std::format("{}: the receiver did not see the event long before the idle timeout", variant);
             const bool ended = run.wait_for(10s) == std::future_status::ready;
             if (nesting != Nesting::subGraph) { // a transparent sub-graph's own block never reports DONE, so its run ends only on a stop
-                expect(ended) << std::format("nesting {}: the run did not end once its receiver finished", nestingName);
+                expect(ended) << std::format("{}: the run did not end once its receiver finished", variant);
             }
             if (!ended) {
                 scheduler.requestStop();
