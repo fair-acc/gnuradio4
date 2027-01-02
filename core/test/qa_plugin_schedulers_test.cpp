@@ -33,7 +33,7 @@ const boost::ut::suite PluginSchedulerTests = [] {
         expect(std::ranges::distance(context->registry.snapshot().schedulers()) == 1_i);
     };
 
-    "a scheduler from a plugin runs a graph of plugin blocks until the source stops"_test = [&] {
+    "a scheduler from a plugin runs a graph of plugin blocks until the source stops and its samples are drained"_test = [&] {
         using enum gr::lifecycle::State;
         using Sink                    = gr::testing::TagSink<double, gr::testing::ProcessFunction::USE_PROCESS_BULK>;
         constexpr gr::Size_t kSamples = 100U;
@@ -50,10 +50,8 @@ const boost::ut::suite PluginSchedulerTests = [] {
         scheduler->setGraph(std::move(testGraph));
         scheduler->start();
 
-        const auto sourceStopped = [&source] { return source->state() == STOPPED; };
-        expect(gr::testing::awaitCondition(5s, sourceStopped)) << "the source stops itself after event_count samples";
-        scheduler->stop();
-        expect(eq(scheduler->asBlockModel()->state(), STOPPED));
+        const auto runEnded = [&scheduler] { return scheduler->asBlockModel()->state() == STOPPED; };
+        expect(gr::testing::awaitCondition(5s, runEnded)) << "the run ends by itself once the source stopped and its samples are drained" << fatal;
 
         const std::vector<double> expected = std::views::iota(1U, kSamples + 1U) | std::views::transform([](gr::Size_t i) { return 2.0 * i; }) | std::ranges::to<std::vector>();
         expect(std::ranges::equal(sink._samples, expected)) << "the sink receives 2, 4, ..., 200 from the plugin's source and multiplier";
