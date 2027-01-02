@@ -1194,7 +1194,11 @@ protected:
 
         gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(false);
 
-        disconnectAllEdges();
+        bool isGroupedWhileRunning = false;
+        graph::forEachBlock<TransparentBlockGroup>(*_graph, [&isGroupedWhileRunning](const auto& block) { isGroupedWhileRunning |= block->state() == RUNNING; });
+        if (!isGroupedWhileRunning) { // else the samples and the end of stream that wait on its edges would be lost
+            disconnectAllEdges();
+        }
         resolveComputeBackends();
         shareProgress(_graph->progressHandle()); // a block inside a sub-graph, region or nested scheduler must wake the workers that wait on this one
         if (!connectPendingEdges()) {            // a block waiting on an edge that never connects would keep the graph running forever

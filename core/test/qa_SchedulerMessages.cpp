@@ -85,6 +85,25 @@ struct ListFanOut : gr::Block<ListFanOut> {
     }
 };
 
+struct HeldSink : gr::Block<HeldSink> {
+    using Description = gr::Doc<"takes no sample until it is released">;
+
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(HeldSink, in);
+
+    bool        _released  = false;
+    std::size_t _nReceived = 0UZ;
+
+    gr::work::Status processBulk(gr::InputSpanLike auto& input) {
+        const bool        released  = gr::atomic_ref(_released).load_acquire();
+        const std::size_t nConsumed = released ? input.size() : 0UZ;
+        std::ignore                 = input.consume(nConsumed);
+        gr::atomic_ref(_nReceived).store_release(_nReceived + nConsumed);
+        return released ? gr::work::Status::OK : gr::work::Status::INSUFFICIENT_INPUT_ITEMS;
+    }
+};
+
 struct HeldAtStart : gr::Block<HeldAtStart> {
     using Description = gr::Doc<"a sink whose start() waits until it is released">;
 
@@ -879,6 +898,28 @@ const boost::ut::suite TopologyGraphTests = [] {
     "a stopped block grouped alone into a scheduler, and ungrouped again, stays stopped while its source feeds the running sink"_test = [] { stoppedBlocksStayStopped(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), false); };
     "a stopped block grouped with a running one into a scheduler, and ungrouped again, stays stopped while the other runs on"_test    = [] { stoppedBlocksStayStopped(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), true); };
     "a stopped block grouped into a plain sub-graph, and ungrouped again, stays stopped while the other runs on"_test                 = [] { stoppedBlocksStayStopped("gr::Graph", true); };
+
+    "a running sink grouped into a scheduler with its ended source receives the remaining samples and ends"_test = [] {
+        constexpr gr::Size_t kSamples = 8U;
+        Graph                flow;
+        auto&                otherSource = flow.emplaceBlock<SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+        auto&                otherSink   = flow.emplaceBlock<AtomicCountingSink<float>>();
+        auto&                source      = flow.emplaceBlock<CountingSource<float>>({{"n_samples_max", kSamples}});
+        auto&                sink        = flow.emplaceBlock<HeldSink>();
+        expect(flow.connect<"out", "in">(otherSource, otherSink).has_value()) << fatal;
+        expect(flow.connect<"out", "in">(source, sink).has_value()) << fatal;
+        GroupingOfStoppedBlocks running(std::move(flow));
+        expect(awaitCondition(4s, [&source] { return source.state() == lifecycle::State::STOPPED; })) << fatal;
+        expect(eq(sink.state(), lifecycle::State::RUNNING)) << fatal;
+
+        running.group(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), {source.unique_name.value(), sink.unique_name.value()});
+        gr::atomic_ref(sink._released).store_release(true);
+        expect(running.receivesUntil([&sink](const std::optional<Message>&) { return sink.state() == lifecycle::State::STOPPED; })) << "the sink learns that its source has ended";
+        expect(eq(gr::atomic_ref(sink._nReceived).load_acquire(), static_cast<std::size_t>(kSamples)));
+        expect(eq(source.state(), lifecycle::State::STOPPED));
+        expect(running.samplesArrive(otherSink)) << "the rest of the graph runs on";
+        expect(running.errors.empty()) << std::format("{}", running.errors);
+    };
 
     "a request to a nested scheduler that is still starting is served once it has started, also when it starts again"_test = [] {
         Graph nestedGraph;
