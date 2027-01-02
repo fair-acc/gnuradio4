@@ -2,8 +2,11 @@
 
 #include <boost/ut.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <format>
 #include <gnuradio-4.0/meta/formatter.hpp>
+#include <thread>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockMerging.hpp>
@@ -590,6 +593,41 @@ const auto settingsTests = [] {
             expect(eq(gr::test::getValueOrFail<float>(*forwarded), kInputRate)) << "the forwarded rate must be the input rate, not the derived output rate";
         }
         expect(!block.settings().changed()) << "the forwarded rate must not be re-staged as a setting";
+    };
+
+    "the stored settings can be copied from another thread while contexts are stored and removed"_test = [] {
+        using namespace std::chrono_literals;
+        constexpr std::size_t kContexts = 64UZ;
+        constexpr std::size_t kCopies   = 2'000UZ;
+        Graph                 graph;
+        auto&                 block    = graph.emplaceBlock<SettingsChangeRecorder<float>>();
+        auto&                 settings = block.settings();
+
+        std::atomic<std::size_t> nCopies{0UZ};
+        std::atomic<std::size_t> nIncomplete{0UZ};
+        std::jthread             reader([&](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                for (const auto& [context, versions] : settings.getStoredAll()) {
+                    nIncomplete += versions.size() != 1UZ || versions.front().context.context != context ? 1UZ : 0UZ;
+                }
+                ++nCopies;
+            }
+        });
+
+        const auto deadline = std::chrono::steady_clock::now() + 20s;
+        while (nCopies < kCopies && std::chrono::steady_clock::now() < deadline) {
+            for (std::size_t i = 0UZ; i < kContexts; ++i) {
+                expect(settings.set({{"scaling_factor", static_cast<float>(i)}}, SettingsCtx{1ULL, std::format("context {}", i)}).empty());
+            }
+            for (std::size_t i = 0UZ; i < kContexts; ++i) {
+                expect(settings.removeContext(SettingsCtx{1ULL, std::format("context {}", i)}));
+            }
+        }
+        reader.request_stop();
+        reader.join();
+
+        expect(ge(nCopies.load(), kCopies));
+        expect(eq(nIncomplete.load(), 0UZ));
     };
 
     "basic store/reset settings"_test = []() {

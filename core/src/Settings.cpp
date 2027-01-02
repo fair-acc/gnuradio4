@@ -80,7 +80,10 @@ gr::Size_t SettingsBase::getNAutoUpdateParameters() const noexcept {
     return static_cast<gr::Size_t>(_autoUpdateParameters.size());
 }
 
-SettingsBase::StoredParametersMap SettingsBase::getStoredAll() const noexcept { return _storedParameters; }
+SettingsBase::StoredParametersMap SettingsBase::getStoredAll() const noexcept {
+    std::lock_guard lg(_mutex);
+    return _storedParameters;
+}
 
 const property_map& SettingsBase::stagedParameters() const {
     std::lock_guard lg(_mutex);
