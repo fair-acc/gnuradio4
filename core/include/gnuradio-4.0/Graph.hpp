@@ -426,11 +426,10 @@ public:
     }
 
     std::shared_ptr<BlockModel> const& addBlock(std::shared_ptr<BlockModel> block, bool initBlock = true) {
-        const std::shared_ptr<BlockModel>& newBlock = _blocks.emplace_back(block);
         if (initBlock) {
-            newBlock->init(Block<Graph>::progress, this->compute_domain);
+            block->init(Block<Graph>::progress, this->compute_domain);
         }
-        return newBlock;
+        return _blocks.emplace_back(std::move(block));
     }
 
     template<BlockLike TBlock>
@@ -454,12 +453,12 @@ private:
         ResourceProfileScope                                  scope(resources);
         std::pmr::polymorphic_allocator<BlockWrapper<TBlock>> alloc(resources.mechanicsResource());
         auto                                                  wrapper     = std::allocate_shared<BlockWrapper<TBlock>>(alloc, std::move(initialSettings));
-        const std::shared_ptr<BlockModel>&                    newBlock    = _blocks.emplace_back(std::move(wrapper));
-        TBlock*                                               rawBlockRef = static_cast<TBlock*>(newBlock->raw());
+        TBlock*                                               rawBlockRef = static_cast<TBlock*>(wrapper->raw());
         rawBlockRef->init(Block<Graph>::progress, this->compute_domain); // read once, here: a domain set on the graph afterwards does not reach a block already emplaced
         if (markExplicit) {
             rawBlockRef->_explicitResources = resources;
         }
+        _blocks.emplace_back(std::move(wrapper));
         return *rawBlockRef;
     }
 

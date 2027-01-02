@@ -77,6 +77,20 @@ struct OnlyLocal : gr::Block<OnlyLocal> {
     gr::work::Status processBulk(gr::InputSpanLike auto&) { return gr::work::Status::OK; }
 };
 
+struct GraphListingProbe : gr::Block<GraphListingProbe> {
+    gr::PortIn<float> in;
+    float             gain = 1.f;
+
+    GR_MAKE_REFLECTABLE(GraphListingProbe, in, gain);
+
+    static inline const gr::Graph* _graph               = nullptr;
+    static inline std::size_t      _nListedOnFirstApply = 0UZ;
+
+    void settingsChanged(const gr::property_map&, const gr::property_map&) { _nListedOnFirstApply = _graph->blocks().size(); }
+
+    void processOne(float) const noexcept {}
+};
+
 const boost::ut::suite<"New connection API tests"> connection_api_tests = [] {
     using namespace boost::ut;
     using namespace gr;
@@ -302,6 +316,22 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
 
         expect(graph.removeBlockByName(source->uniqueName()).has_value());
         expect(graph.edges().empty());
+    };
+
+    "a graph lists a block only once its settings are applied"_test = [] {
+        constexpr std::size_t kNotApplied = 42UZ;
+        const property_map    settings{{"gain", 2.f}};
+        const auto            nListedWhenAdded = [](auto&& add) {
+            Graph graph;
+            GraphListingProbe::_graph               = &graph;
+            GraphListingProbe::_nListedOnFirstApply = kNotApplied;
+            add(graph);
+            expect(eq(graph.blocks().size(), 1UZ));
+            return GraphListingProbe::_nListedOnFirstApply;
+        };
+
+        expect(eq(nListedWhenAdded([&settings](Graph& graph) { graph.emplaceBlock<GraphListingProbe>(settings); }), 0UZ)) << "emplaceBlock";
+        expect(eq(nListedWhenAdded([&settings](Graph& graph) { graph.addBlock(std::make_shared<BlockWrapper<GraphListingProbe>>(settings)); }), 0UZ)) << "addBlock";
     };
 
     "a block type only a local registry holds is created with that registry and unknown without it"_test = [] {
