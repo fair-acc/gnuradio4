@@ -1212,7 +1212,10 @@ protected:
         // ID from different threads while the scheduler is running
         _movedBlocks.resize(_executionOrder->size());
 
-        graph::forEachBlock<TransparentBlockGroup>(*_graph, [this](auto& block) { //
+        graph::forEachBlock<TransparentBlockGroup>(*_graph, [this](auto& block) {
+            if (lifecycle::isShuttingDown(block->state())) { // it ended before it was grouped; a restart initialises every block first
+                return;
+            }
             if (block->blockCategory() == ScheduledBlockGroup) {
                 // We don't simply move to RUNNING, as schedulers block. This code path
                 // uses a separate thread.
@@ -1683,6 +1686,10 @@ protected:
         gr::atomic_ref(_mayHaveAdoptions).store_release(true);
         wakeParkedWorkers();
 
+        if (lifecycle::isShuttingDown(newBlock->state())) { // listed all the same: its next work() releases the edges it was given
+            return;
+        }
+
         // start scheduler via the SchedulerWrapper::start() so it spins up a
         // thread, instead of potentially blocking this scheduler
         if (auto* schedulerModel = detail::asSchedulerModel(*newBlock)) {
@@ -1700,7 +1707,6 @@ protected:
         resolveComputeBackend(*newBlock, "adoptBlock()"); // adoption places a block just as start() does
 
         switch (newBlock->state()) {
-        case STOPPED:
         case IDLE: //
             this->emitErrorMessageIfAny("adoptBlock -> INITIALIZED", newBlock->changeStateTo(INITIALISED));
             this->emitErrorMessageIfAny("adoptBlock -> INITIALIZED", newBlock->changeStateTo(RUNNING));
@@ -2159,7 +2165,10 @@ protected:
                     }
                 }
                 removeBlocksWhileRunning(std::span(stoppedUpstream));
-                std::ranges::for_each(stoppedUpstream, [this](const std::shared_ptr<BlockModel>& block) { adoptBlock(block); });
+                for (const std::shared_ptr<BlockModel>& block : stoppedUpstream) {
+                    this->emitErrorMessageIfAny("EmplaceEdge -> INITIALISED", block->changeStateTo(lifecycle::State::INITIALISED));
+                    adoptBlock(block);
+                }
                 for (const graph::FeedbackLoop& loop : gr::graph::detectFeedbackLoops(flatGraph)) {
                     if (std::ranges::contains(loop.edges, newEdge)) {
                         primeFeedbackLoop(loop);

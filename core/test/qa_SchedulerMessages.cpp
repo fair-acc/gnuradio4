@@ -1,6 +1,7 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <latch>
 #include <utility>
@@ -778,6 +779,87 @@ const boost::ut::suite TopologyGraphTests = [] {
         expect(running.samplesArriveAgain()) << "the body runs again after the next edit";
         expect(eq(running.scheduler.state(), lifecycle::State::RUNNING)) << "the refusal did not end the graph's run";
     };
+
+    struct GroupingOfStoppedBlocks { // groups and ungroups blocks of a running graph, and collects every error the client receives meanwhile
+        BlockRegistry                                         registry;
+        TestScheduler<ExecutionPolicy::multiThreadedBlocking> scheduler;
+        std::vector<std::string>                              errors;
+
+        explicit GroupingOfStoppedBlocks(Graph&& flow) : scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/true, &registry) {
+            expect(registry.insert<gr::Graph>().has_value()) << fatal;
+            std::ignore = registeredSimpleSchedulerType(registry);
+        }
+
+        bool receivesUntil(const std::function<bool(const std::optional<Message>&)>& condition) {
+            return awaitCondition(4s, [this, &condition] {
+                bool isMet = condition(std::optional<Message>{});
+                for (const Message& message : consumeAllReplyMessages(scheduler.fromScheduler)) {
+                    if (const auto payload = gr::message::data(message); !payload.has_value()) {
+                        errors.push_back(payload.error().message);
+                    }
+                    isMet = condition(message) || isMet;
+                }
+                return isMet;
+            });
+        }
+
+        std::string request(std::string_view endpoint, property_map data, std::string_view replyEndpoint) {
+            std::string uniqueName;
+            emit<Set>(scheduler.toScheduler, std::move(data), {.endpoint = endpoint, .serviceName = scheduler.uniqueName()});
+            const bool replied = receivesUntil([&uniqueName, replyEndpoint](const std::optional<Message>& message) {
+                if (!message.has_value() || gr::message::endpoint(*message) != replyEndpoint) {
+                    return false;
+                }
+                if (const auto payload = gr::message::data(*message); payload.has_value()) {
+                    uniqueName = std::string(payload->get_if(gr::message::key::kUniqueName).value_or(std::string_view{}));
+                }
+                return true;
+            });
+            expect(replied && !uniqueName.empty()) << replyEndpoint << fatal;
+            return uniqueName;
+        }
+
+        std::string group(std::string_view type, std::initializer_list<std::string_view> members) {
+            Tensor<Value> uniqueNames;
+            for (const std::string_view member : members) {
+                uniqueNames.push_back(Value(std::string(member)));
+            }
+            return request(scheduler::property::kGroupBlocks, {{gr::message::key::kType, std::string(type)}, {gr::message::key::kUniqueNames, uniqueNames}}, scheduler::property::kBlocksGrouped);
+        }
+
+        void ungroup(const std::string& uniqueName) { request(scheduler::property::kUngroupBlocks, {{gr::message::key::kUniqueName, uniqueName}}, scheduler::property::kBlocksUngrouped); }
+
+        bool samplesArrive(const AtomicCountingSink<float>& sink) {
+            const gr::Size_t counted = sink.loadCount();
+            return receivesUntil([&sink, counted](const std::optional<Message>&) { return sink.loadCount() > counted + 20U; });
+        }
+    };
+
+    constexpr static auto stoppedBlocksStayStopped = [](std::string_view groupType, bool groupsRunningSink) {
+        Graph flow;
+        auto& source      = flow.emplaceBlock<SlowSource<float>>({{"delay", gr::Size_t{1U}}});
+        auto& runningSink = flow.emplaceBlock<AtomicCountingSink<float>>();
+        auto& stoppedSink = flow.emplaceBlock<AtomicCountingSink<float>>();
+        expect(flow.connect<"out", "in">(source, runningSink).has_value()) << fatal;
+        expect(flow.connect<"out", "in">(source, stoppedSink).has_value()) << fatal;
+        GroupingOfStoppedBlocks running(std::move(flow));
+        expect(running.samplesArrive(stoppedSink)) << fatal;
+        stoppedSink.requestStop();
+        expect(awaitCondition(4s, [&stoppedSink] { return stoppedSink.state() == lifecycle::State::STOPPED; })) << fatal;
+
+        const std::string_view stoppedName = stoppedSink.unique_name.value();
+        const std::string      group       = groupsRunningSink ? running.group(groupType, {stoppedName, runningSink.unique_name.value()}) : running.group(groupType, {stoppedName});
+        expect(running.samplesArrive(runningSink)) << "grouped: the source still feeds the running sink";
+        expect(eq(stoppedSink.state(), lifecycle::State::STOPPED)) << "grouped";
+
+        running.ungroup(group);
+        expect(running.samplesArrive(runningSink)) << "ungrouped: the source still feeds the running sink";
+        expect(eq(stoppedSink.state(), lifecycle::State::STOPPED)) << "ungrouped";
+        expect(running.errors.empty()) << std::format("{}", running.errors);
+    };
+    "a stopped block grouped alone into a scheduler, and ungrouped again, stays stopped while its source feeds the running sink"_test = [] { stoppedBlocksStayStopped(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), false); };
+    "a stopped block grouped with a running one into a scheduler, and ungrouped again, stays stopped while the other runs on"_test    = [] { stoppedBlocksStayStopped(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), true); };
+    "a stopped block grouped into a plain sub-graph, and ungrouped again, stays stopped while the other runs on"_test                 = [] { stoppedBlocksStayStopped("gr::Graph", true); };
 
     "Group block into *managed* subgraph, singlethreaded"_test         = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(); };
     "Group block into *managed* subgraph, multithreaded"_test          = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::multiThreaded>(); };
