@@ -64,8 +64,12 @@ std::expected<std::pair<std::shared_ptr<BlockModel>, std::shared_ptr<BlockModel>
         _edges.push_back(std::move(edge));
     }
 
-    _blocks.erase(it);
-    addBlock(newBlock);
+    newBlock->init(Block<Graph>::progress, this->compute_domain);
+    {
+        std::lock_guard lock(_blocksMutex);
+        _blocks.erase(it);
+        _blocks.push_back(newBlock);
+    }
 
     return std::pair{std::move(oldBlock), newBlock};
 }
@@ -159,9 +163,7 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
 
     // move all edges and blocks into the subgraphs
     std::erase_if(_edges, [&isGrouped](const Edge& edge) { return isGrouped(edge.sourceBlock()) || isGrouped(edge.destinationBlock()); });
-    std::erase_if(_blocks, isGrouped);
-
-    for (auto& block : targetBlocks) { // isGrouped() does not make sense to call after this
+    for (auto& block : targetBlocks) {
         subGraph->addBlock(block, false);
     }
     for (Edge& edge : internalEdges) {
@@ -174,7 +176,12 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
         }
     }
 
-    const std::shared_ptr<BlockModel>& added = addBlock(subGraphModel);
+    subGraphModel->init(Block<Graph>::progress, this->compute_domain);
+    {
+        std::lock_guard lock(_blocksMutex);
+        std::erase_if(_blocks, isGrouped);
+        _blocks.push_back(subGraphModel);
+    }
     for (const CrossingEdge& crossover : crossingEdges) {
         const Edge&    edge = crossover.edge;
         EdgeParameters edgeParameters{.minBufferSize = edge.minBufferSize(), .weight = edge.weight(), .name = std::string(edge.name())};
@@ -186,7 +193,7 @@ std::expected<std::shared_ptr<BlockModel>, Error> Graph::groupBlocks(std::span<c
         }
     }
 
-    return added;
+    return subGraphModel;
 }
 
 std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subgraphBlock, log::CallSite location) {
@@ -272,8 +279,10 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
     }
 
     // move the blocks and internal edges into this graph
-    for (const std::shared_ptr<BlockModel>& block : subGraph->blocks()) {
-        addBlock(block, false);
+    {
+        std::lock_guard lock(_blocksMutex);
+        std::erase(_blocks, subgraphBlock);
+        _blocks.append_range(subGraph->blocks());
     }
     for (Edge& edge : subGraph->edges()) {
         std::ignore = addEdge(std::move(edge), location);
@@ -296,7 +305,6 @@ std::expected<void, Error> Graph::ungroupBlocks(std::shared_ptr<BlockModel> subg
 
     subGraph->_edges.clear(); // moved into this graph, still connected
     subGraph->clear();
-    std::erase_if(_blocks, [&subgraphBlock](const std::shared_ptr<BlockModel>& block) { return block == subgraphBlock; });
     return {};
 }
 

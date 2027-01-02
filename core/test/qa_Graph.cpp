@@ -1,6 +1,8 @@
 #include <boost/ut.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Graph.hpp>
@@ -13,6 +15,7 @@
 #include <iostream>
 #include <memory_resource>
 #include <print>
+#include <thread>
 
 #include <optional>
 
@@ -332,6 +335,55 @@ const boost::ut::suite<"GraphTests"> _1 = [] {
 
         expect(eq(nListedWhenAdded([&settings](Graph& graph) { graph.emplaceBlock<GraphListingProbe>(settings); }), 0UZ)) << "emplaceBlock";
         expect(eq(nListedWhenAdded([&settings](Graph& graph) { graph.addBlock(std::make_shared<BlockWrapper<GraphListingProbe>>(settings)); }), 0UZ)) << "addBlock";
+    };
+
+    "copied blocks are the live ones, and a copy keeps a block that the graph removed"_test = [] {
+        Graph      graph;
+        auto&      source     = graph.emplaceBlock<NullSource<float>>();
+        const auto copied     = graph.copyBlocks();
+        const auto uniqueName = std::string(source.unique_name.value());
+        expect(graph.removeBlockByName(uniqueName).has_value());
+
+        expect(graph.copyBlocks().empty());
+        expect(eq(copied.size(), 1UZ)) << fatal;
+        expect(copied.front()->raw() == &source);
+        expect(eq(copied.front()->uniqueName(), std::string_view(uniqueName)));
+    };
+
+    "a thread that copies the blocks while they are edited always finds each block or the group that holds it"_test = [] {
+        using namespace std::chrono_literals;
+        constexpr std::size_t kCopies = 2'000UZ;
+        gr::BlockRegistry     registry;
+        expect(registry.insert<gr::Graph>().has_value());
+        expect(registry.insert<NullSink<float>>().has_value());
+        Graph graph;
+        graph.emplaceBlock<NullSource<float>>();
+        graph.emplaceBlock<NullSink<float>>();
+        const std::shared_ptr<BlockModel> untouched = graph.blocks()[0];
+
+        std::atomic<std::size_t> nCopies{0UZ};
+        std::atomic<std::size_t> nIncomplete{0UZ};
+        std::jthread             reader([&](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                const std::vector<std::shared_ptr<BlockModel>> blocks = graph.copyBlocks();
+                nIncomplete += blocks.size() != 2UZ || !std::ranges::contains(blocks, untouched) ? 1UZ : 0UZ;
+                ++nCopies;
+            }
+        });
+
+        bool       edited   = true;
+        const auto deadline = std::chrono::steady_clock::now() + 20s;
+        while (edited && nCopies < kCopies && std::chrono::steady_clock::now() < deadline) {
+            const std::array sink{graph.blocks()[1]};
+            const auto       group = graph.groupBlocks(sink, "", registry);
+            edited                 = group.has_value() && graph.ungroupBlocks(*group).has_value() && graph.replaceBlock(graph.blocks()[1]->uniqueName(), gr::meta::type_name<NullSink<float>>(), {}, registry).has_value();
+        }
+        reader.request_stop();
+        reader.join();
+
+        expect(edited) << "every edit succeeds";
+        expect(ge(nCopies.load(), kCopies)) << "the reader ran while the graph was edited";
+        expect(eq(nIncomplete.load(), 0UZ));
     };
 
     "a block type only a local registry holds is created with that registry and unknown without it"_test = [] {

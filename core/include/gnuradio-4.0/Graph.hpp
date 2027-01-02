@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <map>
+#include <mutex>
 #include <tuple>
 #include <variant>
 
@@ -357,6 +358,7 @@ struct Graph : Block<Graph> {
     // PMR-backed against mechanics — vector growth lands on the configured arena, not global new.
     std::pmr::vector<Edge>                        _edges{std::pmr::polymorphic_allocator<Edge>{this->_resources.mechanicsResource()}};
     std::pmr::vector<std::shared_ptr<BlockModel>> _blocks{std::pmr::polymorphic_allocator<std::shared_ptr<BlockModel>>{this->_resources.mechanicsResource()}};
+    mutable gr::AtomicMutex<>                     _blocksMutex; // held by `copyBlocks()` and every change of `_blocks` except a move of the graph, never while a block is initialised or destroyed
 
     bool _ownSettingsApplied = false;
     bool _ownsEdges          = true; // false: a view of another graph's blocks and edges, which leaves their wiring alone
@@ -401,12 +403,22 @@ public:
 
     [[nodiscard]] std::span<const std::shared_ptr<BlockModel>> blocks() const noexcept { return _blocks; }
     [[nodiscard]] std::span<std::shared_ptr<BlockModel>>       blocks() noexcept { return _blocks; }
-    [[nodiscard]] std::span<const Edge>                        edges() const noexcept { return _edges; }
-    [[nodiscard]] std::span<Edge>                              edges() noexcept { return _edges; }
+    /// the live blocks of this graph, not of its sub-graphs; callable from any thread while the graph is edited, unlike `blocks()`
+    [[nodiscard]] std::vector<std::shared_ptr<BlockModel>> copyBlocks() const {
+        std::lock_guard lock(_blocksMutex);
+        return {_blocks.begin(), _blocks.end()};
+    }
+
+    [[nodiscard]] std::span<const Edge> edges() const noexcept { return _edges; }
+    [[nodiscard]] std::span<Edge>       edges() noexcept { return _edges; }
 
     void clear() {
         releaseRings();
-        _blocks.clear();
+        const std::vector<std::shared_ptr<BlockModel>> removedBlocks = copyBlocks();
+        {
+            std::lock_guard lock(_blocksMutex);
+            _blocks.clear();
+        }
         _edges.clear();
     }
 
@@ -429,6 +441,7 @@ public:
         if (initBlock) {
             block->init(Block<Graph>::progress, this->compute_domain);
         }
+        std::lock_guard lock(_blocksMutex);
         return _blocks.emplace_back(std::move(block));
     }
 
@@ -458,6 +471,7 @@ private:
         if (markExplicit) {
             rawBlockRef->_explicitResources = resources;
         }
+        std::lock_guard lock(_blocksMutex);
         _blocks.emplace_back(std::move(wrapper));
         return *rawBlockRef;
     }
@@ -492,7 +506,10 @@ public:
         }
 
         eraseEdgesOf(*removedBlock);
-        std::erase(_blocks, *removedBlock);
+        {
+            std::lock_guard lock(_blocksMutex);
+            std::erase(_blocks, *removedBlock);
+        }
 
         return *removedBlock;
     }
