@@ -456,7 +456,11 @@ template<typename Type>
 /** one bit per public writable setting, by its row in the block's name-sorted settings table: set = the setting follows tags */
 using AutoUpdateBits = std::pmr::vector<bool>;
 
-/** the type-independent part of a block's settings, compiled once in Settings.cpp */
+/**
+ * the type-independent part of a block's settings, compiled once in Settings.cpp
+ * public functions lock `_mutex`, except `defaultParameters()` and `activeParameters()`, which belong to the thread that runs the block;
+ * `settingsChanged` runs under that lock and must not call back into the settings
+ */
 class SettingsBase {
 public:
     struct CtxSettingsPair {
@@ -538,9 +542,9 @@ public:
     void               setChanged(bool b) noexcept;
     void               setInitBlockParameters(const property_map& parameters);
 
-    [[nodiscard]] const SettingsCtx& activeContext() const noexcept;
+    [[nodiscard]] SettingsCtx activeContext() const noexcept;
     /// the context of the latest context tag, as the stream carries it, before it resolved to `activeContext()`; empty before the first one and after one that ends its context
-    [[nodiscard]] const SettingsCtx& liveContext() const noexcept;
+    [[nodiscard]] SettingsCtx liveContext() const noexcept;
 
     [[nodiscard]] const property_map& defaultParameters() const noexcept;
     /** unlocked: the block's work thread writes it (applyStagedParameters, updateActiveParameters) and is the only thread that may read it by reference; others use get() */
@@ -557,7 +561,7 @@ public:
 
     [[nodiscard]] StoredParametersMap getStoredAll() const noexcept;
 
-    [[nodiscard]] const property_map& stagedParameters() const;
+    [[nodiscard]] property_map stagedParameters() const;
 
     /** the names of the settings that follow tags, sorted; a copy taken under the settings mutex */
     [[nodiscard]] std::pmr::vector<std::string_view> autoUpdateParameters(SettingsCtx ctx = {}) noexcept;
@@ -589,12 +593,14 @@ public:
     [[nodiscard]] std::expected<void, Error> resizePortList(std::string_view name, std::size_t n);
 
 protected:
-    [[nodiscard]] const SettingRow*  findRow(std::string_view name) const noexcept;
-    [[nodiscard]] const PortListRow* findPortList(std::string_view name) const noexcept;
-    [[nodiscard]] std::size_t        rowIndex(const SettingRow& row) const noexcept { return static_cast<std::size_t>(&row - _layout->rows.data()); }
-    [[nodiscard]] property_map       stage(const property_map& parameters); // the caller holds `_mutex`
-    void                             storeCurrentParameters(property_map& parameters) const;
-    void                             updateActiveParametersUnlocked() noexcept;
+    [[nodiscard]] const SettingRow*          findRow(std::string_view name) const noexcept;
+    [[nodiscard]] const PortListRow*         findPortList(std::string_view name) const noexcept;
+    [[nodiscard]] std::size_t                rowIndex(const SettingRow& row) const noexcept { return static_cast<std::size_t>(&row - _layout->rows.data()); }
+    [[nodiscard]] property_map               stage(const property_map& parameters); // the caller holds `_mutex`
+    [[nodiscard]] std::optional<SettingsCtx> activateContextUnlocked(SettingsCtx ctx);
+    void                                     storeDefaultsUnlocked();
+    void                                     storeCurrentParameters(property_map& parameters) const;
+    void                                     updateActiveParametersUnlocked() noexcept;
 
     [[nodiscard]] std::optional<std::string>    findBestMatchCtx(std::string_view contextToSearch, std::uint64_t time) const; // time 0: any version
     [[nodiscard]] std::optional<SettingsCtx>    findBestMatchSettingsCtx(const SettingsCtx& ctx) const;

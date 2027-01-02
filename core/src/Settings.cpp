@@ -12,8 +12,15 @@ void SettingsBase::setChanged(bool b) noexcept { gr::atomic_ref(_changed).store_
 
 void SettingsBase::setInitBlockParameters(const property_map& parameters) { _initBlockParameters = parameters; }
 
-const SettingsCtx& SettingsBase::activeContext() const noexcept { return _activeCtx; }
-const SettingsCtx& SettingsBase::liveContext() const noexcept { return _liveCtx; }
+SettingsCtx SettingsBase::activeContext() const noexcept {
+    std::lock_guard lg(_mutex);
+    return _activeCtx;
+}
+
+SettingsCtx SettingsBase::liveContext() const noexcept {
+    std::lock_guard lg(_mutex);
+    return _liveCtx;
+}
 
 const property_map& SettingsBase::defaultParameters() const noexcept { return _defaultParameters; }
 
@@ -85,7 +92,7 @@ SettingsBase::StoredParametersMap SettingsBase::getStoredAll() const noexcept {
     return _storedParameters;
 }
 
-const property_map& SettingsBase::stagedParameters() const {
+property_map SettingsBase::stagedParameters() const {
     std::lock_guard lg(_mutex);
     return _stagedParameters;
 }
@@ -119,6 +126,11 @@ property_map SettingsBase::setStaged(const property_map& parameters) {
 }
 
 std::optional<SettingsCtx> SettingsBase::activateContext(SettingsCtx ctx) {
+    std::lock_guard lg(_mutex);
+    return activateContextUnlocked(std::move(ctx));
+}
+
+std::optional<SettingsCtx> SettingsBase::activateContextUnlocked(SettingsCtx ctx) {
     if (ctx.time == 0ULL) {
         ctx.time = settings::convertTimePointToUint64Ns(std::chrono::system_clock::now());
 #ifdef __EMSCRIPTEN__
@@ -183,7 +195,8 @@ bool SettingsBase::removeContext(SettingsCtx ctx) {
         return false; // Forbid removing default context
     }
 
-    auto it = _storedParameters.find(ctx.context);
+    std::lock_guard lg(_mutex);
+    auto            it = _storedParameters.find(ctx.context);
     if (it == _storedParameters.end()) {
         return false;
     }
@@ -211,7 +224,7 @@ bool SettingsBase::removeContext(SettingsCtx ctx) {
     }
 
     if (_activeCtx.context == ctx.context) {
-        std::ignore = activateContext(); // Activate default context
+        std::ignore = activateContextUnlocked({}); // Activate default context
     }
 
     return true;
@@ -632,6 +645,11 @@ property_map SettingsBase::set(const property_map& parameters, SettingsCtx ctx) 
 }
 
 void SettingsBase::storeDefaults() {
+    std::lock_guard lg(_mutex);
+    storeDefaultsUnlocked();
+}
+
+void SettingsBase::storeDefaultsUnlocked() {
     storeCurrentParameters(_defaultParameters);
     for (const PortListRow& list : _layout->portLists) {
         _defaultParameters.erase(list.name);
@@ -641,14 +659,19 @@ void SettingsBase::storeDefaults() {
 void SettingsBase::resetDefaults() {
     // add default parameters to stored and apply the parameters
     auto ctx = SettingsCtx{settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()), std::string()};
+    {
+        std::lock_guard lg(_mutex);
 #ifdef __EMSCRIPTEN__
-    resolveDuplicateTimestamp(ctx);
+        resolveDuplicateTimestamp(ctx);
 #endif
-    addStoredParameters(_defaultParameters, ctx, false);
-    std::ignore = activateContext();
+        addStoredParameters(_defaultParameters, ctx, false);
+        std::ignore = activateContextUnlocked({});
+    }
     std::ignore = applyStagedParameters();
-
-    removeExpiredStoredParameters();
+    {
+        std::lock_guard lg(_mutex);
+        removeExpiredStoredParameters();
+    }
 
     if (_layout->reset != nullptr) {
         _layout->reset(_block);
@@ -713,7 +736,7 @@ void SettingsBase::autoUpdate(const property_map_view& tagMap) {
 
     SettingsCtx ctx = _activeCtx;
     if (tagCtx.has_value()) {
-        const std::optional<SettingsCtx> resolved = activateContext(*tagCtx);
+        const std::optional<SettingsCtx> resolved = activateContextUnlocked(*tagCtx);
         if (resolved.has_value() && !resolved->context.empty()) {
             _contextLastSeen.insert_or_assign(std::pmr::string(resolved->context, _contextLastSeen.get_allocator().resource()), tagCtx->time);
         }
@@ -877,7 +900,7 @@ ApplyStagedParametersResult SettingsBase::applyStagedParameters() {
     amendStoredParameters(_stagedParameters, kept);
 
     if (storeRequested) {
-        storeDefaults();
+        storeDefaultsUnlocked();
     }
     _stagedParameters.clear();
     gr::atomic_ref(_changed).store_release(false);

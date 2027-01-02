@@ -595,7 +595,7 @@ const auto settingsTests = [] {
         expect(!block.settings().changed()) << "the forwarded rate must not be re-staged as a setting";
     };
 
-    "the stored settings can be copied from another thread while contexts are stored and removed"_test = [] {
+    "the settings can be copied from another thread while contexts are stored, activated, removed and reset"_test = [] {
         using namespace std::chrono_literals;
         constexpr std::size_t kContexts = 64UZ;
         constexpr std::size_t kCopies   = 2'000UZ;
@@ -608,7 +608,15 @@ const auto settingsTests = [] {
         std::jthread             reader([&](std::stop_token stop) {
             while (!stop.stop_requested()) {
                 for (const auto& [context, versions] : settings.getStoredAll()) {
-                    nIncomplete += versions.size() != 1UZ || versions.front().context.context != context ? 1UZ : 0UZ;
+                    const bool belongTogether = std::ranges::all_of(versions, [&context](const auto& version) { return version.context.context == context; });
+                    const bool isComplete     = belongTogether && (context.empty() ? !versions.empty() : versions.size() == 1UZ); // each reset adds a version of the default context
+                    nIncomplete += isComplete ? 0UZ : 1UZ;
+                }
+                for (const std::string& context : {settings.activeContext().context, settings.liveContext().context}) {
+                    nIncomplete += context.empty() || context.starts_with("context ") ? 0UZ : 1UZ;
+                }
+                for (const auto& [key, value] : settings.stagedParameters()) {
+                    nIncomplete += settings.defaultParameters().contains(key) ? 0UZ : 1UZ;
                 }
                 ++nCopies;
             }
@@ -618,10 +626,13 @@ const auto settingsTests = [] {
         while (nCopies < kCopies && std::chrono::steady_clock::now() < deadline) {
             for (std::size_t i = 0UZ; i < kContexts; ++i) {
                 expect(settings.set({{"scaling_factor", static_cast<float>(i)}}, SettingsCtx{1ULL, std::format("context {}", i)}).empty());
+                expect(settings.activateContext(SettingsCtx{1ULL, std::format("context {}", i)}).has_value());
+                settings.autoUpdate(property_map{tag::kContext(std::format("context {}", i)), tag::kContextTime(gr::settings::convertTimePointToUint64Ns(std::chrono::system_clock::now()))});
             }
             for (std::size_t i = 0UZ; i < kContexts; ++i) {
                 expect(settings.removeContext(SettingsCtx{1ULL, std::format("context {}", i)}));
             }
+            settings.resetDefaults();
         }
         reader.request_stop();
         reader.join();
