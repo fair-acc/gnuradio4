@@ -103,6 +103,7 @@ public:
             _schedulerThread.join();
         }
         _ranToEnd.store(false, std::memory_order_release);
+        sched.announceStart();
         _schedulerThread = std::thread([&sched, this] {
             // this will invoke scheduler's start(), which blocks
             if (std::expected<void, gr::Error> started = sched.changeStateTo(gr::lifecycle::State::RUNNING); !started) {
@@ -121,6 +122,13 @@ public:
             return {requestedWork, 0UZ, work::Status::OK};
         }
         return {requestedWork, 0UZ, this->blockRef().state() == gr::lifecycle::State::ERROR ? work::Status::ERROR : work::Status::DONE};
+    }
+
+    /// messages wait while the scheduler starts on its own thread: a parent's worker serving them would edit the graph that start() reads
+    void processScheduledMessages() noexcept override {
+        if (!_schedulerThread.joinable() || !this->blockRef().isStartPending()) {
+            GraphWrapper<TScheduler, gr::Graph>::processScheduledMessages();
+        }
     }
 
     void requestWorkQuiescenceAll() noexcept override { this->blockRef().requestQuiescenceForParentEdit(); }

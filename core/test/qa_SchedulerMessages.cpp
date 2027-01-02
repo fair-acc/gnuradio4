@@ -85,6 +85,25 @@ struct ListFanOut : gr::Block<ListFanOut> {
     }
 };
 
+struct HeldAtStart : gr::Block<HeldAtStart> {
+    using Description = gr::Doc<"a sink whose start() waits until it is released">;
+
+    gr::PortIn<float> in;
+
+    GR_MAKE_REFLECTABLE(HeldAtStart, in);
+
+    bool _isStarting = false;
+    bool _released   = false;
+
+    void start() {
+        gr::atomic_ref(_isStarting).store_release(true);
+        std::ignore = gr::testing::awaitCondition(10s, [this] { return gr::atomic_ref(_released).load_acquire(); });
+        gr::atomic_ref(_isStarting).store_release(false);
+    }
+
+    void processOne(float) const noexcept {}
+};
+
 template<gr::scheduler::ExecutionPolicy policy = gr::scheduler::ExecutionPolicy::singleThreaded>
 class TestScheduler {
     using TScheduler = gr::scheduler::Simple<policy>;
@@ -860,6 +879,40 @@ const boost::ut::suite TopologyGraphTests = [] {
     "a stopped block grouped alone into a scheduler, and ungrouped again, stays stopped while its source feeds the running sink"_test = [] { stoppedBlocksStayStopped(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), false); };
     "a stopped block grouped with a running one into a scheduler, and ungrouped again, stays stopped while the other runs on"_test    = [] { stoppedBlocksStayStopped(std::string(gr::meta::type_name<gr::scheduler::Simple<>>()), true); };
     "a stopped block grouped into a plain sub-graph, and ungrouped again, stays stopped while the other runs on"_test                 = [] { stoppedBlocksStayStopped("gr::Graph", true); };
+
+    "a request to a nested scheduler that is still starting is served once it has started, also when it starts again"_test = [] {
+        Graph nestedGraph;
+        auto& held = nestedGraph.emplaceBlock<HeldAtStart>();
+        expect(nestedGraph.connect<"out", "in">(nestedGraph.emplaceBlock<SlowSource<float>>(), held).has_value()) << fatal;
+        auto nested = std::make_shared<SchedulerWrapper<gr::scheduler::Simple<>>>();
+        nested->blockRef().attachBlockRegistry(context->registry);
+        nested->setGraph(std::move(nestedGraph));
+
+        Graph flow;
+        auto& sink = flow.emplaceBlock<AtomicCountingSink<float>>();
+        expect(flow.connect<"out", "in">(flow.emplaceBlock<SlowSource<float>>({{"delay", gr::Size_t{1U}}}), sink).has_value()) << fatal;
+        flow.addBlock(nested);
+        TestScheduler<ExecutionPolicy::multiThreadedBlocking> scheduler(std::move(flow), /*addTestSourceAndSink=*/false, /*shouldRun=*/false);
+
+        for (const std::string_view run : {"first run", "second run"}) {
+            gr::atomic_ref(held._released).store_release(false);
+            scheduler.run();
+            expect(awaitCondition(4s, [&held] { return gr::atomic_ref(held._isStarting).load_acquire(); })) << run << fatal;
+            const std::size_t nBlocks = nested->graph()->copyBlocks().size();
+            consumeAllReplyMessages(scheduler.fromScheduler);
+
+            emit<Set>(scheduler.toScheduler, {{gr::message::key::kType, "gr::testing::Copy<float32>"}, {gr::message::key::kProperties, property_map{}}}, {.endpoint = scheduler::property::kEmplaceBlock, .serviceName = nested->uniqueName()});
+            const gr::Size_t counted = sink.loadCount();
+            expect(awaitCondition(4s, [&sink, counted] { return sink.loadCount() > counted + 3U; })) << run << ": the parent runs on meanwhile";
+            expect(eq(nested->graph()->copyBlocks().size(), nBlocks)) << run << ": the graph is not edited while it starts";
+
+            gr::atomic_ref(held._released).store_release(true);
+            const std::optional<Message> reply = testing::waitForReply(scheduler.fromScheduler, ReplyChecker{.expectedEndpoint = scheduler::property::kBlockEmplaced});
+            expect(reply.has_value() && gr::message::data(*reply).has_value()) << run << ": the request is served after the start";
+            expect(eq(nested->graph()->copyBlocks().size(), nBlocks + 1UZ)) << run;
+            scheduler.scheduler().requestStop();
+        }
+    };
 
     "Group block into *managed* subgraph, singlethreaded"_test         = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::singleThreaded>(); };
     "Group block into *managed* subgraph, multithreaded"_test          = [] { groupBlocksIntoManagedSubgraph.operator()<ExecutionPolicy::multiThreaded>(); };

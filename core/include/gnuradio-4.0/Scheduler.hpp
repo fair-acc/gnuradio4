@@ -507,18 +507,22 @@ public:
     /// issue changeStateTo(RUNNING). Calling this via the SchedulerModel, which manages the starting thread, and
     /// can check if it has been spawned, prevents this issue.
     void blockUntilWorking() {
-        using enum lifecycle::State;
         if constexpr (executionPolicy() == ExecutionPolicy::externalStep) {
             return; // you are doing step() so you know when it is working :)
         }
-        while (!gr::atomic_ref(_stateStartPostGraphEdgesReconnected).load_acquire()) {
-            const auto currentState = this->state();
-            if (currentState != INITIALISED && currentState != RUNNING) {
-                return;
-            }
+        while (isStartPending()) {
             std::this_thread::yield();
         }
     }
+
+    /// true from `announceStart()` until start() no longer reads _graph or changes its ports, and its workers are counted
+    [[nodiscard]] bool isStartPending() noexcept {
+        const lifecycle::State currentState = this->state();
+        return !gr::atomic_ref(_stateStartPostGraphEdgesReconnected).load_acquire() && (currentState == lifecycle::State::INITIALISED || currentState == lifecycle::State::RUNNING);
+    }
+
+    /// for an owner that calls start() on another thread: an earlier run must not pass for the one about to start
+    void announceStart() noexcept { gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(false); }
 
     template<typename SchedulerType>
     struct WorkQuiescenceGuard {
@@ -1233,10 +1237,12 @@ protected:
             }
         });
 
-        // we are done modifying the graph. if a parent scheduler created us it is now free to modify our graph (within work quiescence)
-        gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(true);
+        // the graph is no longer modified here: a parent scheduler is free to modify it (within work quiescence), and to serve its messages.
+        // Called once the workers are counted, or the parent would serve the blocks' messages together with them
+        const auto announceStarted = [this] { gr::atomic_ref(_stateStartPostGraphEdgesReconnected).store_release(true); };
 
         if constexpr (executionPolicy() == ExecutionPolicy::externalStep) { // no watchdog/pool; the application drives step()
+            announceStarted();
             if constexpr (requires(Derived& d) { d.customStart(); }) {
                 static_cast<Derived*>(this)->customStart();
             }
@@ -1251,6 +1257,7 @@ protected:
             on_scope_exit exit = [&lock] { lock.lock(); };
 
             _nRunningJobs->incrementAndGet();
+            announceStarted();
             startWatchdog(); // after the count: a watch that sees no running job ends itself
             static_cast<Derived*>(this)->poolWorker(0UZ, _executionOrder, gr::atomic_ref(_runGeneration).load_acquire());
         } else { // run on processing thread pool
@@ -1265,6 +1272,7 @@ protected:
             gr::atomic_ref(_runnerZeroResumes).store_release(true);
             std::ignore = _nRunningJobs->addAndGet(_executionOrder->size()); // counted at submission, while still queued
             _nRunningJobs->notify_all();
+            announceStarted();
             startWatchdog();
             for (std::size_t runnerID = 0UZ; runnerID < _executionOrder->size(); runnerID++) {
                 _pool->execute([this, runnerID, jobListsCopy, runGeneration]() { static_cast<Derived*>(this)->poolWorker(runnerID, jobListsCopy, runGeneration); });
